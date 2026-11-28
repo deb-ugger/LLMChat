@@ -14,8 +14,7 @@ import { SamplePicture, TrainingDatasetImage, type DatasetMask } from "./Trainin
 import { GameImageViewer, useImageBlobUrl } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useImageContextMenu } from "./ImageContextMenu";
-import { useImageOriginalPreview } from "./ImageOriginalPreview";
-import { saveImageDownload } from "../imageDownloads";
+import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
 import "../styles/trainingDatasets.css";
 import "../styles/schemeTests.css";
 
@@ -33,48 +32,56 @@ function uniqueArchiveName(name: string, used: Set<string>) {
   return candidate;
 }
 
-function OriginalCompareTile({ name, source, editor }: { name: string; source: Blob; editor: ReactNode }) {
-  const context = useImageContextMenu();
-  const original = useImageOriginalPreview();
-  const open = () => void original.open(async () => source, name);
+function OriginalCompareTile({ name, editor }: { name: string; editor: ReactNode }) {
   return <article className="scheme-result scheme-result-original">
     <div className="scheme-result-title"><strong>原图</strong><span title={name}>{name}</span></div>
     <div className="scheme-result-media scheme-result-editor">{editor}</div>
-    <footer><button type="button" className="unity-btn" onClick={open}
-      onContextMenu={event => context.open(event, async () => source, name)}>查看原图</button></footer>
-    {context.element}
-    {original.element}
   </article>;
 }
 
-function ResultPicture({ result, onView, onMasks }: { result: Result; onView: () => void; onMasks: () => void }) {
+function ResultPicture({ result, onView, onMasks, onDelete }: { result: Result; onView: () => void; onMasks: () => void; onDelete: () => void }) {
   const url = useImageBlobUrl(result.blob);
   const label = schemeChoices.find(item => item.id === result.engine)!.label;
-  const context = useImageContextMenu();
-  function download() {
-    if (result.blob) void saveImageDownload(async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")
-      .catch(error => showAppNotice("下载结果失败：" + String(error), "error"));
-  }
-  return <article className={"scheme-result" + (result.error ? " is-error" : "")}>
+  const context = useImageContextMenu({ fileActions: !!result.blob, extraItems: close => <>
+    {result.blob && <button type="button" role="menuitem" onClick={() => { close(); onView(); }}>对比原图</button>}
+    {result.detected && <button type="button" role="menuitem" onClick={() => { close(); onMasks(); }}>使用检测蒙版 · {result.detected.length}</button>}
+    <button type="button" role="menuitem" onClick={() => { close(); onDelete(); }}>删除</button>
+  </> });
+  return <article className={"scheme-result" + (result.error ? " is-error" : "")}
+    onContextMenuCapture={event => context.open(event, async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")}>
     <div className="scheme-result-title"><strong title={label}>{label}</strong><span>{result.seconds.toFixed(1)} 秒 · 种子 {result.seed}</span></div>
     {result.error ? <div className="scheme-result-media"><p className="game-mosaic-error" role="alert">{result.error}</p></div>
-      : url ? <div className="scheme-result-media">
-        <button type="button" className="scheme-result-zoom" onClick={onView} aria-label={label + " 大图对比"}>
-          <img src={url} alt={label + " 测试结果"} onContextMenu={event => context.open(event, async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")} />
-        </button>
-      </div> : null}
-    {url && <footer><button type="button" className="unity-btn" onClick={onView}>对比原图</button>
-      <button type="button" className="unity-btn" onClick={download}>下载结果</button>
-      {result.detected && <button type="button" className="unity-btn" onClick={onMasks}>使用检测蒙版 · {result.detected.length}</button>}</footer>}
+      : <div className="scheme-result-media"><ResultCanvas result={result} url={url} label={label} /></div>}
     {context.element}
   </article>;
+}
+
+function ResultCanvas({ result, url, label }: { result: Result; url: string; label: string }) {
+  const { viewport, bitmap, zoom, changeZoom, canvasPadding, minimap, panToImagePoint, syncCanvasScroll, onWheelZoom,
+    panning, startPan, movePan, endPan } = useImageCanvasScroll({ width: result.image.width, height: result.image.height, src: url });
+  return <div className="scheme-result-canvas training-dataset-canvas-frame">
+    <ImageCanvasViewport ref={viewport} tabIndex={0} className={"training-dataset-canvas is-pan-ready" + (panning ? " is-panning" : "")}
+      aria-label={label + " 结果画布"} data-image-name={result.image.name} onWheelZoom={onWheelZoom} onScroll={syncCanvasScroll}
+      onPointerDown={event => {
+        if (event.button === 0 || event.button === 1) startPan(event);
+      }} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
+      <div className="image-canvas-scroll-track" style={{ paddingInline: canvasPadding.padX, paddingBlock: canvasPadding.padY }}>
+        <div ref={bitmap} className="training-dataset-canvas-image image-canvas-stage" style={{ width: result.image.width * zoom, height: result.image.height * zoom }}>
+          {url ? <img src={url} alt={label + " 测试结果"} draggable={false} /> : <span>正在读取图片…</span>}
+        </div>
+      </div>
+    </ImageCanvasViewport>
+    <button type="button" className="training-dataset-meta-chip training-dataset-zoom-chip scheme-result-scale" data-tooltip="滚轮缩放；双击恢复 100%"
+      onDoubleClick={() => changeZoom(1)}>{Math.round(zoom * 100)}%</button>
+    {minimap && <ImageCanvasMinimap map={minimap} onNavigate={panToImagePoint} />}
+  </div>;
 }
 
 type CompareTile = { kind: "original" } | { kind: "result"; result: Result };
 
-function SchemeTestResults({ items, originalUrl, source, imageName, originalEditor, maxPerRow, onView, onMasks }: {
+function SchemeTestResults({ items, originalUrl, source, imageName, originalEditor, maxPerRow, onView, onMasks, onDelete }: {
   items: Result[]; originalUrl?: string; source?: Blob; imageName: string; originalEditor: ReactNode; maxPerRow: number;
-  onView: (result: Result) => void; onMasks: (result: Result) => void;
+  onView: (result: Result) => void; onMasks: (result: Result) => void; onDelete: (result: Result) => void;
 }) {
   const tiles = useMemo<CompareTile[]>(() => {
     const next: CompareTile[] = originalUrl && source ? [{ kind: "original" }] : [];
@@ -100,9 +107,9 @@ function SchemeTestResults({ items, originalUrl, source, imageName, originalEdit
       offset += cols;
       return <div key={row} className="scheme-test-results-row" style={{ "--scheme-result-cols": cols } as CSSProperties}>
         {slice.map(tile => tile.kind === "original"
-          ? <OriginalCompareTile key="original" name={imageName} source={source!} editor={originalEditor} />
+          ? <OriginalCompareTile key="original" name={imageName} editor={originalEditor} />
           : <ResultPicture key={tile.result.id} result={tile.result}
-              onView={() => onView(tile.result)} onMasks={() => onMasks(tile.result)} />)}
+              onView={() => onView(tile.result)} onMasks={() => onMasks(tile.result)} onDelete={() => onDelete(tile.result)} />)}
       </div>;
     })}
   </div>;
@@ -350,6 +357,9 @@ export function SchemeTestPage() {
   async function downloadSelected() {
     const targets = samples.filter(sample => selected.has(sample.image.id));
     if (!targets.length) { showAppNotice("请先在列表中勾选要下载的图片"); return; }
+    await downloadArchive(targets, true);
+  }
+  async function downloadArchive(targets: Sample[], includeOriginal: boolean) {
     setPacking(true);
     try {
       const { default: JSZip } = await import("jszip");
@@ -359,10 +369,12 @@ export function SchemeTestPage() {
       for (const sample of targets) {
         const folder = zip.folder(uniqueArchiveName(archiveSafe(imageStem(sample.image.name)), folders))!;
         const names = new Set<string>();
-        const originalBlob = await sample.read(sample.image, new AbortController().signal);
-        const originalName = archiveSafe(sample.image.name);
-        folder.file(/\./.test(originalName) ? originalName : originalName + ".png", originalBlob);
-        files += 1;
+        if (includeOriginal) {
+          const originalBlob = await sample.read(sample.image, new AbortController().signal);
+          const originalName = archiveSafe(sample.image.name);
+          folder.file(/\./.test(originalName) ? originalName : originalName + ".png", originalBlob);
+          files += 1;
+        }
         for (const result of results) {
           if (result.image.id !== sample.image.id || !result.blob) continue;
           const name = uniqueArchiveName(archiveSafe(imageStem(sample.image.name)) + "-" + result.engine, names);
@@ -379,7 +391,7 @@ export function SchemeTestPage() {
       anchor.download = "方案测试-" + targets.length + "张-" + stamp + ".zip";
       anchor.click();
       URL.revokeObjectURL(url);
-      showAppNotice("已下载 " + files + " 个文件（" + targets.length + " 张图，含原图与测试结果）");
+      showAppNotice("已下载 " + files + " 个文件（" + targets.length + " 张图" + (includeOriginal ? "，含原图与测试结果" : "的测试结果") + "）");
     } catch (error) { showAppNotice("打包下载失败 · " + String(error), "error"); }
     finally { setPacking(false); }
   }
@@ -514,6 +526,8 @@ export function SchemeTestPage() {
               <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || loading || !active} onClick={() => active && void run([active])}>测试当前图</button>
               <button type="button" className="unity-btn" disabled={busy || checking || loading || !selected.size} onClick={() => void run(samples.filter(sample => selected.has(sample.image.id)))}>测试已选图片</button>
               <button type="button" className="unity-btn" disabled={busy || checking || !engines.size} aria-busy={checking} onClick={() => void inspectSelected()}>检查接口</button>
+              <button type="button" className="unity-btn" disabled={packing || !active || !results.some(result => result.image.id === activeId && result.blob)}
+                data-tooltip="打包下载当前图片的全部测试结果" onClick={() => active && void downloadArchive([active], false)}>下载全部结果</button>
               {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}
             </div>
             <label className="scheme-test-column-limit">每行最多<input aria-label="每行最多图片数" type="number" min={1} step={1} value={maxPerRow}
@@ -530,7 +544,8 @@ export function SchemeTestPage() {
                   editable busy={busy}
                   onChange={async next => updateMasks(active, next)} onUndo={() => undo()} canUndo={!!activeHistory?.past.length}
                   onRedo={() => undo(true)} canRedo={!!activeHistory?.future.length} onPreview={() => {}} />}
-                onView={setViewer} onMasks={result => active && updateMasks(active, (result.detected ?? []).map(box => ({ box, part: "" })))} />
+                onView={setViewer} onMasks={result => active && updateMasks(active, (result.detected ?? []).map(box => ({ box, part: "" })))}
+                onDelete={result => setResults(previous => previous.filter(item => item.id !== result.id))} />
               {!originalUrl && <p className="hint">正在读取原图…</p>}
             </div>
           </> : <p className="hint training-dataset-gallery-empty">从左侧列表选择一张图片进行蒙版编辑与测试。</p>}

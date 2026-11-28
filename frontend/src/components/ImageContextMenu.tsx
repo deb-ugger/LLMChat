@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { copyImage } from "../clipboard";
 import { saveImageDownload } from "../imageDownloads";
 import { getFixedMenuPoint } from "../viewportLayout";
@@ -39,7 +39,9 @@ export function ImageFileMenuItems(props: { read: ImageReader; name?: string; on
 }
 
 /** Shared file actions for list originals, rendered images and canvas crops. */
-export function useImageContextMenu() {
+export function useImageContextMenu({ fileActions = true, extraItems }: {
+  fileActions?: boolean; extraItems?: (close: () => void) => ReactNode;
+} = {}) {
   const menu = useRef<HTMLDivElement>(null), source = useRef<ImageReader | undefined>(undefined), owner = useRef<HTMLElement | null>(null);
   const [fileName, setFileName] = useState<string>();
   const close = useCallback(() => {
@@ -67,8 +69,8 @@ export function useImageContextMenu() {
       const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
       buttons[next]?.focus({ preventScroll: true });
     }}>
-    <CopyImageMenuItem read={() => source.current!()} onSelect={close} />
-    <SaveImageMenuItem read={() => source.current!()} name={fileName} onSelect={close} />
+    {fileActions && <ImageFileMenuItems read={() => source.current!()} name={fileName} onSelect={close} />}
+    {extraItems?.(close)}
   </div>;
   return { open, close, element };
 }

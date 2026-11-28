@@ -4,6 +4,7 @@ import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
 import {createRequire} from "node:module";
 import ts from "typescript";
+import JSZip from "jszip";
 
 // Real page/shared controls; no model execution, desktop process or user dataset.
 const schemeMock = `
@@ -98,7 +99,10 @@ try {
     assert.deepEqual(await sizes(),expected[count],String(count));
     const bounds=await page.locator('.scheme-test-results-row').evaluateAll(rows=>rows.map(row=>Array.from(row.children,card=>({width:card.getBoundingClientRect().width,height:card.getBoundingClientRect().height}))));
     for(const row of bounds)for(const card of row){assert.ok(Math.abs(card.width-row[0].width)<1);assert.ok(Math.abs(card.height-row[0].height)<1);}
-    assert.equal(await page.locator('.training-dataset-canvas').count(),1,'original remains editable and appears once');
+    assert.equal(await page.locator('.scheme-result-original .training-dataset-canvas').count(),1,'original remains editable and appears once');
+    assert.equal(await page.locator('.scheme-result-canvas').count(),count-1,'each result uses an interactive canvas');
+    assert.equal(await page.locator('.scheme-result-canvas .game-mosaic-image-tools').count(),0,'results have no editing toolbar');
+    assert.equal(await page.locator('.scheme-result footer').count(),0,'no bottom action buttons');
     assert.equal(await page.locator('.scheme-result>header').count(),0,'no card header strips');
     if(count===8 && process.env.SCHEME_TEST_SCREENSHOT === 'inline') visual=await page.screenshot();
   }
@@ -117,8 +121,37 @@ try {
   await page.getByRole('spinbutton',{name:'每行最多图片数',exact:true}).focus();
   const media=await page.locator('.scheme-test-results-row').first().locator('.scheme-result-media').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().height));
   assert.ok(media.every(height=>Math.abs(height-media[0])<1),'original and result media areas have equal height');
+  const result=page.locator('.scheme-result:not(.scheme-result-original)').first();
+  const canvas=result.locator('.training-dataset-canvas'),bitmap=result.locator('.image-canvas-stage');
+  const initialWidth=await bitmap.evaluate(element=>element.getBoundingClientRect().width);
+  await canvas.hover();await page.mouse.wheel(0,-100);
+  await page.waitForFunction(width=>document.querySelector('.scheme-result-canvas .image-canvas-stage').getBoundingClientRect().width>width,initialWidth);
+  const otherWidth=await page.locator('.scheme-result-canvas .image-canvas-stage').nth(1).evaluate(element=>element.getBoundingClientRect().width);
+  assert.ok(Math.abs(otherWidth-initialWidth)<1,'result canvases zoom independently');
+  const scroll=await canvas.evaluate(element=>element.scrollLeft),area=await canvas.boundingBox();
+  await page.mouse.move(area.x+area.width*.5,area.y+area.height*.5);await page.mouse.down();
+  await page.mouse.move(area.x+area.width*.5+30,area.y+area.height*.5,{steps:5});await page.mouse.up();
+  assert.ok(Math.abs(await canvas.evaluate(element=>element.scrollLeft)-scroll)>10,'results can be dragged');
+  await canvas.dblclick();
+  await page.getByRole('button',{name:'关闭图片',exact:true}).click();
+  const bulk=page.getByRole('toolbar',{name:'方案测试操作',exact:true}).getByRole('button',{name:'下载全部结果',exact:true});
+  await bulk.click();await page.waitForFunction(()=>window.downloads.length===1);
+  const archive=await JSZip.loadAsync(Buffer.from(await page.evaluate(async()=>Array.from(new Uint8Array(await window.downloads[0])))));
+  assert.equal(Object.values(archive.files).filter(file=>!file.dir).length,11,'bulk download contains every successful candidate');
+  await canvas.click({button:'right'});
+  await page.getByRole('menuitem',{name:'删除',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.scheme-result').length===11);
+  assert.deepEqual(await sizes(),[5,3,3],'delete reflows rows');
+  await page.getByRole('checkbox',{name:'CodeFormer',exact:false}).check();
+  await page.getByRole('checkbox',{name:'内置轮廓',exact:false}).uncheck();
+  await page.getByRole('button',{name:'测试当前图',exact:true}).click();
+  const failed=page.locator('.scheme-result.is-error');await failed.waitFor();
+  await failed.click({button:'right'});
+  assert.equal(await page.getByRole('menuitem',{name:'图片另存为',exact:true}).count(),0,'failed result only offers available actions');
+  await page.getByRole('menuitem',{name:'删除',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.scheme-result.is-error').length===0);
   assert.deepEqual(errors,[]);
   if(process.env.SCHEME_TEST_SCREENSHOT === 'inline') console.log(JSON.stringify({screenshot:(visual ?? await page.screenshot()).toString('base64')}));
   else if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT});
-  console.log('Scheme layout checks passed: 1–12 images, fill-front rows, equal cells, editable original, full-height flush-left toggle, responsive wrap and persisted row limit.');
+  console.log('Scheme checks passed: balanced rows, editable original, result zoom/pan/large view, toolbar-free results, bulk ZIP, context deletion (success/error), responsive layout and row limit.');
 }finally{await browser.close();}
