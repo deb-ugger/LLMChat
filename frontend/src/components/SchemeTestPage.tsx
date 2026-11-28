@@ -1,11 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
+import { FeatureIcon } from "./FeatureIcon";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
 import { cancelScheme, discoverSchemeEnvironments, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
   schemeChoices, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
+import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
 import { mosaicDefaultSteps, type MosaicBox } from "../gameMosaic";
 import { sha256Hex } from "../fileFingerprint";
 import { SamplePicture, TrainingDatasetImage, type DatasetMask } from "./TrainingDatasetImage";
@@ -31,34 +33,79 @@ function uniqueArchiveName(name: string, used: Set<string>) {
   return candidate;
 }
 
-function ResultPicture({ result, originalUrl, onView, onMasks }: { result: Result; originalUrl?: string; onView: () => void; onMasks: () => void }) {
+function OriginalCompareTile({ name, source, editor }: { name: string; source: Blob; editor: ReactNode }) {
+  const context = useImageContextMenu();
+  const original = useImageOriginalPreview();
+  const open = () => void original.open(async () => source, name);
+  return <article className="scheme-result scheme-result-original">
+    <div className="scheme-result-title"><strong>原图</strong><span title={name}>{name}</span></div>
+    <div className="scheme-result-media scheme-result-editor">{editor}</div>
+    <footer><button type="button" className="unity-btn" onClick={open}
+      onContextMenu={event => context.open(event, async () => source, name)}>查看原图</button></footer>
+    {context.element}
+    {original.element}
+  </article>;
+}
+
+function ResultPicture({ result, onView, onMasks }: { result: Result; onView: () => void; onMasks: () => void }) {
   const url = useImageBlobUrl(result.blob);
   const label = schemeChoices.find(item => item.id === result.engine)!.label;
   const context = useImageContextMenu();
-  const original = useImageOriginalPreview();
   function download() {
     if (result.blob) void saveImageDownload(async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")
       .catch(error => showAppNotice("下载结果失败：" + String(error), "error"));
   }
   return <article className={"scheme-result" + (result.error ? " is-error" : "")}>
-    <header><strong>{label}</strong><span>{result.seconds.toFixed(1)} 秒 · 种子 {result.seed}</span></header>
-    {result.error ? <p className="game-mosaic-error" role="alert">{result.error}</p> : <div className="scheme-result-compare">
-      {originalUrl && <figure className="scheme-result-pane">
-        <figcaption>原图</figcaption>
-        <img src={originalUrl} alt="原图" onDoubleClick={() => void original.open(async () => result.source, result.image.name)} onContextMenu={event => context.open(event, async () => result.source, result.image.name)} />
-      </figure>}
-      <figure className="scheme-result-pane">
-        <figcaption>{label}</figcaption>
-        {url ? <button type="button" className="scheme-result-zoom" onClick={onView} aria-label={label + " 大图对比"}>
-          <img src={url} alt={label + " 测试结果"} onContextMenu={event => context.open(event, async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")} /></button> : null}
-      </figure>
-    </div>}
+    <div className="scheme-result-title"><strong title={label}>{label}</strong><span>{result.seconds.toFixed(1)} 秒 · 种子 {result.seed}</span></div>
+    {result.error ? <div className="scheme-result-media"><p className="game-mosaic-error" role="alert">{result.error}</p></div>
+      : url ? <div className="scheme-result-media">
+        <button type="button" className="scheme-result-zoom" onClick={onView} aria-label={label + " 大图对比"}>
+          <img src={url} alt={label + " 测试结果"} onContextMenu={event => context.open(event, async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")} />
+        </button>
+      </div> : null}
     {url && <footer><button type="button" className="unity-btn" onClick={onView}>对比原图</button>
       <button type="button" className="unity-btn" onClick={download}>下载结果</button>
       {result.detected && <button type="button" className="unity-btn" onClick={onMasks}>使用检测蒙版 · {result.detected.length}</button>}</footer>}
     {context.element}
-    {original.element}
   </article>;
+}
+
+type CompareTile = { kind: "original" } | { kind: "result"; result: Result };
+
+function SchemeTestResults({ items, originalUrl, source, imageName, originalEditor, maxPerRow, onView, onMasks }: {
+  items: Result[]; originalUrl?: string; source?: Blob; imageName: string; originalEditor: ReactNode; maxPerRow: number;
+  onView: (result: Result) => void; onMasks: (result: Result) => void;
+}) {
+  const tiles = useMemo<CompareTile[]>(() => {
+    const next: CompareTile[] = originalUrl && source ? [{ kind: "original" }] : [];
+    return next.concat(items.map(result => ({ kind: "result", result })));
+  }, [items, originalUrl, source]);
+  const grid = useRef<HTMLDivElement>(null);
+  const [columns, setColumns] = useState(maxPerRow);
+  useLayoutEffect(() => {
+    const element = grid.current;
+    if (!element) return;
+    const resize = () => {
+      const gap = parseFloat(getComputedStyle(element).columnGap) || 0;
+      setColumns(Math.max(1, Math.min(maxPerRow, Math.floor((element.clientWidth + gap) / (180 + gap)))));
+    };
+    const observer = new ResizeObserver(resize); observer.observe(element); resize();
+    return () => observer.disconnect();
+  }, [maxPerRow]);
+  const rows = useMemo(() => schemeResultBalancedRows(tiles.length, columns), [tiles.length, columns]);
+  let offset = 0;
+  return <div ref={grid} className="scheme-test-results" role="region" aria-label="原图与方案结果对比">
+    {rows.map((cols, row) => {
+      const slice = tiles.slice(offset, offset + cols);
+      offset += cols;
+      return <div key={row} className="scheme-test-results-row" style={{ "--scheme-result-cols": cols } as CSSProperties}>
+        {slice.map(tile => tile.kind === "original"
+          ? <OriginalCompareTile key="original" name={imageName} source={source!} editor={originalEditor} />
+          : <ResultPicture key={tile.result.id} result={tile.result}
+              onView={() => onView(tile.result)} onMasks={() => onMasks(tile.result)} />)}
+      </div>;
+    })}
+  </div>;
 }
 
 export function SchemeTestPage() {
@@ -81,6 +128,10 @@ export function SchemeTestPage() {
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(""), [packing, setPacking] = useState(false);
   const [search, setSearch] = useState(""), [page, setPage] = useState(0);
   const [original, setOriginal] = useState<Blob>();
+  const [maxPerRow, setMaxPerRow] = useState(() => {
+    const value = Number(localStorage.getItem("llmchat-scheme-test-max-columns") ?? 5);
+    return Number.isSafeInteger(value) && value > 0 ? value : 5;
+  });
   const [controlsHidden, setControlsHidden] = useState(false);
   const [layout, setLayout] = useImageListLayout("llmchat-scheme-test-image-layout");
   const originalUrl = useImageBlobUrl(original);
@@ -333,13 +384,22 @@ export function SchemeTestPage() {
     finally { setPacking(false); }
   }
   return <section className="scheme-test-page" aria-label="方案测试">
-    <div className="scheme-test-sources">
-      <label>数据集<select aria-label="数据集" value={path} disabled={busy || loading} onChange={event => setPath(event.target.value)}>
+    <header className="scheme-test-sources" role="toolbar" aria-label="数据来源">
+      <button type="button" className="chat-icon-button scheme-test-scheme-panel-toggle"
+        aria-controls={id + "-scheme-controls"} aria-expanded={!controlsHidden}
+        aria-label={controlsHidden ? "展开测试方案" : "收起测试方案"}
+        data-tooltip={controlsHidden ? "展开测试方案" : "收起测试方案"}
+        onClick={() => setControlsHidden(hidden => !hidden)}>
+        <FeatureIcon feature={controlsHidden ? "scheme-panel-collapsed" : "chat-sidebar"} size={20} />
+      </button>
+      <div className="scheme-test-source-controls">
+      <label className="scheme-test-source-field">数据集<select aria-label="数据集" value={path} disabled={busy || loading} onChange={event => setPath(event.target.value)}>
         <option value="">选择已有数据集</option>{catalog.map(item => <option key={item.path} value={item.path}>{item.displayTitle || item.title} · {item.count} 张</option>)}</select></label>
       <button type="button" className="unity-btn" disabled={busy || loading} onClick={() => input.current?.click()}>上传图片</button>
       <input ref={input} type="file" accept="image/*" multiple hidden onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-      <span>{samples.length} 张 · 已选 {selected.size} 张</span>
-    </div>
+      <span className="scheme-test-source-stat">{samples.length} 张 · 已选 {selected.size} 张</span>
+      </div>
+    </header>
     <div className={"scheme-test-layout" + (controlsHidden ? " is-controls-hidden" : "")}
       ref={controlsHidden ? undefined : schemeSplit.workspaceRef}>
       {!controlsHidden && <>
@@ -348,18 +408,26 @@ export function SchemeTestPage() {
             <h3>测试方案</h3>
             <div className="scheme-test-controls-tools">
               <button type="button" className="unity-btn" disabled={busy || checking} onClick={() => setEngines(new Set(schemeChoices.map(choice => choice.id)))}>全选</button>
-              <button type="button" className="unity-btn" onClick={() => setControlsHidden(true)}>隐藏</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || !engines.size} onClick={() => setEngines(new Set())}>清空</button>
             </div>
           </div>
-          <label className="scheme-test-scheme-picker">
-            <select className="scheme-test-scheme-select" aria-label="测试方案" multiple disabled={busy || checking} size={Math.min(8, schemeChoices.length)}
-              value={[...engines]} onChange={event => setEngines(new Set(
-                Array.from(event.target.selectedOptions, option => option.value as SchemeId),
-              ))}>
-              {schemeChoices.map(choice => <option key={choice.id} value={choice.id} title={choice.description || undefined}>{choice.label}</option>)}
-            </select>
-          </label>
-          <p className="hint scheme-test-scheme-hint">按住 Ctrl 或 Shift 多选；已选 {engines.size} 个方案</p>
+          <div className="scheme-test-scheme-options" role="group" aria-label="测试方案">
+            {schemeChoices.map(choice => {
+              const checked = engines.has(choice.id);
+              return <label key={choice.id} className="scheme-test-scheme-option" data-checked={checked}>
+                <input type="checkbox" checked={checked} disabled={busy || checking} onChange={event => setEngines(previous => {
+                  const next = new Set(previous);
+                  if (event.target.checked) next.add(choice.id); else next.delete(choice.id);
+                  return next;
+                })} />
+                <span className="scheme-test-scheme-option-text">
+                  <strong title={choice.description || undefined}>{choice.label}</strong>
+                  {choice.description ? <small>{choice.description}</small> : isExternalScheme(choice.id) ? <small>外部方案</small> : null}
+                </span>
+              </label>;
+            })}
+          </div>
+          <p className="scheme-test-scheme-summary" aria-live="polite">已选 {engines.size} / {schemeChoices.length}</p>
           {!!internalSchemes.length && <p className="hint scheme-test-common-inspection">{internalSchemes.length} 个内置方案共用 ComfyUI · {inspection[internalSchemes[0].id] || "待检查"}</p>}
           {schemeChoices.filter(choice => engines.has(choice.id) && isExternalScheme(choice.id)).map(choice => {
             const environment = environments[choice.id as keyof SchemeEnvironments];
@@ -441,26 +509,29 @@ export function SchemeTestPage() {
           </footer>
         </>}>
         <div className="training-dataset-detail scheme-test-detail">
-          {controlsHidden && <button type="button" className="unity-btn scheme-test-controls-reveal" onClick={() => setControlsHidden(false)}>显示方案</button>}
-          <div className="scheme-test-actions">
-            <button type="button" className="unity-btn" disabled={busy || checking || !engines.size} aria-busy={checking} onClick={() => void inspectSelected()}>检查接口</button>
-            <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || loading || !active} onClick={() => active && void run([active])}>测试当前图</button>
-            <button type="button" className="unity-btn" disabled={busy || checking || loading || !selected.size} onClick={() => void run(samples.filter(sample => selected.has(sample.image.id)))}>测试已选图片</button>
-            {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}
-            {(status || packing) && <p role="status">{packing ? "正在打包下载…" : status}</p>}
+          <div className="scheme-test-actions" role="toolbar" aria-label="方案测试操作">
+            <div className="scheme-test-actions-group">
+              <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || loading || !active} onClick={() => active && void run([active])}>测试当前图</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || loading || !selected.size} onClick={() => void run(samples.filter(sample => selected.has(sample.image.id)))}>测试已选图片</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || !engines.size} aria-busy={checking} onClick={() => void inspectSelected()}>检查接口</button>
+              {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}
+            </div>
+            <label className="scheme-test-column-limit">每行最多<input aria-label="每行最多图片数" type="number" min={1} step={1} value={maxPerRow}
+              onChange={event => {
+                const value = Number(event.target.value);
+                if (Number.isSafeInteger(value) && value > 0) { setMaxPerRow(value); localStorage.setItem("llmchat-scheme-test-max-columns", String(value)); }
+              }} />张</label>
+            {(status || packing) && <p className="scheme-test-actions-status" role="status">{packing ? "正在打包下载…" : status}</p>}
           </div>
           {active ? <>
-            <div className="scheme-test-stage" data-game-image-preview-pane="">
-              <TrainingDatasetImage key={active.image.id} image={active.image} read={active.read} masks={masks}
-                editable busy={busy}
-                onChange={async next => updateMasks(active, next)} onUndo={() => undo()} canUndo={!!activeHistory?.past.length}
-                onRedo={() => undo(true)} canRedo={!!activeHistory?.future.length} onPreview={() => {}} />
-            </div>
-            <p className="hint scheme-test-mask-hint">测试蒙版仅用于本页。修复候选按测试蒙版回贴，并保留原图透明通道。</p>
-            <div className="scheme-test-results-tray">
-              <div className="scheme-test-results">{results.filter(result => result.image.id === activeId).map(result => <ResultPicture key={result.id} result={result} originalUrl={originalUrl}
-                onView={() => setViewer(result)} onMasks={() => updateMasks(active, (result.detected ?? []).map(box => ({ box, part: "" })))} />)}</div>
-              {original && !results.some(result => result.image.id === activeId) && <p className="hint">添加或确认蒙版后运行，原图与生成图将等宽并列显示。</p>}
+            <div className="scheme-test-stage scheme-test-results-tray" data-game-image-preview-pane="">
+              <SchemeTestResults items={results.filter(result => result.image.id === activeId)} originalUrl={originalUrl} source={original}
+                imageName={active.image.name} maxPerRow={maxPerRow} originalEditor={<TrainingDatasetImage key={active.image.id} image={active.image} read={active.read} masks={masks}
+                  editable busy={busy}
+                  onChange={async next => updateMasks(active, next)} onUndo={() => undo()} canUndo={!!activeHistory?.past.length}
+                  onRedo={() => undo(true)} canRedo={!!activeHistory?.future.length} onPreview={() => {}} />}
+                onView={setViewer} onMasks={result => active && updateMasks(active, (result.detected ?? []).map(box => ({ box, part: "" })))} />
+              {!originalUrl && <p className="hint">正在读取原图…</p>}
             </div>
           </> : <p className="hint training-dataset-gallery-empty">从左侧列表选择一张图片进行蒙版编辑与测试。</p>}
         </div>

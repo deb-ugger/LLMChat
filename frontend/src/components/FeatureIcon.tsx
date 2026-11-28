@@ -9,6 +9,7 @@ const glyphs: Record<string, ReactNode> = {
   chat: <path d="M20 14a3 3 0 0 1-3 3h-6l-5 4v-4a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3zM7 8h9M7 12h6" />,
   "new-chat": <><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12h8m-4-4v8"/></>,
   "chat-sidebar": <><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M9 5v14"/></>,
+  "scheme-panel-collapsed": <><rect x="2" y="3" width="20" height="18" rx="3"/><rect x="5" y="6" width="14" height="12" rx="2"/><path d="M9 6v12"/></>,
   search: <><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/></>,
   more: <path d="M5 12h.01m6.99 0h.01m6.99 0h.01" strokeWidth="3"/>,
   send: <path d="M12 19V5m-5 5 5-5 5 5"/>,
