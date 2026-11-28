@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+import tempfile
 from unittest.mock import patch
 import contextlib
 import numpy as np
@@ -56,7 +57,73 @@ class SchemeContracts(unittest.TestCase):
             self.assertFalse(value["ready"])
             self.assertIn("模型权重路径", value["missing"])
 
-def model_checks():
+class JasnaContracts(unittest.TestCase):
+    def test_official_online_and_offline_activation(self):
+        for message in ("Active offline", "Active online; offline devices: 1"):
+            output = io.StringIO()
+            with patch.object(worker, "run_jasna_command", return_value=(0,message)) as command, contextlib.redirect_stdout(output):
+                worker.run({"profile":{"engine":"jasna","executable":sys.executable,"inspect":True}})
+            value = json.loads(output.getvalue())["value"]
+            self.assertTrue(value["ready"])
+            self.assertEqual(value["authorization"], "已激活（由官方验证）")
+            self.assertEqual(command.call_args.args[0], [sys.executable,"--activation-status"])
+
+    def test_image_cli_keeps_original_and_routes_parameters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)/"input.png"
+            Image.new("RGB",(40,30),(70,110,150)).save(source)
+            original = source.read_bytes()
+            def official(command, cwd):
+                output = Path(command[command.index("--output")+1])
+                Image.new("RGB",(40,30),(220,30,40)).save(output)
+                return 0,"complete"
+            profile = {"input":str(source),"outputDirectory":str(Path(directory)/"output"),"executable":sys.executable,
+                       "promptId":"12345678-1234-1234-1234-123456789abc","seed":826,"steps":28,"strength":.55}
+            with patch.object(worker,"run_jasna_command",side_effect=official) as process:
+                result = worker.process_jasna(profile)
+            command = process.call_args.args[0]
+            for key,value in (("--sd15-seed","826"),("--sd15-steps","28"),("--sd15-strength","0.55"),("--image-restoration-model-name","sd-15-jav")):
+                self.assertEqual(command[command.index(key)+1],value)
+            self.assertNotIn("--license-code",command)
+            self.assertTrue(Path(result["path"]).is_file())
+            self.assertEqual(source.read_bytes(),original)
+            with self.assertRaisesRegex(ValueError,"已存在"):
+                worker.process_jasna(profile)
+
+    def test_video_paid_models_stay_in_official_program(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)/"input.mp4";source.write_bytes(b"fixture")
+            def official(command,cwd):
+                Path(command[command.index("--output")+1]).write_bytes(b"result")
+                return 0,"complete"
+            with patch.object(worker,"run_jasna_command",side_effect=official) as process:
+                worker.process_jasna({"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":sys.executable,
+                    "promptId":"abcdef12-1234-1234-1234-123456789abc","model":"ltx","secondary":"unet-4x","seed":99})
+            command = process.call_args.args[0]
+            self.assertEqual(command[command.index("--restoration-model-name")+1],"ltx")
+            self.assertEqual(command[command.index("--secondary-restoration")+1],"unet-4x")
+            self.assertEqual(command[command.index("--ltx-seed")+1],"99")
+            self.assertNotIn("--sd15-steps",command)
+
+    def test_process_logs_are_bounded(self):
+        code, logs = worker.run_jasna_command([sys.executable,"-B","-c","print('x'*100000)"],Path(sys.executable).parent)
+        self.assertEqual(code,0)
+        self.assertLessEqual(len(logs.encode()),65536)
+        self.assertTrue(logs.rstrip().endswith("x"))
+
+    def test_missing_program_and_official_error_remain_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"input.png";Image.new("RGB",(20,20)).save(source)
+            profile={"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":"","promptId":"job"}
+            with self.assertRaisesRegex(ValueError,"官方 Jasna"):
+                worker.process_jasna(profile)
+            profile["executable"]=sys.executable
+            with patch.object(worker,"run_jasna_command",return_value=(1,"License required")):
+                with self.assertRaisesRegex(RuntimeError,"License required"):
+                    worker.process_jasna(profile)
+
+
+def model_checks(engine_filter=None):
     import base64
     import subprocess
     import time
@@ -71,6 +138,10 @@ def model_checks():
     selected = worker.selected_mask(image, [{"box":[40,30,100,85]}])
     failures = []
     for engine, environment in environments.items():
+        if engine == "jasna":
+            continue
+        if engine_filter and engine != engine_filter:
+            continue
         data = {"profile":{**environment,"engine":engine,"seed":1},
                 "image":base64.b64encode(buffer.getvalue()).decode(),"regions":[{"box":[40,30,100,85]}]}
         bootstrap = 'import sys; source=sys.stdin.buffer.read(int(sys.stdin.buffer.readline()));exec(compile(source,"<scheme-test>","exec"))'
@@ -95,5 +166,11 @@ def model_checks():
     if failures: raise RuntimeError("Model checks failed: " + ", ".join(failures))
 
 if __name__ == "__main__":
-    if "--models" in sys.argv: model_checks()
+    if "--models" in sys.argv:
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--models", action="store_true")
+        parser.add_argument("--engine", choices=["aletheia","deepcreampy","hentai","codeformer","lada"])
+        options = parser.parse_args()
+        model_checks(options.engine)
     else: unittest.main()

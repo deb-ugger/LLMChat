@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
 import threading
 import time
 
@@ -46,7 +48,7 @@ def requirements(engine):
             "deepcreampy": ["predict.py", "models/deepcreampy/mosaic.onnx"],
             "hentai": ["detector.py", "models/mrcnn/weights.onnx"],
             "codeformer": ["basicsr/archs/codeformer_arch.py", "weights/CodeFormer/codeformer_inpainting.pth"],
-            "lada": ["lada/restorationpipeline/basicvsrpp_mosaic_restorer.py"]}[engine]
+            "lada": ["lada/restorationpipeline/basicvsrpp_mosaic_restorer.py"], "jasna": []}[engine]
 
 
 def crops(image, regions, mask, target):
@@ -61,6 +63,64 @@ def crops(image, regions, mask, target):
         local = mask[top:top+height, left:left+width]
         scaled = np.asarray(Image.fromarray(local).resize((target, target), Image.Resampling.NEAREST))
         yield crop, scaled, bounds
+
+
+def run_jasna_command(command, directory):
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    started = last_report = time.monotonic()
+    with tempfile.TemporaryFile() as log:
+        with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
+                              stdout=log, stderr=subprocess.STDOUT, creationflags=flags) as process:
+            while True:
+                try:
+                    code = process.wait(timeout=.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() - last_report >= 5:
+                        emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
+                        last_report = time.monotonic()
+        length = log.seek(0, io.SEEK_END)
+        log.seek(max(0, length - 65536))
+        return code, log.read().decode("utf-8", errors="replace")
+
+
+def process_jasna(profile):
+    source = Path(profile.get("input", ""))
+    directory = Path(profile.get("outputDirectory", ""))
+    if not source.is_absolute() or not source.is_file():
+        raise ValueError("请选择存在的图片或视频文件")
+    if not directory.is_absolute():
+        raise ValueError("请选择绝对路径的输出目录")
+    executable = Path(profile.get("executable", ""))
+    if not executable.is_absolute() or not executable.is_file():
+        raise ValueError("请选择官方 Jasna 程序")
+    image = source.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+    output = directory / (source.stem + ".jasna-" + str(profile["promptId"])[:8] + (".png" if image else ".mkv"))
+    if output.exists() or output.resolve() == source.resolve():
+        raise ValueError("结果文件已存在，请重新运行以生成新的结果文件")
+    command = [str(executable), "--input", str(source), "--output", str(output)]
+    if image:
+        steps, strength = int(profile.get("steps", 25)), float(profile.get("strength", .6))
+        if not 1 <= steps <= 100 or not .05 <= strength <= .7:
+            raise ValueError("步数须为 1–100，去噪强度须为 0.05–0.70")
+        command += ["--image-restoration-model-name", "sd-15-jav", "--sd15-steps", str(steps),
+                    "--sd15-strength", str(strength), "--sd15-seed", str(int(profile.get("seed", 1))), "--sd15-variants", "1"]
+    else:
+        model = profile.get("model", "basicvsrpp")
+        secondary = profile.get("secondary", "none")
+        if model not in ("basicvsrpp", "ltx") or secondary not in ("none", "unet-4x", "rtx-super-res"):
+            raise ValueError("不支持的修复模型或放大方式")
+        command += ["--restoration-model-name", model, "--secondary-restoration", secondary]
+        if model == "ltx":
+            command += ["--ltx-seed", str(int(profile.get("seed", 1)))]
+    directory.mkdir(parents=True, exist_ok=True)
+    emit("status", "官方 Jasna 正在处理文件", sys.__stdout__)
+    code, logs = run_jasna_command(command, executable.parent)
+    if code:
+        raise RuntimeError("官方 Jasna 执行失败。" + logs[-3000:])
+    if not output.is_file():
+        raise RuntimeError("官方 Jasna 未生成结果，请检查其检测、授权和模型日志")
+    return {"path": str(output), "log": logs[-6000:]}
 
 
 def restore(image, mask, regions, profile):
@@ -130,16 +190,30 @@ def run(data):
         import site
         site.addsitedir(profile["packages"])
     missing = [name for name in requirements(profile["engine"]) if not Path(name).is_file()]
+    if profile["engine"] == "jasna":
+        executable = profile.get("executable", "")
+        if not executable or not Path(executable).is_absolute() or not Path(executable).is_file():
+            missing.append("官方 Jasna 程序")
     if profile["engine"] == "lada":
         weight = profile.get("weights", "")
         valid = bool(weight) and Path(weight).is_file()
         if not valid:
             missing.append("模型权重路径")
     if profile.get("inspect"):
-        emit("result", {"ready": not missing, "missing": missing})
+        authorization = None
+        if profile["engine"] == "jasna" and not missing:
+            code, message = run_jasna_command([profile["executable"], "--activation-status"], Path(profile["executable"]).parent)
+            if code:
+                missing.append("官方授权检查失败：" + message[-1200:])
+            else:
+                authorization = "已激活（由官方验证）"
+        emit("result", {"ready": not missing, "missing": missing, "authorization": authorization})
         return
     if missing:
         raise ValueError("缺少文件：" + "、".join(missing))
+    if profile["engine"] == "jasna":
+        emit("result", process_jasna(profile))
+        return
     image = Image.open(io.BytesIO(base64.b64decode(data["image"], validate=True))).convert("RGBA")
     mask = selected_mask(image, data["regions"]) if profile["engine"] != "hentai" else None
     emit("status", "正在加载方案并处理图片")

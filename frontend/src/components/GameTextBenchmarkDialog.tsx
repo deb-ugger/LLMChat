@@ -2,6 +2,7 @@ import { MosaicScreeningFields } from "./game-mosaic/MosaicScreeningFields";
 import { allBenchmarkRecordStatuses, BenchmarkRecordStatusFilter, BenchmarkRecordStepFilter,
   matchesBenchmarkRecordStatus, matchesBenchmarkRecordStep, type BenchmarkRecordStep } from "./BenchmarkRecordFilters";
 import { BuildSpeedTest } from "./BuildSpeedTest";
+import { JasnaPage } from "./JasnaPage";
 import { SchemeTestPage } from "./SchemeTestPage";
 import { TrainingDatasetsPage } from "./TrainingDatasetsPage";
 import { writeTrainingDatasetFile } from "../benchmark/trainingDatasets";
@@ -119,11 +120,11 @@ function readBenchmarkSampleView(key: string): BenchmarkSampleView {
   } catch { return {}; }
 }
 
-function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, benchmarkChannel, browser = false }: {
+function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, onJasnaRunning, benchmarkChannel, browser = false }: {
   gameView: ReactNode; onClose: () => void;
-  onBuildRunning?: (running: boolean) => void; benchmarkChannel?: BroadcastChannel; browser?: boolean;
+  onBuildRunning?: (running: boolean) => void; onJasnaRunning?: (running: boolean) => void; benchmarkChannel?: BroadcastChannel; browser?: boolean;
 }) {
-  const [module, setModule] = useRememberedBenchmarkChoice("llmchat-benchmark-module", "game", ["game", "build", "datasets", "schemes"]);
+  const [module, setModule] = useRememberedBenchmarkChoice("llmchat-benchmark-module", "game", ["game", "build", "datasets", "schemes", "jasna"]);
   const [gameHeaderTools, setGameHeaderTools] = useState<HTMLDivElement | null>(null);
   const [datasetHeaderTools, setDatasetHeaderTools] = useState<HTMLDivElement | null>(null);
   const tabId = useId();
@@ -138,6 +139,8 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, benchmarkChann
           aria-selected={module === "datasets"} onClick={() => setModule("datasets")}>训练与数据集</button>
         <button type="button" role="tab" id={tabId + "-schemes"} aria-controls={tabId + "-schemes-panel"}
           aria-selected={module === "schemes"} onClick={() => setModule("schemes")}>方案测试</button>
+        <button type="button" role="tab" id={tabId + "-jasna"} aria-controls={tabId + "-jasna-panel"}
+          aria-selected={module === "jasna"} onClick={() => setModule("jasna")}>Jasna</button>
       </div>
       <div className="game-benchmark-header-tools" ref={setGameHeaderTools} hidden={module !== "game"} />
       <div className="game-benchmark-header-tools" ref={setDatasetHeaderTools} hidden={module !== "datasets"} />
@@ -160,6 +163,10 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, benchmarkChann
     <div className="game-benchmark-module" id={tabId + "-schemes-panel"} role="tabpanel"
       aria-labelledby={tabId + "-schemes"} hidden={module !== "schemes"}>
       <SchemeTestPage />
+    </div>
+    <div className="game-benchmark-module" id={tabId + "-jasna-panel"} role="tabpanel"
+      aria-labelledby={tabId + "-jasna"} hidden={module !== "jasna"}>
+      <JasnaPage active={module === "jasna"} onRunningChange={onJasnaRunning} />
     </div>
   </main>;
   return browser ? createPortal(page, document.body) : page;
@@ -251,9 +258,11 @@ export function GameTextBenchmarkWindow() {
   const closing = useRef<"idle" | "checking" | "allowed">("idle");
   const connection = useRef<BroadcastChannel | null>(null);
   const building = useRef(false);
+  const jasnaRunning = useRef(false);
   const close = useCallback(async () => {
     if (closing.current !== "idle") return;
     if (building.current) { showAppNotice("构建测速正在运行，完成后可关闭"); return; }
+    if (jasnaRunning.current) { showAppNotice("Jasna 正在处理，请先停止任务或等待完成后关闭"); return; }
     closing.current = "checking";
     try {
       if (connection.current) await requestBenchmarkWindow(connection.current, "benchmark-release-task");
@@ -300,7 +309,7 @@ export function GameTextBenchmarkWindow() {
   }, [close]);
   const closeWindow = () => void close();
   return <AuxiliaryWindowChrome title="测试队列">
-    <RecordsAndTestsPage onClose={closeWindow} benchmarkChannel={page?.channel ?? connection.current ?? undefined} onBuildRunning={value => { building.current = value; }}
+    <RecordsAndTestsPage onClose={closeWindow} benchmarkChannel={page?.channel ?? connection.current ?? undefined} onBuildRunning={value => { building.current = value; }} onJasnaRunning={value => { jasnaRunning.current = value; }}
       gameView={page?.setup ? <GameBenchmarkPage key={page.setup.scope} {...page.setup} snapshot={snapshot}
         requestSelection={() => requestBenchmarkWindow(page.channel, "selection")}
         enqueue={request => requestBenchmarkWindow(page.channel, "benchmark-enqueue", request)}

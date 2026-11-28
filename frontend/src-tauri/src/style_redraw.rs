@@ -35,6 +35,7 @@ fn mosaic_cancel_marker(id: &str) -> PathBuf {
 pub async fn run_style_redraw(directory: String, image: String, steps: u32,
                               regions: serde_json::Value, mode: String, profile: serde_json::Value, progress: Channel<String>) -> Result<serde_json::Value, String> {
     if mode == "scheme-environments" {
+        let software_directory = std::env::current_exe().map_err(|e|e.to_string())?.parent().map(Path::to_path_buf);
         for directory in [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))].into_iter().flatten() {
             for root in directory.ancestors() {
                 let path = root.join("assets/scheme-tests/environments.json");
@@ -46,11 +47,11 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
                         let data: Value = serde_json::from_slice(&fs::read(migration).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
                         data["training"].clone()
                     } else { Value::Null };
-                    return Ok(json!({ "environments": environments, "training": training }));
+                    return Ok(json!({ "environments": environments, "training": training, "softwareDirectory": software_directory }));
                 }
             }
         }
-        return Ok(json!({ "environments": {} }));
+        return Ok(json!({ "environments": {}, "softwareDirectory": software_directory }));
     }
     let marker = profile["promptId"].as_str().filter(|id| (mode == "mosaic" || mode == "scheme-test") && valid_mosaic_prompt_id(id))
         .map(mosaic_cancel_marker);
@@ -61,7 +62,7 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
 }
 
 #[tauri::command]
-pub async fn cancel_mosaic_redraw(prompt_id: String, comfy_job_id: String) -> Result<(), String> {
+pub async fn cancel_mosaic_redraw(prompt_id: String, comfy_job_id: String, marker_only: Option<bool>) -> Result<(), String> {
     if !valid_mosaic_prompt_id(&prompt_id) || !valid_mosaic_prompt_id(&comfy_job_id) {
         return Err("重绘任务编号无效".into());
     }
@@ -70,6 +71,7 @@ pub async fn cancel_mosaic_redraw(prompt_id: String, comfy_job_id: String) -> Re
     let _ = crate::runtime_log("mosaic-redraw", &json!({
         "stage": "cancel_requested", "promptId": comfy_job_id, "requestId": prompt_id,
     }).to_string());
+    if marker_only.unwrap_or(false) { return Ok(()); }
     for id in [&comfy_job_id, &prompt_id] {
         let route = format!("/api/jobs/{id}/cancel");
         match comfy_http()?.post(format!("{COMFY_URL}{route}")).send().await {
@@ -171,10 +173,23 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
         if experiment { command.current_dir(&root); }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
+        #[cfg(windows)]
+        let scheme_job = if experiment {
+            crate::train_dataset::win::suspended(&mut command);
+            Some(crate::train_dataset::win::job()?)
+        } else { None };
         let mut child = command
             .args(["-X", "utf8", "-u", "-c", REDRAW_BOOTSTRAP])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .spawn().map_err(|e| format!("无法启动重绘任务：{e}"))?;
+        #[cfg(windows)]
+        if let Some(job) = scheme_job.as_ref() {
+            if let Err(error) = crate::train_dataset::win::assign(job, &child).and_then(|_|crate::train_dataset::win::resume(&child)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
         let mut errors = child.stderr.take().unwrap();
         let diagnostics = std::thread::spawn(move || {
             let mut text = String::new();

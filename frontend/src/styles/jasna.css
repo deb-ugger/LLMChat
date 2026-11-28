@@ -1,0 +1,23 @@
+.jasna-page { display:flex; flex-direction:column; height:100%; min-height:0; gap:var(--space-2); padding:var(--space-2); }
+.jasna-toolbar, .jasna-buttons { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2); }
+.jasna-toolbar { flex:none; padding-block-end:var(--space-2); border-bottom:1px solid var(--border); }
+.jasna-layout { display:grid; grid-template-columns:290px minmax(0,1fr); flex:1; min-height:0; gap:var(--space-3,12px); }
+.jasna-settings { overflow:auto; padding-inline-end:12px; border-inline-end:1px solid var(--border); }
+.jasna-settings h3 { margin:14px 0 8px; font-size:var(--fs-body); }
+.jasna-settings h3:first-child { margin-top:0; }
+.jasna-settings label { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
+.jasna-settings input, .jasna-settings select { width:100%; box-sizing:border-box; }
+.jasna-settings details { margin-top:10px; }
+.jasna-workspace { overflow:auto; min-width:0; }
+.jasna-queue { width:100%; border-collapse:collapse; table-layout:fixed; }
+.jasna-queue th, .jasna-queue td { padding:8px; text-align:start; border-bottom:1px solid var(--border); vertical-align:top; }
+.jasna-queue th:first-child { width:35%; }
+.jasna-queue th:last-child { width:25%; }
+.jasna-queue tr[data-selected=true] { background:var(--bg-hover); }
+.jasna-queue td .unity-btn { margin:0 4px 4px 0; }
+.jasna-file { background:none; border:0; color:inherit; cursor:pointer; text-align:start; overflow-wrap:anywhere; padding:0; }
+.jasna-detail { padding:12px; margin-top:12px; border:1px solid var(--border); }
+.jasna-detail pre { white-space:pre-wrap; max-height:340px; overflow:auto; font:12px/1.5 monospace; }
+.jasna-path { overflow-wrap:anywhere; }
+@media(max-width:850px) { .jasna-layout { grid-template-columns:230px minmax(0,1fr); } .jasna-queue { table-layout:auto; font-size:12px; } }
+@media(max-width:650px) { .jasna-layout { display:flex; flex-direction:column; overflow:auto; } .jasna-settings { flex:none; max-height:300px; border-inline-end:0; } .jasna-workspace { flex:none; overflow:visible; } }
