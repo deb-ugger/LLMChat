@@ -86,3 +86,9 @@ conversations.sqlite3-journal
 .idea/
 *.user
 .DS_Store
+
+# Local scheme-test sources, environments and model weights
+/assets/scheme-tests/
+
+# Runtime adapter embedded by Tauri
+!/frontend/src-tauri/src/scheme_test.py

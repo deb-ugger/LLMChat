@@ -34,7 +34,20 @@ fn mosaic_cancel_marker(id: &str) -> PathBuf {
 #[tauri::command]
 pub async fn run_style_redraw(directory: String, image: String, steps: u32,
                               regions: serde_json::Value, mode: String, profile: serde_json::Value, progress: Channel<String>) -> Result<serde_json::Value, String> {
-    let marker = profile["promptId"].as_str().filter(|id| mode == "mosaic" && valid_mosaic_prompt_id(id))
+    if mode == "scheme-environments" {
+        for directory in [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))].into_iter().flatten() {
+            for root in directory.ancestors() {
+                let path = root.join("assets/scheme-tests/environments.json");
+                if path.is_file() {
+                    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+                    let environments: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    return Ok(json!({ "environments": environments }));
+                }
+            }
+        }
+        return Ok(json!({ "environments": {} }));
+    }
+    let marker = profile["promptId"].as_str().filter(|id| (mode == "mosaic" || mode == "scheme-test") && valid_mosaic_prompt_id(id))
         .map(mosaic_cancel_marker);
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
         "profile": profile, "cancelPath": marker.as_deref() }), progress).await;
@@ -134,11 +147,23 @@ pub async fn sync_redraw_editor(app: tauri::AppHandle, game: bool, bounds: Optio
 async fn run_worker(directory: String, mut payload: Value, progress: Channel<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _active = RENDER.try_lock().map_err(|_| "已有 AI 风格重绘任务正在运行")?;
-        let root = portable_directory(Path::new(&directory)).ok_or("请选择有效的 ComfyUI 便携版目录")?;
-        let python = root.join("python_embeded/python.exe");
+        let experiment = payload["mode"] == "scheme-test";
+        let (root, python) = if experiment {
+            let root = PathBuf::from(&directory);
+            let python = PathBuf::from(payload["profile"]["python"].as_str().unwrap_or(""));
+            if !root.is_absolute() || !root.is_dir() { return Err("请选择方案的源码目录".into()); }
+            if !python.is_absolute() || !python.is_file() { return Err("请选择已安装该方案依赖的 Python 程序".into()); }
+            (root, python)
+        } else {
+            let root = portable_directory(Path::new(&directory)).ok_or("请选择有效的 ComfyUI 便携版目录")?;
+            let python = root.join("python_embeded/python.exe");
+            (root, python)
+        };
+        let worker = if experiment { include_str!("scheme_test.py") } else { REDRAW_WORKER };
         payload["directory"] = json!(root);
         if payload["mode"] == "mosaic-target-predict" { payload["regionClassifier"] = json!(REGION_CLASSIFIER); }
         let mut command = Command::new(python);
+        if experiment { command.current_dir(&root); }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         let mut child = command
@@ -153,8 +178,8 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
         });
         let mut execute = || -> Result<serde_json::Value, String> {
             let mut input = child.stdin.take().unwrap();
-            writeln!(input, "{}", REDRAW_WORKER.len()).map_err(|e| e.to_string())?;
-            input.write_all(REDRAW_WORKER.as_bytes()).map_err(|e| e.to_string())?;
+            writeln!(input, "{}", worker.len()).map_err(|e| e.to_string())?;
+            input.write_all(worker.as_bytes()).map_err(|e| e.to_string())?;
             serde_json::to_writer(&mut input, &payload).map_err(|e| e.to_string())?;
             input.flush().map_err(|e| e.to_string())?;
             drop(input);

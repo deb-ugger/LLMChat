@@ -2,6 +2,7 @@ import { MosaicScreeningFields } from "./game-mosaic/MosaicScreeningFields";
 import { allBenchmarkRecordStatuses, BenchmarkRecordStatusFilter, BenchmarkRecordStepFilter,
   matchesBenchmarkRecordStatus, matchesBenchmarkRecordStep, type BenchmarkRecordStep } from "./BenchmarkRecordFilters";
 import { BuildSpeedTest } from "./BuildSpeedTest";
+import { SchemeTestPage } from "./SchemeTestPage";
 import { TrainingDatasetsPage } from "./TrainingDatasetsPage";
 import { writeTrainingDatasetFile } from "../benchmark/trainingDatasets";
 import { benchmarkRoundChanges } from "../benchmark/benchmarkRoundPlan";
@@ -122,7 +123,7 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, benchmarkChann
   gameView: ReactNode; onClose: () => void;
   onBuildRunning?: (running: boolean) => void; benchmarkChannel?: BroadcastChannel; browser?: boolean;
 }) {
-  const [module, setModule] = useRememberedBenchmarkChoice("llmchat-benchmark-module", "game", ["game", "build", "datasets"]);
+  const [module, setModule] = useRememberedBenchmarkChoice("llmchat-benchmark-module", "game", ["game", "build", "datasets", "schemes"]);
   const [gameHeaderTools, setGameHeaderTools] = useState<HTMLDivElement | null>(null);
   const [datasetHeaderTools, setDatasetHeaderTools] = useState<HTMLDivElement | null>(null);
   const tabId = useId();
@@ -135,6 +136,8 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, benchmarkChann
           aria-selected={module === "build"} onClick={() => setModule("build")}>构建测速</button>
         <button type="button" role="tab" id={tabId + "-datasets"} aria-controls={tabId + "-datasets-panel"}
           aria-selected={module === "datasets"} onClick={() => setModule("datasets")}>训练与数据集</button>
+        <button type="button" role="tab" id={tabId + "-schemes"} aria-controls={tabId + "-schemes-panel"}
+          aria-selected={module === "schemes"} onClick={() => setModule("schemes")}>方案测试</button>
       </div>
       <div className="game-benchmark-header-tools" ref={setGameHeaderTools} hidden={module !== "game"} />
       <div className="game-benchmark-header-tools" ref={setDatasetHeaderTools} hidden={module !== "datasets"} />
@@ -153,6 +156,10 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, benchmarkChann
     <div className="game-benchmark-module" id={tabId + "-datasets-panel"} role="tabpanel"
       aria-labelledby={tabId + "-datasets"} hidden={module !== "datasets"}>
       <TrainingDatasetsPage channel={benchmarkChannel} headerTools={datasetHeaderTools} />
+    </div>
+    <div className="game-benchmark-module" id={tabId + "-schemes-panel"} role="tabpanel"
+      aria-labelledby={tabId + "-schemes"} hidden={module !== "schemes"}>
+      <SchemeTestPage />
     </div>
   </main>;
   return browser ? createPortal(page, document.body) : page;

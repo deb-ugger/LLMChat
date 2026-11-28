@@ -1,0 +1,65 @@
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { cancelMosaicRedraw, mosaicDefaultSteps, mosaicModelChoices, redrawMosaic, type MosaicBox, type MosaicModel } from "../gameMosaic";
+
+export const externalSchemes = [
+  { id: "aletheia", label: "Aletheia-Lens", description: "ONNX 马赛克修复，使用手动蒙版。需要项目源码和 mosaic.onnx。" },
+  { id: "deepcreampy", label: "DeepCreamPy · ONNX", description: "256 像素局部修复。与 Aletheia 共享转换权重，比较裁剪和回贴流程。" },
+  { id: "hentai", label: "hent-AI · ONNX 检测", description: "使用 Aletheia 转换的 Mask R-CNN 权重。检测框可用于其他修复方案。" },
+  { id: "codeformer", label: "CodeFormer", description: "人脸补全实验，输入应为对齐的人脸。需要 codeformer_inpainting.pth。" },
+  { id: "lada", label: "Lada · 单图实验", description: "使用 BasicVSR++ 权重，以重复帧运行单图实验，不包含真实时序信息。" },
+] as const;
+export type ExternalScheme = typeof externalSchemes[number]["id"];
+export type SchemeId = MosaicModel | ExternalScheme;
+export const schemeChoices = [...mosaicModelChoices.map(choice => ({ id: choice.value as SchemeId, label: choice.label,
+  description: "" })), ...externalSchemes];
+export type SchemeEnvironment = { project: string; python: string; weights: string; packages?: string };
+export type SchemeEnvironments = Partial<Record<ExternalScheme, SchemeEnvironment>>;
+export function isExternalScheme(id: SchemeId): id is ExternalScheme { return externalSchemes.some(item => item.id === id); }
+export function readSchemeEnvironments(): SchemeEnvironments {
+  try {
+    const value = JSON.parse(localStorage.getItem("llmchat-scheme-environments") || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+export function saveSchemeEnvironments(value: SchemeEnvironments) {
+  localStorage.setItem("llmchat-scheme-environments", JSON.stringify(value));
+}
+async function encoded(blob: Blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(text);
+}
+export async function discoverSchemeEnvironments() {
+  if (!isTauri()) return {};
+  const value = await invoke<{ environments: SchemeEnvironments }>("run_style_redraw", { directory: "", image: "", steps: 1,
+    regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>() });
+  return value.environments;
+}
+export async function inspectScheme(engine: ExternalScheme, environment: SchemeEnvironment) {
+  return invoke<{ ready: boolean; missing: string[] }>("run_style_redraw", { directory: environment.project,
+    image: "", steps: 1, regions: [], mode: "scheme-test", progress: new Channel<string>(),
+    profile: { ...environment, engine, inspect: true } });
+}
+export async function runScheme(input: { engine: SchemeId; source: Blob; boxes: MosaicBox[]; seed: number;
+  environment?: SchemeEnvironment; promptId: string; signal: AbortSignal; progress: (message: string) => void }) {
+  if (!isExternalScheme(input.engine)) return { blob: await redrawMosaic({ source: input.source, boxes: input.boxes,
+    model: input.engine, steps: mosaicDefaultSteps[input.engine], seed: input.seed, keep: [], signal: input.signal,
+    progress: input.progress, promptId: input.promptId }) };
+  if (!input.environment?.project || !input.environment.python) throw new Error("请先配置该方案的源码目录和 Python 环境");
+  input.signal.throwIfAborted();
+  const image = await encoded(input.source);
+  input.signal.throwIfAborted();
+  const progress = new Channel<string>();
+  progress.onmessage = message => { if (!input.signal.aborted) input.progress(message); };
+  const result = await invoke<{ image: string; boxes?: MosaicBox[] }>("run_style_redraw", {
+    directory: input.environment.project, image, steps: 1, regions: input.boxes.map(box => ({ box })),
+    mode: "scheme-test", progress, profile: { ...input.environment, engine: input.engine,
+      seed: input.seed, promptId: input.promptId },
+  });
+  input.signal.throwIfAborted();
+  return { blob: new Blob([Uint8Array.from(atob(result.image), value => value.charCodeAt(0))], { type: "image/png" }), boxes: result.boxes };
+}
+export function cancelScheme(promptId: string, engine: SchemeId) {
+  return cancelMosaicRedraw(promptId, isExternalScheme(engine) ? undefined : engine);
+}
