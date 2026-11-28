@@ -14,7 +14,7 @@ import "../styles/jasna.css";
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const states = { queued: "待处理", running: "处理中", done: "完成", failed: "失败", stopped: "已停止" };
-const defaultOptions: JasnaOptions = { steps: 25, strength: .6, seed: 1, model: "basicvsrpp", secondary: "none" };
+const defaultOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none" };
 const numericFields = ["steps", "strength", "seed"] as const;
 const numericSettings = {
   steps: { label: "采样步数", min: 1, max: 100, integer: true, help: "控制图片重绘的采样迭代次数，增加步数通常会增加处理耗时。范围 1–100，整数。" },
@@ -322,21 +322,21 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const defaultDescription = (value: string | number | boolean | null) => value === null || value === "" ? "官方自动" : typeof value === "boolean" ? (value ? "开启" : "关闭") : String(value);
   const choiceLabel = (value: string | number) => ({ none: "关闭", auto: "自动", low: "低", medium: "中", high: "高", ultra: "最高", full: "完整", half: "一半", max: "最快", default: "默认", natural: "自然", cinematic: "电影", shutdown: "关机", command: "执行命令", off: "关闭", sbs: "左右", "sbs-fisheye": "左右鱼眼", tb: "上下" }[value] ?? String(value));
   function renderHelp(field: JasnaCliField, label = field.label) {
-    const id = numericId + "-help-" + field.flag + "-" + label;
     const bounds = jasnaFieldBounds(field, options);
     const scope = field.scope === "image" ? "图片" : field.scope === "video" ? "视频" : field.scope === "stream" ? "视频流媒体" : field.scope === "folder" ? "文件夹批处理" : field.scope === "benchmark" ? "独立性能测试" : "图片与视频";
     const range = field.choices ? "可选项：" + field.choices.map(choiceLabel).join("、") : field.type === "boolean" ? "可选项：开启、关闭" :
       bounds.min !== undefined ? `范围：${bounds.min}–${bounds.max ?? "未设固定上限"}${field.type === "integer" ? "，整数" : ""}` : "范围：文本或路径参数，不适用数值上下限，由官方校验格式";
+    const description = [label, field.description, "适用：" + scope, range,
+      `${field.flag.startsWith("--") ? "官方默认" : "默认"}：${!field.flag.startsWith("--") && field.default === null ? "按已保存配置或安装清单" : defaultDescription(field.default)}`,
+      ...(field.flag === "--log-level" ? ["本地处理默认使用信息日志，以显示阶段和检测结果。"] : []),
+      ...(advanced && field.flag.startsWith("--") ? [field.flag] : []),
+    ].join("\n");
     return <span className="jasna-help-wrap">
-      <button type="button" className="jasna-help-button" aria-label={"查看" + label + "说明"} popoverTarget={id} data-tooltip={"查看" + label + "的作用、适用条件和范围"} onClick={event => event.stopPropagation()}>?</button>
-      <span id={id} popover="auto" className="jasna-help-popover" role="note" aria-label={label + "说明"}>
-        <strong>{label}</strong><span>{field.description}</span>
-        <span>适用：{scope}</span><span>{range}</span><span>{field.flag.startsWith("--") ? "官方默认" : "默认"}：{!field.flag.startsWith("--") && field.default === null ? "按已保存配置或安装清单" : defaultDescription(field.default)}</span>
-        {field.flag === "--log-level" && <span>本地处理默认使用信息日志，以显示阶段和检测结果。</span>}
-        {advanced && field.flag.startsWith("--") && <code>{field.flag}</code>}
-      </span>
+      <button type="button" className="jasna-help-button" aria-label={label + "说明"} title="" data-tooltip={description}
+        onClick={event => event.stopPropagation()}>?</button>
     </span>;
   }
+
   function renderInfo(label: string, description: string, range = "按所选官方程序与本地路径校验", defaultValue: string | boolean | null = null) {
     return renderHelp({ flag: label, label, type: typeof defaultValue === "boolean" ? "boolean" : "string", default: defaultValue, group: "设置", scope: "common", description: description + " 可用值：" + range, choices: range.includes("、") ? range.split("、") : undefined }, label);
   }

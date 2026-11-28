@@ -105,9 +105,3 @@
 .jasna-help-wrap { display:inline-flex; flex:none; align-items:center; }
 .jasna-help-button { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; padding:0; border:1px solid var(--border-strong); border-radius:50%; background:var(--bg-panel); color:var(--text-muted); font:inherit; font-size:12px; cursor:help; }
 .jasna-help-button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
-.jasna-help-popover { width:min(420px,calc(100vw - 32px)); max-height:70vh; overflow:auto; margin:auto; padding:16px; border:1px solid var(--border-strong); border-radius:var(--radius-md); background:var(--bg-panel); color:var(--text); box-shadow:var(--shadow-card); font-size:var(--fs-body); line-height:1.6; text-align:start; }
-.jasna-help-popover:not(:popover-open) { display:none; }
-.jasna-help-popover>strong, .jasna-help-popover>span, .jasna-help-popover>code { display:block; }
-.jasna-help-popover>strong { margin-bottom:8px; }
-.jasna-help-popover>span+span { margin-top:7px; }
-.jasna-help-popover>code { margin-top:8px; color:var(--text-muted); overflow-wrap:anywhere; }

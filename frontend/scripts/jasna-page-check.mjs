@@ -14,13 +14,13 @@ const jasnaMock=[
   "export async function processJasna(config,input,options,promptId,progress){window.calls.push({config,input,options,promptId});progress('正在生成');if(input.includes('fail'))throw Error('模拟官方处理失败');const result={paths:options.cli?.['--sd15-variants']==='2'?['E:/output/v1.png','E:/output/v2.png']:undefined,path:options.cli?.['--sd15-variants']==='2'?'E:/output/v1.png':'E:/output/'+input.split('/').at(-1),log:'官方处理日志 '+input};if(window.holdProcessing)return new Promise(resolve=>window.completeProcess=()=>resolve(result));return result;}",
 ].join("\n");
 const entry=[
-  "import React,{StrictMode}from'react';import{createRoot}from'react-dom/client';import{JasnaPage}from'./components/JasnaPage';import'./styles.css';import'./unityOffline.css';import{jasnaFieldPlacement}from'./jasnaLayout';import{jasnaCliFields}from'./jasna';window.fieldPlacements=jasnaCliFields.map(field=>({flag:field.flag,...jasnaFieldPlacement(field),description:field.description}));",
+  "import React,{StrictMode}from'react';import{createRoot}from'react-dom/client';import{JasnaPage}from'./components/JasnaPage';import'./styles.css';import'./unityOffline.css';import{AppTooltip}from'./components/AppTooltip';import{jasnaFieldPlacement}from'./jasnaLayout';import{jasnaCliFields}from'./jasna';window.fieldPlacements=jasnaCliFields.map(field=>({flag:field.flag,...jasnaFieldPlacement(field),description:field.description}));",
   "window.calls=[];window.cancelled=[];window.opened=[];window.notices=[];window.guards=new Set();window.holdProcessing=false;",
   "window.closeSafely=async()=>{for(const guard of window.guards)await guard();};window.files=['E:/input/image.png','E:/input/fail.png','E:/input/movie.mp4'];",
   "window.addEventListener('llmchat:notice',event=>window.notices.push(event.detail));",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;canvas.getContext('2d').fillRect(0,0,800,600);window.png=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
   "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(command,args)=>{if(command==='run_style_redraw')return {environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe'},aletheia:{python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe'}},training:{python:'D:/anaconda3/envs/llmchat-training-py312/python.exe'}};if(command==='file_stat')return [100,1];if(command==='read_file_bytes')return (await window.png()).arrayBuffer();if(command==='plugin:dialog|open')return args.options.multiple?window.files:null;throw Error(command);}};",
-  "createRoot(document.getElementById('root')).render(<StrictMode><JasnaPage active/></StrictMode>);",
+  "createRoot(document.getElementById('root')).render(<StrictMode><JasnaPage active/><AppTooltip/></StrictMode>);",
 ].join("\n");
 const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL("../src",import.meta.url)),loader:"tsx",contents:entry},
   bundle:true,write:false,platform:"browser",format:"iife",outfile:"fixture.js",
@@ -48,6 +48,7 @@ try{
   const tab=name=>page.getByRole("tab",{name,exact:true}).click();
   const rows=()=>page.locator(".jasna-queue-item");
   const numeric=[["采样步数","40"],["去噪强度","0.6"],["随机种子","7"]];
+  assert.equal(await field('随机种子').inputValue(),'0','new sessions match the official image seed; restored records keep their value');
   const placements=await page.evaluate(()=>window.fieldPlacements);
   assert.equal(placements.length,71);assert.equal(new Set(placements.map(field=>field.flag)).size,71);
   assert.ok(placements.every(field=>field.description?.length>20));
@@ -56,11 +57,14 @@ try{
   assert.equal(await page.getByText("全局随机种子",{exact:true}).count(),0);
   assert.deepEqual(await page.getByRole("tab").allTextContents(),['修复','检测','增强','输出','性能']);
   assert.match(await page.getByRole('combobox',{name:'FreeU 细节增强',exact:true}).locator('option').first().innerText(),/开启/);
-  await page.getByRole('button',{name:'查看采样步数说明',exact:true}).click();
-  const help=page.getByRole('note',{name:'采样步数说明',exact:true});await help.waitFor();
+  const helpButton=page.getByRole('button',{name:'采样步数说明',exact:true});
+  await helpButton.hover();
+  const help=page.getByRole('tooltip');await help.waitFor();
   assert.match(await help.innerText(),/采样.*迭代/);assert.match(await help.innerText(),/范围：1–100/);assert.match(await help.innerText(),/适用：图片/);
   if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-help.png')});
-  await page.keyboard.press('Escape');assert.equal(await help.isVisible(),false);
+  await page.mouse.move(0,0);await help.waitFor({state:'hidden'});
+  await helpButton.focus();await help.waitFor();assert.match(await help.innerText(),/范围：1–100/);
+  await page.keyboard.press('Escape');await help.waitFor({state:'hidden'});
 
   const divider=page.getByRole('separator',{name:'调整文件队列宽度',exact:true});
   await page.waitForFunction(()=>document.querySelector('.jasna-queue-divider').getAttribute('aria-valuenow')==='280');
@@ -97,8 +101,8 @@ try{
   await field('随机种子').fill('007');await field('随机种子').press('Tab');assert.equal(await field('随机种子').inputValue(),'7');
   await page.getByRole('radio',{name:/^LTX/}).click();
   await page.getByRole('combobox',{name:'LTX 质量',exact:true}).selectOption('ltx-8step');
-  await page.getByRole('button',{name:'查看LTX 质量说明',exact:true}).click();
-  assert.match(await page.getByRole('note',{name:'LTX 质量说明',exact:true}).innerText(),/标准（ltx）/);await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'LTX 质量说明',exact:true}).hover();await page.getByRole('tooltip').waitFor();
+  assert.match(await page.getByRole('tooltip').innerText(),/标准（ltx）/);await page.keyboard.press('Escape');
   await field('LTX 随机种子').fill('99');await field('LTX 随机种子').press('Tab');
   await page.getByRole('radio',{name:/^BasicVSR/}).click();await page.getByRole('radio',{name:/^LTX/}).click();
   assert.equal(await page.getByRole('combobox',{name:'LTX 质量',exact:true}).inputValue(),'ltx-8step');assert.equal(await field('随机种子').inputValue(),'7');
@@ -176,11 +180,11 @@ try{
     await page.setViewportSize({width,height:1080});await page.waitForTimeout(100);
     assert.equal(await page.getByRole('separator',{name:'调整文件队列宽度'}).isVisible(),false);
     assert.ok(await page.locator('.jasna-page').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-    await page.getByRole('button',{name:'查看采样步数说明',exact:true}).click();
-    const helpBox=await page.getByRole('note',{name:'采样步数说明',exact:true}).boundingBox();assert.ok(helpBox.x>=0 && helpBox.x+helpBox.width<=width);
+    await page.getByRole('button',{name:'采样步数说明',exact:true}).hover();await page.getByRole('tooltip').waitFor();
+    const helpBox=await page.getByRole('tooltip').boundingBox();assert.ok(helpBox.x>=0 && helpBox.x+helpBox.width<=width);
     await page.keyboard.press('Escape');
     if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-'+width+'.png')});
   }
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);assert.deepEqual(errors,[]);
-  console.log('Jasna v4 checks passed: 71 field placements and descriptions; independent image/LTX seeds and typed dispatch; mixed queue, results and session restore; draggable/persistent keyboard splitter; transparent untitled common area; numeric drafts, blur limits, parameter help; independent test/settings; light/dark and narrow layouts.');
+  console.log('Jasna v4 checks passed: 71 field placements and descriptions; independent image/LTX seeds and typed dispatch; mixed queue, results and session restore; draggable/persistent keyboard splitter; transparent untitled common area; numeric drafts, blur limits, complete parameter help on hover/focus and dismissal without clicks; independent test/settings; light/dark and narrow layouts.');
 }finally{await browser.close();}
