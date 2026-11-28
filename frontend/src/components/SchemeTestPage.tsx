@@ -8,6 +8,8 @@ import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from ".
 import { cancelScheme, discoverSchemeEnvironments, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
   schemeChoices, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
 import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
+import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory } from "../benchmark/schemeTestSession";
+import { registerAppCloseGuard } from "../appClose";
 import { mosaicDefaultSteps, type MosaicBox } from "../gameMosaic";
 import { sha256Hex } from "../fileFingerprint";
 import { SamplePicture, TrainingDatasetImage, type DatasetMask } from "./TrainingDatasetImage";
@@ -19,9 +21,9 @@ import "../styles/trainingDatasets.css";
 import "../styles/schemeTests.css";
 
 type Sample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"] };
-type Result = { id: string; image: AnnotatedImage; engine: SchemeId; seed: number; seconds: number;
-  boxes: MosaicBox[]; source: Blob; blob?: Blob; detected?: MosaicBox[]; error?: string };
-type MaskHistory = { masks: DatasetMask[]; past: DatasetMask[][]; future: DatasetMask[][] };
+type UploadSample = Sample & { blob: Blob };
+type Result = SchemeTestResult;
+type MaskHistory = SchemeMaskHistory;
 const initialMasks = (sample: Sample): DatasetMask[] => (sample.image.annotation.mosaic?.boxes ?? []).map(box => ({ box: [...box] as MosaicBox, part: "" }));
 const archiveSafe = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim() || "image";
 const imageStem = (name: string) => name.replace(/\.[^.]+$/, "") || name;
@@ -41,7 +43,7 @@ function OriginalCompareTile({ name, editor }: { name: string; editor: ReactNode
 
 function ResultPicture({ result, onView, onMasks, onDelete }: { result: Result; onView: () => void; onMasks: () => void; onDelete: () => void }) {
   const url = useImageBlobUrl(result.blob);
-  const label = schemeChoices.find(item => item.id === result.engine)!.label;
+  const label = schemeChoices.find(item => item.id === result.engine)?.label ?? result.engine;
   const context = useImageContextMenu({ fileActions: !!result.blob, extraItems: close => <>
     {result.blob && <button type="button" role="menuitem" onClick={() => { close(); onView(); }}>对比原图</button>}
     {result.detected && <button type="button" role="menuitem" onClick={() => { close(); onMasks(); }}>使用检测蒙版 · {result.detected.length}</button>}
@@ -116,30 +118,46 @@ function SchemeTestResults({ items, originalUrl, source, imageName, originalEdit
 }
 
 export function SchemeTestPage() {
+  const [session, setSession] = useState<SchemeTestSession | null>();
+  const [error, setError] = useState(""), [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void readSchemeTestSession().then(value => { if (live) setSession(value); })
+      .catch(error => { if (live) setError(String(error)); });
+    return () => { live = false; };
+  }, [retry]);
+  if (error) return <section className="scheme-test-page"><p role="alert">恢复方案测试状态失败：{error}</p>
+    <button type="button" className="unity-btn" onClick={() => { setError(""); setRetry(value => value + 1); }}>重试</button></section>;
+  if (session === undefined) return <p className="hint" role="status">正在恢复方案测试…</p>;
+  return <SchemeTestWorkspace initial={session} />;
+}
+
+function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null }) {
   const id = useId();
   const [catalog, setCatalog] = useState(readDatasetCatalog);
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState(initial?.path ?? "");
   const [dataset, setDataset] = useState<TrainingDataset>();
-  const [loading, setLoading] = useState(false);
-  const [uploads, setUploads] = useState<Sample[]>([]);
-  const [activeId, setActiveId] = useState("");
-  const [selected, setSelected] = useState(new Set<string>());
-  const [engines, setEngines] = useState(new Set<SchemeId>(["illustrious-line-refine"]));
+  const [loading, setLoading] = useState(!!initial?.path);
+  const [uploads, setUploads] = useState<UploadSample[]>(() => (initial?.uploads ?? []).map(value => ({ ...value, read: async () => value.blob })));
+  const [activeId, setActiveId] = useState(initial?.activeId ?? "");
+  const [selected, setSelected] = useState(() => new Set(initial?.selected ?? []));
+  const [engines, setEngines] = useState(() => new Set<SchemeId>(initial?.engines.filter(engine => schemeChoices.some(choice => choice.id === engine)) ?? ["illustrious-line-refine"]));
   const [environments, setEnvironments] = useState<SchemeEnvironments>(readSchemeEnvironments);
   const [inspection, setInspection] = useState<Record<string, string>>({});
   const [checking, setChecking] = useState(false);
-  const [history, setHistory] = useState<Record<string, MaskHistory>>({});
-  const [seed, setSeed] = useState(1);
-  const [results, setResults] = useState<Result[]>([]);
+  const [history, setHistory] = useState<Record<string, MaskHistory>>(initial?.history ?? {});
+  const [seed, setSeed] = useState(initial?.seed ?? 1);
+  const [results, setResults] = useState<Result[]>(initial?.results ?? []);
   const [viewer, setViewer] = useState<Result>();
-  const [busy, setBusy] = useState(false), [status, setStatus] = useState(""), [packing, setPacking] = useState(false);
-  const [search, setSearch] = useState(""), [page, setPage] = useState(0);
+  const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.status ?? ""), [packing, setPacking] = useState(false);
+  const [search, setSearch] = useState(initial?.search ?? ""), [page, setPage] = useState(initial?.page ?? 0);
   const [original, setOriginal] = useState<Blob>();
   const [maxPerRow, setMaxPerRow] = useState(() => {
+    if (initial) return initial.maxPerRow;
     const value = Number(localStorage.getItem("llmchat-scheme-test-max-columns") ?? 5);
     return Number.isSafeInteger(value) && value > 0 ? value : 5;
   });
-  const [controlsHidden, setControlsHidden] = useState(false);
+  const [controlsHidden, setControlsHidden] = useState(initial?.controlsHidden ?? false);
   const [layout, setLayout] = useImageListLayout("llmchat-scheme-test-image-layout");
   const originalUrl = useImageBlobUrl(original);
   const schemeSplit = useDatasetListSplit(!controlsHidden, {
@@ -159,6 +177,22 @@ export function SchemeTestPage() {
     resetTooltip: "拖动调整图片列表宽度；双击恢复260px；方向键调整，Home/End到边界",
   });
   const task = useRef<{ controller: AbortController; job?: { id: string; engine: SchemeId } } | undefined>(undefined);
+  const persistedStatus = busy ? "上次测试未完成" : status;
+  const snapshot = useMemo<SchemeTestSession>(() => ({ path, activeId, selected: [...selected], engines: [...engines], seed, search, page,
+    controlsHidden, maxPerRow, status: persistedStatus, history, results,
+    uploads: uploads.map(({ image, blob }) => ({ image, blob })),
+  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads]);
+  const latestSession = useRef(snapshot); latestSession.current = snapshot;
+  useEffect(() => {
+    void saveSchemeTestSession(snapshot).catch(error => showAppNotice("保存方案测试状态失败：" + String(error), "error"));
+  }, [snapshot]);
+  useEffect(() => {
+    let live = true, unregister: (() => void) | undefined;
+    void registerAppCloseGuard(async () => { await saveSchemeTestSession(latestSession.current); return true; })
+      .then(remove => { if (live) unregister = remove; else remove(); })
+      .catch(error => showAppNotice("注册方案测试保存流程失败：" + String(error), "error"));
+    return () => { live = false; unregister?.(); };
+  }, []);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null), keyboardFocus = useRef<"list" | "canvas" | undefined>(undefined);
   useEffect(() => {
@@ -175,7 +209,7 @@ export function SchemeTestPage() {
   }, []);
   useEffect(() => {
     let live = true;
-    setDataset(undefined); setSelected(new Set()); setActiveId(""); setPage(0);
+    setDataset(undefined);
     if (!path) return;
     setLoading(true);
     void openTrainingDataset(path, catalog.find(item => item.path === path)?.workId).then(value => {
@@ -299,7 +333,7 @@ export function SchemeTestPage() {
   async function upload(files: File[]) {
     setLoading(true);
     try {
-      const additions: Sample[] = [];
+      const additions: UploadSample[] = [];
       for (const file of files) {
         const bitmap = await createImageBitmap(file);
         try {
@@ -307,7 +341,7 @@ export function SchemeTestPage() {
           const image: AnnotatedImage = { id: crypto.randomUUID(), file: file.name, container: "本地上传", objectId: "", kind: "Texture2D",
             name: file.name, width: bitmap.width, height: bitmap.height, sourceFile: file.name, sourceHash: hash,
             renderedFile: "", renderedHash: "", selected: true, ocrCompleted: false, completed: false, error: "", regions: [], annotation: {} };
-          additions.push({ image, read: async () => file });
+          additions.push({ image, blob: file, read: async () => file });
         } finally { bitmap.close(); }
       }
       setUploads(previous => [...previous, ...additions]);
@@ -405,7 +439,9 @@ export function SchemeTestPage() {
         <FeatureIcon feature={controlsHidden ? "scheme-panel-collapsed" : "chat-sidebar"} size={20} />
       </button>
       <div className="scheme-test-source-controls">
-      <label className="scheme-test-source-field">数据集<select aria-label="数据集" value={path} disabled={busy || loading} onChange={event => setPath(event.target.value)}>
+      <label className="scheme-test-source-field"><select aria-label="数据集" value={path} disabled={busy || loading} onChange={event => {
+        setPath(event.target.value); setDataset(undefined); setSelected(new Set()); setActiveId(""); setPage(0);
+      }}>
         <option value="">选择已有数据集</option>{catalog.map(item => <option key={item.path} value={item.path}>{item.displayTitle || item.title} · {item.count} 张</option>)}</select></label>
       <button type="button" className="unity-btn" disabled={busy || loading} onClick={() => input.current?.click()}>上传图片</button>
       <input ref={input} type="file" accept="image/*" multiple hidden onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
@@ -554,7 +590,7 @@ export function SchemeTestPage() {
     </div>
     {viewer?.blob && <GameImageViewer title={viewer.image.name} views={[
       { label: "原图", width: viewer.image.width, height: viewer.image.height, src: viewer.source },
-      { label: schemeChoices.find(item => item.id === viewer.engine)!.label, width: viewer.image.width, height: viewer.image.height, src: viewer.blob },
+      { label: schemeChoices.find(item => item.id === viewer.engine)?.label ?? viewer.engine, width: viewer.image.width, height: viewer.image.height, src: viewer.blob },
     ]} initialIndex={1} onClose={() => setViewer(undefined)} />}
   </section>;
 }

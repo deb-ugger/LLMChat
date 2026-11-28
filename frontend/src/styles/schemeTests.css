@@ -2,7 +2,7 @@
 .scheme-test-page .unity-btn { min-block-size:28px; padding-inline:12px; border-radius:var(--radius-sm,6px); font-size:13px; }
 .scheme-test-sources { display:flex; align-items:stretch; flex:none; gap:0; margin-inline:calc(-1 * var(--space-2)); padding:0; border-block:1px solid var(--border); border-inline:0; border-radius:0; background:var(--bg-panel); }
 .scheme-test-source-controls { display:flex; flex:1; flex-wrap:wrap; align-items:center; gap:var(--space-2); min-width:0; padding:8px; min-block-size:44px; }
-.scheme-test-page .scheme-test-scheme-panel-toggle { display:grid; place-items:center; align-self:stretch; flex:0 0 36px; inline-size:36px; block-size:auto; height:auto; min-block-size:44px; max-block-size:none; margin:0; padding:0; border:0; border-inline-end:1px solid var(--border); border-radius:0; background:transparent; color:var(--text-muted); cursor:pointer; }
+.scheme-test-page .scheme-test-scheme-panel-toggle { display:grid; place-items:center; align-self:stretch; flex:0 0 36px; inline-size:36px; block-size:auto; height:auto; min-block-size:44px; max-block-size:none; margin:0; padding:0; border:0; border-radius:0; background:transparent; color:var(--text-muted); cursor:pointer; }
 .scheme-test-page .scheme-test-scheme-panel-toggle:hover { background:var(--bg-hover); color:var(--text); }
 .scheme-test-source-field { display:flex; align-items:center; gap:var(--space-2); min-width:0; font-size:13px; font-weight:500; }
 .scheme-test-source-field select { min-width:0; max-width:min(420px,calc(100vw - 90px)); min-block-size:28px; border-radius:var(--radius-sm,6px); }

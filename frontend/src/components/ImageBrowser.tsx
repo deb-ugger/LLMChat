@@ -18,9 +18,14 @@ export function useImageListLayout(storageKey: string) {
 export function ImageListViewToggle({ value, onChange, disabled = false, className }: {
   value: ImageListLayout; onChange: (value: ImageListLayout) => void; disabled?: boolean; className?: string;
 }) {
-  return <div className={["image-browser-view-toggle", className].filter(Boolean).join(" ")} role="group" aria-label="图片列表展示方式">
-    {([['list','列表'],['thumbnails','缩略图']] as const).map(([layout,label]) => <button key={layout} type="button" className="unity-btn"
-      aria-pressed={value === layout} disabled={disabled} onClick={() => onChange(layout)}>{label}</button>)}
+  return <div className={["image-browser-view-toggle", className].filter(Boolean).join(" ")} role="group" aria-label="图片列表展示方式"
+    onKeyDown={event => event.stopPropagation()}>
+    {([['list','列表'],['thumbnails','缩略图']] as const).map(([layout,label]) => <button key={layout} type="button" className="image-browser-view-option"
+      aria-pressed={value === layout} disabled={disabled} onClick={() => onChange(layout)}>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={layout === "list" ? "M8 5h12M8 12h12M8 19h12M3 5h.01M3 12h.01M3 19h.01" : "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"} />
+      </svg><span>{label}</span>
+    </button>)}
   </div>;
 }
 
