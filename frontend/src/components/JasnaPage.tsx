@@ -1,19 +1,54 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, saveJasnaConfig, type JasnaConfig, type JasnaOptions } from "../jasna";
 import { fileStat, readFileBytes } from "../localDocFile";
+import { readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem as Item, type JasnaNumericField } from "../jasnaSession";
+import { registerAppCloseGuard } from "../appClose";
 import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import "../styles/jasna.css";
 
-type Item = { id: string; input: string; state: "queued" | "running" | "done" | "failed" | "stopped";
-  output?: string; error?: string; log?: string; seconds?: number; parameters?: string };
 const filename = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const states = { queued: "待处理", running: "处理中", done: "完成", failed: "失败", stopped: "已停止" };
+const defaultOptions: JasnaOptions = { steps: 25, strength: .6, seed: 1, model: "basicvsrpp", secondary: "none" };
+const numericFields = ["steps", "strength", "seed"] as const;
+const numericSettings = {
+  steps: { label: "采样步数", min: 1, max: 100, integer: true, help: "控制图片重绘的采样迭代次数，增加步数通常会增加处理耗时。范围 1–100，整数。" },
+  strength: { label: "去噪强度", min: .05, max: .7, integer: false, help: "控制图片重绘对原图的改动幅度。值越低越贴近原图，值越高越允许重新生成细节。范围 0.05–0.70。" },
+  seed: { label: "随机种子（图片／LTX）", min: 0, max: 4294967295, integer: true, help: "固定随机数起点，在相同输入、模型和参数下便于复现结果；更换种子可得到不同候选。用于图片和 LTX 视频。范围 0–4294967295，整数。" },
+};
+function numericError(field: JasnaNumericField, text: string) {
+  if (!text.trim()) return "请填写数字";
+  const value = Number(text), setting = numericSettings[field];
+  if (!Number.isFinite(value)) return "请输入有效数字";
+  if (value < setting.min || value > setting.max || (setting.integer && !Number.isInteger(value)))
+    return "请输入 " + setting.min + "–" + setting.max + " 之间的" + (setting.integer ? "整数" : "数字");
+  return "";
+}
+function pythonEnvironmentName(path: string) {
+  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean);
+  const parent = parts.at(-2);
+  return /^(scripts|bin)$/i.test(parent || "") ? parts.at(-3) || "Python" : parent || "Python";
+}
 
 export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunningChange?: (running: boolean) => void }) {
+  const [session, setSession] = useState<JasnaSession | null>();
+  const [error, setError] = useState(""), [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void readJasnaSession().then(value => { if (live) setSession(value); }).catch(error => { if (live) setError(String(error)); });
+    return () => { live = false; };
+  }, [retry]);
+  if (error) return <section className="jasna-page"><p role="alert">恢复 Jasna 处理记录失败：{error}</p>
+    <button type="button" className="unity-btn" onClick={() => { setError(""); setRetry(value => value + 1); }}>重试</button></section>;
+  if (session === undefined) return <p className="hint" role="status">正在恢复 Jasna 处理记录…</p>;
+  return <JasnaWorkspace active={active} onRunningChange={onRunningChange} initial={session} />;
+}
+
+function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean; onRunningChange?: (running: boolean) => void; initial: JasnaSession | null }) {
+  const numericId = useId();
   const [config, setConfig] = useState<JasnaConfig>({ executable: "", python: "", outputDirectory: "" });
   const [loaded, setLoaded] = useState(false), [checking, setChecking] = useState(false);
   const [authorization, setAuthorization] = useState("尚未检查");
@@ -21,11 +56,28 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
   const [programs, setPrograms] = useState<string[]>([]), [selectingProgram, setSelectingProgram] = useState(false);
   const [pythons, setPythons] = useState<string[]>([]);
   const discovering = useRef(false);
-  const [options, setOptions] = useState<JasnaOptions>({ steps: 25, strength: .6, seed: 1, model: "basicvsrpp", secondary: "none" });
-  const [items, setItems] = useState<Item[]>([]), [busy, setBusy] = useState(false), [status, setStatus] = useState("");
-  const [selected, setSelected] = useState("");
+  const [options, setOptions] = useState<JasnaOptions>(initial?.options ?? defaultOptions);
+  const [drafts, setDrafts] = useState<Record<JasnaNumericField, string>>(initial?.drafts ?? {
+    steps: String(options.steps), strength: String(options.strength), seed: String(options.seed),
+  });
+  const [errors, setErrors] = useState<Partial<Record<JasnaNumericField, string>>>(() => initial ?
+    Object.fromEntries(numericFields.map(field => [field, numericError(field, initial.drafts[field])])) : {});
+  const [items, setItems] = useState<Item[]>(() => (initial?.items ?? []).map(item => item.state === "running" ?
+    { ...item, state: "stopped", error: "上次处理未完成，可重新开始" } : item));
+  const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.items.some(item => item.state === "running") ? "已恢复处理记录，未完成项可重新开始" : initial?.status ?? "");
+  const [selected, setSelected] = useState(initial?.selected ?? "");
   const [viewer, setViewer] = useState<{ name: string; views: GameImageViews }>();
   const task = useRef<{ controller: AbortController; promptId?: string } | undefined>(undefined);
+  const persistedStatus = busy ? "上次处理未完成" : status;
+  const snapshot = useMemo<JasnaSession>(() => ({ items, selected, options, drafts, status: persistedStatus }), [items, selected, options, drafts, persistedStatus]);
+  const latestSession = useRef(snapshot); latestSession.current = snapshot;
+  useEffect(() => { void saveJasnaSession(snapshot).catch(error => showAppNotice("保存 Jasna 处理记录失败：" + String(error), "error")); }, [snapshot]);
+  useEffect(() => {
+    let live = true, unregister: (() => void) | undefined;
+    void registerAppCloseGuard(async () => { await saveJasnaSession(latestSession.current); return true; })
+      .then(remove => { if (live) unregister = remove; else remove(); }).catch(error => showAppNotice("注册 Jasna 保存流程失败：" + String(error), "error"));
+    return () => { live = false; unregister?.(); };
+  }, []);
   useEffect(() => { onRunningChange?.(busy); return () => onRunningChange?.(false); }, [busy, onRunningChange]);
   useEffect(() => {
     if (!active || loaded) return;
@@ -104,14 +156,32 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
     } catch (error) { setAuthorization(String(error)); setAuthorizationTone("warn"); }
     finally { setChecking(false); }
   }
+  function editNumber(field: JasnaNumericField, text: string) {
+    if (!(field === "strength" ? /^\d*(?:\.\d*)?$/ : /^\d*$/).test(text)) return;
+    setDrafts(previous => ({ ...previous, [field]: text }));
+    setErrors(previous => ({ ...previous, [field]: "" }));
+    if (!numericError(field, text)) setOptions(previous => ({ ...previous, [field]: Number(text) }));
+  }
+  function finishNumber(field: JasnaNumericField) {
+    const error = numericError(field, drafts[field]);
+    setErrors(previous => ({ ...previous, [field]: error }));
+    if (!error) setDrafts(previous => ({ ...previous, [field]: String(Number(previous[field])) }));
+  }
+  function validatedOptions(): JasnaOptions | undefined {
+    const nextErrors = Object.fromEntries(numericFields.map(field => [field, numericError(field, drafts[field])]));
+    setErrors(nextErrors);
+    if (Object.values(nextErrors).some(Boolean)) return;
+    return { ...options, steps: Number(drafts.steps), strength: Number(drafts.strength), seed: Number(drafts.seed) };
+  }
   async function run() {
     if (task.current) return;
     const pending = items.filter(item => item.state !== "done");
     const targets = pending.length ? pending : items;
     if (!targets.length) { showAppNotice("请添加待处理文件"); return; }
+    const settings = validatedOptions(); if (!settings) return;
     if (!config.executable || !config.python || !config.outputDirectory) { showAppNotice("请完成程序、调度环境及输出目录配置"); return; }
     const current = { controller: new AbortController(), promptId: undefined as string | undefined };
-    const settings = { ...options }, environment = { ...config };
+    const environment = { ...config };
     task.current = current; setBusy(true);
     const update = (id: string, patch: Partial<Item>) => setItems(previous => previous.map(item => item.id === id ? { ...item, ...patch } : item));
     try {
@@ -156,9 +226,9 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
   return <section className="jasna-page" aria-label="Jasna">
     <div className="jasna-toolbar">
       <button type="button" className="unity-btn" disabled={busy || !loaded} onClick={() => void addFiles()}>添加图片或视频</button>
-      <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || !items.length} onClick={() => void run()}>{items.length > 0 && items.every(item => item.state === "done") ? "重新处理全部" : "开始处理"}</button>
+      <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || !loaded || !items.length} onClick={() => void run()}>{items.length > 0 && items.every(item => item.state === "done") ? "重新处理全部" : "开始处理"}</button>
       {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}
-      <button type="button" className="unity-btn" disabled={busy || !items.length} onClick={() => { setItems([]); setSelected(""); }}>清空列表</button>
+      <button type="button" className="unity-btn" disabled={busy || !items.length} onClick={() => { setItems([]); setSelected(""); setStatus(""); }}>清空列表</button>
       <span>{items.filter(item => item.state === "done").length} / {items.length} 完成</span>
       {status && <span role="status">{status}</span>}
     </div>
@@ -183,10 +253,12 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
               <span role="status">{authorization}</span>
             </button>
             <details className="jasna-dispatch" open><summary>调度环境</summary>
-              <label>Python<select aria-label="Python" value={config.python} title={config.python} disabled={busy || checking || selectingProgram || !loaded}
+              <label>Python<select className="jasna-python-select" aria-label="Python" value={config.python} title={config.python ? pythonEnvironmentName(config.python) + "\n" + config.python : undefined} disabled={busy || checking || selectingProgram || !loaded}
                 onFocus={() => void refreshInstallations()} onPointerDown={() => void refreshInstallations()} onChange={event => void chooseRuntime("python", event.target.value)}>
                 {!config.python && <option value="" disabled>请选择 Python 程序</option>}
-                {[...new Set([...pythons, config.python].filter(Boolean))].map(python => <option key={python} value={python}>{python}</option>)}
+                {[...new Set([...pythons, config.python].filter(Boolean))].map(python => <optgroup key={python} label={pythonEnvironmentName(python)}>
+                  <option value={python} title={python}>{python}</option>
+                </optgroup>)}
                 <option value="__manual__">手动选择 Python…</option>
               </select></label>
               <p className="hint">模型运行、下载和授权验证由官方 Jasna 程序负责。</p>
@@ -196,17 +268,29 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
         <details className="jasna-settings-card" open>
           <summary className="jasna-card-head"><h3>图片处理</h3><span className="jasna-card-tag">SD 1.5 · 需支持者授权</span></summary>
           <div className="jasna-card-body jasna-param-grid">
-            <label><span>采样步数</span><input type="number" min={1} max={100} value={options.steps} disabled={busy} onChange={event => setOptions({ ...options, steps: Math.max(1,Math.min(100,Math.trunc(Number(event.target.value)))) })} /></label>
-            <label><span>去噪强度</span><input type="number" min={.05} max={.7} step={.05} value={options.strength} disabled={busy} onChange={event => setOptions({ ...options, strength: Math.max(.05,Math.min(.7,Number(event.target.value))) })} /></label>
-            <label><span>随机种子<small>（图片／LTX）</small></span><input aria-label="随机种子（图片／LTX）" type="number" min={0} max={4294967295} value={options.seed} disabled={busy} onChange={event => setOptions({ ...options, seed: Math.max(0,Math.min(4294967295,Math.trunc(Number(event.target.value)))) })} /></label>
+            {numericFields.map(field => <label key={field} title={numericSettings[field].help} data-tooltip={numericSettings[field].help}>
+              <span className="jasna-param-label">{field === "seed" ? <>随机种子<small>（图片／LTX）</small></> : numericSettings[field].label}</span>
+              <input id={numericId + "-" + field} aria-label={numericSettings[field].label} type="text" inputMode={field === "strength" ? "decimal" : "numeric"}
+                maxLength={field === "steps" ? 3 : field === "seed" ? 10 : 18} value={drafts[field]} disabled={busy}
+                title={numericSettings[field].help} data-tooltip={numericSettings[field].help} aria-invalid={!!errors[field]}
+                aria-describedby={errors[field] ? numericId + "-" + field + "-error" : undefined}
+                onChange={event => editNumber(field, event.target.value)} onBlur={() => finishNumber(field)} />
+              {errors[field] && <small id={numericId + "-" + field + "-error"} className="jasna-field-error" role="alert">{errors[field]}</small>}
+            </label>)}
           </div>
         </details>
         <details className="jasna-settings-card" open>
           <summary className="jasna-card-head"><h3>视频处理</h3></summary>
           <div className="jasna-card-body">
-            <label>修复模型<select aria-label="修复模型" value={options.model} disabled={busy} onChange={event => setOptions({ ...options, model: event.target.value as JasnaOptions["model"] })}>
+            <label>修复模型<select aria-label="修复模型" value={options.model} disabled={busy}
+              title="选择视频去码模型：BasicVSR++ 为免费选项，LTX 需要支持者授权。仅影响视频处理。"
+              data-tooltip="选择视频去码模型：BasicVSR++ 为免费选项，LTX 需要支持者授权。仅影响视频处理。"
+              onChange={event => setOptions({ ...options, model: event.target.value as JasnaOptions["model"] })}>
               <option value="basicvsrpp">BasicVSR++ · 免费</option><option value="ltx">LTX · 支持者授权</option></select></label>
-            <label>局部增强<select aria-label="局部增强" value={options.secondary} disabled={busy} onChange={event => setOptions({ ...options, secondary: event.target.value as JasnaOptions["secondary"] })}>
+            <label>局部增强<select aria-label="局部增强" value={options.secondary} disabled={busy}
+              title="选择视频处理的额外增强方式：关闭表示不增加增强步骤；UNet 4x 需要支持者授权；RTX Super Resolution 使用 RTX 增强。仅影响视频处理。"
+              data-tooltip="选择视频处理的额外增强方式：关闭表示不增加增强步骤；UNet 4x 需要支持者授权；RTX Super Resolution 使用 RTX 增强。仅影响视频处理。"
+              onChange={event => setOptions({ ...options, secondary: event.target.value as JasnaOptions["secondary"] })}>
               <option value="none">关闭</option><option value="unet-4x">UNet 4x · 支持者授权</option><option value="rtx-super-res">RTX Super Resolution</option></select></label>
           </div>
         </details>

@@ -28,9 +28,14 @@
 .jasna-dispatch>summary { cursor:pointer; color:var(--text-muted); font-size:var(--fs-caption); }
 .jasna-dispatch label { margin-block-start:8px; }
 .jasna-dispatch .hint { margin:6px 0 0; font-size:var(--fs-caption); line-height:1.55; }
-.jasna-param-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; gap:6px; }
-.jasna-param-grid label>span { display:flex; flex-direction:column; justify-content:flex-end; min-block-size:32px; line-height:1.3; }
+.jasna-param-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; gap:6px; }
+.jasna-param-grid .jasna-param-label { display:flex; flex-direction:column; justify-content:flex-end; min-block-size:32px; line-height:1.3; }
 .jasna-param-grid label small { color:var(--text-muted); font-size:10px; }
+.jasna-param-grid input[aria-invalid=true] { border-color:var(--danger); outline-color:var(--danger); }
+.jasna-param-grid .jasna-field-error { margin:0; padding:0; color:var(--danger); font-size:11px; line-height:1.4; overflow-wrap:anywhere; }
+.jasna-python-select optgroup { padding-block:6px; font-size:12px; font-weight:600; }
+.jasna-python-select optgroup+optgroup { border-top:1px solid var(--border); }
+.jasna-python-select optgroup option { margin-block-start:3px; color:var(--text-muted); font-size:11px; font-weight:400; overflow-wrap:anywhere; }
 .jasna-workspace { overflow:auto; min-width:0; }
 .jasna-queue { width:100%; border-collapse:collapse; table-layout:fixed; }
 .jasna-queue th, .jasna-queue td { padding:8px; text-align:start; border-bottom:1px solid var(--border); vertical-align:top; }
@@ -43,4 +48,4 @@
 .jasna-detail pre { white-space:pre-wrap; max-height:340px; overflow:auto; font:12px/1.5 monospace; }
 .jasna-path { overflow-wrap:anywhere; }
 @media(max-width:850px) { .jasna-queue { table-layout:auto; font-size:12px; } }
-@media(max-width:650px) { .jasna-layout { display:flex; flex-direction:column; overflow:auto; } .jasna-settings { flex:none; max-height:420px; padding-inline-end:2px; border-inline-end:0; } .jasna-param-grid { grid-template-columns:minmax(0,1fr); } .jasna-param-grid label>span { min-block-size:0; } .jasna-workspace { flex:none; overflow:visible; } }
+@media(max-width:650px) { .jasna-layout { display:flex; flex-direction:column; overflow:auto; } .jasna-settings { flex:none; max-height:420px; padding-inline-end:2px; border-inline-end:0; } .jasna-param-grid { grid-template-columns:minmax(0,1fr); } .jasna-param-grid .jasna-param-label { min-block-size:0; } .jasna-workspace { flex:none; overflow:visible; } }
