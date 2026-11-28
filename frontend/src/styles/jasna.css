@@ -49,3 +49,14 @@
 .jasna-path { overflow-wrap:anywhere; }
 @media(max-width:850px) { .jasna-queue { table-layout:auto; font-size:12px; } }
 @media(max-width:650px) { .jasna-layout { display:flex; flex-direction:column; overflow:auto; } .jasna-settings { flex:none; max-height:420px; padding-inline-end:2px; border-inline-end:0; } .jasna-param-grid { grid-template-columns:minmax(0,1fr); } .jasna-param-grid .jasna-param-label { min-block-size:0; } .jasna-workspace { flex:none; overflow:visible; } }
+
+.jasna-settings-card[hidden] { display:none; }
+.jasna-mode { display:flex; align-items:center; gap:6px; }
+.jasna-mode select, .jasna-detail select { max-inline-size:100%; min-block-size:var(--control-size); padding:5px 7px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; }
+.jasna-settings textarea { inline-size:100%; min-block-size:80px; padding:5px 7px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; resize:vertical; }
+.jasna-settings .hint { margin:0; overflow-wrap:anywhere; }
+.jasna-toolbar [role=status] { max-inline-size:100%; overflow-wrap:anywhere; }
+
+.jasna-settings input[aria-invalid=true] { border-color:var(--danger); outline-color:var(--danger); }
+.jasna-settings .jasna-field-error { color:var(--danger); font-size:11px; line-height:1.4; overflow-wrap:anywhere; }
+.jasna-default-button { align-self:flex-end; border:0; padding:0; background:none; color:var(--text-muted); font:inherit; font-size:11px; cursor:pointer; text-decoration:underline; }

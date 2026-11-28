@@ -1,0 +1,744 @@
+[
+  {
+    "flag": "--output-pattern",
+    "label": "输出命名模板",
+    "type": "string",
+    "default": null,
+    "group": "运行环境",
+    "scope": "folder"
+  },
+  {
+    "flag": "--working-directory",
+    "label": "工作与续跑目录",
+    "type": "string",
+    "default": null,
+    "group": "运行环境",
+    "scope": "common"
+  },
+  {
+    "flag": "--batch-size",
+    "label": "检测批量大小",
+    "type": "integer",
+    "default": null,
+    "group": "运行环境",
+    "scope": "common",
+    "min": 1
+  },
+  {
+    "flag": "--device",
+    "label": "GPU 设备",
+    "type": "string",
+    "default": "cuda:0",
+    "group": "运行环境",
+    "scope": "common"
+  },
+  {
+    "flag": "--fp16",
+    "label": "半精度",
+    "type": "boolean",
+    "default": true,
+    "negatable": true,
+    "group": "运行环境",
+    "scope": "common"
+  },
+  {
+    "flag": "--log-level",
+    "label": "日志级别",
+    "type": "string",
+    "default": "error",
+    "choices": [
+      "debug",
+      "info",
+      "warning",
+      "error"
+    ],
+    "group": "运行环境",
+    "scope": "common"
+  },
+  {
+    "flag": "--no-progress",
+    "label": "隐藏官方进度条",
+    "type": "boolean",
+    "default": false,
+    "group": "运行环境",
+    "scope": "common"
+  },
+  {
+    "flag": "--restoration-model-name",
+    "label": "视频修复模型",
+    "type": "string",
+    "default": "basicvsrpp",
+    "choices": [
+      "basicvsrpp",
+      "ltx-basic",
+      "ltx",
+      "ltx-4step",
+      "ltx-8step",
+      "ltx-undistilled"
+    ],
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--restoration-model-path",
+    "label": "视频模型路径",
+    "type": "string",
+    "default": null,
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--ltx-large-canvas",
+    "label": "大面积马赛克精修",
+    "type": "boolean",
+    "default": false,
+    "negatable": true,
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--ltx-overlap",
+    "label": "LTX 重叠帧数",
+    "type": "integer",
+    "default": 17,
+    "choices": [
+      17,
+      25,
+      33,
+      41,
+      49
+    ],
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--ltx-seed",
+    "label": "LTX 随机种子",
+    "type": "integer",
+    "default": 20260923,
+    "group": "视频修复",
+    "scope": "video",
+    "min": 0,
+    "max": 4294967295
+  },
+  {
+    "flag": "--ltx-fast",
+    "label": "LTX 加速（RTX 50 系列）",
+    "type": "boolean",
+    "default": false,
+    "negatable": true,
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--ltx-trial",
+    "label": "LTX 试运行（仅测速）",
+    "type": "boolean",
+    "default": false,
+    "negatable": true,
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--ltx-auto-split",
+    "label": "LTX 自动分流阈值（画面高度百分比）",
+    "type": "number",
+    "default": null,
+    "group": "视频修复",
+    "scope": "video",
+    "min": 0.01,
+    "max": 100
+  },
+  {
+    "flag": "--compile-basicvsrpp",
+    "label": "编译 BasicVSR++",
+    "type": "boolean",
+    "default": true,
+    "negatable": true,
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--max-clip-size",
+    "label": "最大处理帧数",
+    "type": "integer",
+    "default": 90,
+    "group": "视频修复",
+    "scope": "video",
+    "min": 1
+  },
+  {
+    "flag": "--temporal-overlap",
+    "label": "时间重叠帧数",
+    "type": "integer",
+    "default": 8,
+    "group": "视频修复",
+    "scope": "video",
+    "min": 0
+  },
+  {
+    "flag": "--denoise",
+    "label": "视频局部去噪",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "low",
+      "medium",
+      "high"
+    ],
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--secondary-restoration",
+    "label": "局部增强",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "unet-4x",
+      "tvai",
+      "rtx-super-res"
+    ],
+    "group": "局部增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--image-restoration-model-name",
+    "label": "图片修复模型",
+    "type": "string",
+    "default": "sd-15-jav",
+    "choices": [
+      "sd-15-jav"
+    ],
+    "group": "图片处理",
+    "scope": "image"
+  },
+  {
+    "flag": "--sd15-steps",
+    "label": "图片采样步数",
+    "type": "integer",
+    "default": 25,
+    "group": "图片处理",
+    "scope": "image",
+    "min": 1,
+    "max": 100
+  },
+  {
+    "flag": "--sd15-strength",
+    "label": "图片去噪强度",
+    "type": "number",
+    "default": 0.6,
+    "group": "图片处理",
+    "scope": "image",
+    "min": 0.05,
+    "max": 0.7
+  },
+  {
+    "flag": "--sd15-freeu",
+    "label": "FreeU 细节增强",
+    "type": "boolean",
+    "default": true,
+    "negatable": true,
+    "group": "图片处理",
+    "scope": "image"
+  },
+  {
+    "flag": "--sd15-seed",
+    "label": "图片随机种子",
+    "type": "integer",
+    "default": 0,
+    "group": "图片处理",
+    "scope": "image",
+    "min": 0,
+    "max": 4294967295
+  },
+  {
+    "flag": "--sd15-variants",
+    "label": "图片候选数量",
+    "type": "integer",
+    "default": 1,
+    "group": "图片处理",
+    "scope": "image",
+    "min": 1
+  },
+  {
+    "flag": "--rtx-scale",
+    "label": "RTX 放大倍数",
+    "type": "integer",
+    "default": 4,
+    "choices": [
+      2,
+      4
+    ],
+    "group": "RTX 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--rtx-quality",
+    "label": "RTX 增强质量",
+    "type": "string",
+    "default": "high",
+    "choices": [
+      "low",
+      "medium",
+      "high",
+      "ultra"
+    ],
+    "group": "RTX 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--rtx-denoise",
+    "label": "RTX 去噪",
+    "type": "string",
+    "default": "medium",
+    "choices": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "ultra"
+    ],
+    "group": "RTX 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--rtx-deblur",
+    "label": "RTX 去模糊",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "ultra"
+    ],
+    "group": "RTX 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale",
+    "label": "整幅视频放大模型",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "span",
+      "realplksr",
+      "rtx-super-res",
+      "dlss5"
+    ],
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-height",
+    "label": "整幅视频目标高度",
+    "type": "integer",
+    "default": 2160,
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-strength",
+    "label": "整幅视频放大强度",
+    "type": "number",
+    "default": 1.0,
+    "group": "整幅放大",
+    "scope": "video",
+    "min": 0,
+    "max": 1
+  },
+  {
+    "flag": "--upscale-rtx-quality",
+    "label": "整幅 RTX 质量",
+    "type": "string",
+    "default": "high",
+    "choices": [
+      "low",
+      "medium",
+      "high",
+      "ultra"
+    ],
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-rtx-denoise",
+    "label": "整幅 RTX 去噪",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "ultra"
+    ],
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-rtx-deblur",
+    "label": "整幅 RTX 去模糊",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "ultra"
+    ],
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-dlss5-preset",
+    "label": "DLSS 5 预设",
+    "type": "string",
+    "default": "m",
+    "choices": [
+      "default",
+      "j",
+      "k",
+      "l",
+      "m"
+    ],
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-dlss5-style",
+    "label": "DLSS 5 风格",
+    "type": "string",
+    "default": "default",
+    "choices": [
+      "default",
+      "natural",
+      "cinematic"
+    ],
+    "group": "整幅放大",
+    "scope": "video"
+  },
+  {
+    "flag": "--upscale-dlss5-intensity",
+    "label": "DLSS 5 强度",
+    "type": "number",
+    "default": 1.0,
+    "group": "整幅放大",
+    "scope": "video",
+    "min": 0,
+    "max": 2
+  },
+  {
+    "flag": "--tvai-ffmpeg-path",
+    "label": "Topaz FFmpeg 路径",
+    "type": "string",
+    "default": "C:\\Program Files\\Topaz Labs LLC\\Topaz Video\\ffmpeg.exe",
+    "group": "Topaz 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--tvai-model",
+    "label": "Topaz 模型",
+    "type": "string",
+    "default": "iris-2",
+    "group": "Topaz 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--tvai-scale",
+    "label": "Topaz 放大倍数",
+    "type": "integer",
+    "default": 4,
+    "choices": [
+      1,
+      2,
+      4
+    ],
+    "group": "Topaz 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--tvai-args",
+    "label": "Topaz 增强参数",
+    "type": "string",
+    "default": "preblur=0:noise=0:details=0:halo=0:blur=0:compression=0:estimate=8:blend=0.2:device=-2:vram=1:instances=1",
+    "group": "Topaz 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--tvai-workers",
+    "label": "Topaz 并行数",
+    "type": "integer",
+    "default": 2,
+    "group": "Topaz 增强",
+    "scope": "video",
+    "min": 1
+  },
+  {
+    "flag": "--tvai-denoise",
+    "label": "Topaz 前置去噪",
+    "type": "boolean",
+    "default": false,
+    "group": "Topaz 增强",
+    "scope": "video"
+  },
+  {
+    "flag": "--detection-model",
+    "label": "检测模型",
+    "type": "string",
+    "default": "rfdetr-v6",
+    "group": "检测与跟踪",
+    "scope": "common"
+  },
+  {
+    "flag": "--detection-model-path",
+    "label": "检测模型路径",
+    "type": "string",
+    "default": "",
+    "group": "检测与跟踪",
+    "scope": "common"
+  },
+  {
+    "flag": "--detection-score-threshold",
+    "label": "检测置信度阈值",
+    "type": "number",
+    "default": null,
+    "group": "检测与跟踪",
+    "scope": "common",
+    "min": 0,
+    "max": 1
+  },
+  {
+    "flag": "--max-detection-gap",
+    "label": "允许检测缺失帧数",
+    "type": "integer",
+    "default": 2,
+    "group": "检测与跟踪",
+    "scope": "video",
+    "min": 0
+  },
+  {
+    "flag": "--min-detection-duration",
+    "label": "最短检测持续帧数",
+    "type": "integer",
+    "default": 2,
+    "group": "检测与跟踪",
+    "scope": "video",
+    "min": 0
+  },
+  {
+    "flag": "--scene-detection",
+    "label": "场景切换检测",
+    "type": "boolean",
+    "default": true,
+    "negatable": true,
+    "group": "检测与跟踪",
+    "scope": "video"
+  },
+  {
+    "flag": "--vr-mode",
+    "label": "VR 布局",
+    "type": "string",
+    "default": "auto",
+    "choices": [
+      "auto",
+      "off",
+      "sbs",
+      "sbs-fisheye",
+      "tb"
+    ],
+    "group": "VR 视频",
+    "scope": "video"
+  },
+  {
+    "flag": "--stream-port",
+    "label": "流媒体端口",
+    "type": "integer",
+    "default": 8765,
+    "group": "流媒体",
+    "scope": "stream",
+    "min": 1,
+    "max": 65535
+  },
+  {
+    "flag": "--stream-segment-duration",
+    "label": "流媒体分段秒数",
+    "type": "number",
+    "default": 4.0,
+    "group": "流媒体",
+    "scope": "stream",
+    "min": 0.01
+  },
+  {
+    "flag": "--no-browser",
+    "label": "不自动打开浏览器",
+    "type": "boolean",
+    "default": false,
+    "group": "流媒体",
+    "scope": "stream"
+  },
+  {
+    "flag": "--codec",
+    "label": "视频编码",
+    "type": "string",
+    "default": null,
+    "choices": [
+      "hevc",
+      "h264",
+      "av1"
+    ],
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--cq",
+    "label": "编码质量 CQ",
+    "type": "integer",
+    "default": null,
+    "group": "编码与时间范围",
+    "scope": "video",
+    "min": 0,
+    "max": 63
+  },
+  {
+    "flag": "--encoder-settings",
+    "label": "编码器参数",
+    "type": "string",
+    "default": "",
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--lut",
+    "label": "颜色 LUT 路径",
+    "type": "string",
+    "default": "",
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--sharpen",
+    "label": "锐化强度",
+    "type": "number",
+    "default": 0.0,
+    "group": "编码与时间范围",
+    "scope": "video",
+    "min": 0,
+    "max": 1
+  },
+  {
+    "flag": "--retarget-high-fps",
+    "label": "60 帧转 30 帧",
+    "type": "boolean",
+    "default": false,
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--frame-generation",
+    "label": "视频补帧",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "2x"
+    ],
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--fmp4",
+    "label": "可中断播放的 MP4",
+    "type": "boolean",
+    "default": false,
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--segments",
+    "label": "仅处理时间范围",
+    "type": "string",
+    "default": "",
+    "group": "编码与时间范围",
+    "scope": "video"
+  },
+  {
+    "flag": "--post-export-action",
+    "label": "全部导出后的操作",
+    "type": "string",
+    "default": "none",
+    "choices": [
+      "none",
+      "shutdown",
+      "command"
+    ],
+    "group": "导出后操作",
+    "scope": "video"
+  },
+  {
+    "flag": "--post-export-command",
+    "label": "全部导出后的命令",
+    "type": "string",
+    "default": "",
+    "group": "导出后操作",
+    "scope": "video"
+  },
+  {
+    "flag": "--post-export-video-command",
+    "label": "每个视频导出后的命令",
+    "type": "string",
+    "default": "",
+    "group": "导出后操作",
+    "scope": "video"
+  },
+  {
+    "flag": "--benchmark-filter",
+    "label": "性能测试筛选",
+    "type": "string",
+    "default": null,
+    "group": "性能测试",
+    "scope": "benchmark"
+  },
+  {
+    "flag": "--benchmark-video",
+    "label": "性能测试视频（每行一个）",
+    "type": "lines",
+    "default": null,
+    "group": "性能测试",
+    "scope": "benchmark"
+  },
+  {
+    "flag": "--ltx-vae-encoder",
+    "label": "LTX 编码器",
+    "type": "string",
+    "default": "auto",
+    "choices": [
+      "auto",
+      "full",
+      "half",
+      "max"
+    ],
+    "group": "视频修复",
+    "scope": "video"
+  },
+  {
+    "flag": "--ltx-vae-decoder",
+    "label": "LTX 解码器",
+    "type": "string",
+    "default": "auto",
+    "choices": [
+      "auto",
+      "full",
+      "half",
+      "max"
+    ],
+    "group": "视频修复",
+    "scope": "video"
+  }
+]

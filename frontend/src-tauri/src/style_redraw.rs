@@ -56,7 +56,8 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
     let marker = profile["promptId"].as_str().filter(|id| (mode == "mosaic" || mode == "scheme-test") && valid_mosaic_prompt_id(id))
         .map(mosaic_cancel_marker);
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
-        "profile": profile, "cancelPath": marker.as_deref() }), progress).await;
+        "profile": profile, "cancelPath": marker.as_deref(),
+        "jasnaSchema": if profile["engine"] == "jasna" { Some(include_str!("../../src/jasnaCliOptions.json")) } else { None } }), progress).await;
     if let Some(marker) = marker { let _ = fs::remove_file(marker); }
     result
 }

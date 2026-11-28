@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import sys
 import subprocess
-import tempfile
 import threading
 import time
 
@@ -65,62 +64,188 @@ def crops(image, regions, mask, target):
         yield crop, scaled, bounds
 
 
-def run_jasna_command(command, directory):
+JASNA_SCHEMA = []
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
+VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm")
+
+
+def run_jasna_command(command, directory, secrets=()):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    started = last_report = time.monotonic()
-    with tempfile.TemporaryFile() as log:
-        with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
-                              stdout=log, stderr=subprocess.STDOUT, creationflags=flags) as process:
+    tail = bytearray()
+    started = time.monotonic()
+    with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags) as process:
+        def drain():
             while True:
-                try:
-                    code = process.wait(timeout=.5)
-                    break
-                except subprocess.TimeoutExpired:
-                    if time.monotonic() - last_report >= 5:
-                        emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
-                        last_report = time.monotonic()
-        length = log.seek(0, io.SEEK_END)
-        log.seek(max(0, length - 65536))
-        return code, log.read().decode("utf-8", errors="replace")
+                chunk = os.read(process.stdout.fileno(), 4096)
+                if not chunk: break
+                tail.extend(chunk)
+                del tail[:-65536]
+                text = chunk.decode("utf-8", errors="replace")
+                for secret in secrets: text = text.replace(secret, "[许可证码]")
+                for line in text.replace("\r", "\n").splitlines()[-12:]:
+                    if line.strip() and not secrets: emit("status", line[-1200:], sys.__stdout__)
+        reader = threading.Thread(target=drain)
+        reader.start()
+        while True:
+            try:
+                code = process.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
+        reader.join()
+    logs = tail.decode("utf-8", errors="replace")
+    for secret in secrets: logs = logs.replace(secret, "[许可证码]")
+    return code, logs
+
+
+def jasna_values(profile):
+    if not JASNA_SCHEMA: raise ValueError("Jasna 接口清单未加载")
+    values = {"--image-restoration-model-name": "sd-15-jav", "--sd15-steps": profile.get("steps", 25), "--sd15-strength": profile.get("strength", .6),
+              "--sd15-seed": profile.get("seed", 1), "--restoration-model-name": profile.get("model", "basicvsrpp"),
+              "--secondary-restoration": profile.get("secondary", "none")}
+    if "seed" in profile and "cli" not in profile: values["--ltx-seed"] = profile["seed"]
+    advanced = profile.get("cli", {})
+    known = {field["flag"] for field in JASNA_SCHEMA}
+    if not isinstance(advanced, dict) or any(key not in known for key in advanced):
+        raise ValueError("不支持的 Jasna 参数，请更新接口清单")
+    values.update({key: value for key, value in advanced.items() if value != "" and value is not None})
+    return values
+
+
+def jasna_arguments(profile, *, image=False, folder=False, operation="process"):
+    values = jasna_values(profile)
+    defaults = {field["flag"]: field.get("default") for field in JASNA_SCHEMA}
+    def val(key): return values.get(key, defaults.get(key))
+    model = str(val("--restoration-model-name"))
+    ltx = model.startswith("ltx")
+    split = ltx and val("--ltx-auto-split") not in (None, "")
+    video = (not image and operation != "benchmark") or folder
+    if video:
+        if ltx and not split and val("--secondary-restoration") not in ("none", "rtx-super-res"):
+            raise ValueError("LTX 局部增强仅支持关闭或 RTX Super Resolution")
+        segments = bool(val("--segments"))
+        if segments and folder: raise ValueError("时间范围仅支持单个视频")
+        conflicts = []
+        if segments:
+            conflicts += [key for key in ("--fmp4", "--retarget-high-fps") if val(key)]
+            if split: conflicts.append("--ltx-auto-split")
+            conflicts += [key for key in ("--frame-generation", "--upscale") if val(key) not in (None,"none")]
+            if operation == "stream": conflicts.append("流媒体")
+        if split:
+            conflicts += [key for key in ("--fmp4",) if val(key)]
+            conflicts += [key for key in ("--frame-generation", "--upscale") if val(key) not in (None,"none")]
+        if operation == "stream":
+            conflicts += [key for key in ("--fmp4", "--retarget-high-fps") if val(key)]
+            conflicts += [key for key in ("--frame-generation", "--upscale") if val(key) not in (None,"none")]
+        if conflicts: raise ValueError("当前处理方式不能同时使用：" + "、".join(dict.fromkeys(conflicts)))
+        clip = int(val("--max-clip-size"))
+        overlap = int(val("--temporal-overlap"))
+        if overlap and overlap * 2 >= clip: raise ValueError("时间重叠帧数的两倍必须小于最大处理帧数")
+        for key in ("--max-detection-gap", "--min-detection-duration"):
+            if int(val(key)) >= clip: raise ValueError("检测跟踪帧数必须小于最大处理帧数")
+    command = []
+    for field in JASNA_SCHEMA:
+        key, scope = field["flag"], field["scope"]
+        if key not in values: continue
+        if scope == "image" and not (image or folder): continue
+        if scope == "video" and not video: continue
+        if scope == "folder" and not folder: continue
+        if scope == "stream" and operation != "stream": continue
+        if scope == "benchmark" and operation != "benchmark": continue
+        if key.startswith("--ltx-") and not ltx: continue
+        if key in ("--compile-basicvsrpp", "--denoise") and ltx and not split: continue
+        if key.startswith("--rtx-") and val("--secondary-restoration") != "rtx-super-res": continue
+        if key.startswith("--tvai-") and val("--secondary-restoration") != "tvai": continue
+        if key.startswith("--upscale-rtx-") and val("--upscale") != "rtx-super-res": continue
+        if key.startswith("--upscale-dlss5-") and val("--upscale") != "dlss5": continue
+        if key.startswith("--upscale-") and val("--upscale") == "none": continue
+        value = values[key]
+        if field["type"] == "boolean":
+            if type(value) is not bool: raise ValueError(field["label"] + "必须是开关")
+            if value: command.append(key)
+            elif field.get("negatable"): command.append("--no-" + key[2:])
+            continue
+        if field["type"] in ("integer", "number"):
+            try:
+                number = float(value)
+                if not np.isfinite(number) or (field["type"] == "integer" and not number.is_integer()): raise ValueError()
+                if "min" in field and number < field["min"]: raise ValueError()
+                if "max" in field and number > field["max"]: raise ValueError()
+            except (ValueError, TypeError, OverflowError): raise ValueError(field["label"] + "数值超出范围") from None
+            value = int(number) if field["type"] == "integer" else number
+        if "choices" in field and str(value) not in [str(choice) for choice in field["choices"]]:
+            raise ValueError(field["label"] + "选项无效")
+        if field["type"] == "lines":
+            for line in str(value).splitlines():
+                if line.strip(): command.extend([key, line.strip()])
+        else: command.extend([key, str(value)])
+    return command
 
 
 def process_jasna(profile):
-    source = Path(profile.get("input", ""))
-    directory = Path(profile.get("outputDirectory", ""))
-    if not source.is_absolute() or not source.is_file():
-        raise ValueError("请选择存在的图片或视频文件")
-    if not directory.is_absolute():
-        raise ValueError("请选择绝对路径的输出目录")
+    operation = profile.get("operation", "process")
     executable = Path(profile.get("executable", ""))
-    if not executable.is_absolute() or not executable.is_file():
-        raise ValueError("请选择官方 Jasna 程序")
-    image = source.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
-    output = directory / (source.stem + ".jasna-" + str(profile["promptId"])[:8] + (".png" if image else ".mkv"))
-    if output.exists() or output.resolve() == source.resolve():
-        raise ValueError("结果文件已存在，请重新运行以生成新的结果文件")
-    command = [str(executable), "--input", str(source), "--output", str(output)]
-    if image:
-        steps, strength = int(profile.get("steps", 25)), float(profile.get("strength", .6))
-        if not 1 <= steps <= 100 or not .05 <= strength <= .7:
-            raise ValueError("步数须为 1–100，去噪强度须为 0.05–0.70")
-        command += ["--image-restoration-model-name", "sd-15-jav", "--sd15-steps", str(steps),
-                    "--sd15-strength", str(strength), "--sd15-seed", str(int(profile.get("seed", 1))), "--sd15-variants", "1"]
-    else:
-        model = profile.get("model", "basicvsrpp")
-        secondary = profile.get("secondary", "none")
-        if model not in ("basicvsrpp", "ltx") or secondary not in ("none", "unet-4x", "rtx-super-res"):
-            raise ValueError("不支持的修复模型或放大方式")
-        command += ["--restoration-model-name", model, "--secondary-restoration", secondary]
-        if model == "ltx":
-            command += ["--ltx-seed", str(int(profile.get("seed", 1)))]
-    directory.mkdir(parents=True, exist_ok=True)
+    if not executable.is_absolute() or not executable.is_file(): raise ValueError("请选择官方 Jasna 程序")
+    if operation in ("help", "version", "activation-status", "activate"):
+        arguments = {"help": ["--help"], "version": ["--version"], "activation-status": ["--activation-status"]}
+        code_value = str(profile.get("licenseCode", "")).strip()
+        if operation == "activate":
+            if not code_value: raise ValueError("请填写许可证码")
+            args = ["--license-code", code_value] + (["--online"] if profile.get("online") else [])
+        else: args = arguments[operation]
+        # Credentials are never returned in task history or progress.
+        code, logs = run_jasna_command([str(executable), *args], executable.parent, (code_value,) if code_value else ())
+        if code_value: logs = logs.replace(code_value, "[许可证码]")
+        if code: raise RuntimeError("官方 Jasna 执行失败。" + logs[-6000:])
+        return {"path": "", "paths": [], "log": logs}
+    if operation not in ("process", "stream", "benchmark"): raise ValueError("不支持的 Jasna 操作")
+    source = Path(profile.get("input", ""))
+    if operation != "benchmark" and (not source.is_absolute() or not source.exists()):
+        raise ValueError("请选择存在的图片、视频或文件夹")
+    folder = operation != "benchmark" and source.is_dir()
+    image = operation != "benchmark" and source.suffix.lower() in IMAGE_SUFFIXES and not folder
+    if operation == "stream" and (folder or image): raise ValueError("流媒体仅支持单个视频")
+    if operation != "benchmark" and not (folder or image or source.suffix.lower() in VIDEO_SUFFIXES):
+        raise ValueError("不支持的图片或视频格式")
+    args = jasna_arguments(profile, image=image, folder=folder, operation=operation)
+    command = [str(executable)]
+    output = None
+    if operation == "benchmark": command.append("--benchmark")
+    else: command += ["--input", str(source)]
+    if operation == "stream": command.append("--stream")
+    if operation == "process":
+        directory = Path(profile.get("outputDirectory", ""))
+        if not directory.is_absolute(): raise ValueError("请选择绝对路径的输出目录")
+        # A stable token lets official LTX/range checkpoints be reused after interruption.
+        token = str(profile.get("outputToken", profile["promptId"]))
+        if not token or any(c not in "0123456789abcdef-" for c in token.lower()): raise ValueError("结果编号无效")
+        values = jasna_values(profile)
+        extension = ".png" if image else ".mp4" if values.get("--fmp4") else ".mkv"
+        output = directory / (source.stem + ".jasna-" + token[:8] + ("" if folder else extension))
+        variants = int(values.get("--sd15-variants", 1)) if image else 1
+        expected = [output.with_stem(output.stem + f"_v{i}") for i in range(1, variants+1)] if variants > 1 else [output]
+        if any(path.exists() for path in expected) and not profile.get("resume"):
+            raise ValueError("结果文件已存在，请重新运行以生成新的结果文件")
+        if output.resolve() == source.resolve(): raise ValueError("输出不能覆盖输入")
+        if folder and (output.resolve().is_relative_to(source.resolve())): raise ValueError("输出目录不能位于输入文件夹内")
+        directory.mkdir(parents=True, exist_ok=True)
+        command += ["--output", str(output)]
+    command += args
+    if "--log-level" not in command: command += ["--log-level", "info"]
     emit("status", "官方 Jasna 正在处理文件", sys.__stdout__)
     code, logs = run_jasna_command(command, executable.parent)
-    if code:
-        raise RuntimeError("官方 Jasna 执行失败。" + logs[-3000:])
-    if not output.is_file():
-        raise RuntimeError("官方 Jasna 未生成结果，请检查其检测、授权和模型日志")
-    return {"path": str(output), "log": logs[-6000:]}
+    if code: raise RuntimeError("官方 Jasna 执行失败。" + logs[-6000:])
+    paths = []
+    if output is not None:
+        if folder:
+            paths = [str(path) for path in sorted(output.rglob("*")) if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES + VIDEO_SUFFIXES] if output.is_dir() else []
+        else:
+            paths = [str(path) for path in expected if path.is_file()]
+            if len(paths) != len(expected): raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
+        if not paths: raise RuntimeError("官方 Jasna 未生成结果，请检查其检测、授权和模型日志")
+    return {"path": str(output) if folder else (paths[0] if paths else ""), "paths": paths, "log": logs,
+            "unchanged": "No mosaics detected" in logs and not folder}
 
 
 def restore(image, mask, regions, profile):
@@ -185,6 +310,8 @@ def restore(image, mask, regions, profile):
 
 def run(data):
     profile = data["profile"]
+    global JASNA_SCHEMA
+    if data.get("jasnaSchema"): JASNA_SCHEMA = json.loads(data["jasnaSchema"])
     sys.path.insert(0, str(Path.cwd()))
     if profile.get("packages"):
         import site
@@ -206,7 +333,7 @@ def run(data):
             if code:
                 missing.append("官方授权检查失败：" + message[-1200:])
             else:
-                authorization = "已激活（由官方验证）"
+                authorization = message.strip() or "已激活（由官方验证）"
         emit("result", {"ready": not missing, "missing": missing, "authorization": authorization})
         return
     if missing:

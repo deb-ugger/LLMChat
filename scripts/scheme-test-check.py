@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("scheme", Path(__file__).resolve().parents[1] / "frontend/src-tauri/src/scheme_test.py")
 worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
+worker.JASNA_SCHEMA = json.loads((Path(__file__).resolve().parents[1] / "frontend/src/jasnaCliOptions.json").read_text(encoding="utf-8"))
 
 class SchemeContracts(unittest.TestCase):
     def test_only_selected_visible_pixels_change(self):
@@ -65,7 +66,7 @@ class JasnaContracts(unittest.TestCase):
                 worker.run({"profile":{"engine":"jasna","executable":sys.executable,"inspect":True}})
             value = json.loads(output.getvalue())["value"]
             self.assertTrue(value["ready"])
-            self.assertEqual(value["authorization"], "已激活（由官方验证）")
+            self.assertEqual(value["authorization"], message)
             self.assertEqual(command.call_args.args[0], [sys.executable,"--activation-status"])
 
     def test_image_cli_keeps_original_and_routes_parameters(self):
@@ -98,15 +99,16 @@ class JasnaContracts(unittest.TestCase):
                 return 0,"complete"
             with patch.object(worker,"run_jasna_command",side_effect=official) as process:
                 worker.process_jasna({"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":sys.executable,
-                    "promptId":"abcdef12-1234-1234-1234-123456789abc","model":"ltx","secondary":"unet-4x","seed":99})
+                    "promptId":"abcdef12-1234-1234-1234-123456789abc","model":"ltx","secondary":"rtx-super-res","seed":99})
             command = process.call_args.args[0]
             self.assertEqual(command[command.index("--restoration-model-name")+1],"ltx")
-            self.assertEqual(command[command.index("--secondary-restoration")+1],"unet-4x")
+            self.assertEqual(command[command.index("--secondary-restoration")+1],"rtx-super-res")
             self.assertEqual(command[command.index("--ltx-seed")+1],"99")
             self.assertNotIn("--sd15-steps",command)
 
     def test_process_logs_are_bounded(self):
-        code, logs = worker.run_jasna_command([sys.executable,"-B","-c","print('x'*100000)"],Path(sys.executable).parent)
+        with patch.object(worker,"emit"):
+            code, logs = worker.run_jasna_command([sys.executable,"-B","-c","print('x'*100000)"],Path(sys.executable).parent)
         self.assertEqual(code,0)
         self.assertLessEqual(len(logs.encode()),65536)
         self.assertTrue(logs.rstrip().endswith("x"))
@@ -114,13 +116,117 @@ class JasnaContracts(unittest.TestCase):
     def test_missing_program_and_official_error_remain_visible(self):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/"input.png";Image.new("RGB",(20,20)).save(source)
-            profile={"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":"","promptId":"job"}
+            profile={"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":"","promptId":"12345678-1234-1234-1234-123456789abc"}
             with self.assertRaisesRegex(ValueError,"官方 Jasna"):
                 worker.process_jasna(profile)
             profile["executable"]=sys.executable
             with patch.object(worker,"run_jasna_command",return_value=(1,"License required")):
                 with self.assertRaisesRegex(RuntimeError,"License required"):
                     worker.process_jasna(profile)
+
+
+    def test_ltx_rejects_unet_and_allows_auto_split(self):
+        with self.assertRaisesRegex(ValueError,"LTX 局部增强"):
+            worker.jasna_arguments({"model":"ltx","secondary":"unet-4x"})
+        args = worker.jasna_arguments({"model":"ltx-4step","secondary":"unet-4x","cli":{"--ltx-auto-split":"12"}})
+        self.assertIn("--ltx-auto-split",args)
+        self.assertIn("ltx-4step",args)
+        args=worker.jasna_arguments({"model":"basicvsrpp","cli":{"--ltx-auto-split":"12","--segments":"1-2"}})
+        self.assertNotIn("--ltx-auto-split",args)
+
+    def test_video_ignores_invalid_image_fields(self):
+        args = worker.jasna_arguments({"steps":"", "strength":"broken", "seed":"", "cli":{}})
+        self.assertNotIn("--sd15-steps",args)
+        self.assertNotIn("--ltx-seed",args)
+        with self.assertRaisesRegex(ValueError,"图片采样步数"):
+            worker.jasna_arguments({"steps":"", "cli":{}},image=True)
+
+    def test_parameter_scope_and_negative_boolean(self):
+        cli={"--fp16":False,"--scene-detection":False,"--ltx-fast":True,"--stream-port":"9000","--benchmark-video":"one.mp4\ntwo.mp4"}
+        args=worker.jasna_arguments({"cli":cli})
+        self.assertIn("--no-fp16",args)
+        self.assertIn("--no-scene-detection",args)
+        for key in ("--ltx-fast","--stream-port","--benchmark-video"):self.assertNotIn(key,args)
+        args=worker.jasna_arguments({"cli":cli},operation="benchmark")
+        self.assertEqual(args.count("--benchmark-video"),2)
+        args=worker.jasna_arguments({"cli":cli},operation="stream")
+        self.assertIn("--stream-port",args)
+
+    def test_incompatible_modes_and_numeric_limits(self):
+        for cli in ({"--segments":"1-2","--fmp4":True}, {"--segments":"1-2","--upscale":"span"},
+                    {"--max-clip-size":"10","--temporal-overlap":"8"}, {"--sharpen":"NaN"},
+                    {"--detection-score-threshold":"2"}, {"--batch-size":"1.5"}):
+            with self.subTest(cli=cli), self.assertRaises(ValueError): worker.jasna_arguments({"cli":cli})
+        with self.assertRaisesRegex(ValueError,"不支持"):
+            worker.jasna_arguments({"cli":{"--arbitrary-shell-command":"x"}})
+
+    def test_multiple_image_outputs_and_missing_variant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"image.png";Image.new("RGB",(8,8)).save(source)
+            profile={"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":sys.executable,
+                     "promptId":"abcdef12-1234-1234-1234-123456789abc","cli":{"--sd15-variants":"2","--sd15-freeu":False}}
+            def official(command,cwd):
+                output=Path(command[command.index("--output")+1])
+                for i in (1,2): Image.new("RGB",(8,8)).save(output.with_stem(output.stem+f"_v{i}"))
+                self.assertIn("--no-sd15-freeu",command)
+                return 0,"No mosaics detected; writing input unchanged"
+            with patch.object(worker,"run_jasna_command",side_effect=official): result=worker.process_jasna(profile)
+            self.assertEqual(len(result["paths"]),2);self.assertTrue(result["unchanged"])
+            self.assertEqual(result["path"],result["paths"][0])
+            Path(result["paths"][1]).unlink()
+            profile["resume"]=True
+            with patch.object(worker,"run_jasna_command",return_value=(0,"done")),self.assertRaisesRegex(RuntimeError,"全部结果"):
+                worker.process_jasna(profile)
+
+    def test_folder_stream_benchmark_and_queries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"inputs";source.mkdir();Image.new("RGB",(8,8)).save(source/"a.png")
+            profile={"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":sys.executable,
+                     "promptId":"abcdef12-1234-1234-1234-123456789abc","cli":{"--output-pattern":"{original}_out"}}
+            def folder(command,cwd):
+                output=Path(command[command.index("--output")+1]);output.mkdir()
+                Image.new("RGB",(8,8)).save(output/"a_out.png")
+                return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=folder):result=worker.process_jasna(profile)
+            self.assertTrue(Path(result["path"]).is_dir());self.assertEqual(len(result["paths"]),1)
+            profile["operation"]="stream"
+            with self.assertRaisesRegex(ValueError,"单个视频"):worker.process_jasna(profile)
+            source=Path(directory)/"a.mp4";source.write_bytes(b"fixture");profile["input"]=str(source)
+            for operation,flag in (("stream","--stream"),("benchmark","--benchmark"),("help","--help"),("version","--version"),("activation-status","--activation-status")):
+                profile["operation"]=operation
+                with patch.object(worker,"run_jasna_command",return_value=(0,"official")) as process:
+                    result=worker.process_jasna(profile)
+                self.assertIn(flag,process.call_args.args[0]);self.assertNotIn("--output",process.call_args.args[0])
+                self.assertEqual(result["paths"],[])
+            profile.update(operation="activate",licenseCode="private-key",online=True)
+            with patch.object(worker,"run_jasna_command",return_value=(0,"activated private-key")) as process:
+                result=worker.process_jasna(profile)
+            self.assertIn("--online",process.call_args.args[0]);self.assertNotIn("private-key",result["log"])
+
+    def test_every_schema_field_has_a_cli_route(self):
+        self.assertEqual(len(worker.JASNA_SCHEMA),71)
+        for field in worker.JASNA_SCHEMA:
+            flag=field["flag"]
+            if flag=="--secondary-restoration": value="none"
+            elif flag=="--restoration-model-name": value="basicvsrpp"
+            elif field["type"]=="boolean":value=True
+            elif "choices" in field:value=field["choices"][0]
+            elif field["default"] not in (None,""):value=field["default"]
+            elif field["type"] in ("integer","number"):value=max(field.get("min",1),1)
+            else:value="fixture"
+            profile={"cli":{flag:value}}
+            if flag.startswith("--ltx-"):profile["model"]="ltx"
+            if flag.startswith("--rtx-"):profile["secondary"]="rtx-super-res"
+            if flag.startswith("--tvai-"):profile["secondary"]="tvai"
+            if flag in ("--upscale-height","--upscale-strength"):profile["cli"]["--upscale"]="span"
+            if flag.startswith("--upscale-rtx-"):profile["cli"]["--upscale"]="rtx-super-res"
+            if flag.startswith("--upscale-dlss5-"):profile["cli"]["--upscale"]="dlss5"
+            if flag=="--temporal-overlap":profile["cli"][flag]=8
+            if flag=="--max-clip-size":profile["cli"][flag]=90
+            operation="stream" if field["scope"]=="stream" else "benchmark" if field["scope"]=="benchmark" else "process"
+            with self.subTest(flag=flag):
+                args=worker.jasna_arguments(profile,image=field["scope"]=="image",folder=field["scope"]=="folder",operation=operation)
+                self.assertIn(flag,args)
 
 
 def model_checks(engine_filter=None):
