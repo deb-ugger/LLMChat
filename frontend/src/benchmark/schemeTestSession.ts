@@ -10,6 +10,7 @@ export type SchemeTestResult = { id: string; image: AnnotatedImage; engine: Sche
 export type SchemeTestSession = {
   path: string; activeId: string; selected: string[]; engines: SchemeId[]; seed: number;
   search: string; page: number; controlsHidden: boolean; maxPerRow: number; status: string;
+  collapsedEnvironments?: SchemeId[];
   history: Record<string, SchemeMaskHistory>;
   uploads: { image: AnnotatedImage; blob: Blob }[];
   results: SchemeTestResult[];

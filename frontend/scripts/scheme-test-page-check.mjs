@@ -9,9 +9,9 @@ import JSZip from "jszip";
 const schemeMock = [
   "export const schemeChoices=[{id:'illustrious-line-refine',label:'Illustrious · 轮廓重绘'},{id:'illustrious',label:'Illustrious · 动漫局部修复'},{id:'aletheia',label:'Aletheia',description:'ONNX 马赛克修复，使用手动蒙版。需要项目源码和 mosaic.onnx。'},{id:'codeformer',label:'CodeFormer',description:'人脸补全实验，需要对齐的人脸及模型权重。'},{id:'hentai',label:'hent-AI · ONNX 检测',description:'检测框可用于其他修复方案。'}];",
   "export const isExternalScheme=id=>id!=='illustrious-line-refine'&&id!=='illustrious';",
-  "export const readSchemeEnvironments=()=>({aletheia:{project:'a',python:'python'},codeformer:{project:'c',python:'python'}});",
-  "export const discoverSchemeEnvironments=async()=>({});export const mergeSchemeEnvironments=saved=>saved;export const saveSchemeEnvironments=()=>{};",
-  "export const inspectScheme=id=>{window.inspections.push(id);return new Promise((resolve,reject)=>window.inspectResolvers[id]={resolve,reject});};",
+  "export const readSchemeEnvironments=()=>JSON.parse(localStorage.getItem('fixture-environments')||'null')??({aletheia:{project:'a',python:'python'},codeformer:{project:'c',python:'python'},hentai:{project:'h',python:'python'}});",
+  "export const discoverSchemeEnvironments=async()=>({});export const mergeSchemeEnvironments=saved=>saved;export const saveSchemeEnvironments=value=>localStorage.setItem('fixture-environments',JSON.stringify(value));",
+  "export const inspectScheme=id=>{window.inspections.push(id);if(window.activeInspections)return Promise.reject(Error('已有 AI 风格重绘任务正在运行'));window.activeInspections++;window.peakInspections=Math.max(window.peakInspections,window.activeInspections);return new Promise((resolve,reject)=>window.inspectResolvers[id]={resolve,reject}).finally(()=>window.activeInspections--);};",
   "export const cancelScheme=async()=>{};",
   "export async function runScheme(input){window.runs.push({engine:input.engine,seed:input.seed,boxes:input.boxes,promptId:input.promptId});if(input.engine==='codeformer'||input.engine==='hentai')throw Error('模拟失败');return {blob:await window.imageBlob()};}",
 ].join("\n");
@@ -24,7 +24,7 @@ const entry = [
   "import React,{StrictMode} from 'react';import{createRoot}from'react-dom/client';",
   "import{SchemeTestPage}from'./components/SchemeTestPage';import{getAppDownloads}from'./appDownloads';",
   "import'./styles.css';import'./unityOffline.css';",
-  "window.inspections=[];window.inspectResolvers={};window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];",
+  "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];",
   "window.appGuards=new Set();window.closeSafely=async()=>{for(const guard of window.appGuards)await guard();};",
   "window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
@@ -94,24 +94,50 @@ try {
   await page.getByRole("status").filter({hasText:"接口检测完成：2 个通过，0 个待处理"}).waitFor();
   assert.equal(await internal.locator(".scheme-test-scheme-badge").getAttribute("data-tone"),"ok");
   await page.getByRole("button",{name:"环境检测",exact:true}).click();
+  await page.waitForFunction(()=>window.activeInspections===1);
+  assert.deepEqual(await page.evaluate(()=>window.inspections),["aletheia"],"exclusive native worker receives one probe at a time");
+  await page.evaluate(()=>window.inspectResolvers.aletheia.resolve({ready:true,missing:[]}));
   await page.waitForFunction(()=>window.inspections.length===2);
+  await page.evaluate(()=>window.inspectResolvers.codeformer.resolve({ready:true,missing:[]}));
+  await page.waitForFunction(()=>window.inspections.length===3);
+  await page.evaluate(()=>window.inspectResolvers.hentai.resolve({ready:true,missing:[]}));
+  await page.getByRole("status").filter({hasText:"环境检测完成：3 个通过，0 个待处理"}).waitFor();
+  assert.deepEqual(await external.locator(".scheme-test-scheme-badge").evaluateAll(nodes=>nodes.map(node=>node.dataset.tone)),["ok","ok","ok"]);
+  assert.equal(await page.evaluate(()=>window.peakInspections),1);
   assert.equal(await page.evaluate(()=>window.comfyChecks),1,"two selected internal schemes share one ComfyUI call; external detection does not repeat it");
-  await page.evaluate(()=>{window.inspectResolvers.aletheia.resolve({ready:true,missing:[]});window.inspectResolvers.codeformer.reject(Error("接口故障"));});
-  await page.getByRole("status").filter({hasText:"环境检测完成：1 个通过，2 个待处理"}).waitFor();
+  await page.getByRole("button",{name:"环境检测",exact:true}).click();await page.waitForFunction(()=>window.inspections.length===4);
+  await page.evaluate(()=>window.inspectResolvers.aletheia.reject(Error("接口故障")));
+  await page.waitForFunction(()=>window.inspections.length===5);await page.evaluate(()=>window.inspectResolvers.codeformer.resolve({ready:true,missing:[]}));
+  await page.waitForFunction(()=>window.inspections.length===6);await page.evaluate(()=>window.inspectResolvers.hentai.resolve({ready:true,missing:[]}));
+  await page.getByRole("status").filter({hasText:"环境检测完成：2 个通过，1 个待处理"}).waitFor();
+  assert.deepEqual((await page.evaluate(()=>window.inspections)).slice(3),["aletheia","codeformer","hentai"],"failed first probe does not skip later schemes");
   const aletheia=external.locator("[data-scheme-id='aletheia']");
-  assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("data-tone"),"ok");
-  assert.equal(await external.locator("[data-scheme-id='codeformer'] .scheme-test-scheme-badge").getAttribute("title"),"接口故障");
+  assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("title"),"接口故障");
+  assert.equal(await external.locator("[data-scheme-id='codeformer'] .scheme-test-scheme-badge").getAttribute("data-tone"),"ok");
   await aletheia.getByRole("textbox",{name:"源码目录",exact:true}).fill("configured-a");
   assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("title"),"待检查");
+  await aletheia.locator(".scheme-test-scheme-badge").click();assert.equal(await aletheia.getByRole("checkbox").isChecked(),true);
+  await aletheia.getByRole("button",{name:"收起 Aletheia 配置",exact:true}).click();
+  assert.equal(await aletheia.locator(".scheme-test-scheme-env").isVisible(),false);assert.equal(await aletheia.getByRole("checkbox").isChecked(),true);
+  await page.keyboard.press("Space");assert.equal(await aletheia.locator(".scheme-test-scheme-env").isVisible(),true);
+  assert.equal(await aletheia.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"configured-a");
+  await aletheia.getByRole("button",{name:"收起 Aletheia 配置",exact:true}).click();
   const detector=external.locator("[data-scheme-id='hentai']");
   await detector.getByRole("checkbox").uncheck();assert.equal(await detector.locator(".scheme-test-scheme-env,.scheme-test-scheme-badge").count(),0);
   await detector.getByRole("checkbox").check();assert.equal(await detector.locator(".scheme-test-scheme-env").count(),1);
   const divider=page.getByRole("separator",{name:"调整方案栏宽度",exact:true});
+  const seed=page.getByRole("textbox",{name:"测试种子",exact:true});
+  assert.equal(await seed.getAttribute("type"),"text");assert.match(await seed.getAttribute("title"),/复现.*4294967295/);
+  await seed.fill("111");await seed.fill("0111");assert.equal(await seed.inputValue(),"111");
+  await seed.fill("4294967296");assert.equal(await seed.inputValue(),"4294967295");
+  await seed.fill("-1");assert.equal(await seed.inputValue(),"4294967295");await seed.fill("1.5");assert.equal(await seed.inputValue(),"4294967295");
+  await seed.fill("");assert.equal(await seed.inputValue(),"0");
+  await divider.focus();await page.keyboard.press("End");assert.ok((await seed.boundingBox()).width<=89,"seed field remains short even in a wide sidebar");
   await divider.focus();await page.keyboard.press("Home");
   assert.ok(await controls.evaluate(element=>element.scrollWidth<=element.clientWidth+1),"minimum-width sidebar does not overflow horizontally");
   await divider.dblclick();
   await rows().first().getByRole("checkbox").check();await rows().nth(1).getByRole("checkbox").check();
-  await page.getByRole("spinbutton",{name:"测试种子",exact:true}).fill("42");
+  await seed.fill("42");
   await stage().locator("img").waitFor();
   await stage().focus();await page.keyboard.press("v");
   await stage().locator("rect[data-mosaic-box]").click();
@@ -155,8 +181,13 @@ try {
   await page.waitForFunction(()=>[...document.querySelectorAll(".scheme-result:not(.scheme-result-original) .image-canvas-stage img")].filter(image=>image.naturalWidth===800).length===3);
   assert.equal(await page.evaluate(()=>window.runs.length),0,"restoring results never restarts model work");
   await page.getByRole("button",{name:"展开测试方案",exact:true}).click();
-  assert.equal(await page.getByRole("spinbutton",{name:"测试种子",exact:true}).inputValue(),"42");
+  assert.equal(await page.getByRole("textbox",{name:"测试种子",exact:true}).inputValue(),"42");
   assert.equal(await page.locator(".scheme-test-scheme-stack input:checked").count(),5);
+  const restoredEnvironment=page.locator("[data-scheme-id='aletheia']");
+  assert.equal(await restoredEnvironment.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).getAttribute("aria-expanded"),"false");
+  assert.equal(await restoredEnvironment.locator(".scheme-test-scheme-env").isVisible(),false);
+  await restoredEnvironment.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).click();
+  assert.equal(await restoredEnvironment.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"configured-a");
   assert.equal(await stage().locator("rect[data-mosaic-box]").getAttribute("x"),"41");
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("");
   await page.getByRole("button",{name:"下一页",exact:true}).click();
@@ -179,5 +210,5 @@ try {
 
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);
   assert.deepEqual(errors,[]);
-  console.log("Scheme page checks passed: categorized sidebar, select-all toggle, scoped checks with one shared ComfyUI call, inline status/environment edits and minimum width; global seed and selected ZIP; real IndexedDB restore of images/results/masks/settings without automatic reruns.");
+  console.log("Scheme page checks passed: all selected environments probe sequentially under an exclusive-worker gate, failure continuation, independent checkbox/config folding and fold persistence, canonical seed range/leading zeros/compact width; existing ComfyUI, ZIP and IndexedDB restore behavior.");
 } finally {await browser.close();}
