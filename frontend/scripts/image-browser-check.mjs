@@ -1,8 +1,21 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import ts from "typescript";
+
+// Browser IPC mocks do not enforce Tauri ACL. Check the actual window grants too.
+const capabilityDirectory = new URL("../src-tauri/capabilities/", import.meta.url);
+const capabilities = await Promise.all((await readdir(capabilityDirectory)).filter(name => name.endsWith(".json"))
+  .map(async name => JSON.parse(await readFile(new URL(name, capabilityDirectory), "utf8"))));
+for (const window of ["main", "game-benchmark", "game-benchmark-review"]) {
+  const grants = new Set(capabilities.filter(capability => capability.windows?.some(label => label === "*" || label === window))
+    .flatMap(capability => capability.permissions.map(permission => typeof permission === "string" ? permission : permission.identifier)));
+  assert.ok(grants.has("dialog:allow-save") || grants.has("dialog:default"), window + " can open the native Save dialog");
+  assert.ok(grants.has("allow-write-file-bytes"), window + " can write the chosen image/result file");
+  assert.ok(!grants.has("dialog:deny-save"), window + " does not deny Save");
+}
+console.log("Image Save dialog and file-write capabilities verified for main, test and comparison windows.");
 
 const bundled = await build({
   stdin: { contents: `export * from './components/ImageBrowser'; export * from './components/ImageMaskTools';

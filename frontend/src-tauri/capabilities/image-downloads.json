@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "image-downloads",
+  "description": "Save images and results from local image viewer windows",
+  "windows": ["main", "game-benchmark", "game-benchmark-review"],
+  "permissions": ["dialog:allow-save", "allow-write-file-bytes"]
+}
