@@ -1,3 +1,4 @@
+import { CopyImageMenuItem } from "./ImageContextMenu";
 import { ImageCanvas } from "./ImageCanvas";
 import { benchmarkBlockingReason, useBenchmarkRunning } from "../benchmark/benchmarkRunner";
 import { getFixedMenuPoint, getLayoutRect, getLayoutViewport } from "../viewportLayout";
@@ -31,6 +32,11 @@ import { isUnityImageReviewable, unityImageReviewChecked } from "../unityImageFi
 
 export const ImagePreviewReaderContext = createContext<ImagePreviewReader | undefined>(undefined);
 
+function readOriginalForCopy(project: UnityProject, image: UnityImage, reader?: ImagePreviewReader) {
+  const signal = new AbortController().signal;
+  return reader ? reader(image, false, false, signal) : readUnitySourceImage(project, image, signal);
+}
+
 function ignoresImageNavigation(event: ReactKeyboardEvent<HTMLElement>) {
   return event.defaultPrevented || event.nativeEvent.isComposing ||
     !!(event.target as Element).closest("input, select, textarea, [contenteditable]");
@@ -55,7 +61,7 @@ function galleryArrowDestination(index: number, key: string, length: number, col
 const previewZoomStep = 0.25;
 const previewZoomMax = 4;
 
-const ImagePreview = memo(function ImagePreview({ project, image, translated, compact = false, full = false, enabled = true, zoom = 1, threshold = 50, activeRegion = -1, keyboardPane, onRegion, onOpen, onMenu }: { project: UnityProject; image: UnityImage; translated: boolean; compact?: boolean; full?: boolean; enabled?: boolean; zoom?: number; threshold?: number; activeRegion?: number; keyboardPane?: boolean; onRegion?: (index: number) => void; onOpen?: () => void; onMenu?: (x: number, y: number) => void }) {
+const ImagePreview = memo(function ImagePreview({ project, image, translated, compact = false, full = false, enabled = true, zoom = 1, threshold = 50, activeRegion = -1, keyboardPane, onRegion, onOpen, onMenu }: { project: UnityProject; image: UnityImage; translated: boolean; compact?: boolean; full?: boolean; enabled?: boolean; zoom?: number; threshold?: number; activeRegion?: number; keyboardPane?: boolean; onRegion?: (index: number) => void; onOpen?: () => void; onMenu?: (x: number, y: number, src: string) => void }) {
   const reader=useContext(ImagePreviewReaderContext);
   const key = unityImagePreviewKey(project, image, translated, compact);
   const figure = useRef<HTMLElement>(null); const [visible, setVisible] = useState(!compact);
@@ -94,7 +100,7 @@ const ImagePreview = memo(function ImagePreview({ project, image, translated, co
     : full ? image.width * zoom : Math.min(image.width, 130 * ratio);
   const content = <><img src={displayUrl} alt={`${image.name} ${translated ? "译图" : "原图"}`} draggable={false} onError={event => {if(event.currentTarget.currentSrc===displayUrl)setLoaded({ key,url:displayUrl,error: "图片解码失败，请检查原图缓存或重新扫描" });}} />{!compact && onRegion && (!translated||unityImageUsesRegionMask(image)) && <svg viewBox={`0 0 ${image.width} ${image.height}`} preserveAspectRatio="none" className="unity-image-region-overlay" aria-label="图片文字区域">{image.regions.map((region, index) => translated && !effectiveRegions[index].selected ? null : <rect key={index} x={region.x0} y={region.y0} width={Math.max(1, region.x1 - region.x0)} height={Math.max(1, region.y1 - region.y0)} role="button" tabIndex={0} aria-label={`区域 ${index + 1}：${region.text}`} className={activeRegion === index ? "is-active" : ""} onClick={() => onRegion(index)} onFocus={() => onRegion(index)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onRegion(index); } }} />)}</svg>}</>;
   return <GameImagePreviewFrame ref={figure} keyboardPane={keyboardPane} className={keyboardPane ? "unity-image-inline-preview" : undefined}
-    aria-label={keyboardPane ? (translated ? "译图预览" : "原图预览") : undefined} onDoubleClick={onOpen} onContextMenu={event => { if (onMenu) { event.preventDefault(); event.stopPropagation(); onMenu(event.clientX, event.clientY); } }}
+    aria-label={keyboardPane ? (translated ? "译图预览" : "原图预览") : undefined} onDoubleClick={onOpen} onContextMenu={event => { if (onMenu) { event.preventDefault(); event.stopPropagation(); onMenu(event.clientX, event.clientY, displayUrl); } }}
     caption={!compact && <><span>{previewLabel}</span>{opaqueUrl && <label data-tooltip="原图完全透明；忽略透明度只改变预览，不改写原图缓存"><input type="checkbox" checked={ignoreAlpha} onChange={event => setIgnoreAlpha(event.target.checked)} />忽略透明度</label>}{keyboardPane && <div className="unity-image-preview-zoom" role="group" aria-label={previewLabel + "缩放"}
         onDoubleClick={event => event.stopPropagation()}>
         <output aria-label={previewLabel + "相对适配比例"}>{Math.round(inlineZoom * 100)}%</output>
@@ -183,6 +189,7 @@ export function unityGalleryRect(start: { x: number; y: number }, point: { x: nu
 }
 
 function ImageGallery({ query, project, images, allImages, filterKey, refreshKey, hidden, disabled, onSelect, onQueueRedraw, onView, onOpen }: { query: string; project: UnityProject; images: UnityImage[]; allImages: UnityImage[]; filterKey: string; refreshKey:number; hidden: boolean; disabled: boolean; onSelect: (images: UnityImage[], value: boolean) => void; onQueueRedraw: (images: UnityImage[], value: boolean) => void; onView: (id: string) => void; onOpen: (id: string, items: readonly UnityImage[]) => void }) {
+  const reader = useContext(ImagePreviewReaderContext);
   const [selected, setSelected] = useState(new Set<string>()), [page, setPage] = useState(0);
   const [focusId, setFocusId] = useState<string>();
   const [snapshot, setSnapshot] = useState(() => images.map(image => ({ id: image.id, selected: imageWorkChecked(image) })));
@@ -301,7 +308,7 @@ function ImageGallery({ query, project, images, allImages, filterKey, refreshKey
       <button type="button" className="unity-btn" disabled={currentPage === pages - 1} onClick={() => changePage(currentPage + 1)}>下一页</button>
       <button type="button" className="unity-btn" disabled={currentPage === pages - 1} onClick={() => changePage(currentPage + 10)}>+10 页</button>
     </div>
-    {menu && <div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}><button role="menuitem" onClick={() => { setMenu(null); onOpen(menu.id, displayed); }}>查看原图</button><button role="menuitem" onClick={() => { setMenu(null); onView(menu.id); }}>查看详情</button><ImageRedrawQueueAction images={chosen} disabled={disabled}
+    {menu && <div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}><CopyImageMenuItem read={() => readOriginalForCopy(project, allImages.find(image => image.id === menu.id)!, reader)} onSelect={() => setMenu(null)} /><button role="menuitem" onClick={() => { setMenu(null); onOpen(menu.id, displayed); }}>查看原图</button><button role="menuitem" onClick={() => { setMenu(null); onView(menu.id); }}>查看详情</button><ImageRedrawQueueAction images={chosen} disabled={disabled}
       onChange={(items, value) => { setMenu(null); onQueueRedraw(items, value); }} /></div>}
   </div>;
 }
@@ -435,7 +442,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const confirmation = useGameActionConfirm(text => onArchiveMessage(text)); const confirm = confirmation.confirm;
   const imageListId = useId();
   const [viewer, setViewer] = useState<{ id: string; translated: boolean; allowDetails: boolean; order?: readonly string[] } | null>(null);
-  const [previewMenu, setPreviewMenu] = useState<{ id: string; translated: boolean; x: number; y: number } | null>(null);
+  const [previewMenu, setPreviewMenu] = useState<{ id: string; translated: boolean; src: string; x: number; y: number } | null>(null);
   const openViewer = (id: string, translated: boolean, allowDetails: boolean, order?: readonly UnityImage[]) => {
     setPreviewMenu(null);
     setViewer({ id, translated, allowDetails, order: order?.map(item => item.id) });
@@ -470,6 +477,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     { kind: "image"; file?: string; id: string; locate?: boolean; origin?: ImageResultGroup }) & { x: number; y: number }) | null>(null);
   const groupMenu = listMenu?.kind === "group" ? listMenu : null;
   const imageMenu = listMenu?.kind === "image" ? listMenu : null;
+  const imageMenuImage = imageMenu && project?.images?.find(item => item.id === imageMenu.id);
   const openImageFolder = async (file: string) => {
     setListMenu(null);
     if (!project?.root) return;
@@ -881,7 +889,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         {(failureDetail || failuresByImage.has(image.id)) && <p className="unity-offline-error" role="alert">
           {failureDetail || failuresByImage.get(image.id)}
         </p>}
-        <div className="unity-image-previews" key={project.folder + ":" + image.id}><ImagePreview keyboardPane project={project} image={image} translated={false} enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={() => openViewer(image.id, false, false)} onMenu={(x, y) => setPreviewMenu({ id: image.id, translated: false, ...getFixedMenuPoint(x, y, 170, 70) })} /><ImagePreview keyboardPane project={project} image={image} translated enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={image.renderedFile ? () => openViewer(image.id, true, false) : undefined} onMenu={image.renderedFile ? (x, y) => setPreviewMenu({ id: image.id, translated: true, ...getFixedMenuPoint(x, y, 170, 70) }) : undefined} /></div>
+        <div className="unity-image-previews" key={project.folder + ":" + image.id}><ImagePreview keyboardPane project={project} image={image} translated={false} enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={() => openViewer(image.id, false, false)} onMenu={(x, y, src) => setPreviewMenu({ id: image.id, translated: false, src, ...getFixedMenuPoint(x, y, 170, 70) })} /><ImagePreview keyboardPane project={project} image={image} translated enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={image.renderedFile ? () => openViewer(image.id, true, false) : undefined} onMenu={image.renderedFile ? (x, y, src) => setPreviewMenu({ id: image.id, translated: true, src, ...getFixedMenuPoint(x, y, 170, 70) }) : undefined} /></div>
         <div className="unity-image-regions" aria-label="识别区域" onKeyDown={navigateRegions}>
           <div className="unity-image-region-table-head">
             <strong>识别区域 <small>{visibleRegions.length}{onlyReview ? ` / ${regionRows.length}` : ""}</small></strong>
@@ -952,6 +960,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     {groupMenu&&createPortal(<div className="unity-gallery-menu" role="menu" aria-label={`${groupMenu.label}图片操作`} style={{left:groupMenu.x,top:groupMenu.y}}><button role="menuitem" onClick={()=>{const group=groupMenu.group;setListMenu(null);requestFilter(()=>{setGalleryScope(group);setGalleryVisited(true);setGallery(true);setReturnToGallery(false);});}}>批量查看：{groupMenu.label}</button><ImageRedrawQueueAction
       images={groups[groupMenu.group].items} disabled={disabled || !!archiveBusy} onChange={queueRedraw} /></div>,document.body)}
     {imageMenu && createPortal(<div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: imageMenu.x, top: imageMenu.y }}>
+      {project && imageMenuImage && <CopyImageMenuItem read={() => readOriginalForCopy(project, imageMenuImage, reader)} onSelect={() => setListMenu(null)} />}
       {imageMenu.origin && <button type="button" role="menuitem" onClick={() => {
         const group = imageMenu.origin!;
         setListMenu(null);
@@ -967,7 +976,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
       <ImageRedrawQueueAction images={images.filter(item => item.id === imageMenu.id)} disabled={disabled || !!archiveBusy} onChange={queueRedraw} />
       {imageMenu.file && <button type="button" role="menuitem" onClick={() => void openImageFolder(imageMenu.file!)}>在文件夹中打开</button>}
     </div>, document.body)}
-    {previewMenu && <div className="unity-gallery-menu" role="menu" aria-label="预览图片操作" style={{ left: previewMenu.x, top: previewMenu.y }}><button role="menuitem" onClick={() => openViewer(previewMenu.id, previewMenu.translated, false)}>{previewMenu.translated ? "查看译图" : "查看原图"}</button></div>}
+    {previewMenu && <div className="unity-gallery-menu" role="menu" aria-label="预览图片操作" style={{ left: previewMenu.x, top: previewMenu.y }}><CopyImageMenuItem disabled={!previewMenu.src} read={async () => { const response = await fetch(previewMenu.src); if (!response.ok) throw new Error("读取图片失败"); return response.blob(); }} onSelect={() => setPreviewMenu(null)} /><button role="menuitem" onClick={() => openViewer(previewMenu.id, previewMenu.translated, false)}>{previewMenu.translated ? "查看译图" : "查看原图"}</button></div>}
     {active && project && viewer && viewerImage && <TranslationImageViewer key={viewer.id + String(viewer.translated)} project={project} image={viewerImage} translated={viewer.translated} threshold={confidenceThreshold}
       onPrevious={previousViewerId ? showResult => navigateViewer(previousViewerId, showResult) : undefined}
       onNext={nextViewerId ? showResult => navigateViewer(nextViewerId, showResult) : undefined}

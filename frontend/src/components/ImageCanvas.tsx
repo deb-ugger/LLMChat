@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import "./imageBrowser.css";
+import { readImageElement, useImageContextMenu } from "./ImageContextMenu";
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const minimapMax = 120;
@@ -103,6 +104,7 @@ export function ImageCanvasViewport({ onWheelZoom, ...props }: ComponentPropsWit
   onWheelZoom?: (event: WheelEvent) => void;
 }) {
   const element = useRef<HTMLDivElement>(null), wheel = useRef(onWheelZoom); wheel.current = onWheelZoom;
+  const context = useImageContextMenu();
   useEffect(() => {
     const area = element.current;
     if (!area) return;
@@ -114,12 +116,17 @@ export function ImageCanvasViewport({ onWheelZoom, ...props }: ComponentPropsWit
     area.addEventListener("wheel", onWheel, { passive: false });
     return () => area.removeEventListener("wheel", onWheel);
   }, []);
-  return <div {...props} ref={node => {
+  return <><div {...props} onContextMenu={props.onContextMenu ?? (event => {
+    if ((event.target as Element).closest('[data-image-context-menu="custom"]')) return;
+    const content = element.current?.querySelector<HTMLDivElement>(".image-canvas-stage");
+    const picture = content && canvasPicture(content);
+    if (picture) context.open(event, () => readImageElement(picture));
+  })} ref={node => {
     element.current = node;
     const ref = props.ref;
     if (typeof ref === "function") return ref(node);
     if (ref) ref.current = node;
-  }} className={["image-canvas-viewport", props.className].filter(Boolean).join(" ")} />;
+  }} className={["image-canvas-viewport", props.className].filter(Boolean).join(" ")} />{context.element}</>;
 }
 
 /** Fit-image canvas with a shared overview and bounded default panning. */
@@ -342,7 +349,7 @@ export function ImageCanvasMinimap({ map, onNavigate }: { map: ImageCanvasMap; o
   return <div className={open ? "image-canvas-minimap" : "image-canvas-minimap-toggle"} data-image-canvas-controls=""
     role="group" aria-label="画布导航" onPointerDown={event => event.stopPropagation()}
     onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
-    onDoubleClick={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}>
+    onDoubleClick={event => event.stopPropagation()} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}>
     {open ? <>
       <button type="button" className="image-canvas-minimap-close" aria-label="收起小地图" data-tooltip="收起小地图" onClick={toggle}>×</button>
       <button ref={image} type="button" className="image-canvas-minimap-image" style={{ width: map.mapW, height: map.mapH }}

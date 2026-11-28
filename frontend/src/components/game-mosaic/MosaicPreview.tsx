@@ -1,3 +1,4 @@
+import { copyImage } from "../../clipboard";
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { mosaicModelLabels, type MosaicBox, type MosaicModel } from "../../gameMosaic";
 import { getFixedMenuPoint } from "../../viewportLayout";
@@ -10,23 +11,6 @@ import { UnityDescriptionSelect } from "../UnityDescriptionSelect";
 import type { MosaicPreviewProps, ResultVersion } from "./mosaicWorkbenchTypes";
 
 const redrawModels = Object.keys(mosaicModelLabels) as MosaicModel[];
-const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-
-async function clipboardPng(blob: Blob): Promise<Blob> {
-  const header = new Uint8Array(await blob.slice(0, pngSignature.length).arrayBuffer());
-  if (pngSignature.every((byte, index) => header[index] === byte)) {
-    return blob.type === "image/png" ? blob : blob.slice(0, blob.size, "image/png");
-  }
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
-    return await canvas.convertToBlob({ type: "image/png" });
-  } finally {
-    bitmap.close();
-  }
-}
-
 function MosaicResultImage({ src, alt }: { src: string; alt: string }) {
   return <div className="game-mosaic-preview-viewport">
     <ImageCanvas className="game-mosaic-image-area" stageClassName="unity-image-stage game-mosaic-stage">
@@ -197,7 +181,7 @@ export function MosaicPreview({ active, activeResult, visibleCount, paneVisible,
     copyMenu.current?.hidePopover();
     if (!blob) return;
     try {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": clipboardPng(blob) })]);
+      await copyImage(blob);
       showAppNotice("已复制图片");
     } catch (error) {
       showAppNotice("复制图片失败：" + (error instanceof Error ? error.message : String(error)), "error");

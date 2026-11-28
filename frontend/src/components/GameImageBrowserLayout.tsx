@@ -3,10 +3,11 @@ import { useId, useLayoutEffect, useRef, useState, type KeyboardEventHandler, ty
 import { createPortal } from "react-dom";
 import { usePersistedWidth } from "../hooks/usePersistedWidth";
 import { ImageBrowser } from "./ImageBrowser";
+import type { ListImageReader } from "./ImageContextMenu";
 export { ImagePreviewFrame as GameImagePreviewFrame, focusImagePreview as focusGameImagePreview } from "./ImageBrowser";
 import { GamePageNumber } from "./GamePageNumber";
 
-export function GameImageSplit({ listId, listRef, listLabel, listClassName, widthKey, onListKeyDown, onPreviewKeyDown, list, children }: {
+export function GameImageSplit({ listId, listRef, listLabel, listClassName, widthKey, onListKeyDown, onPreviewKeyDown, getListImage, list, children }: {
   listId: string;
   listRef?: Ref<HTMLDivElement>;
   listLabel: string;
@@ -14,6 +15,7 @@ export function GameImageSplit({ listId, listRef, listLabel, listClassName, widt
   widthKey: string;
   onListKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   onPreviewKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+  getListImage?: ListImageReader;
   list: ReactNode;
   children: ReactNode;
 }) {
@@ -31,7 +33,7 @@ export function GameImageSplit({ listId, listRef, listLabel, listClassName, widt
     return () => observer.disconnect();
   }, []);
   return <ImageBrowser ref={body} className="unity-image-body"
-    list={list} onListKeyDown={onListKeyDown} onPreviewKeyDown={onPreviewKeyDown}
+    list={list} onListKeyDown={onListKeyDown} onPreviewKeyDown={onPreviewKeyDown} getListImage={getListImage}
     listProps={{ id: listId, ref: listRef, className: ["unity-image-list", listClassName].filter(Boolean).join(" "),
       style: { width: listWidth.width }, "aria-label": listLabel, tabIndex: onListKeyDown ? 0 : undefined }}
     divider={<button type="button" role="separator" aria-orientation="vertical" aria-controls={listId} aria-label="调整图片列表宽度"

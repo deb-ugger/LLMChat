@@ -6,16 +6,16 @@ import ts from "typescript";
 
 const bundled = await build({
   stdin: { contents: `export * from './components/ImageBrowser'; export * from './components/ImageMaskTools';
-    export {imageCanvasMap,imageCanvasPanLimit} from './components/ImageCanvas'; export { renderToStaticMarkup } from 'react-dom/server';`,
+    export {imageCanvasMap,imageCanvasPanLimit} from './components/ImageCanvas'; export { renderToStaticMarkup } from 'react-dom/server'; export {createElement} from 'react';`,
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "tsx" },
   bundle: true, write: false, platform: "node", format: "esm", loader: { ".css": "empty" },
   packages: "external",
 });
 // Resolve React from this project while keeping the regression check entirely in memory.
-const code = bundled.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom\/server)"/g,
+const code = bundled.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?)"/g,
   (_, name) => `from ${JSON.stringify(import.meta.resolve(name))}`);
 const { ImageBrowser, ImagePreviewFrame, routeImageBrowserKey, runImageToolShortcut, ImageMaskToolbar,
-  MaskResizeControls, imageCanvasMap, imageCanvasPanLimit, renderToStaticMarkup } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+  MaskResizeControls, imageCanvasMap, imageCanvasPanLimit, renderToStaticMarkup, createElement } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 
 const target = (kind = "preview") => ({ closest(selector) {
   if (selector === "[data-game-image-preview-pane]") return kind === "outside" ? null : this;
@@ -68,14 +68,9 @@ assert.equal(activeImage.id, "image-0");
 const beginning = groupedEvent("PageUp"); groupNavigation(beginning);
 assert.equal(beginning.defaultPrevented, true, "page boundaries do not scroll the containing page");
 
-let listCalls = 0, previewCalls = 0;
-const browser = ImageBrowser({ list: "list", children: "picture", onListKeyDown: () => listCalls++, onPreviewKeyDown: () => previewCalls++ });
-browser.props.onKeyDown(event("ArrowRight"));
-assert.equal(previewCalls, 1);
-assert.equal(listCalls, 0, "preview navigation does not run the list adapter twice");
-const listPane = browser.props.children[0].props.children[0];
-listPane.props.onKeyDown(event("ArrowDown"));
-assert.equal(listCalls, 1);
+const browserMarkup = renderToStaticMarkup(createElement(ImageBrowser, {list: "list", children: "picture"}));
+assert.match(browserMarkup, /image-browser-list/);
+assert.match(browserMarkup, /role="menuitem"[^>]*>复制图片/);
 let focused;
 const frame = ImagePreviewFrame({ keyboardPane: true, children: "picture" });
 const focusTarget = target();
@@ -131,7 +126,8 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
         const [viewer,setViewer]=useState(false),[editing,setEditing]=useState(false);
         window.setPanEditing=setEditing;
         const sampleSet={images:Array.from({length:45},(_,i)=>({...image,id:'sample-'+i,name:'sample-'+i+'.svg'})),read};
-        return <><button onClick={()=>setViewer(true)}>打开全屏测试</button><ImageBrowser className="fixture-browser" list={<button id="list-item">图片一</button>}
+        return <><button onClick={()=>setViewer(true)}>打开全屏测试</button><ImageBrowser className="fixture-browser" list={<button id="list-item" data-image-id="full">图片一</button>}
+          getListImage={target=>target.closest('[data-image-id]')?read:undefined}
           onListKeyDown={e=>{window.events.push('navigate:'+e.key);e.preventDefault()}}>
           <ImagePreviewFrame keyboardPane className="fixture-frame">
             <ImageCanvas editing={editing} className="image-canvas-fit fixture-pan"><img src={src} alt="test"/></ImageCanvas>
@@ -139,8 +135,9 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
         </ImageBrowser><div className="fixture-dataset"><TrainingDatasetImage image={image} read={read} masks={masks}
           editable busy={false} onChange={async next=>{window.events.push('masks:'+JSON.stringify(next));setMasks(next)}}
           onUndo={()=>window.events.push('undo')} canUndo onRedo={()=>window.events.push('redo')} canRedo
-          onPreview={()=>{}} onContextMenu={()=>{}} /></div>
+          onPreview={()=>{}} /></div>
           <div className="fixture-samples"><SampleSetContents data={sampleSet}/></div>
+          <ImageCanvas className="fixture-crop" style={{width:200,height:150}}><canvas width="320" height="240" ref={node=>{if(node){const ctx=node.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,320,240);}}}/></ImageCanvas>
           {viewer&&<GameImageViewer title="test.svg" resultLabel="去码结果"
             views={[{label:'原图',width:800,height:600,src},{label:'去码结果',width:800,height:600,
               render:zoom=><div style={{width:800*zoom,height:600*zoom}}><img src={src} alt="custom result" style={{width:'100%',height:'100%'}}/></div>}]}
@@ -172,6 +169,29 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     </style><div id="root"></div>`);
     await page.addScriptTag({ content: fixture.outputFiles.find(file => file.path.endsWith(".js")).text });
     await page.waitForFunction(() => document.querySelector(".training-dataset-canvas img")?.complete);
+    await page.evaluate(() => {
+      window.clipboardImages = [];
+      window.copyNotices = [];
+      window.addEventListener("llmchat:notice", event => window.copyNotices.push(event.detail));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { async write(items) {
+        for (const item of items) {
+          const bitmap = await createImageBitmap(await item.getType("image/png"));
+          window.clipboardImages.push([bitmap.width, bitmap.height]); bitmap.close();
+        }
+      } } });
+      if (!globalThis.ClipboardItem) globalThis.ClipboardItem = class { constructor(data) { this.data=data; } getType(type) {return Promise.resolve(this.data[type]);} };
+    });
+    async function copyFrom(target, expected) {
+      const before = await page.evaluate(() => window.clipboardImages.length);
+      await target.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "复制图片", exact: true }).click();
+      await page.waitForFunction(count => window.clipboardImages.length > count || window.copyNotices.some(notice => notice.kind === "error"), before);
+      assert.deepEqual(await page.evaluate(() => window.copyNotices.filter(notice => notice.kind === "error")), []);
+      assert.deepEqual(await page.evaluate(() => window.clipboardImages.at(-1)), expected, "copy uses the full image rather than the rendered thumbnail");
+    }
+    await copyFrom(page.locator("#list-item"), [800,600]);
+    await copyFrom(page.locator(".fixture-pan > .image-canvas-stage > img"), [800,600]);
+    await copyFrom(page.locator(".training-dataset-canvas-image"), [800,600]);
     await page.locator(".fixture-frame").focus();
     await page.keyboard.press("ArrowRight");
     assert.ok((await page.evaluate(() => window.events)).includes("navigate:ArrowRight"));
@@ -237,6 +257,10 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     assert.ok((await page.evaluate(() => window.events)).some(item => item.includes('[101,100,301,300]')), "selected masks move by one original pixel");
     await page.keyboard.press("Shift+ArrowDown");
     assert.ok((await page.evaluate(() => window.events)).some(item => item.includes('[101,110,301,310]')), "Shift moves masks by ten pixels");
+    await canvas.locator("rect[data-mosaic-box]").click({button:"right"});
+    assert.ok(await page.getByRole("menuitem", {name:"复制图片",exact:true}).isVisible());
+    assert.ok(await page.getByRole("menuitem", {name:"删除框",exact:true}).isVisible(), "copy preserves mask actions");
+    await page.keyboard.press("Escape"); await canvas.focus();
     await page.keyboard.press("b");
     assert.equal(await canvas.getAttribute("data-drawing"), "true");
     await page.keyboard.press("v");
@@ -293,6 +317,8 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     const viewer = page.locator(".unity-original-viewer");
     await viewer.locator(".image-canvas-minimap").waitFor({ state: "visible" });
     const viewerImage = viewer.locator(".unity-viewer-bitmap > img");
+    await copyFrom(viewerImage, [800,600]);
+    await viewer.locator(".unity-original-viewer-body").focus();
     const viewerBefore = await viewerImage.boundingBox();
     await drag(viewer.locator(".unity-original-viewer-body"),60,35);
     assert.ok((await viewerImage.boundingBox()).x > viewerBefore.x+30, "fullscreen fitted images use the same default pan behavior");
@@ -313,7 +339,21 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     await page.waitForFunction(() => document.querySelector('.fixture-samples .image-sample-set-preview header strong')?.textContent === 'sample-40.svg');
     await page.keyboard.press("PageUp");
     await page.waitForFunction(() => document.querySelector('.fixture-samples .image-sample-set-preview header strong')?.textContent === 'sample-20.svg');
+    await copyFrom(page.locator('.fixture-crop canvas'), [320,240]);
+    await page.evaluate(() => {
+      window.isTauri = true; window.nativeClipboard = [];
+      window.__TAURI_INTERNALS__ = { async invoke(command,args) {
+        window.nativeClipboard.push({command,args});
+        if(command==='plugin:image|new')return 7;
+      } };
+    });
+    await page.locator('#list-item').click({button:'right'});
+    await page.getByRole('menuitem',{name:'复制图片',exact:true}).click();
+    await page.waitForFunction(()=>window.nativeClipboard.some(call=>call.command==='plugin:resources|close'));
+    const native=await page.evaluate(()=>window.nativeClipboard.map(({command,args})=>({command,width:args?.width,height:args?.height,bytes:args?.rgba?.length,rid:args?.rid,image:args?.image})));
+    assert.deepEqual(native.map(call=>call.command),['plugin:image|new','plugin:clipboard-manager|write_image','plugin:resources|close']);
+    assert.equal(native[0].width,800);assert.equal(native[0].height,600);assert.equal(native[0].bytes,800*600*4);
     assert.deepEqual(errors, []);
-    console.log("Browser checks passed: default pan, half-visible bounds, live minimap/close/open, paging, fullscreen, mask alignment and editing shortcuts.");
+    console.log("Browser checks passed: full-image clipboard menus, preserved mask actions, default pan, half-visible bounds, live minimap, paging, fullscreen and editing shortcuts.");
   } finally { await browser.close(); }
 }

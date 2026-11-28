@@ -2,6 +2,7 @@ import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from ".
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getFixedMenuPoint } from "../viewportLayout";
+import { CopyImageMenuItem, readImageElement } from "./ImageContextMenu";
 
 export type GameImageView = {
   label: string;
@@ -43,7 +44,7 @@ export function GameImageViewer({ title, views, initialIndex = 0, resultLabel, o
   closeOnEscape?: boolean;
 }) {
   const [index, setIndex] = useState(initialIndex);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; picture: HTMLImageElement | SVGImageElement | HTMLCanvasElement } | null>(null);
   const showResult = index > 0 && views.length > 1;
   const view = showResult ? views[Math.min(index, views.length - 1)] : views[0];
   const { width, height } = view;
@@ -109,7 +110,8 @@ export function GameImageViewer({ title, views, initialIndex = 0, resultLabel, o
           }} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}
           onContextMenu={event => {
             event.preventDefault(); event.stopPropagation();
-            if (onDetails && (event.target as Element).closest("img")) setMenu(getFixedMenuPoint(event.clientX, event.clientY, 170, 70));
+            const picture = bitmap.current?.querySelector<HTMLImageElement | SVGImageElement | HTMLCanvasElement>("img, image, canvas");
+            if (picture) setMenu({ ...getFixedMenuPoint(event.clientX, event.clientY, 170, onDetails ? 80 : 44), picture });
           }}>
           <div className="image-canvas-scroll-track" style={{ paddingInline: canvasPadding.padX, paddingBlock: canvasPadding.padY }}>
             <div ref={bitmap} className="image-canvas-stage" style={{ width: width * zoom, height: "render" in view ? undefined : height * zoom }}>
@@ -120,8 +122,9 @@ export function GameImageViewer({ title, views, initialIndex = 0, resultLabel, o
         {minimap && <ImageCanvasMinimap map={minimap} onNavigate={panToImagePoint} />}
       </div>
     </section>
-    {menu && onDetails && <div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}>
-      <button type="button" role="menuitem" onClick={onDetails}>查看详情</button>
+    {menu && <div className="image-copy-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}>
+      <CopyImageMenuItem read={() => readImageElement(menu.picture)} onSelect={() => setMenu(null)} />
+      {onDetails && <button type="button" role="menuitem" onClick={onDetails}>查看详情</button>}
     </div>}
   </div>, document.body);
 }

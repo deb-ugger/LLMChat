@@ -1,4 +1,5 @@
 import type { ComponentPropsWithRef, KeyboardEventHandler, PointerEventHandler, ReactNode } from "react";
+import { useImageContextMenu, type ListImageReader } from "./ImageContextMenu";
 import "./imageBrowser.css";
 
 const previewPane = "[data-game-image-preview-pane]";
@@ -14,26 +15,36 @@ export function routeImageBrowserKey(event: Parameters<KeyboardEventHandler<HTML
   navigate(event);
 }
 
-export function ImageBrowser({ list, listProps, divider, children, onListKeyDown, onPreviewKeyDown, ...props }:
+export function ImageBrowser({ list, listProps, divider, children, onListKeyDown, onPreviewKeyDown, getListImage, ...props }:
   ComponentPropsWithRef<"div"> & {
     list: ReactNode;
     listProps?: ComponentPropsWithRef<"div">;
     divider?: ReactNode;
     onListKeyDown?: KeyboardEventHandler<HTMLDivElement>;
     onPreviewKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+    /** Read the full image for the clicked row, independently of its thumbnail/selection. */
+    getListImage?: ListImageReader;
   }) {
+  const context = useImageContextMenu();
   return <div {...props} className={["image-browser", props.className].filter(Boolean).join(" ")} onKeyDown={event => {
     props.onKeyDown?.(event);
     if (list != null) routeImageBrowserKey(event, onPreviewKeyDown ?? onListKeyDown);
   }}>
     {list != null && <>
       <div {...listProps} className={["image-browser-list", listProps?.className].filter(Boolean).join(" ")}
+        onContextMenu={event => {
+          listProps?.onContextMenu?.(event);
+          if (event.defaultPrevented) return;
+          const read = getListImage?.(event.target as Element);
+          if (read) context.open(event, read);
+        }}
         onKeyDown={event => { listProps?.onKeyDown?.(event); if (!event.defaultPrevented) onListKeyDown?.(event); }}>
         {list}
       </div>
       {divider}
     </>}
     {children}
+    {context.element}
   </div>;
 }
 
@@ -49,6 +60,7 @@ export function ImagePreviewFrame({ caption, fallback, children, keyboardPane, .
 }) {
   return <figure {...props} tabIndex={keyboardPane ? 0 : props.tabIndex}
     data-game-image-preview-pane={keyboardPane ? "" : undefined}
+    data-image-context-menu={props.onContextMenu ? "custom" : undefined}
     onPointerDown={keyboardPane ? event => { focusImagePreview(event); props.onPointerDown?.(event); } : props.onPointerDown}>
     {caption && <figcaption>{caption}</figcaption>}
     {children ? <div className="unity-image-preview-surface">{children}</div> : fallback}

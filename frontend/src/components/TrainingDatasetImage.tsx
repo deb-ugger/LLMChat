@@ -1,6 +1,4 @@
-import { Image as NativeImage } from "@tauri-apps/api/image";
-import { isTauri } from "@tauri-apps/api/core";
-import { writeImage } from "@tauri-apps/plugin-clipboard-manager";
+import { copyImage } from "../clipboard";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import type { AnnotatedImage, AnnotatedSampleSet } from "../benchmark/imageSampleSet";
 import { datasetParts, type DatasetPart } from "../benchmark/trainingDatasets";
@@ -9,6 +7,7 @@ import { getFixedMenuPoint } from "../viewportLayout";
 import { showAppNotice } from "./AppNotice";
 import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
 import { ImageMaskToolbar, MaskResizeControls, runImageToolShortcut } from "./ImageMaskTools";
+import { CopyImageMenuItem } from "./ImageContextMenu";
 import "../gameMosaic.css";
 
 export type DatasetMask = { box: MosaicBox; part: DatasetPart | "" };
@@ -36,21 +35,8 @@ export function SamplePicture({ image, read }: { image: AnnotatedImage; read: An
 }
 
 export async function copyDatasetPicture(image: AnnotatedImage, read: AnnotatedSampleSet["read"]) {
-  const blob = await read(image, new AbortController().signal);
-  const bitmap = await createImageBitmap(blob);
-  try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("无法读取图片像素");
-    context.drawImage(bitmap, 0, 0);
-    if (isTauri()) {
-      const native = await NativeImage.new(new Uint8Array(context.getImageData(0, 0, bitmap.width, bitmap.height).data.buffer), bitmap.width, bitmap.height);
-      try { await writeImage(native); } finally { await native.close(); }
-    } else {
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": await canvas.convertToBlob({ type: "image/png" }) })]);
-    }
-    showAppNotice("已复制图片", "success");
-  } finally { bitmap.close(); }
+  await copyImage(await read(image, new AbortController().signal));
+  showAppNotice("已复制图片", "success");
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -59,7 +45,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
   image: AnnotatedImage; galleryIndex?: number; galleryTotal?: number; read: AnnotatedSampleSet["read"]; masks: DatasetMask[]; editable: boolean; busy: boolean; status?: string;
   onChange: (masks: DatasetMask[]) => Promise<void>; onUndo: () => void; canUndo: boolean;
   onRedo: () => void; canRedo: boolean;
-  onPreview: () => void; onContextMenu: (event: MouseEvent<HTMLDivElement>) => void; readOnlyHint?: string;
+  onPreview: () => void; onContextMenu?: (event: MouseEvent<HTMLDivElement>) => void; readOnlyHint?: string;
 }) {
   const picture = useSamplePicture(image, read);
   const table = useRef<HTMLDivElement>(null);
@@ -278,7 +264,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
       <div className="image-canvas-scroll-track" style={{
         paddingInline: canvasPadding.padX,
         paddingBlock: canvasPadding.padY,
-      }}><div ref={bitmap} className="training-dataset-canvas-image game-mosaic-stage" style={{ width: image.width * zoom, height: image.height * zoom }}>
+      }}><div ref={bitmap} className="training-dataset-canvas-image game-mosaic-stage image-canvas-stage" style={{ width: image.width * zoom, height: image.height * zoom }}>
         {picture.url ? <img src={picture.url} alt={image.name} draggable={false} /> : <span>{picture.failed ? "图片读取失败" : "正在读取图片…"}</span>}
         <svg viewBox={`0 0 ${image.width} ${image.height}`} className={editable && tool !== null ? "is-editing" : undefined} aria-label="去码蒙版"
           style={tool === "select" ? { cursor: panning ? "grabbing" : "grab" } : undefined}>
@@ -290,7 +276,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
           onContextMenu={event => {
             if (!editable || busy) return;
             event.preventDefault(); event.stopPropagation();
-            selectMask(index); menuPosition(contextMenu.current,event.clientX,event.clientY,88);
+            selectMask(index); menuPosition(contextMenu.current,event.clientX,event.clientY,120);
           }} onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); selectMask(index); }
           }} />)}
@@ -329,6 +315,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
         aria-checked={current.current[selected]?.part === part} onClick={() => updatePart(selectedRef.current,part)}>{label}</button>)}
     </div>
     <div ref={contextMenu} popover="auto" className="unity-gallery-menu" role="menu" aria-label="蒙版操作" style={{inset:"auto",margin:0}} onKeyDown={event => event.stopPropagation()}>
+      <CopyImageMenuItem read={() => read(image, new AbortController().signal)} onSelect={() => { contextMenu.current?.hidePopover(); viewport.current?.focus({ preventScroll: true }); }} />
       <button type="button" role="menuitem" onClick={() => {const r=contextMenu.current!.getBoundingClientRect();choosePart(selectedRef.current,r.left,r.top);}}>改部位</button>
       <button type="button" role="menuitem" onClick={() => remove(selectedRef.current)}>删除框</button>
     </div>

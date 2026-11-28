@@ -1545,7 +1545,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
         start: () => pausedRedraw ? startRedraw(pausedRedraw, true) : generate(listRedraw, [model], "automatic"),
         startGroup: () => generate(redrawGroup, [model]), clear: clearRedraw,
       }} unresolvedRefineFailures={unresolvedRefineFailures} retryCount={retryCount} />, controls)}
-    <MosaicGroupTree listId={listId} filterMenu={filterMenu}
+    <MosaicGroupTree listId={listId} readImage={image => read(image, new AbortController().signal)} filterMenu={filterMenu}
       toolbarActions={<MosaicDatasetExport disabled={actionsDisabled || testing} read={read} total={images.length}
         snapshot={() => {
           const current = applyMosaicDrafts(latestRows.current, mosaicDraftsOf(gamePath));

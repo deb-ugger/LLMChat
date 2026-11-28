@@ -6,6 +6,7 @@ import type { UnityImage } from "../../unityOffline";
 import { GameImageFilter, GameImageFilterOptions, GameImageListPagination, GameImageSplit, type GameImageFilters } from "../GameImageBrowserLayout";
 import { SearchHighlight } from "../SearchHighlight";
 import { MosaicImageBadges } from "./MosaicImageBadges";
+import { CopyImageMenuItem } from "../ImageContextMenu";
 import { MosaicOriginalSelectionTarget } from "./MosaicOriginalGallery";
 import type { MosaicGroupMenu, RefineMovement, Result } from "./mosaicWorkbenchTypes";
 
@@ -18,6 +19,7 @@ export const mosaicGroupCollapsed = (collapsed: Partial<Record<string, boolean>>
 
 type Props = {
   listId: string;
+  readImage: (image: UnityImage) => Promise<Blob>;
   toolbarActions?: ReactNode;
   filterMenu: RefObject<HTMLDivElement | null>;
   filters: { query: string; needle: string; scope: string; imageFilters: GameImageFilters; failuresOnly: boolean };
@@ -53,7 +55,7 @@ type Props = {
   children: ReactNode;
 };
 
-export function MosaicGroupTree({ listId, toolbarActions, filterMenu, filters, onImageFiltersChange, onQueryChange,
+export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu, filters, onImageFiltersChange, onQueryChange,
   onToggleFailureFilter, counts, active, groups, ordered, refineChanges, groupPages, setGroupPages, collapsed, setCollapsed,
   listView, setListView, originalGallery, onBrowsePreviewKeyDown, actionsDisabled, getRow, isAdopted, draftChanges, imageStatus, refineMovementFor,
   isRefineRetrying, selectPreview, setMosaicChecked, groupMenu, openGroupMenu, closeGroupMenu, deleteGroup, children }: Props) {
@@ -63,6 +65,7 @@ export function MosaicGroupTree({ listId, toolbarActions, filterMenu, filters, o
   const [keyboardTarget, setKeyboardTarget] = useState<string>();
   const [selectionTarget, setSelectionTarget] = useState<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement>(null);
+  const [menuImage, setMenuImage] = useState<UnityImage>();
 
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
@@ -171,6 +174,11 @@ export function MosaicGroupTree({ listId, toolbarActions, filterMenu, filters, o
       <div className="game-mosaic-selection-slot" ref={setSelectionTarget} />
     </div>
     <GameImageSplit listId={listId} listLabel="去码图片列表" listClassName="game-mosaic-list" widthKey="game-mosaic-image-list-width" onListKeyDown={browseOriginals ? undefined : navigateList}
+      getListImage={target => {
+        const id = target.closest<HTMLElement>("[data-mosaic-item]")?.dataset.mosaicItem;
+        const image = ordered.find(item => item.image.id === id)?.image;
+        return image ? () => readImage(image) : undefined;
+      }}
       onPreviewKeyDown={browseOriginals ? onBrowsePreviewKeyDown : navigateList}
       list={browseOriginals ? <MosaicOriginalSelectionTarget.Provider value={selectionTarget}>{originalGallery}</MosaicOriginalSelectionTarget.Provider>
         : <ul ref={listRef}>{[...groups].map(([id, { items, label, status, pictureGroup }]) => {
@@ -185,7 +193,7 @@ export function MosaicGroupTree({ listId, toolbarActions, filterMenu, filters, o
               const next = !event.currentTarget.open;
               setCollapsed(previous => mosaicGroupCollapsed(previous, id) === next ? previous : { ...previous, [id]: next });
             }}>
-              <summary tabIndex={0} data-mosaic-group={id} onContextMenu={event => openGroupMenu(event, pictureGroup)}>
+              <summary tabIndex={0} data-mosaic-group={id} onContextMenu={event => { setMenuImage(undefined); openGroupMenu(event, pictureGroup); }}>
                 <span>{label} · {items.length}</span>
                 {delta && <span className="unity-image-change-counts">
                   {delta.added > 0 && <span className="is-added" title="复筛移入">+{delta.added}</span>}
@@ -214,7 +222,7 @@ export function MosaicGroupTree({ listId, toolbarActions, filterMenu, filters, o
                     onChange={event => setMosaicChecked([image], event.target.checked)} />
                   <button type="button" data-mosaic-row={image.id} aria-current={image.id === active?.id || undefined} data-tooltip={image.file + "\n" + detail}
                     onClick={() => selectPreview(image.id)}
-                    onContextMenu={event => openGroupMenu(event, row.group)}>
+                    onContextMenu={event => { setMenuImage(image); openGroupMenu(event, row.group); }}>
                     <span className="game-mosaic-image-heading">
                       <strong><SearchHighlight text={image.name} query={needle} /></strong>
                     </span>
@@ -233,6 +241,8 @@ export function MosaicGroupTree({ listId, toolbarActions, filterMenu, filters, o
     </GameImageSplit>
     {groupMenu && createPortal(<div ref={groupMenuRef} className="unity-gallery-menu" role="menu" aria-label="独立组操作"
       style={{ left: groupMenu.x, top: groupMenu.y }}>
+      {menuImage && getRow(menuImage).group === groupMenu.group && <CopyImageMenuItem read={() => readImage(menuImage)}
+        onSelect={() => { closeGroupMenu(); setKeyboardTarget(menuImage.id); }} />}
       <button type="button" role="menuitem" onClick={() => void deleteGroup(groupMenu.group)}>删除独立组</button>
     </div>, document.body)}
   </>;

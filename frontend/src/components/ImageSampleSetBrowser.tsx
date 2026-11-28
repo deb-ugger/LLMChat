@@ -180,9 +180,14 @@ function SampleSetContents({ data }: { data: AnnotatedSampleSet }) {
     </div>
     {!selected ? <p className="image-sample-set-empty">{data.images.length ? "没有符合筛选条件的图片。" : "此测试集没有图片。"}</p> : (
       <ImageBrowser ref={workspace} className="image-sample-set-workspace" onListKeyDown={navigatePage} onPreviewKeyDown={navigatePage}
+        getListImage={target => {
+          const id = target.closest<HTMLElement>("[data-image-id]")?.dataset.imageId;
+          const image = data.images.find(item => item.id === id);
+          return image ? () => data.read(image, new AbortController().signal) : undefined;
+        }}
         listProps={{ className: "image-sample-set-list", tabIndex: 0, "aria-label": "样本图片列表", "aria-keyshortcuts": "PageUp PageDown" }} list={<>
           <ul ref={list} aria-label="样本图片">
-            {visible.map(image => <li key={image.id}><button type="button" title={image.file}
+            {visible.map(image => <li key={image.id} data-image-id={image.id}><button type="button" title={image.file}
               aria-pressed={image.id === selected.id}
               onClick={() => setSelectedId(image.id)}>
               <span>{image.name}</span>

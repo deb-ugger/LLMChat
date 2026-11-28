@@ -6,6 +6,7 @@ import { getFixedMenuPoint } from "../../viewportLayout";
 import { GameImageListPagination } from "../GameImageBrowserLayout";
 import { SearchHighlight } from "../SearchHighlight";
 import { MosaicImageBadges } from "./MosaicImageBadges";
+import { CopyImageMenuItem } from "../ImageContextMenu";
 import type { MosaicWorkbenchProps, Result } from "./mosaicWorkbenchTypes";
 
 function MosaicOriginalThumbnail({ image, read }: { image: UnityImage; read: MosaicWorkbenchProps["read"] }) {
@@ -251,6 +252,7 @@ export function MosaicOriginalGallery({ images, navigationRef, activeId, page, o
     <GameImageListPagination label="原图分页" page={currentPage} pages={pages} onPage={changePage} />
     {menu && menuImage && createPortal(<div ref={menuRef} className="unity-gallery-menu" role="menu"
       aria-label={"图片操作 " + menuImage.name} style={{ left: menu.x, top: menu.y }}>
+      <CopyImageMenuItem read={() => read(menuImage, new AbortController().signal)} onSelect={() => { setMenu(undefined); setFocusId(menuImage.id); }} />
       <button type="button" role="menuitem" disabled={disabled || !hasDraft(menuImage)} onClick={() => {
         setMenu(undefined);
         onDiscard(menuImage);
