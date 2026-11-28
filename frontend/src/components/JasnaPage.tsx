@@ -19,6 +19,8 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
   const [authorization, setAuthorization] = useState("尚未检查");
   const [authorizationTone, setAuthorizationTone] = useState<"idle" | "ok" | "warn">("idle");
   const [programs, setPrograms] = useState<string[]>([]), [selectingProgram, setSelectingProgram] = useState(false);
+  const [pythons, setPythons] = useState<string[]>([]);
+  const discovering = useRef(false);
   const [options, setOptions] = useState<JasnaOptions>({ steps: 25, strength: .6, seed: 1, model: "basicvsrpp", secondary: "none" });
   const [items, setItems] = useState<Item[]>([]), [busy, setBusy] = useState(false), [status, setStatus] = useState("");
   const [selected, setSelected] = useState("");
@@ -32,6 +34,7 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
       .catch(error => { if (live) { setStatus("读取本地配置失败 · " + String(error)); setLoaded(true); } });
     return () => { live = false; };
   }, [active, loaded]);
+  useEffect(() => { if (active && loaded) void refreshInstallations(); }, [active, loaded]);
   useEffect(() => () => {
     task.current?.controller.abort();
     if (task.current?.promptId) void cancelJasna(task.current.promptId).catch(console.error);
@@ -48,25 +51,40 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
       if (field === "executable") {
         const executable = value.replace(/[\\/]$/, "") + "/jasna.exe";
         try { await fileStat(executable); } catch { throw new Error("所选目录中没有找到 jasna.exe，请选择官方程序所在目录"); }
-        setPrograms(previous => [...new Set([...previous, config.executable, executable].filter(Boolean))]);
         changeConfig({ executable });
       } else changeConfig({ outputDirectory: value });
     } catch (error) { showAppNotice(String(error), "error"); }
   }
-  async function chooseProgram(value: string) {
-    if (value !== "__auto__" && value !== "__manual__") { changeConfig({ executable: value }); return; }
-    setSelectingProgram(true);
+  async function refreshInstallations() {
+    if (discovering.current || busy || checking || selectingProgram) return;
+    discovering.current = true;
     try {
-      if (value === "__manual__") { await browse("executable"); return; }
-      const discovery = await invoke<{ environments: Record<string, { executable?: string; python?: string }> }>("run_style_redraw", {
+      const discovery = await invoke<{ environments: Record<string, { executable?: string; python?: string }>; training?: { python?: string } }>("run_style_redraw", {
         directory: "", image: "", steps: 1, regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>(),
       });
-      const installed = discovery.environments.jasna;
-      if (!installed?.executable) throw new Error("未检测到官方 Jasna 程序，请自己选目录");
-      await fileStat(installed.executable);
-      setPrograms(previous => [...new Set([...previous, config.executable, installed.executable!].filter(Boolean))]);
-      changeConfig({ executable: installed.executable, ...(!config.python && installed.python ? { python: installed.python } : {}) });
-    } catch (error) { showAppNotice("检测 Jasna 程序失败：" + String(error), "error"); }
+      const existing = async (paths: (string | undefined)[]) => {
+        const checked = await Promise.all([...new Set(paths.filter((path): path is string => !!path))].map(async path => {
+          try { await fileStat(path); return path; } catch { return undefined; }
+        }));
+        return checked.filter((path): path is string => !!path);
+      };
+      const [foundPrograms, foundPythons] = await Promise.all([
+        existing([discovery.environments.jasna?.executable]),
+        existing([...Object.values(discovery.environments).map(environment => environment.python), discovery.training?.python]),
+      ]);
+      setPrograms(foundPrograms); setPythons(foundPythons);
+    } catch (error) { showAppNotice("读取安装清单失败：" + String(error), "error"); }
+    finally { discovering.current = false; }
+  }
+  async function chooseRuntime(field: "executable" | "python", value: string) {
+    if (value !== "__manual__") { changeConfig({ [field]: value }); return; }
+    setSelectingProgram(true);
+    try {
+      if (field === "executable") { await browse("executable"); return; }
+      const python = await choose({ multiple: false, title: "选择 Python 程序", defaultPath: config.python || undefined,
+        filters: [{ name: "Python 程序", extensions: ["exe"] }] });
+      if (typeof python === "string") { await fileStat(python); changeConfig({ python }); }
+    } catch (error) { showAppNotice("选择 Python 程序失败：" + String(error), "error"); }
     finally { setSelectingProgram(false); }
   }
   async function addFiles() {
@@ -150,8 +168,8 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
           <summary className="jasna-card-head"><h3>官方程序与授权</h3></summary>
           <div className="jasna-card-body">
             <label>选择程序<select aria-label="选择 Jasna 程序" value={config.executable || ""} title={config.executable}
-              disabled={busy || checking || selectingProgram || !loaded} onChange={event => void chooseProgram(event.target.value)}>
-              <option value="__auto__">自动检测</option>
+              disabled={busy || checking || selectingProgram || !loaded} onFocus={() => void refreshInstallations()} onPointerDown={() => void refreshInstallations()}
+              onChange={event => void chooseRuntime("executable", event.target.value)}>
               {!config.executable && <option value="" disabled>尚未选择程序</option>}
               {[...new Set([...programs, config.executable].filter(Boolean))].map(program => <option key={program} value={program}>{program}</option>)}
               <option value="__manual__">自己选目录…</option>
@@ -160,10 +178,17 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
               onChange={event => changeConfig({ executable: event.target.value })} /></label>
             <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || !config.executable}
               onClick={() => void openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方界面</button></div>
-            <p role="status" className="jasna-auth-chip" data-tone={authorizationTone}>{authorization}</p>
-            <button type="button" className="unity-btn jasna-check-authorization" disabled={busy || checking || selectingProgram || !config.executable || !config.python} onClick={() => void check()}>检查授权</button>
+            <button type="button" className="jasna-auth-chip" data-tone={authorizationTone} aria-label={"检查授权：" + authorization} aria-busy={checking}
+              title="点击检查授权" disabled={busy || checking || selectingProgram || !config.executable || !config.python} onClick={() => void check()}>
+              <span role="status">{authorization}</span>
+            </button>
             <details className="jasna-dispatch" open><summary>调度环境</summary>
-              <label>Python<input value={config.python} disabled={busy || checking || selectingProgram} onChange={event => changeConfig({ python: event.target.value })} /></label>
+              <label>Python<select aria-label="Python" value={config.python} title={config.python} disabled={busy || checking || selectingProgram || !loaded}
+                onFocus={() => void refreshInstallations()} onPointerDown={() => void refreshInstallations()} onChange={event => void chooseRuntime("python", event.target.value)}>
+                {!config.python && <option value="" disabled>请选择 Python 程序</option>}
+                {[...new Set([...pythons, config.python].filter(Boolean))].map(python => <option key={python} value={python}>{python}</option>)}
+                <option value="__manual__">手动选择 Python…</option>
+              </select></label>
               <p className="hint">模型运行、下载和授权验证由官方 Jasna 程序负责。</p>
             </details>
           </div>

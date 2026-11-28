@@ -16,9 +16,11 @@
 .jasna-settings input:focus-visible, .jasna-settings select:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
 .jasna-settings :is(input,select):disabled { opacity:.6; cursor:not-allowed; }
 .jasna-settings .jasna-buttons { gap:6px; }
-.jasna-check-authorization { align-self:stretch; }
 .jasna-card-tag { max-inline-size:100%; padding:2px 6px; border:1px solid var(--border); border-radius:var(--radius-pill); color:var(--text-muted); font-size:11px; line-height:1.4; }
-.jasna-auth-chip { align-self:flex-start; display:flex; align-items:center; gap:6px; max-inline-size:100%; margin:0; padding:4px 8px; border:1px solid var(--border); border-radius:var(--radius-pill); color:var(--text-muted); background:var(--bg-muted); font-size:var(--fs-caption); overflow-wrap:anywhere; }
+.jasna-auth-chip { align-self:flex-start; display:flex; align-items:center; gap:6px; max-inline-size:100%; margin:0; padding:5px 9px; border:1px solid var(--border); border-radius:var(--radius-pill); color:var(--text-muted); background:var(--bg-muted); font:inherit; font-size:var(--fs-caption); line-height:1.5; text-align:start; overflow-wrap:anywhere; cursor:pointer; }
+.jasna-auth-chip:hover:not(:disabled) { border-color:currentColor; }
+.jasna-auth-chip:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
+.jasna-auth-chip:disabled { opacity:.6; cursor:not-allowed; }
 .jasna-auth-chip::before { content:""; flex:none; inline-size:6px; block-size:6px; border-radius:50%; background:currentColor; }
 .jasna-auth-chip[data-tone=ok] { color:var(--success); background:color-mix(in srgb,var(--success) 10%,var(--bg-panel)); border-color:color-mix(in srgb,var(--success) 25%,var(--border)); }
 .jasna-auth-chip[data-tone=warn] { color:var(--warning); background:color-mix(in srgb,var(--warning) 8%,var(--bg-panel)); border-color:color-mix(in srgb,var(--warning) 25%,var(--border)); }
