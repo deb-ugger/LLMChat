@@ -34,6 +34,15 @@ function uniqueArchiveName(name: string, used: Set<string>) {
   return candidate;
 }
 
+function SchemeInspectionBadge({ value }: { value?: string }) {
+  const detail = value || "待检查";
+  const ready = detail === "ComfyUI 接口就绪" || detail === "文件就绪";
+  const pending = detail === "检查中…";
+  const label = ready ? "就绪" : pending || detail === "待检查" ? detail : "未就绪";
+  return <span className="scheme-test-scheme-badge" data-tone={ready ? "ok" : pending ? "muted" : "warn"}
+    role="status" title={detail} aria-label={detail}>{label}</span>;
+}
+
 function OriginalCompareTile({ name, editor }: { name: string; editor: ReactNode }) {
   return <article className="scheme-result scheme-result-original">
     <div className="scheme-result-title"><strong>原图</strong><span title={name}>{name}</span></div>
@@ -235,7 +244,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const currentPage = Math.min(page, pageCount - 1);
   const shown = visible.slice(currentPage * 48, (currentPage + 1) * 48);
   const activeInPage = shown.some(sample => sample.image.id === activeId);
-  const internalSchemes = schemeChoices.filter(choice => engines.has(choice.id) && !isExternalScheme(choice.id));
+  const allSelected = engines.size === schemeChoices.length;
   useLayoutEffect(() => {
     const focus = keyboardFocus.current;
     if (!focus) return;
@@ -279,11 +288,12 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     setPage(nextPage); setActiveId(sample.image.id);
   }
 
-  async function inspectSelected() {
+  async function inspectEngines(scope: "internal" | "external") {
     if (busy || checking) return;
-    const choices = schemeChoices.filter(choice => engines.has(choice.id));
+    const label = scope === "internal" ? "接口检测" : "环境检测";
+    const choices = schemeChoices.filter(choice => engines.has(choice.id) && isExternalScheme(choice.id) === (scope === "external"));
     if (!choices.length) { showAppNotice("请先选择要检查的方案"); return; }
-    setChecking(true); setStatus("正在检查 " + choices.length + " 个已选方案…");
+    setChecking(true); setStatus(label + "中：" + choices.length + " 个已选方案…");
     setInspection(previous => ({ ...previous, ...Object.fromEntries(choices.map(choice => [choice.id, "检查中…"])) }));
     let comfy: Promise<{ online: boolean }> | undefined;
     try {
@@ -309,7 +319,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         }
       }));
       const ready = outcomes.filter(Boolean).length;
-      setStatus("接口检查完成：" + ready + " 个通过，" + (choices.length - ready) + " 个待处理");
+      setStatus(label + "完成：" + ready + " 个通过，" + (choices.length - ready) + " 个待处理");
     } finally { setChecking(false); }
   }
   function updateMasks(sample: Sample, masks: DatasetMask[]) {
@@ -452,48 +462,60 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
       ref={controlsHidden ? undefined : schemeSplit.workspaceRef}>
       {!controlsHidden && <>
         <aside id={id + "-scheme-controls"} className="scheme-test-controls" style={{ "--scheme-test-controls-width": `${schemeSplit.width}px` } as CSSProperties}>
-          <div className="scheme-test-controls-head">
+          <header className="scheme-test-controls-head">
             <h3>测试方案</h3>
-            <div className="scheme-test-controls-tools">
-              <button type="button" className="unity-btn" disabled={busy || checking} onClick={() => setEngines(new Set(schemeChoices.map(choice => choice.id)))}>全选</button>
-              <button type="button" className="unity-btn" disabled={busy || checking || !engines.size} onClick={() => setEngines(new Set())}>清空</button>
-            </div>
-          </div>
-          <div className="scheme-test-scheme-options" role="group" aria-label="测试方案">
-            {schemeChoices.map(choice => {
-              const checked = engines.has(choice.id);
-              return <label key={choice.id} className="scheme-test-scheme-option" data-checked={checked}>
-                <input type="checkbox" checked={checked} disabled={busy || checking} onChange={event => setEngines(previous => {
-                  const next = new Set(previous);
-                  if (event.target.checked) next.add(choice.id); else next.delete(choice.id);
-                  return next;
-                })} />
-                <span className="scheme-test-scheme-option-text">
-                  <strong title={choice.description || undefined}>{choice.label}</strong>
-                  {choice.description ? <small>{choice.description}</small> : isExternalScheme(choice.id) ? <small>外部方案</small> : null}
+            <label className="scheme-test-global-seed">种子<input aria-label="测试种子" type="number" min={0} max={4294967295} value={seed} disabled={busy}
+              onChange={event => setSeed(Math.max(0,Math.min(4294967295,Math.trunc(Number(event.target.value)))))} /></label>
+            <button type="button" className="unity-btn" disabled={busy || checking}
+              onClick={() => setEngines(allSelected ? new Set() : new Set(schemeChoices.map(choice => choice.id)))}>
+              {allSelected ? "取消全选" : "全选"}
+            </button>
+          </header>
+          {([{ scope: "internal", title: "内置方案", action: "接口检测" }, { scope: "external", title: "外部方案", action: "环境检测" }] as const).map(group => {
+            const external = group.scope === "external";
+            const choices = schemeChoices.filter(choice => isExternalScheme(choice.id) === external);
+            const selectedChoices = choices.filter(choice => engines.has(choice.id));
+            return <section key={group.scope} className="scheme-test-scheme-section" aria-labelledby={id + "-" + group.scope}>
+              <div className="scheme-test-scheme-section-head">
+                <h4 id={id + "-" + group.scope}>{group.title}</h4>
+                <button type="button" className="unity-btn" aria-busy={checking} disabled={busy || checking || !selectedChoices.length}
+                  onClick={() => void inspectEngines(group.scope)}>{group.action}</button>
+                <span className="scheme-test-scheme-count" aria-label={"已选 " + selectedChoices.length + " / " + choices.length}>
+                  {selectedChoices.length} / {choices.length}
                 </span>
-              </label>;
-            })}
-          </div>
-          <p className="scheme-test-scheme-summary" aria-live="polite">已选 {engines.size} / {schemeChoices.length}</p>
-          {!!internalSchemes.length && <p className="hint scheme-test-common-inspection">{internalSchemes.length} 个内置方案共用 ComfyUI · {inspection[internalSchemes[0].id] || "待检查"}</p>}
-          {schemeChoices.filter(choice => engines.has(choice.id) && isExternalScheme(choice.id)).map(choice => {
-            const environment = environments[choice.id as keyof SchemeEnvironments];
-            return <div className="scheme-test-engine-env" key={choice.id}>
-              <strong>{choice.label}</strong>
-              <details><summary>运行环境 · {inspection[choice.id] || (environment?.python ? "待检查" : "未配置")}</summary>
-                {([['project','源码目录'],['python','Python 程序'],['weights','权重路径（Lada）']] as const).filter(([field]) => field !== "weights" || choice.id === "lada").map(([field,label]) =>
-                  <label key={field}>{label}<input value={environment?.[field] || ""} disabled={busy || checking} onChange={event => {
-                    const next = { ...environments, [choice.id]: { project: "", python: "", weights: "", ...environment, [field]: event.target.value } };
-                    setEnvironments(next); saveSchemeEnvironments(next); setInspection(previous => ({ ...previous, [choice.id]: "待检查" }));
-                  }} /></label>)}
-              </details>
-            </div>;
+                {!external && !!selectedChoices.length && <SchemeInspectionBadge value={inspection[selectedChoices[0].id]} />}
+              </div>
+              {!external && <p className="hint scheme-test-scheme-hint">共用 ComfyUI，使用工作流默认步数；轮廓重绘 {mosaicDefaultSteps['illustrious-line-refine']} 步。</p>}
+              <div className="scheme-test-scheme-stack" role="group" aria-label={group.title}>
+                {choices.map(choice => {
+                  const checked = engines.has(choice.id);
+                  const environment = external ? environments[choice.id as keyof SchemeEnvironments] : undefined;
+                  return <div key={choice.id} className="scheme-test-scheme-item" data-scheme-id={choice.id}>
+                    <label className="scheme-test-scheme-row" data-checked={checked}>
+                      <input type="checkbox" checked={checked} disabled={busy || checking} onChange={event => setEngines(previous => {
+                        const next = new Set(previous);
+                        if (event.target.checked) next.add(choice.id); else next.delete(choice.id);
+                        return next;
+                      })} />
+                      <span className="scheme-test-scheme-text">
+                        <strong>{choice.label}</strong>
+                        {choice.description && <small>{choice.description}</small>}
+                      </span>
+                      {external && checked && <SchemeInspectionBadge value={inspection[choice.id] || (environment?.project && environment.python ? "待检查" : "未配置")} />}
+                    </label>
+                    {external && checked && <div className="scheme-test-scheme-env" role="group" aria-label={choice.label + "环境"}>
+                      {([['project','源码目录'],['python','Python 程序'],['weights','权重路径（Lada）']] as const)
+                        .filter(([field]) => field !== "weights" || choice.id === "lada").map(([field,label]) =>
+                        <label key={field}>{label}<input value={environment?.[field] || ""} disabled={busy || checking} onChange={event => {
+                          const next = { ...environments, [choice.id]: { project: "", python: "", weights: "", ...environment, [field]: event.target.value } };
+                          setEnvironments(next); saveSchemeEnvironments(next); setInspection(previous => ({ ...previous, [choice.id]: "待检查" }));
+                        }} /></label>)}
+                    </div>}
+                  </div>;
+                })}
+              </div>
+            </section>;
           })}
-          <div className="scheme-test-parameters">
-            <label>种子<input type="number" min={0} max={4294967295} value={seed} disabled={busy} onChange={event => setSeed(Math.max(0,Math.min(4294967295,Math.trunc(Number(event.target.value)))))} /></label>
-            <span className="hint">ComfyUI 使用各工作流的默认步数，轮廓重绘 {mosaicDefaultSteps['illustrious-line-refine']} 步。</span>
-          </div>
         </aside>
         <button {...schemeSplit.dividerProps} aria-controls={id + "-scheme-controls"} />
       </>}
@@ -561,7 +583,6 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
             <div className="scheme-test-actions-group">
               <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || loading || !active} onClick={() => active && void run([active])}>测试当前图</button>
               <button type="button" className="unity-btn" disabled={busy || checking || loading || !selected.size} onClick={() => void run(samples.filter(sample => selected.has(sample.image.id)))}>测试已选图片</button>
-              <button type="button" className="unity-btn" disabled={busy || checking || !engines.size} aria-busy={checking} onClick={() => void inspectSelected()}>检查接口</button>
               <button type="button" className="unity-btn" disabled={packing || !active || !results.some(result => result.image.id === activeId && result.blob)}
                 data-tooltip="打包下载当前图片的全部测试结果" onClick={() => active && void downloadArchive([active], false)}>下载全部结果</button>
               {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}

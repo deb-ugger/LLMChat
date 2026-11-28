@@ -7,8 +7,8 @@ import JSZip from "jszip";
 
 // Exercise the current page with real browser storage and image blobs, without running models.
 const schemeMock = [
-  "export const schemeChoices=[{id:'illustrious-line-refine',label:'内置轮廓'},{id:'aletheia',label:'Aletheia'},{id:'codeformer',label:'CodeFormer'},{id:'hentai',label:'检测'}];",
-  "export const isExternalScheme=id=>id!=='illustrious-line-refine';",
+  "export const schemeChoices=[{id:'illustrious-line-refine',label:'Illustrious · 轮廓重绘'},{id:'illustrious',label:'Illustrious · 动漫局部修复'},{id:'aletheia',label:'Aletheia',description:'ONNX 马赛克修复，使用手动蒙版。需要项目源码和 mosaic.onnx。'},{id:'codeformer',label:'CodeFormer',description:'人脸补全实验，需要对齐的人脸及模型权重。'},{id:'hentai',label:'hent-AI · ONNX 检测',description:'检测框可用于其他修复方案。'}];",
+  "export const isExternalScheme=id=>id!=='illustrious-line-refine'&&id!=='illustrious';",
   "export const readSchemeEnvironments=()=>({aletheia:{project:'a',python:'python'},codeformer:{project:'c',python:'python'}});",
   "export const discoverSchemeEnvironments=async()=>({});export const mergeSchemeEnvironments=saved=>saved;export const saveSchemeEnvironments=()=>{};",
   "export const inspectScheme=id=>{window.inspections.push(id);return new Promise((resolve,reject)=>window.inspectResolvers[id]={resolve,reject});};",
@@ -72,34 +72,74 @@ try {
   assert.equal(await page.locator(".scheme-test-images").getAttribute("data-layout"),"thumbnails");
   assert.equal(await page.locator(".scheme-test-tile-check input:checked").count(),0,"view-switch keys do not change image selection");
   await view.getByRole("button",{name:"列表",exact:true}).click();
-  await page.locator(".scheme-test-controls").getByRole("button",{name:"全选",exact:true}).click();
-  await page.getByRole("button",{name:"检查接口",exact:true}).click();
-  await page.waitForFunction(()=>window.inspections.length===2&&window.comfyChecks===1);
-  await page.evaluate(()=>{window.inspectResolvers.aletheia.resolve({ready:true,missing:[]});window.inspectResolvers.codeformer.reject(Error("接口故障"));window.comfyResolve({online:true});});
-  await page.getByRole("status").filter({hasText:"接口检查完成：2 个通过，2 个待处理"}).waitFor();
+  const controls=page.locator(".scheme-test-controls"),internal=page.getByRole("region",{name:"内置方案",exact:true}),external=page.getByRole("region",{name:"外部方案",exact:true});
+  assert.equal(await controls.locator(".scheme-test-controls-head input[aria-label='测试种子']").count(),1);
+  assert.equal(await controls.locator(".scheme-test-scheme-options,.scheme-test-engine-env,.scheme-test-parameters,.scheme-test-scheme-summary,.scheme-test-common-inspection,details").count(),0);
+  assert.equal(await page.locator(".scheme-test-actions").getByRole("button",{name:"检查接口",exact:true}).count(),0);
+  assert.deepEqual(await controls.locator(".scheme-test-scheme-stack").evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).overflowY)),["visible","visible"]);
+  assert.equal(await internal.locator(".scheme-test-scheme-hint").evaluate(element=>getComputedStyle(element).paddingInlineStart),"0px");
+  await controls.getByRole("button",{name:"全选",exact:true}).click();
+  assert.equal(await controls.getByRole("button",{name:"取消全选",exact:true}).count(),1);
+  await controls.getByRole("button",{name:"取消全选",exact:true}).click();
+  assert.equal(await controls.locator("input[type=checkbox]:checked").count(),0);
+  assert.equal(await page.getByRole("button",{name:"接口检测",exact:true}).isDisabled(),true);
+  assert.equal(await page.getByRole("button",{name:"环境检测",exact:true}).isDisabled(),true);
+  await controls.getByRole("button",{name:"全选",exact:true}).click();
+  assert.equal(await internal.locator(".scheme-test-scheme-section-head .scheme-test-scheme-badge").count(),1);
+  assert.equal(await external.locator(".scheme-test-scheme-row .scheme-test-scheme-badge").count(),3);
+  await page.getByRole("button",{name:"接口检测",exact:true}).click();
+  await page.waitForFunction(()=>window.comfyChecks===1);
+  assert.equal(await page.evaluate(()=>window.inspections.length),0,"internal detection never inspects external environments");
+  await page.evaluate(()=>window.comfyResolve({online:true}));
+  await page.getByRole("status").filter({hasText:"接口检测完成：2 个通过，0 个待处理"}).waitFor();
+  assert.equal(await internal.locator(".scheme-test-scheme-badge").getAttribute("data-tone"),"ok");
+  await page.getByRole("button",{name:"环境检测",exact:true}).click();
+  await page.waitForFunction(()=>window.inspections.length===2);
+  assert.equal(await page.evaluate(()=>window.comfyChecks),1,"two selected internal schemes share one ComfyUI call; external detection does not repeat it");
+  await page.evaluate(()=>{window.inspectResolvers.aletheia.resolve({ready:true,missing:[]});window.inspectResolvers.codeformer.reject(Error("接口故障"));});
+  await page.getByRole("status").filter({hasText:"环境检测完成：1 个通过，2 个待处理"}).waitFor();
+  const aletheia=external.locator("[data-scheme-id='aletheia']");
+  assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("data-tone"),"ok");
+  assert.equal(await external.locator("[data-scheme-id='codeformer'] .scheme-test-scheme-badge").getAttribute("title"),"接口故障");
+  await aletheia.getByRole("textbox",{name:"源码目录",exact:true}).fill("configured-a");
+  assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("title"),"待检查");
+  const detector=external.locator("[data-scheme-id='hentai']");
+  await detector.getByRole("checkbox").uncheck();assert.equal(await detector.locator(".scheme-test-scheme-env,.scheme-test-scheme-badge").count(),0);
+  await detector.getByRole("checkbox").check();assert.equal(await detector.locator(".scheme-test-scheme-env").count(),1);
+  const divider=page.getByRole("separator",{name:"调整方案栏宽度",exact:true});
+  await divider.focus();await page.keyboard.press("Home");
+  assert.ok(await controls.evaluate(element=>element.scrollWidth<=element.clientWidth+1),"minimum-width sidebar does not overflow horizontally");
+  await divider.dblclick();
   await rows().first().getByRole("checkbox").check();await rows().nth(1).getByRole("checkbox").check();
-  await page.getByRole("spinbutton",{name:"种子",exact:true}).fill("42");
+  await page.getByRole("spinbutton",{name:"测试种子",exact:true}).fill("42");
   await stage().locator("img").waitFor();
   await stage().focus();await page.keyboard.press("v");
   await stage().locator("rect[data-mosaic-box]").click();
   await page.keyboard.press("ArrowRight");
   await page.getByRole("button",{name:"测试已选图片",exact:true}).click();
-  await page.waitForFunction(()=>window.runs.length===8);
+  await page.waitForFunction(()=>window.runs.length===10);
   await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
   assert.ok((await page.evaluate(()=>window.runs)).every(run=>run.seed===42&&run.promptId));
   assert.deepEqual((await page.evaluate(()=>window.runs))[0].boxes,[[41,50,121,130]],"edited masks are used by tests");
-  assert.equal(await page.locator(".scheme-result:not(.scheme-result-original)").count(),4);
+  assert.equal(await page.locator(".scheme-result:not(.scheme-result-original)").count(),5);
   await page.getByRole("button",{name:"下载已选",exact:true}).click();
   await page.waitForFunction(()=>window.downloads.length===1);
   const bytes=await page.evaluate(async()=>Array.from(new Uint8Array(await window.downloads[0])));
   const zip=await JSZip.loadAsync(Buffer.from(bytes));
-  assert.equal(Object.values(zip.files).filter(file=>!file.dir).length,6);
+  assert.equal(Object.values(zip.files).filter(file=>!file.dir).length,8);
   await page.getByRole("button",{name:"下载全部结果",exact:true}).click();
   await page.waitForFunction(()=>window.downloads.length===2);
   await page.getByRole("spinbutton",{name:"每行最多",exact:false}).fill("3");
   await page.getByRole("button",{name:"缩略图",exact:true}).click();
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("same");
-  if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT});
+  if(process.env.SCHEME_TEST_SCREENSHOT){
+    await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT});
+    const color=await internal.locator(".scheme-test-scheme-badge").evaluate(element=>getComputedStyle(element).color);
+    await page.evaluate(()=>document.documentElement.dataset.theme="ink");await page.waitForTimeout(180);
+    assert.notEqual(await internal.locator(".scheme-test-scheme-badge").evaluate(element=>getComputedStyle(element).color),color);
+    await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,"-ink.png")});
+    await page.evaluate(()=>document.documentElement.dataset.theme="paper");
+  }
   await page.getByRole("button",{name:"收起测试方案",exact:true}).click();
   await page.evaluate(()=>window.closeSafely());await page.close();
 
@@ -111,12 +151,12 @@ try {
   assert.equal(await page.locator("[data-image-id='image-0']").getAttribute("data-active"),"true");
   assert.equal(await page.locator(".scheme-test-images").getAttribute("data-layout"),"thumbnails");
   assert.equal(await page.getByRole("spinbutton",{name:"每行最多",exact:false}).inputValue(),"3");
-  assert.equal(await page.locator(".scheme-result:not(.scheme-result-original)").count(),4,"results including errors survive closing the window");
-  await page.waitForFunction(()=>[...document.querySelectorAll(".scheme-result:not(.scheme-result-original) .image-canvas-stage img")].filter(image=>image.naturalWidth===800).length===2);
+  assert.equal(await page.locator(".scheme-result:not(.scheme-result-original)").count(),5,"results including errors survive closing the window");
+  await page.waitForFunction(()=>[...document.querySelectorAll(".scheme-result:not(.scheme-result-original) .image-canvas-stage img")].filter(image=>image.naturalWidth===800).length===3);
   assert.equal(await page.evaluate(()=>window.runs.length),0,"restoring results never restarts model work");
   await page.getByRole("button",{name:"展开测试方案",exact:true}).click();
-  assert.equal(await page.getByRole("spinbutton",{name:"种子",exact:true}).inputValue(),"42");
-  assert.equal(await page.locator(".scheme-test-scheme-options input:checked").count(),4);
+  assert.equal(await page.getByRole("spinbutton",{name:"测试种子",exact:true}).inputValue(),"42");
+  assert.equal(await page.locator(".scheme-test-scheme-stack input:checked").count(),5);
   assert.equal(await stage().locator("rect[data-mosaic-box]").getAttribute("x"),"41");
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("");
   await page.getByRole("button",{name:"下一页",exact:true}).click();
@@ -139,5 +179,5 @@ try {
 
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);
   assert.deepEqual(errors,[]);
-  console.log("Scheme page checks passed: real IndexedDB window/reload restore of dataset, schemes, images, masks, results, parameters, selections and layout; uploaded image bytes; no automatic rerun; distinct keyboard-operable view switch; cleaned source toolbar; interface checks and selected ZIP.");
+  console.log("Scheme page checks passed: categorized sidebar, select-all toggle, scoped checks with one shared ComfyUI call, inline status/environment edits and minimum width; global seed and selected ZIP; real IndexedDB restore of images/results/masks/settings without automatic reruns.");
 } finally {await browser.close();}
