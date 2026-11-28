@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { open as openPath } from "@tauri-apps/plugin-shell";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, saveJasnaConfig, type JasnaConfig, type JasnaOptions } from "../jasna";
-import { readFileBytes } from "../localDocFile";
+import { fileStat, readFileBytes } from "../localDocFile";
 import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import "../styles/jasna.css";
@@ -16,6 +17,8 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
   const [config, setConfig] = useState<JasnaConfig>({ executable: "", python: "", outputDirectory: "" });
   const [loaded, setLoaded] = useState(false), [checking, setChecking] = useState(false);
   const [authorization, setAuthorization] = useState("尚未检查");
+  const [authorizationTone, setAuthorizationTone] = useState<"idle" | "ok" | "warn">("idle");
+  const [programs, setPrograms] = useState<string[]>([]), [selectingProgram, setSelectingProgram] = useState(false);
   const [options, setOptions] = useState<JasnaOptions>({ steps: 25, strength: .6, seed: 1, model: "basicvsrpp", secondary: "none" });
   const [items, setItems] = useState<Item[]>([]), [busy, setBusy] = useState(false), [status, setStatus] = useState("");
   const [selected, setSelected] = useState("");
@@ -35,14 +38,36 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
   }, []);
   function changeConfig(patch: Partial<JasnaConfig>) {
     const next = { ...config, ...patch }; setConfig(next); saveJasnaConfig(next);
-    if (patch.executable !== undefined || patch.python !== undefined) setAuthorization("尚未检查");
+    if (patch.executable !== undefined || patch.python !== undefined) { setAuthorization("尚未检查"); setAuthorizationTone("idle"); }
   }
   async function browse(field: "executable" | "outputDirectory") {
     try {
-      const value = await choose(field === "executable" ? { multiple: false, filters: [{ name: "官方 Jasna 程序", extensions: ["exe"] }] }
+      const value = await choose(field === "executable" ? { directory: true, multiple: false, title: "选择官方 Jasna 程序目录", defaultPath: config.executable.replace(/[^/\\]+$/, "") || undefined }
         : { directory: true, multiple: false, defaultPath: config.outputDirectory || undefined });
-      if (typeof value === "string") changeConfig({ [field]: value });
+      if (typeof value !== "string") return;
+      if (field === "executable") {
+        const executable = value.replace(/[\\/]$/, "") + "/jasna.exe";
+        try { await fileStat(executable); } catch { throw new Error("所选目录中没有找到 jasna.exe，请选择官方程序所在目录"); }
+        setPrograms(previous => [...new Set([...previous, config.executable, executable].filter(Boolean))]);
+        changeConfig({ executable });
+      } else changeConfig({ outputDirectory: value });
     } catch (error) { showAppNotice(String(error), "error"); }
+  }
+  async function chooseProgram(value: string) {
+    if (value !== "__auto__" && value !== "__manual__") { changeConfig({ executable: value }); return; }
+    setSelectingProgram(true);
+    try {
+      if (value === "__manual__") { await browse("executable"); return; }
+      const discovery = await invoke<{ environments: Record<string, { executable?: string; python?: string }> }>("run_style_redraw", {
+        directory: "", image: "", steps: 1, regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>(),
+      });
+      const installed = discovery.environments.jasna;
+      if (!installed?.executable) throw new Error("未检测到官方 Jasna 程序，请自己选目录");
+      await fileStat(installed.executable);
+      setPrograms(previous => [...new Set([...previous, config.executable, installed.executable!].filter(Boolean))]);
+      changeConfig({ executable: installed.executable, ...(!config.python && installed.python ? { python: installed.python } : {}) });
+    } catch (error) { showAppNotice("检测 Jasna 程序失败：" + String(error), "error"); }
+    finally { setSelectingProgram(false); }
   }
   async function addFiles() {
     try {
@@ -53,11 +78,12 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
     } catch (error) { showAppNotice(String(error), "error"); }
   }
   async function check() {
-    setChecking(true); setAuthorization("检查中…");
+    setChecking(true); setAuthorization("检查中…"); setAuthorizationTone("idle");
     try {
       const value = await inspectJasna(config);
       setAuthorization(value.ready ? (value.authorization || "官方程序就绪") : value.missing.join("、"));
-    } catch (error) { setAuthorization(String(error)); }
+      setAuthorizationTone(value.ready ? "ok" : "warn");
+    } catch (error) { setAuthorization(String(error)); setAuthorizationTone("warn"); }
     finally { setChecking(false); }
   }
   async function run() {
@@ -120,28 +146,53 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
     </div>
     <div className="jasna-layout">
       <aside className="jasna-settings">
-        <h3>官方程序与授权</h3>
-        <label>Jasna 程序（英文路径）<input value={config.executable} disabled={busy || checking} onChange={event => changeConfig({ executable: event.target.value })} /></label>
-        <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || checking} onClick={() => void browse("executable")}>选择程序</button>
-          <button type="button" className="unity-btn" disabled={busy || !config.executable} onClick={() => void openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方界面</button></div>
-        <p role="status" className="hint">{authorization}</p>
-        <button type="button" className="unity-btn" disabled={busy || checking || !config.executable || !config.python} onClick={() => void check()}>检查授权</button>
-        <details><summary>调度环境</summary><label>Python<input value={config.python} disabled={busy || checking} onChange={event => changeConfig({ python: event.target.value })} /></label>
-          <p className="hint">模型运行、下载和授权验证由官方 Jasna 程序负责。</p></details>
-        <h3>图片处理</h3>
-        <p className="hint">SD 1.5 静态图模型，需要支持者授权。</p>
-        <label>采样步数<input type="number" min={1} max={100} value={options.steps} disabled={busy} onChange={event => setOptions({ ...options, steps: Math.max(1,Math.min(100,Math.trunc(Number(event.target.value)))) })} /></label>
-        <label>去噪强度<input type="number" min={.05} max={.7} step={.05} value={options.strength} disabled={busy} onChange={event => setOptions({ ...options, strength: Math.max(.05,Math.min(.7,Number(event.target.value))) })} /></label>
-        <label>随机种子（图片／LTX）<input type="number" min={0} max={4294967295} value={options.seed} disabled={busy} onChange={event => setOptions({ ...options, seed: Math.max(0,Math.min(4294967295,Math.trunc(Number(event.target.value)))) })} /></label>
-        <h3>视频处理</h3>
-        <label>修复模型<select aria-label="修复模型" value={options.model} disabled={busy} onChange={event => setOptions({ ...options, model: event.target.value as JasnaOptions["model"] })}>
-          <option value="basicvsrpp">BasicVSR++ · 免费</option><option value="ltx">LTX · 支持者授权</option></select></label>
-        <label>局部增强<select aria-label="局部增强" value={options.secondary} disabled={busy} onChange={event => setOptions({ ...options, secondary: event.target.value as JasnaOptions["secondary"] })}>
-          <option value="none">关闭</option><option value="unet-4x">UNet 4x · 支持者授权</option><option value="rtx-super-res">RTX Super Resolution</option></select></label>
-        <h3>输出位置</h3>
-        <label>结果目录<input value={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
-        <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy} onClick={() => void browse("outputDirectory")}>选择目录</button>
-          <button type="button" className="unity-btn" disabled={!config.outputDirectory} onClick={() => void openPath(config.outputDirectory).catch(error => showAppNotice(String(error), "error"))}>打开目录</button></div>
+        <details className="jasna-settings-card" open>
+          <summary className="jasna-card-head"><h3>官方程序与授权</h3></summary>
+          <div className="jasna-card-body">
+            <label>选择程序<select aria-label="选择 Jasna 程序" value={config.executable || ""} title={config.executable}
+              disabled={busy || checking || selectingProgram || !loaded} onChange={event => void chooseProgram(event.target.value)}>
+              <option value="__auto__">自动检测</option>
+              {!config.executable && <option value="" disabled>尚未选择程序</option>}
+              {[...new Set([...programs, config.executable].filter(Boolean))].map(program => <option key={program} value={program}>{program}</option>)}
+              <option value="__manual__">自己选目录…</option>
+            </select></label>
+            <label>Jasna 程序路径<input value={config.executable} title={config.executable} disabled={busy || checking || selectingProgram}
+              onChange={event => changeConfig({ executable: event.target.value })} /></label>
+            <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || !config.executable}
+              onClick={() => void openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方界面</button></div>
+            <p role="status" className="jasna-auth-chip" data-tone={authorizationTone}>{authorization}</p>
+            <button type="button" className="unity-btn jasna-check-authorization" disabled={busy || checking || selectingProgram || !config.executable || !config.python} onClick={() => void check()}>检查授权</button>
+            <details className="jasna-dispatch" open><summary>调度环境</summary>
+              <label>Python<input value={config.python} disabled={busy || checking || selectingProgram} onChange={event => changeConfig({ python: event.target.value })} /></label>
+              <p className="hint">模型运行、下载和授权验证由官方 Jasna 程序负责。</p>
+            </details>
+          </div>
+        </details>
+        <details className="jasna-settings-card" open>
+          <summary className="jasna-card-head"><h3>图片处理</h3><span className="jasna-card-tag">SD 1.5 · 需支持者授权</span></summary>
+          <div className="jasna-card-body jasna-param-grid">
+            <label><span>采样步数</span><input type="number" min={1} max={100} value={options.steps} disabled={busy} onChange={event => setOptions({ ...options, steps: Math.max(1,Math.min(100,Math.trunc(Number(event.target.value)))) })} /></label>
+            <label><span>去噪强度</span><input type="number" min={.05} max={.7} step={.05} value={options.strength} disabled={busy} onChange={event => setOptions({ ...options, strength: Math.max(.05,Math.min(.7,Number(event.target.value))) })} /></label>
+            <label><span>随机种子<small>（图片／LTX）</small></span><input aria-label="随机种子（图片／LTX）" type="number" min={0} max={4294967295} value={options.seed} disabled={busy} onChange={event => setOptions({ ...options, seed: Math.max(0,Math.min(4294967295,Math.trunc(Number(event.target.value)))) })} /></label>
+          </div>
+        </details>
+        <details className="jasna-settings-card" open>
+          <summary className="jasna-card-head"><h3>视频处理</h3></summary>
+          <div className="jasna-card-body">
+            <label>修复模型<select aria-label="修复模型" value={options.model} disabled={busy} onChange={event => setOptions({ ...options, model: event.target.value as JasnaOptions["model"] })}>
+              <option value="basicvsrpp">BasicVSR++ · 免费</option><option value="ltx">LTX · 支持者授权</option></select></label>
+            <label>局部增强<select aria-label="局部增强" value={options.secondary} disabled={busy} onChange={event => setOptions({ ...options, secondary: event.target.value as JasnaOptions["secondary"] })}>
+              <option value="none">关闭</option><option value="unet-4x">UNet 4x · 支持者授权</option><option value="rtx-super-res">RTX Super Resolution</option></select></label>
+          </div>
+        </details>
+        <details className="jasna-settings-card" open>
+          <summary className="jasna-card-head"><h3>输出位置</h3></summary>
+          <div className="jasna-card-body">
+            <label>结果目录<input value={config.outputDirectory} title={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
+            <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy} onClick={() => void browse("outputDirectory")}>选择目录</button>
+              <button type="button" className="unity-btn" disabled={!config.outputDirectory} onClick={() => void openPath(config.outputDirectory).catch(error => showAppNotice(String(error), "error"))}>打开目录</button></div>
+          </div>
+        </details>
       </aside>
       <div className="jasna-workspace">
         {!items.length ? <p className="hint">添加图片或视频后运行。官方 Jasna 自动检测并修复遮挡区域。</p>
