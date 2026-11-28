@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
-import { cancelScheme, discoverSchemeEnvironments, inspectScheme, isExternalScheme, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
+import { cancelScheme, discoverSchemeEnvironments, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
   schemeChoices, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
 import { mosaicDefaultSteps, type MosaicBox } from "../gameMosaic";
 import { sha256Hex } from "../fileFingerprint";
@@ -59,7 +59,7 @@ export function SchemeTestPage() {
   useEffect(() => {
     let live = true;
     void discoverSchemeEnvironments().then(defaults => { if (live) setEnvironments(previous => {
-      const next = { ...defaults, ...previous }; saveSchemeEnvironments(next); return next;
+      const next = mergeSchemeEnvironments(previous, defaults); saveSchemeEnvironments(next); return next;
     }); }).catch(error => { if (live) setStatus("本地环境自动发现失败 · " + String(error)); });
     return () => { live = false; };
   }, []);

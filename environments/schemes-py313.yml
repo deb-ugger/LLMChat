@@ -1,0 +1,6 @@
+# The migration script copies the verified local embedded Python 3.13 runtime
+# into this Conda prefix offline. Conda does not manage that Python package.
+name: llmchat-schemes-py313
+channels:
+  - defaults
+dependencies: []

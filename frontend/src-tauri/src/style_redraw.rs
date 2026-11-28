@@ -39,9 +39,14 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
             for root in directory.ancestors() {
                 let path = root.join("assets/scheme-tests/environments.json");
                 if path.is_file() {
-                    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+                    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
                     let environments: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    return Ok(json!({ "environments": environments }));
+                    let migration = path.with_file_name("conda-environments.json");
+                    let training = if migration.is_file() {
+                        let data: Value = serde_json::from_slice(&fs::read(migration).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+                        data["training"].clone()
+                    } else { Value::Null };
+                    return Ok(json!({ "environments": environments, "training": training }));
                 }
             }
         }

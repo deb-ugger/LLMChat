@@ -28,8 +28,9 @@ pub fn resolve(local: &Path, configured: Option<&str>, environment_dir: Option<&
     let storage = crate::training_storage::software_directory()
         .and_then(|software| crate::training_storage::select(&software, environment_dir, local));
     if let Some(value) = base.as_ref().filter(|value|training_python::matches(value)) {
-        return Environment { status: "ready", python: Some(value.clone()), base, system: true,
-            diagnostic: None, storage: storage.ok(), detail: "正在使用系统环境，未隔离".into() };
+        let conda = Path::new(&value.path).parent().is_some_and(|prefix|prefix.join("conda-meta").is_dir());
+        return Environment { status: "ready", python: Some(value.clone()), base, system: !conda,
+            diagnostic: None, storage: storage.ok(), detail: if conda { "正在使用 Conda 独立训练环境" } else { "正在使用系统环境，未隔离" }.into() };
     }
     let storage = match storage {
         Ok(value) => value,

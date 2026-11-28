@@ -12,7 +12,7 @@ export type ExternalScheme = typeof externalSchemes[number]["id"];
 export type SchemeId = MosaicModel | ExternalScheme;
 export const schemeChoices = [...mosaicModelChoices.map(choice => ({ id: choice.value as SchemeId, label: choice.label,
   description: "" })), ...externalSchemes];
-export type SchemeEnvironment = { project: string; python: string; weights: string; packages?: string };
+export type SchemeEnvironment = { project: string; python: string; weights: string; packages?: string; previousPython?: string };
 export type SchemeEnvironments = Partial<Record<ExternalScheme, SchemeEnvironment>>;
 export function isExternalScheme(id: SchemeId): id is ExternalScheme { return externalSchemes.some(item => item.id === id); }
 export function readSchemeEnvironments(): SchemeEnvironments {
@@ -20,6 +20,16 @@ export function readSchemeEnvironments(): SchemeEnvironments {
     const value = JSON.parse(localStorage.getItem("llmchat-scheme-environments") || "{}");
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch { return {}; }
+}
+export function mergeSchemeEnvironments(saved: SchemeEnvironments, installed: SchemeEnvironments) {
+  const next = { ...installed, ...saved };
+  for (const { id } of externalSchemes) {
+    const current = saved[id], target = installed[id];
+    if (target && (!current?.python || current.python.replaceAll("\\", "/").toLowerCase() === target.previousPython?.replaceAll("\\", "/").toLowerCase())) {
+      next[id] = { ...target, project: current?.project || target.project, weights: current?.weights || target.weights };
+    }
+  }
+  return next;
 }
 export function saveSchemeEnvironments(value: SchemeEnvironments) {
   localStorage.setItem("llmchat-scheme-environments", JSON.stringify(value));

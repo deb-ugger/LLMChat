@@ -1,0 +1,6 @@
+# The migration script clones an installed local Python 3.12 Conda prefix
+# and copies the verified CPU training dependencies offline.
+name: llmchat-training-py312
+channels:
+  - defaults
+dependencies: []

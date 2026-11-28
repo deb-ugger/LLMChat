@@ -1,3 +1,4 @@
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
 const key = "llmchat-training-python";
@@ -21,5 +22,22 @@ function useTrainingValue(read: () => string) {
   return path;
 }
 
-export const useTrainingPython = () => useTrainingValue(readTrainingPython);
+export function useTrainingPython() {
+  const value = useTrainingValue(readTrainingPython);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void invoke<{ training?: { python: string; prefix: string; previousPython: string; previousBasePython?: string } }>("run_style_redraw", {
+      directory: "", image: "", steps: 1, regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>(),
+    }).then(({ training }) => {
+      if (!active || !training) return;
+      const saved = readTrainingPython().replaceAll("\\", "/").toLowerCase();
+      const previous = [training.previousPython, training.previousBasePython].filter((path): path is string => !!path)
+        .map(path => path.replaceAll("\\", "/").toLowerCase());
+      if (!saved || previous.includes(saved)) saveTrainingPython(training.python, training.prefix);
+    }).catch(error => console.error("读取 Conda 训练环境失败", error));
+    return () => { active = false; };
+  }, []);
+  return value;
+}
 export const useTrainingEnvironmentDirectory = () => useTrainingValue(readTrainingEnvironmentDirectory);
