@@ -1,8 +1,7 @@
-import { copyImage } from "../../clipboard";
+import { ImageFileMenuItems } from "../ImageContextMenu";
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { mosaicModelLabels, type MosaicBox, type MosaicModel } from "../../gameMosaic";
 import { getFixedMenuPoint } from "../../viewportLayout";
-import { showAppNotice } from "../AppNotice";
 import { ImageCanvas } from "../ImageCanvas";
 import { ImageMaskToolbar, MaskResizeControls, runImageToolShortcut } from "../ImageMaskTools";
 import { GameImagePreviewFrame } from "../GameImageBrowserLayout";
@@ -168,24 +167,12 @@ export function MosaicPreview({ active, activeResult, visibleCount, paneVisible,
     const bounds = event.currentTarget.getBoundingClientRect();
     const atPointer = event.clientX !== 0 || event.clientY !== 0;
     const { x, y } = getFixedMenuPoint(atPointer ? event.clientX : bounds.left,
-      atPointer ? event.clientY : bounds.top, 166, 55);
+      atPointer ? event.clientY : bounds.top, 166, 90);
     menu.style.left = x + "px";
     menu.style.top = y + "px";
     copySource.current = blob;
     menu.showPopover();
     menu.querySelector("button")?.focus({ preventScroll: true });
-  }
-
-  async function copyPreviewImage() {
-    const blob = copySource.current;
-    copyMenu.current?.hidePopover();
-    if (!blob) return;
-    try {
-      await copyImage(blob);
-      showAppNotice("已复制图片");
-    } catch (error) {
-      showAppNotice("复制图片失败：" + (error instanceof Error ? error.message : String(error)), "error");
-    }
   }
 
   function previewViews(image: NonNullable<typeof active>, version?: string): GameImageViews {
@@ -353,7 +340,7 @@ export function MosaicPreview({ active, activeResult, visibleCount, paneVisible,
       </div>
       <div key={active.id} ref={copyMenu} className="unity-gallery-menu" popover="auto" role="menu"
         aria-label="预览图片操作" style={{ inset: "auto", margin: 0 }}>
-        <button type="button" role="menuitem" onClick={() => void copyPreviewImage()}>复制图片</button>
+        <ImageFileMenuItems name={active.name} read={async () => copySource.current!} onSelect={() => copyMenu.current?.hidePopover()} />
       </div>
       {footer}
     </section>}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import "./imageBrowser.css";
 import { readImageElement, useImageContextMenu } from "./ImageContextMenu";
+import { useImageOriginalPreview } from "./ImageOriginalPreview";
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const minimapMax = 120;
@@ -105,6 +106,7 @@ export function ImageCanvasViewport({ onWheelZoom, ...props }: ComponentPropsWit
 }) {
   const element = useRef<HTMLDivElement>(null), wheel = useRef(onWheelZoom); wheel.current = onWheelZoom;
   const context = useImageContextMenu();
+  const original = useImageOriginalPreview();
   useEffect(() => {
     const area = element.current;
     if (!area) return;
@@ -120,13 +122,19 @@ export function ImageCanvasViewport({ onWheelZoom, ...props }: ComponentPropsWit
     if ((event.target as Element).closest('[data-image-context-menu="custom"]')) return;
     const content = element.current?.querySelector<HTMLDivElement>(".image-canvas-stage");
     const picture = content && canvasPicture(content);
-    if (picture) context.open(event, () => readImageElement(picture));
-  })} ref={node => {
+    if (picture) context.open(event, () => readImageElement(picture), element.current?.dataset.imageName || picture.getAttribute("alt") || undefined);
+  })} onDoubleClick={event => {
+    props.onDoubleClick?.(event);
+    const target = event.target as Element;
+    if (event.defaultPrevented || event.isPropagationStopped() || target.closest('[data-image-original-viewer="custom"], .unity-original-viewer, [data-mosaic-box], [data-mosaic-resize], button, input, select')) return;
+    const content = element.current?.querySelector<HTMLDivElement>(".image-canvas-stage"), picture = content && canvasPicture(content);
+    if (picture) { event.stopPropagation(); void original.open(() => readImageElement(picture), element.current?.dataset.imageName || picture.getAttribute("alt") || "原图"); }
+  }} ref={node => {
     element.current = node;
     const ref = props.ref;
     if (typeof ref === "function") return ref(node);
     if (ref) ref.current = node;
-  }} className={["image-canvas-viewport", props.className].filter(Boolean).join(" ")} />{context.element}</>;
+  }} className={["image-canvas-viewport", props.className].filter(Boolean).join(" ")} />{context.element}{original.element}</>;
 }
 
 /** Fit-image canvas with a shared overview and bounded default panning. */

@@ -2,7 +2,7 @@ import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from ".
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getFixedMenuPoint } from "../viewportLayout";
-import { CopyImageMenuItem, readImageElement } from "./ImageContextMenu";
+import { ImageFileMenuItems, readImageElement } from "./ImageContextMenu";
 
 export type GameImageView = {
   label: string;
@@ -111,7 +111,7 @@ export function GameImageViewer({ title, views, initialIndex = 0, resultLabel, o
           onContextMenu={event => {
             event.preventDefault(); event.stopPropagation();
             const picture = bitmap.current?.querySelector<HTMLImageElement | SVGImageElement | HTMLCanvasElement>("img, image, canvas");
-            if (picture) setMenu({ ...getFixedMenuPoint(event.clientX, event.clientY, 170, onDetails ? 80 : 44), picture });
+            if (picture) setMenu({ ...getFixedMenuPoint(event.clientX, event.clientY, 170, onDetails ? 116 : 80), picture });
           }}>
           <div className="image-canvas-scroll-track" style={{ paddingInline: canvasPadding.padX, paddingBlock: canvasPadding.padY }}>
             <div ref={bitmap} className="image-canvas-stage" style={{ width: width * zoom, height: "render" in view ? undefined : height * zoom }}>
@@ -123,7 +123,7 @@ export function GameImageViewer({ title, views, initialIndex = 0, resultLabel, o
       </div>
     </section>
     {menu && <div className="image-copy-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}>
-      <CopyImageMenuItem read={() => readImageElement(menu.picture)} onSelect={() => setMenu(null)} />
+      <ImageFileMenuItems read={() => readImageElement(menu.picture)} name={title} onSelect={() => setMenu(null)} />
       {onDetails && <button type="button" role="menuitem" onClick={onDetails}>查看详情</button>}
     </div>}
   </div>, document.body);

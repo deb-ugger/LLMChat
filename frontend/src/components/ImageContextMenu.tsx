@@ -1,5 +1,6 @@
-import { useCallback, useRef, type MouseEvent } from "react";
+import { useCallback, useRef, useState, type MouseEvent } from "react";
 import { copyImage } from "../clipboard";
+import { saveImageDownload } from "../imageDownloads";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { showAppNotice } from "./AppNotice";
 import "./imageBrowser.css";
@@ -26,16 +27,28 @@ export function CopyImageMenuItem({ read, onSelect, disabled = false }: { read: 
   }}>复制图片</button>;
 }
 
-/** Use one copy action for list originals, rendered images and canvas crops. */
+export function SaveImageMenuItem({ read, name, onSelect, disabled = false }: { read: ImageReader; name?: string; onSelect?: () => void; disabled?: boolean }) {
+  return <button type="button" role="menuitem" disabled={disabled} onClick={() => {
+    onSelect?.();
+    void saveImageDownload(read, name).catch(error => showAppNotice("图片另存为失败：" + String(error), "error"));
+  }}>图片另存为</button>;
+}
+
+export function ImageFileMenuItems(props: { read: ImageReader; name?: string; onSelect?: () => void; disabled?: boolean }) {
+  return <><CopyImageMenuItem {...props} /><SaveImageMenuItem {...props} /></>;
+}
+
+/** Shared file actions for list originals, rendered images and canvas crops. */
 export function useImageContextMenu() {
   const menu = useRef<HTMLDivElement>(null), source = useRef<ImageReader | undefined>(undefined), owner = useRef<HTMLElement | null>(null);
+  const [fileName, setFileName] = useState<string>();
   const close = useCallback(() => {
     if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
     if (owner.current?.isConnected) owner.current.focus({ preventScroll: true });
   }, []);
-  const open = useCallback((event: MouseEvent<HTMLElement>, read: ImageReader) => {
+  const open = useCallback((event: MouseEvent<HTMLElement>, read: ImageReader, name?: string) => {
     if (event.defaultPrevented || !menu.current) return;
-    event.preventDefault(); event.stopPropagation(); source.current = read;
+    event.preventDefault(); event.stopPropagation(); source.current = read; setFileName(name);
     owner.current = (event.target as Element).closest<HTMLElement>("button, [tabindex], a") ?? document.activeElement as HTMLElement;
     const element = menu.current;
     element.showPopover();
@@ -55,6 +68,7 @@ export function useImageContextMenu() {
       buttons[next]?.focus({ preventScroll: true });
     }}>
     <CopyImageMenuItem read={() => source.current!()} onSelect={close} />
+    <SaveImageMenuItem read={() => source.current!()} name={fileName} onSelect={close} />
   </div>;
   return { open, close, element };
 }

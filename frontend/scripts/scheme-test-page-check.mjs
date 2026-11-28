@@ -27,10 +27,12 @@ export async function openTrainingDataset(){return {data:{images:Array.from({len
 const bundle = await build({
   stdin:{resolveDir:fileURLToPath(new URL("../src",import.meta.url)),loader:"tsx",contents:`
     import React from 'react'; import {createRoot} from 'react-dom/client'; import {SchemeTestPage} from './components/SchemeTestPage';
+    import {getAppDownloads} from './appDownloads';
     import './styles/foundation.css'; import './unityOffline.css';
     window.inspections=[];window.inspectResolvers={};window.runs=[];window.comfyChecks=0;window.isTauri=true;
+    window.getDownloads=getAppDownloads;window.saveCalls=[];
     if(!crypto.randomUUID){let id=0;crypto.randomUUID=()=> 'fixture-'+(++id);}
-    window.__TAURI_INTERNALS__={invoke:async cmd=>{if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}throw Error(cmd);}};
+    window.__TAURI_INTERNALS__={invoke:async (cmd,args)=>{if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/scheme.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};
     const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);
     window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));
@@ -63,6 +65,14 @@ try {
   await rows.first().locator('.training-dataset-sample').click();
   const stage=page.locator('.training-dataset-canvas');
   await stage.locator('img').waitFor();
+  await page.getByRole('button',{name:'缩略图',exact:true}).click();
+  assert.equal(await page.locator('.scheme-test-images').getAttribute('data-layout'),'thumbnails');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-scheme-test-image-layout')),'thumbnails');
+  for(const target of [rows.first().locator('.training-dataset-sample'),stage.locator('.image-canvas-stage')]){
+    await target.dblclick();await page.getByRole('dialog',{name:'查看原图',exact:true}).waitFor();await page.keyboard.press('Escape');
+  }
+  await page.getByRole('button',{name:'列表',exact:true}).click();
+  assert.equal(await page.locator('.scheme-test-images').getAttribute('data-layout'),'list');
   const scheme=page.getByRole('listbox',{name:'测试方案',exact:true});
   await scheme.selectOption(['illustrious-line-refine','aletheia','codeformer','hentai']);
   assert.equal(await page.getByRole('button',{name:'检查接口',exact:true}).count(),1);
@@ -120,6 +130,11 @@ try {
   const files=Object.keys(zip.files).filter(name=>!zip.files[name].dir);
   assert.equal(files.length,8,'two originals, four first-image results and two second-image results survive filename collisions');
   assert.ok(files.includes('same/same-aletheia-2.png'));assert.ok(files.includes('same-2/same.png'));
+  await stage.locator('.image-canvas-stage').click({button:'right'});await page.getByRole('menuitem',{name:'图片另存为',exact:true}).click();
+  await page.waitForFunction(()=>window.getDownloads()[0]?.status==='completed');
+  assert.equal(await page.evaluate(()=>window.saveCalls[0].options.defaultPath),'same.png');
+  await page.locator('.scheme-result:not(.is-error) img').last().click({button:'right'});await page.getByRole('menuitem',{name:'图片另存为',exact:true}).click();
+  await page.waitForFunction(()=>window.getDownloads().length===2&&window.getDownloads()[0].status==='completed');
   await page.locator('.scheme-result-zoom').first().click();
   await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
   if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT});
@@ -133,5 +148,5 @@ try {
     else assert.ok(layout.detail.y>=layout.list.bottom,'narrow windows stack without overlaying the viewer');
   }
   assert.deepEqual(errors,[]);
-  console.log('Scheme page checks passed: concurrent selected-interface checks, isolated failures, independent splitters, shared paging, equal comparison, compact errors and lossless selected ZIP.');
+  console.log('Scheme page checks passed: shared thumbnail/list modes, original double-click, tracked original/result Save As, concurrent interface checks, splitters, paging, comparison and selected ZIP.');
 }finally{await browser.close();}

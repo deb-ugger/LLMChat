@@ -7,7 +7,7 @@ import { getFixedMenuPoint } from "../viewportLayout";
 import { showAppNotice } from "./AppNotice";
 import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
 import { ImageMaskToolbar, MaskResizeControls, runImageToolShortcut } from "./ImageMaskTools";
-import { CopyImageMenuItem } from "./ImageContextMenu";
+import { ImageFileMenuItems } from "./ImageContextMenu";
 import "../gameMosaic.css";
 
 export type DatasetMask = { box: MosaicBox; part: DatasetPart | "" };
@@ -230,7 +230,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
     </header>
     <div className="training-dataset-editor-main">
     <div className="training-dataset-canvas-frame game-mosaic-original-viewport">
-    <ImageCanvasViewport ref={viewport} tabIndex={0} onWheelZoom={onWheelZoom} className={`training-dataset-canvas game-mosaic-image-area${tool === null || panReady ? " is-pan-ready" : ""}${panning ? " is-panning" : ""}`} data-drawing={drawing && editable} aria-label="图片画布" onScroll={syncCanvasScroll} onContextMenu={onContextMenu}
+    <ImageCanvasViewport ref={viewport} tabIndex={0} onWheelZoom={onWheelZoom} className={`training-dataset-canvas game-mosaic-image-area${tool === null || panReady ? " is-pan-ready" : ""}${panning ? " is-panning" : ""}`} data-drawing={drawing && editable} data-image-name={image.name} aria-label="图片画布" onScroll={syncCanvasScroll} onContextMenu={onContextMenu}
       onDoubleClick={event => { if (pointerHit.current >= 0) { event.stopPropagation(); choosePart(pointerHit.current,event.clientX,event.clientY); } }}
       onPointerDown={event => {
         pointerHit.current = -1;
@@ -276,7 +276,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
           onContextMenu={event => {
             if (!editable || busy) return;
             event.preventDefault(); event.stopPropagation();
-            selectMask(index); menuPosition(contextMenu.current,event.clientX,event.clientY,120);
+            selectMask(index); menuPosition(contextMenu.current,event.clientX,event.clientY,156);
           }} onKeyDown={event => {
             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); selectMask(index); }
           }} />)}
@@ -315,7 +315,7 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
         aria-checked={current.current[selected]?.part === part} onClick={() => updatePart(selectedRef.current,part)}>{label}</button>)}
     </div>
     <div ref={contextMenu} popover="auto" className="unity-gallery-menu" role="menu" aria-label="蒙版操作" style={{inset:"auto",margin:0}} onKeyDown={event => event.stopPropagation()}>
-      <CopyImageMenuItem read={() => read(image, new AbortController().signal)} onSelect={() => { contextMenu.current?.hidePopover(); viewport.current?.focus({ preventScroll: true }); }} />
+      <ImageFileMenuItems read={() => read(image, new AbortController().signal)} name={image.name} onSelect={() => { contextMenu.current?.hidePopover(); viewport.current?.focus({ preventScroll: true }); }} />
       <button type="button" role="menuitem" onClick={() => {const r=contextMenu.current!.getBoundingClientRect();choosePart(selectedRef.current,r.left,r.top);}}>改部位</button>
       <button type="button" role="menuitem" onClick={() => remove(selectedRef.current)}>删除框</button>
     </div>

@@ -1,4 +1,4 @@
-import { CopyImageMenuItem } from "./ImageContextMenu";
+import { ImageFileMenuItems } from "./ImageContextMenu";
 import { ImageCanvas } from "./ImageCanvas";
 import { benchmarkBlockingReason, useBenchmarkRunning } from "../benchmark/benchmarkRunner";
 import { getFixedMenuPoint, getLayoutRect, getLayoutViewport } from "../viewportLayout";
@@ -308,7 +308,7 @@ function ImageGallery({ query, project, images, allImages, filterKey, refreshKey
       <button type="button" className="unity-btn" disabled={currentPage === pages - 1} onClick={() => changePage(currentPage + 1)}>下一页</button>
       <button type="button" className="unity-btn" disabled={currentPage === pages - 1} onClick={() => changePage(currentPage + 10)}>+10 页</button>
     </div>
-    {menu && <div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}><CopyImageMenuItem read={() => readOriginalForCopy(project, allImages.find(image => image.id === menu.id)!, reader)} onSelect={() => setMenu(null)} /><button role="menuitem" onClick={() => { setMenu(null); onOpen(menu.id, displayed); }}>查看原图</button><button role="menuitem" onClick={() => { setMenu(null); onView(menu.id); }}>查看详情</button><ImageRedrawQueueAction images={chosen} disabled={disabled}
+    {menu && <div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}><ImageFileMenuItems name={allImages.find(image => image.id === menu.id)?.name} read={() => readOriginalForCopy(project, allImages.find(image => image.id === menu.id)!, reader)} onSelect={() => setMenu(null)} /><button role="menuitem" onClick={() => { setMenu(null); onOpen(menu.id, displayed); }}>查看原图</button><button role="menuitem" onClick={() => { setMenu(null); onView(menu.id); }}>查看详情</button><ImageRedrawQueueAction images={chosen} disabled={disabled}
       onChange={(items, value) => { setMenu(null); onQueueRedraw(items, value); }} /></div>}
   </div>;
 }
@@ -815,6 +815,10 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
 </GameImageFilter>{archiveBusy&&<span role="status">{archiveBusy}</span>}<span className="unity-image-statistics">{images.length} 张图片 · 已选 {counts.selected} 张 · 已完成 {counts.done} 张{counts.failed ? ` · 失败 ${counts.failed} 张` : ""}</span><input type="search" placeholder="搜索" aria-label="搜索游戏图片" data-tooltip="搜索名称、路径、原文和译文" value={search} onChange={event => {const value=event.currentTarget.value;requestFilter(()=>setSearch(value));}} /><button className="unity-btn unity-image-discard" disabled={disabled||!dirty||saving||!!archiveBusy} data-tooltip="取消当前未保存的图片修改，需要再次确认" aria-label="取消当前未保存的图片修改，需要再次确认" onClick={()=>void discardCurrent()}>取消修改</button><button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片勾选状态、识别区域和图片译文修改" aria-label="保存图片勾选状态、识别区域和图片译文修改" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存"}</button>{saveNotice === "保存失败" && <span className="hint" role="status">{saveNotice}</span>}</div>}
     {!project || (project.scanRevision || 0) < 5 ? <div className="unity-offline-empty">请更新扫描以提取游戏图片；已有文本和译文保留。</div> : !images.length ? <div className="unity-offline-empty">未扫描到可读取的图片资源，可以跳过步骤 2.2。</div> : <>{galleryVisited && project && <ImageGallery query={deferredSearch} project={project} images={galleryScope?groups[galleryScope].items:filtered} allImages={images} filterKey={JSON.stringify([search,imageFilters,galleryScope,filterRevision])} refreshKey={viewRevision} hidden={!gallery || !active} disabled={disabled||!!archiveBusy} onSelect={selectImages} onQueueRedraw={queueRedraw} onView={showDetails} onOpen={(id, items) => openViewer(id, false, true, items)} />}{!gallery && <GameImageSplit listId={imageListId} listRef={listRef} listLabel="游戏图片列表"
       widthKey="unity-image-browser-list-width" onListKeyDown={navigateImageList}
+      getListImage={target => {
+        const item = images.find(value => value.id === target.closest<HTMLElement>("[data-image-item]")?.dataset.imageItem);
+        return project && item ? () => readOriginalForCopy(project, item, reader) : undefined;
+      }}
       list={focusedDetail ? null : <>{imageListGroups.map(([group, label]) => {
         const { items, added, removed, eligible, checked } = groups[group];
         const pages = Math.max(1, Math.ceil(items.length / imageListPageSize)), page = Math.min(groupPages[group] || 0, pages - 1);
@@ -840,7 +844,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
           </summary>
           {visible.map(item => {
             const status = imageListStatus(item, confidenceThreshold);
-            return <div key={item.id} data-image-item={item.id} data-image-status={status.tone} className={`unity-image-item${item.id === image?.id ? " is-selected" : ""}${failuresByImage.has(item.id) ? " has-error" : ""}${added.has(item.id) ? " is-added" : ""}`}
+            return <div key={item.id} data-image-item={item.id} data-image-name={item.name} data-image-status={status.tone} className={`unity-image-item${item.id === image?.id ? " is-selected" : ""}${failuresByImage.has(item.id) ? " has-error" : ""}${added.has(item.id) ? " is-added" : ""}`}
               onContextMenu={event => openRowMenu(event, item.id, item.file, false, added.has(item.id) ? groupHistory.origins.get(item.id)?.group : undefined)}>
         <span className="unity-image-status-dot" aria-hidden="true" />
         <input type="checkbox" aria-label={(isUnityImageReviewable(item) ? "复筛图片 " : "选择图片 ") + item.name}
@@ -960,7 +964,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     {groupMenu&&createPortal(<div className="unity-gallery-menu" role="menu" aria-label={`${groupMenu.label}图片操作`} style={{left:groupMenu.x,top:groupMenu.y}}><button role="menuitem" onClick={()=>{const group=groupMenu.group;setListMenu(null);requestFilter(()=>{setGalleryScope(group);setGalleryVisited(true);setGallery(true);setReturnToGallery(false);});}}>批量查看：{groupMenu.label}</button><ImageRedrawQueueAction
       images={groups[groupMenu.group].items} disabled={disabled || !!archiveBusy} onChange={queueRedraw} /></div>,document.body)}
     {imageMenu && createPortal(<div className="unity-gallery-menu" role="menu" aria-label="图片操作" style={{ left: imageMenu.x, top: imageMenu.y }}>
-      {project && imageMenuImage && <CopyImageMenuItem read={() => readOriginalForCopy(project, imageMenuImage, reader)} onSelect={() => setListMenu(null)} />}
+      {project && imageMenuImage && <ImageFileMenuItems name={imageMenuImage.name} read={() => readOriginalForCopy(project, imageMenuImage, reader)} onSelect={() => setListMenu(null)} />}
       {imageMenu.origin && <button type="button" role="menuitem" onClick={() => {
         const group = imageMenu.origin!;
         setListMenu(null);
@@ -976,7 +980,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
       <ImageRedrawQueueAction images={images.filter(item => item.id === imageMenu.id)} disabled={disabled || !!archiveBusy} onChange={queueRedraw} />
       {imageMenu.file && <button type="button" role="menuitem" onClick={() => void openImageFolder(imageMenu.file!)}>在文件夹中打开</button>}
     </div>, document.body)}
-    {previewMenu && <div className="unity-gallery-menu" role="menu" aria-label="预览图片操作" style={{ left: previewMenu.x, top: previewMenu.y }}><CopyImageMenuItem disabled={!previewMenu.src} read={async () => { const response = await fetch(previewMenu.src); if (!response.ok) throw new Error("读取图片失败"); return response.blob(); }} onSelect={() => setPreviewMenu(null)} /><button role="menuitem" onClick={() => openViewer(previewMenu.id, previewMenu.translated, false)}>{previewMenu.translated ? "查看译图" : "查看原图"}</button></div>}
+    {previewMenu && <div className="unity-gallery-menu" role="menu" aria-label="预览图片操作" style={{ left: previewMenu.x, top: previewMenu.y }}><ImageFileMenuItems name={images.find(image => image.id === previewMenu.id)?.name} disabled={!previewMenu.src} read={async () => { const response = await fetch(previewMenu.src); if (!response.ok) throw new Error("读取图片失败"); return response.blob(); }} onSelect={() => setPreviewMenu(null)} /><button role="menuitem" onClick={() => openViewer(previewMenu.id, previewMenu.translated, false)}>{previewMenu.translated ? "查看译图" : "查看原图"}</button></div>}
     {active && project && viewer && viewerImage && <TranslationImageViewer key={viewer.id + String(viewer.translated)} project={project} image={viewerImage} translated={viewer.translated} threshold={confidenceThreshold}
       onPrevious={previousViewerId ? showResult => navigateViewer(previousViewerId, showResult) : undefined}
       onNext={nextViewerId ? showResult => navigateViewer(nextViewerId, showResult) : undefined}

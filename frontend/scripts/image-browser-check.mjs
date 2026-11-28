@@ -12,7 +12,7 @@ const bundled = await build({
   packages: "external",
 });
 // Resolve React from this project while keeping the regression check entirely in memory.
-const code = bundled.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?)"/g,
+const code = bundled.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?|@tauri-apps\/[^" ]+)"/g,
   (_, name) => `from ${JSON.stringify(import.meta.resolve(name))}`);
 const { ImageBrowser, ImagePreviewFrame, routeImageBrowserKey, runImageToolShortcut, ImageMaskToolbar,
   MaskResizeControls, imageCanvasMap, imageCanvasPanLimit, renderToStaticMarkup, createElement } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
@@ -116,17 +116,20 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
       import {GameImageViewer} from './components/GameImageViewer';
       import {SampleSetContents} from './components/ImageSampleSetBrowser';
       import {TrainingDatasetImage} from './components/TrainingDatasetImage';
+      import {AppDownloadsButton} from './components/AppDownloadsButton';
+      import {getAppDownloads} from './appDownloads';
       import './styles/foundation.css'; import './styles/trainingDatasets.css'; import './unityOffline.css';
       const image = {id:'sample', name:'sample.svg', file:'sample.svg', sourceHash:'sample', width:800, height:600, annotation:{}};
       const src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="#356787"/></svg>');
       const read=async()=>new Blob([decodeURIComponent(src.split(',')[1])],{type:'image/svg+xml'});
       window.events=[];
+      window.getDownloads=getAppDownloads;
       function Fixture(){
         const [masks,setMasks]=useState([{box:[100,100,300,300],part:'male'}]);
         const [viewer,setViewer]=useState(false),[editing,setEditing]=useState(false);
         window.setPanEditing=setEditing;
         const sampleSet={images:Array.from({length:45},(_,i)=>({...image,id:'sample-'+i,name:'sample-'+i+'.svg'})),read};
-        return <><button onClick={()=>setViewer(true)}>打开全屏测试</button><ImageBrowser className="fixture-browser" list={<button id="list-item" data-image-id="full">图片一</button>}
+        return <><div className="fixture-downloads"><AppDownloadsButton/></div><button onClick={()=>setViewer(true)}>打开全屏测试</button><ImageBrowser className="fixture-browser" list={<button id="list-item" data-image-id="full" data-image-name="sample.svg">图片一</button>}
           getListImage={target=>target.closest('[data-image-id]')?read:undefined}
           onListKeyDown={e=>{window.events.push('navigate:'+e.key);e.preventDefault()}}>
           <ImagePreviewFrame keyboardPane className="fixture-frame">
@@ -147,6 +150,7 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     ` },
     bundle: true, write: false, platform: "browser", format: "iife", outfile: "fixture.js",
     plugins: [{ name: "sample-browser-fixture", setup(builder) {
+      builder.onLoad({filter:/[\\/]api\.ts$/},()=>({contents:'export const api={}; export const API_BASE="";',loader:'ts'}));
       builder.onLoad({ filter: /ImageSampleSetBrowser\.tsx$/ }, async args => ({
         contents: await readFile(args.path, "utf8") + "\nexport {SampleSetContents};", loader: "tsx",
       }));
@@ -167,6 +171,12 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
       .fixture-pan{width:100%;height:100%}.fixture-pan>.image-canvas-stage{width:220px}
       .fixture-dataset{display:flex;width:1300px;height:700px}
     </style><div id="root"></div>`);
+    await page.evaluate(() => {
+      const values=new Map();Object.defineProperty(window,'localStorage',{value:{getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,String(value))}});
+      if(!crypto.randomUUID){let id=0;crypto.randomUUID=()=> 'fixture-'+(++id);}
+      window.savedImages=[];
+      HTMLAnchorElement.prototype.click=function(){window.savedImages.push({name:this.download,bytes:fetch(this.href).then(r=>r.arrayBuffer())});};
+    });
     await page.addScriptTag({ content: fixture.outputFiles.find(file => file.path.endsWith(".js")).text });
     await page.waitForFunction(() => document.querySelector(".training-dataset-canvas img")?.complete);
     await page.evaluate(() => {
@@ -192,6 +202,20 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     await copyFrom(page.locator("#list-item"), [800,600]);
     await copyFrom(page.locator(".fixture-pan > .image-canvas-stage > img"), [800,600]);
     await copyFrom(page.locator(".training-dataset-canvas-image"), [800,600]);
+    for(const target of [page.locator('#list-item'),page.locator('.training-dataset-canvas-image')]) {
+      await target.dblclick();
+      const full=page.getByRole('dialog',{name:'查看原图',exact:true});await full.waitFor();
+      await page.waitForFunction(()=>document.querySelector('.unity-original-viewer img')?.naturalWidth===800);
+      await page.keyboard.press('Escape');await full.waitFor({state:'hidden'});
+    }
+    await page.locator('.training-dataset-canvas-image').click({button:'right'});
+    await page.getByRole('menuitem',{name:'图片另存为',exact:true}).click();
+    const downloadPanel=page.getByRole('dialog',{name:'下载任务',exact:true});await downloadPanel.waitFor();
+    assert.match(await downloadPanel.innerText(),/sample.png/);
+    assert.equal((await page.evaluate(()=>window.getDownloads()))[0].status,'handed-off');
+    assert.equal(await page.evaluate(()=>window.savedImages[0].name),'sample.png');
+    assert.deepEqual(await page.evaluate(async()=>{const image=await createImageBitmap(new Blob([await window.savedImages[0].bytes],{type:'image/png'}));return [image.width,image.height];}),[800,600]);
+    await page.getByRole('button',{name:'关闭下载任务',exact:true}).click();
     await page.locator(".fixture-frame").focus();
     await page.keyboard.press("ArrowRight");
     assert.ok((await page.evaluate(() => window.events)).includes("navigate:ArrowRight"));
@@ -260,6 +284,10 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     await canvas.locator("rect[data-mosaic-box]").click({button:"right"});
     assert.ok(await page.getByRole("menuitem", {name:"复制图片",exact:true}).isVisible());
     assert.ok(await page.getByRole("menuitem", {name:"删除框",exact:true}).isVisible(), "copy preserves mask actions");
+    await page.keyboard.press("Escape"); await canvas.focus();
+    await canvas.locator("rect[data-mosaic-box]").dblclick();
+    await page.getByRole("menu", {name:"选择部位",exact:true}).waitFor();
+    assert.equal(await page.getByRole("dialog", {name:"查看原图",exact:true}).count(),0,"mask double-click retains part editing");
     await page.keyboard.press("Escape"); await canvas.focus();
     await page.keyboard.press("b");
     assert.equal(await canvas.getAttribute("data-drawing"), "true");
@@ -332,6 +360,11 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     await viewer.waitFor({ state: "hidden" });
 
     const samples = page.locator(".fixture-samples");
+    await samples.getByRole('button',{name:'缩略图',exact:true}).click();
+    assert.equal(await samples.locator('.image-browser-items').getAttribute('data-layout'),'thumbnails');
+    assert.equal(await samples.locator('.image-sample-set-thumbnail').count(),20);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-image-sample-set-layout')),'thumbnails');
+    await samples.getByRole('button',{name:'列表',exact:true}).click();
     await samples.locator("[data-game-image-preview-pane]").focus();
     await page.keyboard.press("PageDown");
     await page.waitForFunction(() => document.querySelector('.fixture-samples .image-sample-set-preview header strong')?.textContent === 'sample-20.svg');
@@ -353,7 +386,29 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     const native=await page.evaluate(()=>window.nativeClipboard.map(({command,args})=>({command,width:args?.width,height:args?.height,bytes:args?.rgba?.length,rid:args?.rid,image:args?.image})));
     assert.deepEqual(native.map(call=>call.command),['plugin:image|new','plugin:clipboard-manager|write_image','plugin:resources|close']);
     assert.equal(native[0].width,800);assert.equal(native[0].height,600);assert.equal(native[0].bytes,800*600*4);
+    await page.evaluate(()=>{
+      window.saveCalls=[];
+      window.__TAURI_INTERNALS__.invoke=async(command,args)=>{
+        window.saveCalls.push({command,args});
+        if(command==='plugin:dialog|save')return window.cancelSave?null:'D:/fixture/sample.png';
+        if(command==='write_file_bytes'){if(window.failSave)throw Error('模拟写入失败');return;}
+        throw Error(command);
+      };
+    });
+    async function nativeSave(){await page.locator('#list-item').click({button:'right'});await page.getByRole('menuitem',{name:'图片另存为',exact:true}).click();}
+    await nativeSave();
+    await page.waitForFunction(()=>window.getDownloads()[0]?.status==='completed');
+    assert.equal((await page.evaluate(()=>window.getDownloads()))[0].path,'D:/fixture/sample.png');
+    assert.equal(await page.evaluate(()=>window.saveCalls[0].args.options.defaultPath),'sample.png');
+    assert.equal(await page.evaluate(()=>window.saveCalls.find(call=>call.command==='write_file_bytes').args.contents[0]),137);
+    const count=await page.evaluate(()=>window.getDownloads().length);
+    await page.evaluate(()=>window.cancelSave=true);await nativeSave();
+    await page.waitForFunction(()=>window.saveCalls.filter(call=>call.command==='plugin:dialog|save').length===2);
+    assert.equal(await page.evaluate(()=>window.getDownloads().length),count,'cancelling Save As creates no download');
+    await page.evaluate(()=>{window.cancelSave=false;window.failSave=true;});await nativeSave();
+    await page.waitForFunction(()=>window.getDownloads()[0]?.status==='failed');
+    assert.match((await page.evaluate(()=>window.getDownloads()))[0].error,/模拟写入失败/);
     assert.deepEqual(errors, []);
-    console.log("Browser checks passed: full-image clipboard menus, preserved mask actions, default pan, half-visible bounds, live minimap, paging, fullscreen and editing shortcuts.");
+    console.log("Browser checks passed: thumbnail/list switching, original double-click viewing, full-image clipboard, tracked Save As and top download panel, native cancellation/write errors, mask actions and existing pan/minimap/keyboard behavior.");
   } finally { await browser.close(); }
 }

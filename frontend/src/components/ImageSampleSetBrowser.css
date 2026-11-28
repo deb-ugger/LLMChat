@@ -130,6 +130,10 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
+.image-sample-set-list ul[data-layout=thumbnails] { padding:8px; }
+.image-sample-set-thumbnail { display:block; block-size:90px; background:var(--bg-muted); }
+.image-sample-set-thumbnail img { inline-size:100%; block-size:100%; object-fit:contain; }
+.image-sample-set-list [data-layout=thumbnails] li button { min-inline-size:0; gap:4px; }
 
 .image-sample-set-list li button:hover {
   background: var(--bg-hover);

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
-import { ImageBrowser } from "./ImageBrowser";
+import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
 import { cancelScheme, discoverSchemeEnvironments, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
@@ -12,6 +12,8 @@ import { SamplePicture, TrainingDatasetImage, type DatasetMask } from "./Trainin
 import { GameImageViewer, useImageBlobUrl } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useImageContextMenu } from "./ImageContextMenu";
+import { useImageOriginalPreview } from "./ImageOriginalPreview";
+import { saveImageDownload } from "../imageDownloads";
 import "../styles/trainingDatasets.css";
 import "../styles/schemeTests.css";
 
@@ -33,28 +35,29 @@ function ResultPicture({ result, originalUrl, onView, onMasks }: { result: Resul
   const url = useImageBlobUrl(result.blob);
   const label = schemeChoices.find(item => item.id === result.engine)!.label;
   const context = useImageContextMenu();
+  const original = useImageOriginalPreview();
   function download() {
-    if (!url) return;
-    const anchor = document.createElement("a"); anchor.href = url;
-    anchor.download = result.image.name.replace(/\.[^.]+$/, "") + "-" + result.engine + ".png"; anchor.click();
+    if (result.blob) void saveImageDownload(async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")
+      .catch(error => showAppNotice("下载结果失败：" + String(error), "error"));
   }
   return <article className={"scheme-result" + (result.error ? " is-error" : "")}>
     <header><strong>{label}</strong><span>{result.seconds.toFixed(1)} 秒 · 种子 {result.seed}</span></header>
     {result.error ? <p className="game-mosaic-error" role="alert">{result.error}</p> : <div className="scheme-result-compare">
       {originalUrl && <figure className="scheme-result-pane">
         <figcaption>原图</figcaption>
-        <img src={originalUrl} alt="原图" onContextMenu={event => context.open(event, async () => result.source)} />
+        <img src={originalUrl} alt="原图" onDoubleClick={() => void original.open(async () => result.source, result.image.name)} onContextMenu={event => context.open(event, async () => result.source, result.image.name)} />
       </figure>}
       <figure className="scheme-result-pane">
         <figcaption>{label}</figcaption>
         {url ? <button type="button" className="scheme-result-zoom" onClick={onView} aria-label={label + " 大图对比"}>
-          <img src={url} alt={label + " 测试结果"} onContextMenu={event => context.open(event, async () => result.blob!)} /></button> : null}
+          <img src={url} alt={label + " 测试结果"} onContextMenu={event => context.open(event, async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")} /></button> : null}
       </figure>
     </div>}
     {url && <footer><button type="button" className="unity-btn" onClick={onView}>对比原图</button>
       <button type="button" className="unity-btn" onClick={download}>下载结果</button>
       {result.detected && <button type="button" className="unity-btn" onClick={onMasks}>使用检测蒙版 · {result.detected.length}</button>}</footer>}
     {context.element}
+    {original.element}
   </article>;
 }
 
@@ -79,6 +82,7 @@ export function SchemeTestPage() {
   const [search, setSearch] = useState(""), [page, setPage] = useState(0);
   const [original, setOriginal] = useState<Blob>();
   const [controlsHidden, setControlsHidden] = useState(false);
+  const [layout, setLayout] = useImageListLayout("llmchat-scheme-test-image-layout");
   const originalUrl = useImageBlobUrl(original);
   const schemeSplit = useDatasetListSplit(!controlsHidden, {
     storageKey: "llmchat-scheme-test-controls-width",
@@ -156,10 +160,13 @@ export function SchemeTestPage() {
       target.closest("input, textarea, select, [contenteditable]")) return;
     const focused = target.closest<HTMLElement>("[data-image-id]")?.dataset.imageId ?? activeId;
     const index = visible.findIndex(sample => sample.image.id === focused);
+    const columns = inList && layout === "thumbnails" && list.current ? getComputedStyle(list.current).gridTemplateColumns.split(" ").length : 1;
     let next: number;
     switch (event.key) {
-      case "ArrowLeft": case "ArrowUp": next = Math.max(0, index - 1); break;
-      case "ArrowRight": case "ArrowDown": next = index < 0 ? 0 : Math.min(visible.length - 1, index + 1); break;
+      case "ArrowLeft": next = Math.max(0, index - 1); break;
+      case "ArrowRight": next = index < 0 ? 0 : Math.min(visible.length - 1, index + 1); break;
+      case "ArrowUp": next = Math.max(0, index - columns); break;
+      case "ArrowDown": next = index < 0 ? 0 : Math.min(visible.length - 1, index + columns); break;
       case "PageUp": next = Math.max(0, currentPage - 1) * 48; break;
       case "PageDown": next = Math.min(pageCount - 1, currentPage + 1) * 48; break;
       case "Home": if (!inList) return; next = 0; break;
@@ -387,6 +394,7 @@ export function SchemeTestPage() {
           <header className="training-dataset-list-head">
             <div className="training-dataset-list-head-row training-dataset-list-head-row-actions">
               <h3 className="training-dataset-list-title">图片列表</h3>
+              <ImageListViewToggle value={layout} onChange={setLayout} />
               <div className="training-dataset-pagination training-dataset-list-batch" aria-label="批量选择">
                 <button type="button" className="unity-btn" disabled={busy || !shown.length} onClick={() => setSelected(previous => new Set([...previous, ...shown.map(sample => sample.image.id)]))}>选中本页</button>
                 <button type="button" className="unity-btn" disabled={busy} onClick={() => setSelected(new Set())}>取消选择</button>
@@ -400,11 +408,11 @@ export function SchemeTestPage() {
                 onChange={event => { setSearch(event.target.value); setPage(0); }} />
             </label>
           </header>
-          <ul ref={list} className="training-dataset-images scheme-test-images" data-layout="list" role="listbox" aria-multiselectable="true" aria-label="测试图片" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space">
+          <ul ref={list} className="training-dataset-images image-browser-items scheme-test-images" data-layout={layout} role="listbox" aria-multiselectable="true" aria-label="测试图片" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space">
             {shown.map((sample, index) => {
               const activeItem = activeId === sample.image.id;
               const picked = selected.has(sample.image.id);
-              return <li key={sample.image.id} className="training-dataset-tile scheme-test-tile" data-image-id={sample.image.id} data-active={activeItem} data-selected={picked} role="option" aria-selected={picked}>
+              return <li key={sample.image.id} className="training-dataset-tile scheme-test-tile" data-image-id={sample.image.id} data-image-name={sample.image.name} data-active={activeItem} data-selected={picked} role="option" aria-selected={picked}>
                 <button type="button" className="training-dataset-sample" tabIndex={activeItem || (!activeInPage && index === 0) ? 0 : -1}
                   aria-current={activeItem ? "true" : undefined} disabled={busy || loading}
                   onClick={() => setActiveId(sample.image.id)}>

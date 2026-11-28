@@ -1,4 +1,5 @@
-import { ImageBrowser } from "./ImageBrowser";
+import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
+import { SaveImageMenuItem } from "./ImageContextMenu";
 import { TrainingView } from "./TrainingView";
 import { isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -25,7 +26,6 @@ const pageSizes = [24, 48, 96];
 const verdicts = ["present", "none", "unmarked"] as const;
 const partFilters = ["male_external", "female_external"] as const;
 type Filter = DatasetVerdict | "all" | typeof partFilters[number];
-type ImageLayout = "list" | "thumbnails";
 const layoutKey = "llmchat-training-dataset-image-layout";
 
 function maskCount(dataset: TrainingDataset) {
@@ -79,8 +79,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   const imageMenu = useRef<HTMLDivElement>(null);
   const [menuImage, setMenuImage] = useState<AnnotatedImage>();
   const [deleting, setDeleting] = useState<AnnotatedImage>();
-  const [layout, setLayout] = useState<ImageLayout>(() => localStorage.getItem(layoutKey) === "thumbnails" ? "thumbnails" : "list");
-  useEffect(() => { localStorage.setItem(layoutKey, layout); }, [layout]);
+  const [layout, setLayout] = useImageListLayout(layoutKey);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(48);
   const [focusedId, setFocusedId] = useState("");
@@ -269,6 +268,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     if (blocked) return;
     keyboardFocus.current = "canvas";
     setFocusedId(image.id);
+    setPreview(image);
   }
 
   function label(verdict: DatasetVerdict) {
@@ -677,14 +677,11 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
                 {dataset && !editable && <p className="hint">创建标注副本后可打标。</p>}
               </div>
             </div>
-            <div className="training-dataset-switch" role="group" aria-label="图片列表展示方式">
-              <button type="button" className="unity-btn" aria-pressed={layout === "list"} onClick={() => setLayout("list")}>列表</button>
-              <button type="button" className="unity-btn" aria-pressed={layout === "thumbnails"} onClick={() => setLayout("thumbnails")}>缩略图</button>
-            </div>
+            <ImageListViewToggle className="training-dataset-switch" value={layout} onChange={setLayout} />
             </div>
           </header>
           <ul ref={list} aria-label="数据集图片" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown Space"
-            className="training-dataset-images" data-layout={layout} role="listbox" aria-multiselectable="true">
+            className="training-dataset-images image-browser-items" data-layout={layout} role="listbox" aria-multiselectable="true">
             {dataset && visible.map((image, index) => {
               const verdict = datasetVerdict(image.annotation, purpose);
               const boxes = image.annotation.mosaic?.boxes?.length ?? 0;
@@ -728,6 +725,8 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
         imageMenu.current?.hidePopover();
         if (dataset && menuImage) void copyDatasetPicture(menuImage, dataset.data.read).catch(error => showAppNotice(String(error), "error"));
       }}>复制图片</button>
+      {dataset && menuImage && <SaveImageMenuItem read={() => dataset.data.read(menuImage, new AbortController().signal)} name={menuImage.name}
+        onSelect={() => imageMenu.current?.hidePopover()} />}
       <button type="button" role="menuitem" onClick={() => {
         imageMenu.current?.hidePopover(); if (menuImage) void copyText(menuImage.name).catch(error => showAppNotice(String(error), "error"));
       }}>复制文件名</button>

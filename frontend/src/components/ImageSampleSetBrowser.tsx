@@ -1,4 +1,5 @@
-import { ImageBrowser, focusImagePreview } from "./ImageBrowser";
+import { ImageBrowser, ImageListViewToggle, useImageListLayout, focusImagePreview } from "./ImageBrowser";
+import { SamplePicture } from "./TrainingDatasetImage";
 import { ImageCanvas } from "./ImageCanvas";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -109,6 +110,7 @@ function SamplePreview({ image, read }: { image: AnnotatedImage; read: Annotated
 }
 
 function SampleSetContents({ data }: { data: AnnotatedSampleSet }) {
+  const [layout, setLayout] = useImageListLayout("llmchat-image-sample-set-layout");
   const [mosaic, setMosaic] = useState<AnnotationFilter>("all");
   const [text, setText] = useState<AnnotationFilter>("all");
   const [language, setLanguage] = useState("");
@@ -186,10 +188,12 @@ function SampleSetContents({ data }: { data: AnnotatedSampleSet }) {
           return image ? () => data.read(image, new AbortController().signal) : undefined;
         }}
         listProps={{ className: "image-sample-set-list", tabIndex: 0, "aria-label": "样本图片列表", "aria-keyshortcuts": "PageUp PageDown" }} list={<>
-          <ul ref={list} aria-label="样本图片">
-            {visible.map(image => <li key={image.id} data-image-id={image.id}><button type="button" title={image.file}
+          <ImageListViewToggle value={layout} onChange={setLayout} />
+          <ul ref={list} className="image-browser-items" data-layout={layout} aria-label="样本图片">
+            {visible.map(image => <li key={image.id} data-image-id={image.id} data-image-name={image.name}><button type="button" title={image.file}
               aria-pressed={image.id === selected.id}
               onClick={() => setSelectedId(image.id)}>
+              {layout === "thumbnails" && <span className="image-sample-set-thumbnail"><SamplePicture image={image} read={data.read} /></span>}
               <span>{image.name}</span>
               <small>{mosaicLabels[image.annotation.mosaic?.state ?? "unmarked"]} · {textLabels[image.annotation.text?.state ?? "unmarked"]}</small>
             </button></li>)}
