@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
-import { open as openPath } from "@tauri-apps/plugin-shell";
+import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, saveJasnaConfig, type JasnaConfig, type JasnaOptions } from "../jasna";
 import { fileStat, readFileBytes } from "../localDocFile";
@@ -141,7 +141,7 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
     if (current.promptId) try { await cancelJasna(current.promptId); } catch (error) { showAppNotice(String(error), "error"); }
   }
   async function preview(item: Item) {
-    if (!isJasnaImage(item.input)) { if (item.output) void openPath(item.output).catch(error => showAppNotice(String(error), "error")); return; }
+    if (!isJasnaImage(item.input)) { if (item.output) void api.openPath(item.output).catch(error => showAppNotice(String(error), "error")); return; }
     try {
       const paths = item.output ? [item.input, item.output] : [item.input];
       const views = await Promise.all(paths.map(async (path, index) => {
@@ -177,7 +177,7 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
             <label>Jasna 程序路径<input value={config.executable} title={config.executable} disabled={busy || checking || selectingProgram}
               onChange={event => changeConfig({ executable: event.target.value })} /></label>
             <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || !config.executable}
-              onClick={() => void openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方界面</button></div>
+              onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方界面</button></div>
             <button type="button" className="jasna-auth-chip" data-tone={authorizationTone} aria-label={"检查授权：" + authorization} aria-busy={checking}
               title="点击检查授权" disabled={busy || checking || selectingProgram || !config.executable || !config.python} onClick={() => void check()}>
               <span role="status">{authorization}</span>
@@ -215,7 +215,7 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
           <div className="jasna-card-body">
             <label>结果目录<input value={config.outputDirectory} title={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
             <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy} onClick={() => void browse("outputDirectory")}>选择目录</button>
-              <button type="button" className="unity-btn" disabled={!config.outputDirectory} onClick={() => void openPath(config.outputDirectory).catch(error => showAppNotice(String(error), "error"))}>打开目录</button></div>
+              <button type="button" className="unity-btn" disabled={!config.outputDirectory} onClick={() => void api.openPath(config.outputDirectory).catch(error => showAppNotice(String(error), "error"))}>打开目录</button></div>
           </div>
         </details>
       </aside>
@@ -226,7 +226,7 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
               <td><button type="button" className="jasna-file" title={item.input} onClick={() => setSelected(item.id)}>{filename(item.input)}</button></td>
               <td>{isJasnaImage(item.input) ? "图片" : "视频"}</td><td>{states[item.state]}</td><td>{item.seconds === undefined ? "—" : item.seconds.toFixed(1)+" 秒"}</td>
               <td>{isJasnaImage(item.input) && <button type="button" className="unity-btn" onClick={() => void preview(item)}>对比</button>}
-                {item.output && <button type="button" className="unity-btn" onClick={() => void openPath(item.output!).catch(error => showAppNotice(String(error), "error"))}>打开结果</button>}</td>
+                {item.output && <button type="button" className="unity-btn" onClick={() => void api.openPath(item.output!).catch(error => showAppNotice(String(error), "error"))}>打开结果</button>}</td>
             </tr>)}</tbody></table>}
         {detail && <section className="jasna-detail" aria-label="处理详情">
           <strong>{filename(detail.input)}</strong><p className="hint">{detail.parameters || detail.input}</p>
