@@ -3,23 +3,34 @@ import cliSchema from "./jasnaCliOptions.json";
 
 export type JasnaConfig = { executable: string; python: string; outputDirectory: string };
 export type JasnaOptions = { steps: number; strength: number; seed: number; model: string;
-  secondary: string; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
+  secondary: string; ltxModel?: string; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
 export type JasnaCliField = { flag: string; label: string; type: string; default: string | number | boolean | null;
-  group: string; scope: string; choices?: (string | number)[]; min?: number; max?: number; negatable?: boolean };
+  group: string; scope: string; description: string; choices?: (string | number)[]; min?: number; max?: number; negatable?: boolean };
 export const jasnaCliFields = cliSchema as JasnaCliField[];
 export const jasnaVideoModels = ["basicvsrpp", "ltx-basic", "ltx", "ltx-4step", "ltx-8step", "ltx-undistilled"];
 export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX · 标准", "LTX · 良好", "LTX · 高", "LTX · 最高"];
 export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean };
 export function jasnaFieldEnabled(field: JasnaCliField, options: JasnaOptions) {
   const flag = field.flag, cli = options.cli ?? {}, ltx = options.model.startsWith("ltx");
+  const stream = options.operation === "stream", split = ltx && !!cli["--ltx-auto-split"], segments = !!cli["--segments"];
+  if (field.scope === "stream") return stream;
+  if (field.scope === "benchmark") return options.operation === "benchmark";
+  if (options.operation === "benchmark") return field.scope === "common";
+  if (stream && (flag.startsWith("--ltx-") || flag.startsWith("--upscale") || ["--segments", "--codec", "--cq", "--encoder-settings", "--retarget-high-fps", "--frame-generation", "--fmp4"].includes(flag) || field.group === "导出后操作")) return false;
   if (flag.startsWith("--ltx-")) return ltx;
-  if (flag === "--denoise") return !ltx || !!cli["--ltx-auto-split"];
-  if (flag === "--compile-basicvsrpp") return !ltx || !!cli["--ltx-auto-split"];
-  if (flag.startsWith("--rtx-")) return options.secondary === "rtx-super-res";
+  if (["--denoise", "--compile-basicvsrpp", "--max-clip-size", "--temporal-overlap"].includes(flag)) return !ltx || split;
+  if (flag.startsWith("--rtx-")) return options.secondary === "rtx-super-res" && (flag !== "--rtx-scale" || !ltx);
   if (flag.startsWith("--tvai-")) return options.secondary === "tvai";
-  if (flag.startsWith("--upscale-rtx-")) return cli["--upscale"] === "rtx-super-res";
-  if (flag.startsWith("--upscale-dlss5-")) return cli["--upscale"] === "dlss5";
-  if (flag.startsWith("--upscale-")) return !!cli["--upscale"] && cli["--upscale"] !== "none";
+  if (flag.startsWith("--upscale")) {
+    if (split || segments) return false;
+    if (flag === "--upscale") return true;
+    if (flag.startsWith("--upscale-rtx-")) return cli["--upscale"] === "rtx-super-res";
+    if (flag.startsWith("--upscale-dlss5-")) return cli["--upscale"] === "dlss5";
+    return !!cli["--upscale"] && cli["--upscale"] !== "none";
+  }
+  if (["--fmp4", "--frame-generation"].includes(flag)) return !split && !segments;
+  if (flag === "--retarget-high-fps") return !segments;
+  if (flag === "--post-export-command") return cli["--post-export-action"] === "command";
   return true;
 }
 export function jasnaFieldBounds(field: JasnaCliField, options: JasnaOptions) {

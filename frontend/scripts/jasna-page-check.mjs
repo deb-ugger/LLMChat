@@ -5,17 +5,16 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const jasnaMock=[
-  "export {jasnaCliFields,jasnaFieldEnabled,jasnaFieldBounds,jasnaVideoModels,jasnaModelLabels} from 'jasna-original';",
+  "export {jasnaCliFields,jasnaFieldEnabled,jasnaFieldBounds,jasnaVideoModels,jasnaModelLabels,isJasnaImage} from 'jasna-original';",
   "export const queryJasna=async(config,operation)=>({path:'',log:'官方 '+operation,paths:[]});",
   "export const loadJasnaConfig=async()=>JSON.parse(localStorage.getItem('fixture-jasna-config')||'null')??({executable:'E:/Jasna/jasna.exe',python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe',outputDirectory:'E:/output'});",
   "export const saveJasnaConfig=value=>localStorage.setItem('fixture-jasna-config',JSON.stringify(value));",
   "export const inspectJasna=async()=>({ready:true,missing:[],authorization:'已激活（由官方验证）'});",
-  "export const isJasnaImage=path=>path.endsWith('.png');",
   "export const cancelJasna=async id=>{window.cancelled.push(id);window.completeProcess?.();};",
-  "export async function processJasna(config,input,options,promptId,progress){window.calls.push({config,input,options,promptId});progress('正在生成');if(input.includes('fail'))throw Error('模拟官方处理失败');const result={paths:options.cli?.['--sd15-variants']==='2'?['E:/output/v1.png','E:/output/v2.png']:undefined,path:'E:/output/'+input.split('/').at(-1),log:'官方处理日志 '+input};if(window.holdProcessing)return new Promise(resolve=>window.completeProcess=()=>resolve(result));return result;}",
+  "export async function processJasna(config,input,options,promptId,progress){window.calls.push({config,input,options,promptId});progress('正在生成');if(input.includes('fail'))throw Error('模拟官方处理失败');const result={paths:options.cli?.['--sd15-variants']==='2'?['E:/output/v1.png','E:/output/v2.png']:undefined,path:options.cli?.['--sd15-variants']==='2'?'E:/output/v1.png':'E:/output/'+input.split('/').at(-1),log:'官方处理日志 '+input};if(window.holdProcessing)return new Promise(resolve=>window.completeProcess=()=>resolve(result));return result;}",
 ].join("\n");
 const entry=[
-  "import React,{StrictMode}from'react';import{createRoot}from'react-dom/client';import{JasnaPage}from'./components/JasnaPage';import'./styles.css';import'./unityOffline.css';",
+  "import React,{StrictMode}from'react';import{createRoot}from'react-dom/client';import{JasnaPage}from'./components/JasnaPage';import'./styles.css';import'./unityOffline.css';import{jasnaFieldPlacement}from'./jasnaLayout';import{jasnaCliFields}from'./jasna';window.fieldPlacements=jasnaCliFields.map(field=>({flag:field.flag,...jasnaFieldPlacement(field),description:field.description}));",
   "window.calls=[];window.cancelled=[];window.opened=[];window.notices=[];window.guards=new Set();window.holdProcessing=false;",
   "window.closeSafely=async()=>{for(const guard of window.guards)await guard();};window.files=['E:/input/image.png','E:/input/fail.png','E:/input/movie.mp4'];",
   "window.addEventListener('llmchat:notice',event=>window.notices.push(event.detail));",
@@ -46,115 +45,142 @@ try{
   }
   let page=await openPage();
   const field=name=>page.getByRole("textbox",{name,exact:true});
+  const tab=name=>page.getByRole("tab",{name,exact:true}).click();
+  const rows=()=>page.locator(".jasna-queue-item");
   const numeric=[["采样步数","40"],["去噪强度","0.6"],["随机种子","7"]];
+  const placements=await page.evaluate(()=>window.fieldPlacements);
+  assert.equal(placements.length,71);assert.equal(new Set(placements.map(field=>field.flag)).size,71);
+  assert.ok(placements.every(field=>field.description?.length>20));
+  assert.equal(placements.find(field=>field.flag==='--sd15-seed').scope,'image');
+  assert.equal(placements.find(field=>field.flag==='--ltx-seed').scope,'video');
+  assert.equal(await page.getByText("全局随机种子",{exact:true}).count(),0);
+  assert.deepEqual(await page.getByRole("tab").allTextContents(),['修复','检测','增强','输出','性能']);
+  assert.match(await page.getByRole('combobox',{name:'FreeU 细节增强',exact:true}).locator('option').first().innerText(),/开启/);
+  await page.getByRole('button',{name:'查看采样步数说明',exact:true}).click();
+  const help=page.getByRole('note',{name:'采样步数说明',exact:true});await help.waitFor();
+  assert.match(await help.innerText(),/采样.*迭代/);assert.match(await help.innerText(),/范围：1–100/);assert.match(await help.innerText(),/适用：图片/);
+  if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-help.png')});
+  await page.keyboard.press('Escape');assert.equal(await help.isVisible(),false);
+
+  const divider=page.getByRole('separator',{name:'调整文件队列宽度',exact:true});
+  await page.waitForFunction(()=>document.querySelector('.jasna-queue-divider').getAttribute('aria-valuenow')==='280');
+  await divider.focus();await divider.press('ArrowRight');assert.equal(await divider.getAttribute('aria-valuenow'),'296');
+  await divider.press('Home');assert.equal(await divider.getAttribute('aria-valuenow'),'220');
+  await divider.press('End');
+  assert.ok(await page.locator('.jasna-params').evaluate(el=>el.getBoundingClientRect().width>=360));
+  await divider.dblclick();assert.equal(await divider.getAttribute('aria-valuenow'),'280');
+  const drag=await divider.boundingBox();await page.mouse.move(drag.x+5,drag.y+20);await page.mouse.down();await page.mouse.move(drag.x+105,drag.y+20,{steps:5});await page.mouse.up();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'380');assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-queue-width')),'380');
+
   await page.getByRole("button",{name:"Jasna 设置",exact:true}).click();
   const python=page.getByRole("combobox",{name:"Python",exact:true});
   await page.waitForFunction(()=>document.querySelector(".jasna-python-select optgroup[label='llmchat-training-py312']"));
   assert.deepEqual(await python.locator("optgroup").evaluateAll(nodes=>nodes.map(node=>node.label)),["llmchat-schemes-py313","llmchat-training-py312"]);
-  assert.deepEqual(await python.locator("optgroup option").allTextContents(),["D:/anaconda3/envs/llmchat-schemes-py313/python.exe","D:/anaconda3/envs/llmchat-training-py312/python.exe"]);
-  assert.equal(await python.locator(":scope>option").last().getAttribute("value"),"__manual__");
-  if(process.env.JASNA_TEST_SCREENSHOT){
-    await python.click();await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,"-environments.png")});await page.keyboard.press("Escape");
-  }
-
   await page.getByRole("button",{name:"查询版本",exact:true}).click();
-  assert.match(await page.locator(".jasna-detail").innerText(),/官方 version/);
+  assert.match(await page.getByRole('region',{name:'官方查询结果',exact:true}).innerText(),/官方 version/);
+  assert.equal(await page.getByRole('textbox',{name:'Topaz FFmpeg 路径',exact:true}).isEnabled(),true);
   await page.getByRole("button",{name:"返回处理",exact:true}).click();
-
   for(const [name,value] of numeric){
-    const input=field(name);
-    assert.match(await input.getAttribute("title"),/范围/);
-    await input.fill("");assert.equal(await input.inputValue(),"");
-    assert.equal(await input.getAttribute("aria-invalid"),"false","clearing does not immediately show an error");
-    assert.equal(await input.locator("..").locator(".jasna-field-error").count(),0);
-    await input.press("Tab");
-    assert.equal(await input.getAttribute("aria-invalid"),"true");
+    const input=field(name);await input.fill("");assert.equal(await input.inputValue(),"");
+    assert.equal(await input.getAttribute("aria-invalid"),"false");await input.press("Tab");
+    assert.equal(await input.inputValue(),"");assert.equal(await input.getAttribute("aria-invalid"),"true");
     assert.equal(await input.locator("..").getByRole("alert").innerText(),"请填写数字");
-    assert.equal(await page.getByRole("dialog").count(),0,"validation is inline, never a modal");
-    assert.equal(await input.evaluate(element=>getComputedStyle(element).borderTopColor),await input.locator("..").getByRole("alert").evaluate(element=>getComputedStyle(element).color));
+    assert.equal(await page.getByRole("dialog").count(),0);
     await input.fill(value);await input.press("Tab");assert.equal(await input.getAttribute("aria-invalid"),"false");
   }
-  assert.match(await field("采样步数").getAttribute("title"),/采样.*耗时/);
-  assert.match(await field("去噪强度").getAttribute("title"),/改动幅度/);
-  assert.match(await field("随机种子").getAttribute("title"),/复现.*4294967295/);
-  await field("采样步数").fill("101");assert.equal(await field("采样步数").inputValue(),"101");await field("采样步数").press("Tab");assert.equal(await field("采样步数").inputValue(),"100");
-  await field("采样步数").fill("40");await field("采样步数").press("Tab");
-  await field("去噪强度").fill(".8");assert.equal(await field("去噪强度").inputValue(),".8");await field("去噪强度").press("Tab");assert.equal(await field("去噪强度").inputValue(),"0.7");
-  await field("去噪强度").fill(".6");await field("去噪强度").press("Tab");assert.equal(await field("去噪强度").inputValue(),"0.6");
-  await field("随机种子").fill("4294967296");await field("随机种子").press("Tab");assert.equal(await field("随机种子").inputValue(),"4294967295");
-  await field("随机种子").fill("007");await field("随机种子").press("Tab");assert.equal(await field("随机种子").inputValue(),"7");
-  await page.getByRole("button",{name:"添加图片或视频",exact:true}).click();
-  await field("采样步数").fill("");await page.getByRole("button",{name:"开始处理",exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.calls.length),0,"empty draft never runs with a stale valid value");
-  await field("采样步数").fill("40");await field("采样步数").press("Tab");
-  await page.getByRole("button",{name:"开始处理",exact:true}).click();
-  await page.getByRole("status").filter({hasText:"队列处理完成"}).waitFor();
-  assert.equal(await page.evaluate(()=>window.calls.length),3);
-  assert.ok((await page.evaluate(()=>window.calls)).every(call=>call.options.steps===40&&call.options.strength===.6&&call.options.seed===7));
-  const rows=()=>page.locator(".jasna-queue tbody tr");
-  assert.deepEqual(await rows().locator("td:nth-child(3)").allTextContents(),["完成","失败","完成"]);
-  await rows().first().getByRole("button",{name:"image.png",exact:true}).click();
-  assert.match(await page.getByRole("region",{name:"处理详情",exact:true}).locator("pre").last().textContent(),/官方处理日志 E:\/input\/image.png/);
-  await rows().first().getByRole("button",{name:"打开结果",exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.opened),["E:/output/image.png"]);
-  await rows().first().getByRole("button",{name:"对比",exact:true}).click();await page.getByRole("dialog").waitFor();await page.keyboard.press("Escape");
+  await field('采样步数').fill('1000');assert.equal(await field('采样步数').inputValue(),'1000');await field('采样步数').press('Tab');assert.equal(await field('采样步数').inputValue(),'100');
+  await field('采样步数').fill('0');await field('采样步数').press('Tab');assert.equal(await field('采样步数').inputValue(),'1');
+  await field('采样步数').fill('40');await field('采样步数').press('Tab');
+  await field('去噪强度').fill('.8');assert.equal(await field('去噪强度').inputValue(),'.8');await field('去噪强度').press('Tab');assert.equal(await field('去噪强度').inputValue(),'0.7');
+  await field('去噪强度').fill('.6');await field('去噪强度').press('Tab');
+  await field('随机种子').fill('4294967296');await field('随机种子').press('Tab');assert.equal(await field('随机种子').inputValue(),'4294967295');
+  await field('随机种子').fill('007');await field('随机种子').press('Tab');assert.equal(await field('随机种子').inputValue(),'7');
+  await page.getByRole('radio',{name:/^LTX/}).click();
+  await page.getByRole('combobox',{name:'LTX 质量',exact:true}).selectOption('ltx-8step');
+  await page.getByRole('button',{name:'查看LTX 质量说明',exact:true}).click();
+  assert.match(await page.getByRole('note',{name:'LTX 质量说明',exact:true}).innerText(),/标准（ltx）/);await page.keyboard.press('Escape');
+  await field('LTX 随机种子').fill('99');await field('LTX 随机种子').press('Tab');
+  await page.getByRole('radio',{name:/^BasicVSR/}).click();await page.getByRole('radio',{name:/^LTX/}).click();
+  assert.equal(await page.getByRole('combobox',{name:'LTX 质量',exact:true}).inputValue(),'ltx-8step');assert.equal(await field('随机种子').inputValue(),'7');
+  await page.getByRole('combobox',{name:'FreeU 细节增强',exact:true}).selectOption('false');
+  await field('图片候选数量').fill('2');await field('图片候选数量').press('Tab');
+
+  await tab('检测');const common=page.locator('.jasna-block-common');assert.equal(await common.locator('h3').count(),0);
+  assert.equal(await common.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+  assert.equal(await common.evaluate(el=>getComputedStyle(el).borderTopWidth),'0px');
+  await field('检测置信度阈值').fill('0.4');await field('检测置信度阈值').press('Tab');
+  await tab('增强');await page.waitForFunction(()=>document.querySelector('select[aria-label="局部增强"] option[value="unet-4x"]').disabled);
+  await page.getByRole('combobox',{name:'整幅视频放大模型',exact:true}).selectOption('span');
+  assert.deepEqual(await page.getByRole('combobox',{name:'整幅视频目标高度',exact:true}).locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['','1080','1440','2160']);
+  await page.getByRole('combobox',{name:'整幅视频目标高度',exact:true}).selectOption('1440');
+  await tab('修复');await page.getByRole('button',{name:'添加文件',exact:true}).click();
+  await field('采样步数').fill('');await page.getByRole('button',{name:'开始处理',exact:true}).click();assert.equal(await page.evaluate(()=>window.calls.length),0);
+  await field('采样步数').fill('40');await field('采样步数').press('Tab');
+  await page.getByRole('button',{name:'开始处理',exact:true}).click();await page.getByRole('status').filter({hasText:'队列处理完成'}).waitFor();
+  const calls=await page.evaluate(()=>window.calls);assert.equal(calls.length,3);
+  const image=calls.find(call=>call.input.endsWith('/image.png')),video=calls.find(call=>call.input.endsWith('/movie.mp4'));
+  assert.equal(image.options.seed,7);assert.equal(image.options.cli['--ltx-seed'],undefined);assert.equal(image.options.cli['--upscale'],undefined);
+  assert.equal(image.options.cli['--sd15-freeu'],false);assert.equal(image.options.cli['--sd15-variants'],'2');
+  assert.equal(video.options.model,'ltx-8step');assert.equal(video.options.cli['--ltx-seed'],'99');assert.equal(video.options.cli['--sd15-freeu'],undefined);
+  assert.equal(image.options.cli['--detection-score-threshold'],'0.4');assert.equal(video.options.cli['--detection-score-threshold'],'0.4');
+  assert.deepEqual(await rows().locator('.jasna-item-state').allTextContents(),['完成','失败','完成']);
+  await rows().first().getByRole('button',{name:'image.png',exact:true}).click();
+  await page.getByRole('region',{name:'处理详情',exact:true}).getByText('官方处理日志',{exact:true}).click();
+  assert.match(await page.getByRole('region',{name:'处理详情',exact:true}).locator('pre').last().innerText(),/官方处理日志/);
+  await page.getByRole('combobox',{name:'结果文件',exact:true}).selectOption('1');await page.getByRole('button',{name:'打开所选结果',exact:true}).click();
+  assert.equal((await page.evaluate(()=>window.opened)).at(-1),'E:/output/v2.png');
+  await rows().first().getByRole('button',{name:'对比',exact:true}).click();await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
   if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT});
-  await page.evaluate(()=>window.closeSafely());await page.close();
-
-  page=await openPage();await rows().first().waitFor();
-  assert.equal(await rows().count(),3,"finished and failed records survive a new window");
-  assert.deepEqual(await rows().locator("td:nth-child(3)").allTextContents(),["完成","失败","完成"]);
-  assert.match(await page.getByRole("region",{name:"处理详情",exact:true}).locator("pre").last().textContent(),/官方处理日志 E:\/input\/image.png/);
-  assert.equal(await field("采样步数").inputValue(),"40");assert.equal(await field("去噪强度").inputValue(),"0.6");assert.equal(await field("随机种子").inputValue(),"7");
-  assert.equal(await page.evaluate(()=>window.calls.length),0,"restoring history never reruns jobs");
-  await page.evaluate(()=>{window.files=["E:/input/interrupted.png"];window.holdProcessing=true;});
-  await page.getByRole("button",{name:"添加图片或视频",exact:true}).click();await page.getByRole("button",{name:"开始处理",exact:true}).click();
-  await page.waitForFunction(()=>window.calls.some(call=>call.input.endsWith("interrupted.png")));
   await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();
-  await rows().first().waitFor();assert.equal(await rows().count(),4);
-  const interrupted=rows().filter({hasText:"interrupted.png"});assert.match(await interrupted.innerText(),/已停止/);
-  await interrupted.getByRole("button",{name:"interrupted.png",exact:true}).click();assert.match(await page.getByRole("region",{name:"处理详情",exact:true}).innerText(),/上次处理未完成/);
-  assert.equal(await page.evaluate(()=>window.calls.length),0);
-  await page.getByRole("button",{name:"清空列表",exact:true}).click();await page.evaluate(()=>window.closeSafely());await page.reload();await page.addScriptTag({content:javascript});
-  await page.getByRole("button",{name:"Jasna 设置",exact:true}).waitFor();assert.equal(await rows().count(),0,"explicitly clearing the list remains cleared");
+  await rows().first().waitFor();assert.equal(await rows().count(),3);assert.equal(await field('随机种子').inputValue(),'7');assert.equal(await field('LTX 随机种子').inputValue(),'99');
+  assert.equal(await page.getByRole('separator',{name:'调整文件队列宽度'}).getAttribute('aria-valuenow'),'380');assert.equal(await page.evaluate(()=>window.calls.length),0);
 
+  await page.evaluate(()=>{window.files=['E:/input/interrupted.png'];window.holdProcessing=true;});
+  await page.getByRole('button',{name:'添加文件',exact:true}).click();await page.getByRole('button',{name:'开始处理',exact:true}).click();
+  await page.waitForFunction(()=>window.calls.some(call=>call.input.endsWith('interrupted.png')));await page.getByRole('button',{name:'停止',exact:true}).click();
+  await page.getByRole('status').filter({hasText:'已停止'}).waitFor();await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();
+  await rows().first().waitFor();assert.match(await rows().filter({hasText:'interrupted.png'}).innerText(),/已停止/);assert.equal(await page.evaluate(()=>window.calls.length),0);
+  await page.getByRole('button',{name:'清空列表',exact:true}).click();await page.evaluate(()=>window.closeSafely());await page.reload();await page.addScriptTag({content:javascript});
+  await page.getByRole('button',{name:'Jasna 设置',exact:true}).waitFor();assert.equal(await rows().count(),0);
 
-  await field("采样步数").fill("0");assert.equal(await field("采样步数").inputValue(),"0");await field("采样步数").press("Tab");assert.equal(await field("采样步数").inputValue(),"1");
-  const search=page.getByRole("textbox",{name:"查找 Jasna 参数",exact:true});
-  await search.fill("stream-port");const port=field("流媒体端口");
-  await port.fill("9000");await port.fill("");assert.equal(await port.inputValue(),"");assert.equal(await port.getAttribute("aria-invalid"),"false");
-  await port.press("Tab");assert.equal(await port.inputValue(),"");assert.equal(await port.getAttribute("aria-invalid"),"true");
-  await port.fill("99999");assert.equal(await port.inputValue(),"99999");await port.press("Tab");assert.equal(await port.inputValue(),"65535");
-  await port.fill("0");assert.equal(await port.inputValue(),"0");await port.press("Tab");assert.equal(await port.inputValue(),"1");
-  await port.fill("9000");await port.press("Tab");
-  await search.fill("cq");const cq=field("编码质量 CQ");await cq.fill("100");await cq.press("Tab");assert.equal(await cq.inputValue(),"51");
-  await cq.fill("28");await cq.press("Tab");await search.fill("");
-  await page.getByRole("combobox",{name:"修复模型",exact:true}).selectOption("ltx-8step");
-  await page.waitForFunction(()=>document.querySelector("select[aria-label='局部增强'] option[value='unet-4x']").disabled);
-  await search.fill("temporal-overlap");const overlap=field("时间重叠帧数");
-  await overlap.fill("100");assert.equal(await overlap.inputValue(),"100");await overlap.press("Tab");assert.equal(await overlap.inputValue(),"44");
-  await overlap.fill("8");await overlap.press("Tab");
-  await search.fill("ltx-auto-split");await field("LTX 自动分流阈值（画面高度百分比）").fill("12");await field("LTX 自动分流阈值（画面高度百分比）").press("Tab");
-  await page.waitForFunction(()=>!document.querySelector("select[aria-label='局部增强'] option[value='unet-4x']").disabled);
-  await page.getByRole("combobox",{name:"修复模型",exact:true}).selectOption("basicvsrpp");await search.fill("");
-  await page.getByRole("combobox",{name:"处理方式",exact:true}).selectOption("benchmark");
-  await page.getByRole("button",{name:"开始性能测试",exact:true}).click();await page.getByRole("status").filter({hasText:"队列处理完成"}).waitFor();
-  assert.equal((await page.evaluate(()=>window.calls)).at(-1).options.operation,"benchmark");
-  await page.getByRole("button",{name:"清空列表",exact:true}).click();
-  await page.getByRole("combobox",{name:"处理方式",exact:true}).selectOption("process");
-  await page.evaluate(()=>window.files=["E:/input/only-video.mp4"]);
-  await page.getByRole("button",{name:"添加图片或视频",exact:true}).click();await field("采样步数").fill("");
-  await page.getByRole("button",{name:"开始处理",exact:true}).click();await page.getByRole("status").filter({hasText:"队列处理完成"}).waitFor();
-  assert.equal((await page.evaluate(()=>window.calls)).at(-1).input,"E:/input/only-video.mp4");
-  await page.getByRole("button",{name:"清空列表",exact:true}).click();
+  await page.getByRole('combobox',{name:'处理方式',exact:true}).selectOption('stream');await tab('播放');
+  const port=field('流媒体端口');await port.fill('9000');await port.fill('');assert.equal(await port.inputValue(),'');assert.equal(await port.getAttribute('aria-invalid'),'false');
+  await port.press('Tab');assert.equal(await port.inputValue(),'');assert.equal(await port.getAttribute('aria-invalid'),'true');
+  await port.fill('99999');assert.equal(await port.inputValue(),'99999');await port.press('Tab');assert.equal(await port.inputValue(),'65535');
+  await port.fill('0');await port.press('Tab');assert.equal(await port.inputValue(),'1');await port.fill('9000');await port.press('Tab');
+  await tab('修复');assert.equal(await page.locator('.jasna-block-image').count(),0);assert.equal(await page.getByRole('radio',{name:/^LTX/}).isDisabled(),true);
+  await page.getByRole('combobox',{name:'处理方式',exact:true}).selectOption('process');
+  await page.getByRole('radio',{name:/^BasicVSR/}).click();
+  await page.getByRole('checkbox',{name:'显示高级参数',exact:true}).check();
+  await field('时间重叠帧数').fill('100');await field('时间重叠帧数').press('Tab');assert.equal(await field('时间重叠帧数').inputValue(),'44');await field('时间重叠帧数').fill('8');await field('时间重叠帧数').press('Tab');
+  await page.getByRole('button',{name:'性能测试',exact:true}).click();await page.getByRole('button',{name:'开始性能测试',exact:true}).click();await page.getByRole('status').filter({hasText:'队列处理完成'}).waitFor();
+  assert.equal((await page.evaluate(()=>window.calls)).at(-1).options.operation,'benchmark');await page.getByRole('button',{name:'性能测试',exact:true}).click();
+  await page.getByRole('button',{name:'清空列表',exact:true}).click();await page.evaluate(()=>window.files=['E:/input/only-video.mp4']);await page.getByRole('button',{name:'添加文件',exact:true}).click();
+  await field('采样步数').fill('');await page.getByRole('button',{name:'开始处理',exact:true}).click();await page.getByRole('status').filter({hasText:'队列处理完成'}).waitFor();
+  assert.equal((await page.evaluate(()=>window.calls)).at(-1).input,'E:/input/only-video.mp4');
 
-  for(const theme of ["paper","ink"]){
-    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.waitForTimeout(180);
-    for(const [name] of numeric){await field(name).fill("");await field(name).press("Tab");}
-    const positions=await page.locator(".jasna-param-grid input").evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().y));assert.equal(new Set(positions).size,1);
-    if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,"-"+theme+"-errors.png")});
-    for(const [name,value] of numeric){await field(name).fill(value);await field(name).press("Tab");}
+  await page.getByRole('button',{name:'清空列表',exact:true}).click();await page.evaluate(()=>window.files=Array.from({length:28},(_,i)=>'E:/input/queued-'+i+'.png'));
+  await page.getByRole('button',{name:'添加文件',exact:true}).click();
+  assert.ok(await page.locator('.jasna-queue-list').evaluate(el=>el.scrollHeight>el.clientHeight));
+  const queueScroll=await page.locator('.jasna-queue-list').evaluate(el=>el.scrollTop);await page.locator('.jasna-params').evaluate(el=>el.scrollTop=el.scrollHeight);
+  assert.equal(await page.locator('.jasna-queue-list').evaluate(el=>el.scrollTop),queueScroll);
+  await page.locator('.jasna-params').evaluate(el=>el.scrollTop=0);
+  for(const theme of ['paper','ink']){
+    await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.waitForTimeout(120);
+    for(const [name] of numeric){await field(name).fill('');await field(name).press('Tab');}
+    const positions=await page.locator('.jasna-param-grid input').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().y));assert.equal(new Set(positions).size,1);
+    if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-'+theme+'-errors.png')});
+    for(const [name,value] of numeric){await field(name).fill(value);await field(name).press('Tab');}
   }
-  assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);
-  assert.deepEqual(errors,[]);
-  console.log("Jasna checks passed: environment-name/path groups; all CLI groups, settings queries, six LTX models and compatible enhancement, benchmark and video-only validation; clearable numeric drafts with blur-only empty errors, blur clamping, normalization and tooltips; safe run validation; durable completed/failed/interrupted history, logs and output paths; no automatic reruns; clear-history persistence; themes and aligned error layout.");
+  for(const width of [640,390]){
+    await page.setViewportSize({width,height:1080});await page.waitForTimeout(100);
+    assert.equal(await page.getByRole('separator',{name:'调整文件队列宽度'}).isVisible(),false);
+    assert.ok(await page.locator('.jasna-page').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await page.getByRole('button',{name:'查看采样步数说明',exact:true}).click();
+    const helpBox=await page.getByRole('note',{name:'采样步数说明',exact:true}).boundingBox();assert.ok(helpBox.x>=0 && helpBox.x+helpBox.width<=width);
+    await page.keyboard.press('Escape');
+    if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-'+width+'.png')});
+  }
+  assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);assert.deepEqual(errors,[]);
+  console.log('Jasna v4 checks passed: 71 field placements and descriptions; independent image/LTX seeds and typed dispatch; mixed queue, results and session restore; draggable/persistent keyboard splitter; transparent untitled common area; numeric drafts, blur limits, parameter help; independent test/settings; light/dark and narrow layouts.');
 }finally{await browser.close();}

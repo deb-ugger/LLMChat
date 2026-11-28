@@ -134,6 +134,26 @@ class JasnaContracts(unittest.TestCase):
         args=worker.jasna_arguments({"model":"basicvsrpp","cli":{"--ltx-auto-split":"12","--segments":"1-2"}})
         self.assertNotIn("--ltx-auto-split",args)
 
+    def test_image_and_video_seeds_are_independent(self):
+        profile={"seed":7,"model":"ltx-8step","cli":{"--ltx-seed":"99","--sd15-variants":"2","--sd15-freeu":False}}
+        image=worker.jasna_arguments(profile,image=True)
+        video=worker.jasna_arguments(profile)
+        self.assertEqual(image[image.index("--sd15-seed")+1],"7")
+        self.assertNotIn("--ltx-seed",image)
+        self.assertEqual(video[video.index("--ltx-seed")+1],"99")
+        self.assertNotIn("--sd15-seed",video)
+        self.assertNotIn("--sd15-variants",video)
+        self.assertNotIn("--no-sd15-freeu",video)
+
+    def test_streaming_rejects_ltx_and_height_uses_discrete_values(self):
+        with self.assertRaisesRegex(ValueError,"LTX 不支持流媒体"):
+            worker.jasna_arguments({"model":"ltx"},operation="stream")
+        for height in (1080,1440,2160):
+            args=worker.jasna_arguments({"cli":{"--upscale":"span","--upscale-height":str(height)}})
+            self.assertIn(str(height),args)
+        with self.assertRaisesRegex(ValueError,"选项无效"):
+            worker.jasna_arguments({"cli":{"--upscale":"span","--upscale-height":"1234"}})
+
     def test_video_ignores_invalid_image_fields(self):
         args = worker.jasna_arguments({"steps":"", "strength":"broken", "seed":"", "cli":{}})
         self.assertNotIn("--sd15-steps",args)

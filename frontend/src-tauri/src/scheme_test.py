@@ -122,6 +122,7 @@ def jasna_arguments(profile, *, image=False, folder=False, operation="process"):
     split = ltx and val("--ltx-auto-split") not in (None, "")
     video = (not image and operation != "benchmark") or folder
     if video:
+        if operation == "stream" and ltx: raise ValueError("LTX 不支持流媒体，请选择 BasicVSR++")
         if ltx and not split and val("--secondary-restoration") not in ("none", "rtx-super-res"):
             raise ValueError("LTX 局部增强仅支持关闭或 RTX Super Resolution")
         segments = bool(val("--segments"))

@@ -5,7 +5,8 @@
     "type": "string",
     "default": null,
     "group": "运行环境",
-    "scope": "folder"
+    "scope": "folder",
+    "description": "控制文件夹批处理的输出命名，{original} 替换为输入文件名，不用于单个文件的结果编号。"
   },
   {
     "flag": "--working-directory",
@@ -13,7 +14,8 @@
     "type": "string",
     "default": null,
     "group": "运行环境",
-    "scope": "common"
+    "scope": "video",
+    "description": "存放时间范围处理和 LTX 的工作文件与检查点。相同输入、参数和输出下重试可复用进度；它与最终结果目录用途不同。"
   },
   {
     "flag": "--batch-size",
@@ -22,7 +24,8 @@
     "default": null,
     "group": "运行环境",
     "scope": "common",
-    "min": 1
+    "min": 1,
+    "description": "一次送入检测模型的帧数。增大通常提高吞吐量，同时增加显存需求；过大会导致内存不足。"
   },
   {
     "flag": "--device",
@@ -30,7 +33,8 @@
     "type": "string",
     "default": "cuda:0",
     "group": "运行环境",
-    "scope": "common"
+    "scope": "common",
+    "description": "选择处理使用的 GPU，例如 cuda:0 为第一个设备。AMD ROCm 同样使用 cuda:N 名称，不能据名称判断显卡厂商。"
   },
   {
     "flag": "--fp16",
@@ -39,7 +43,8 @@
     "default": true,
     "negatable": true,
     "group": "运行环境",
-    "scope": "common"
+    "scope": "common",
+    "description": "启用半精度计算，通常减少显存并提高速度；关闭可能增加资源需求，是否可用由官方环境决定。"
   },
   {
     "flag": "--log-level",
@@ -53,7 +58,8 @@
       "error"
     ],
     "group": "运行环境",
-    "scope": "common"
+    "scope": "common",
+    "description": "控制官方日志的详细程度。信息日志用于查看阶段，调试日志用于定位故障，不改变修复结果。"
   },
   {
     "flag": "--no-progress",
@@ -61,7 +67,8 @@
     "type": "boolean",
     "default": false,
     "group": "运行环境",
-    "scope": "common"
+    "scope": "common",
+    "description": "开启后隐藏官方命令行进度条，不停止处理，也不关闭本地队列状态。"
   },
   {
     "flag": "--restoration-model-name",
@@ -77,7 +84,8 @@
       "ltx-undistilled"
     ],
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "选择视频修复模型。BasicVSR++ 较快且免费，LTX 需要对应支持者授权并通常增加细节和耗时；五个 LTX 质量档位对应不同官方模型名。图片不使用此参数。"
   },
   {
     "flag": "--restoration-model-path",
@@ -85,7 +93,8 @@
     "type": "string",
     "default": null,
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "覆盖本次视频修复的模型位置：BasicVSR++ 通常为权重文件，LTX 为模型目录。默认由官方按模型定位。"
   },
   {
     "flag": "--ltx-large-canvas",
@@ -94,7 +103,8 @@
     "default": false,
     "negatable": true,
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "对大面积马赛克进行更细致的 LTX 修复，可能显著增加耗时和显存需求；显存不足时官方可能使用普通画布。"
   },
   {
     "flag": "--ltx-overlap",
@@ -109,7 +119,8 @@
       49
     ],
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "LTX 相邻片段共享的帧数。较少重叠通常更快，更多重叠可能改善衔接；与 BasicVSR++ 时间重叠分别保存。"
   },
   {
     "flag": "--ltx-seed",
@@ -119,7 +130,8 @@
     "group": "视频修复",
     "scope": "video",
     "min": 0,
-    "max": 4294967295
+    "max": 4294967295,
+    "description": "LTX 视频生成的随机起点。固定种子便于在相同输入、模型和参数下复现，更换种子可改变细节，与图片种子独立。"
   },
   {
     "flag": "--ltx-fast",
@@ -128,7 +140,8 @@
     "default": false,
     "negatable": true,
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "只支持 RTX 50 系列的 LTX 快速模式，可提高速度但可能略微减少细节，其他显卡由官方报错。"
   },
   {
     "flag": "--ltx-trial",
@@ -137,7 +150,8 @@
     "default": false,
     "negatable": true,
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "只测试 LTX 运行速度，不修复视频，用于评估设备与耗时；与独立性能测试工具不同。"
   },
   {
     "flag": "--ltx-auto-split",
@@ -147,7 +161,8 @@
     "group": "视频修复",
     "scope": "video",
     "min": 0.01,
-    "max": 100
+    "max": 100,
+    "description": "按马赛克占画面高度的百分比分流，达到阈值的区域用 LTX，其余用 BasicVSR++。与指定时间范围、补帧、可中断 MP4 和整幅放大互斥。"
   },
   {
     "flag": "--compile-basicvsrpp",
@@ -156,7 +171,8 @@
     "default": true,
     "negatable": true,
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "为当前 GPU 编译 BasicVSR++ 以加速后续处理，首次准备可能较久。用于 BasicVSR++ 或 LTX 自动分流中的 BasicVSR++ 部分，支持情况由官方决定。"
   },
   {
     "flag": "--max-clip-size",
@@ -165,7 +181,8 @@
     "default": 90,
     "group": "视频修复",
     "scope": "video",
-    "min": 1
+    "min": 1,
+    "description": "BasicVSR++ 每次共同修复的最大帧数，增加通常有利于吞吐量和连续性，但需要更多显存。LTX 不使用这组片段大小。"
   },
   {
     "flag": "--temporal-overlap",
@@ -174,7 +191,8 @@
     "default": 8,
     "group": "视频修复",
     "scope": "video",
-    "min": 0
+    "min": 0,
+    "description": "BasicVSR++ 相邻片段共享的帧数，减少交界跳变。其两倍必须严格小于最大处理帧数；LTX 使用独立重叠参数。"
   },
   {
     "flag": "--denoise",
@@ -188,7 +206,8 @@
       "high"
     ],
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "降低视频修复区域的噪点，更强可能损失纹理。普通 LTX 不使用它，自动分流时可用于 BasicVSR++ 部分。"
   },
   {
     "flag": "--secondary-restoration",
@@ -202,7 +221,8 @@
       "rtx-super-res"
     ],
     "group": "局部增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "对视频修复区域二次增强，不直接改变整幅视频分辨率。普通 LTX 仅支持关闭或 RTX；分流后 UNet、Topaz 可用于 BasicVSR++ 部分。UNet 需支持者授权，Topaz 需另行安装和授权。"
   },
   {
     "flag": "--image-restoration-model-name",
@@ -213,7 +233,8 @@
       "sd-15-jav"
     ],
     "group": "图片处理",
-    "scope": "image"
+    "scope": "image",
+    "description": "图片自动使用 SD 1.5 马赛克修复，需要相应支持者授权。视频模型选择不会改变图片模型。"
   },
   {
     "flag": "--sd15-steps",
@@ -223,7 +244,8 @@
     "group": "图片处理",
     "scope": "image",
     "min": 1,
-    "max": 100
+    "max": 100,
+    "description": "图片重绘的采样迭代次数，增加通常增加耗时，效果不一定持续改善；与视频帧数和 LTX 质量档位无关。"
   },
   {
     "flag": "--sd15-strength",
@@ -233,7 +255,8 @@
     "group": "图片处理",
     "scope": "image",
     "min": 0.05,
-    "max": 0.7
+    "max": 0.7,
+    "description": "图片马赛克区域的重绘幅度。较低更贴近原图，较高允许重新生成更多细节；提高不保证更接近原始内容。"
   },
   {
     "flag": "--sd15-freeu",
@@ -242,7 +265,8 @@
     "default": true,
     "negatable": true,
     "group": "图片处理",
-    "scope": "image"
+    "scope": "image",
+    "description": "图片修复的 FreeU 细节增强，官方默认开启。如果出现过强边缘或不自然细节可尝试关闭，不影响视频。"
   },
   {
     "flag": "--sd15-seed",
@@ -252,7 +276,8 @@
     "group": "图片处理",
     "scope": "image",
     "min": 0,
-    "max": 4294967295
+    "max": 4294967295,
+    "description": "图片生成的随机起点。固定种子便于复现，更换种子可生成不同候选；不会改变 LTX 视频种子。"
   },
   {
     "flag": "--sd15-variants",
@@ -261,7 +286,8 @@
     "default": 1,
     "group": "图片处理",
     "scope": "image",
-    "min": 1
+    "min": 1,
+    "description": "为一张图片生成多个候选，依次使用 seed、seed+1 等种子并分别保存。增加数量会增加耗时与磁盘使用量。"
   },
   {
     "flag": "--rtx-scale",
@@ -273,7 +299,8 @@
       4
     ],
     "group": "RTX 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "局部 RTX 增强的放大倍数，不是整幅视频分辨率。LTX 的 RTX 局部放大固定为 2 倍，不使用此可选倍率。"
   },
   {
     "flag": "--rtx-quality",
@@ -287,7 +314,8 @@
       "ultra"
     ],
     "group": "RTX 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "局部 RTX 增强质量，较高档位通常需要更多计算，与整幅 RTX 放大质量独立。"
   },
   {
     "flag": "--rtx-denoise",
@@ -302,7 +330,8 @@
       "ultra"
     ],
     "group": "RTX 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "局部 RTX 增强的去噪程度，过强可能损失纹理，与视频修复去噪及整幅 RTX 去噪分别保存。"
   },
   {
     "flag": "--rtx-deblur",
@@ -317,7 +346,8 @@
       "ultra"
     ],
     "group": "RTX 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "局部 RTX 增强的去模糊程度，提高可能增强边缘，也可能产生不自然细节。"
   },
   {
     "flag": "--upscale",
@@ -332,7 +362,8 @@
       "dlss5"
     ],
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "description": "选择整幅视频放大的模型，影响整个画面和输出尺寸。与局部增强独立，关闭后不使用目标高度和专用参数。"
   },
   {
     "flag": "--upscale-height",
@@ -340,7 +371,13 @@
     "type": "integer",
     "default": 2160,
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "choices": [
+      1080,
+      1440,
+      2160
+    ],
+    "description": "整幅视频放大的目标高度，只允许官方支持的离散值。视频已达到或超过该高度时不会再次放大。"
   },
   {
     "flag": "--upscale-strength",
@@ -350,7 +387,8 @@
     "group": "整幅放大",
     "scope": "video",
     "min": 0,
-    "max": 1
+    "max": 1,
+    "description": "整幅视频使用模型放大的混合强度，降低时混入更多普通缩放结果，不控制图片修复幅度。"
   },
   {
     "flag": "--upscale-rtx-quality",
@@ -364,7 +402,8 @@
       "ultra"
     ],
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "description": "整幅 RTX 放大质量，仅在整幅放大选择 RTX 后生效，与局部 RTX 质量独立。"
   },
   {
     "flag": "--upscale-rtx-denoise",
@@ -379,7 +418,8 @@
       "ultra"
     ],
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "description": "整幅 RTX 放大的去噪程度，较强可能减少噪声并损失纹理，与局部 RTX 参数独立。"
   },
   {
     "flag": "--upscale-rtx-deblur",
@@ -394,7 +434,8 @@
       "ultra"
     ],
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "description": "整幅 RTX 放大的去模糊程度，只在整幅 RTX 放大时生效，不影响局部增强。"
   },
   {
     "flag": "--upscale-dlss5-preset",
@@ -409,7 +450,8 @@
       "m"
     ],
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "description": "整幅 DLSS 5 重建预设，改变细节重建方式。仅在选择 DLSS 5 后生效，硬件支持由官方检查。"
   },
   {
     "flag": "--upscale-dlss5-style",
@@ -422,7 +464,8 @@
       "cinematic"
     ],
     "group": "整幅放大",
-    "scope": "video"
+    "scope": "video",
+    "description": "DLSS 5 的画面重建风格，影响自然或电影等表现，不切换马赛克修复模型。"
   },
   {
     "flag": "--upscale-dlss5-intensity",
@@ -432,7 +475,8 @@
     "group": "整幅放大",
     "scope": "video",
     "min": 0,
-    "max": 2
+    "max": 2,
+    "description": "DLSS 5 对照明与表面的改动强度，提高会加强重建，不代表一定更忠实于输入。"
   },
   {
     "flag": "--tvai-ffmpeg-path",
@@ -440,7 +484,8 @@
     "type": "string",
     "default": "C:\\Program Files\\Topaz Labs LLC\\Topaz Video\\ffmpeg.exe",
     "group": "Topaz 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "Topaz Video 自带的 FFmpeg 程序位置。填写路径不会安装或购买 Topaz，实际使用还需要其程序和模型可用。"
   },
   {
     "flag": "--tvai-model",
@@ -448,7 +493,8 @@
     "type": "string",
     "default": "iris-2",
     "group": "Topaz 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "Topaz 局部增强模型标识，例如 iris-2，必须与本机 Topaz 已安装模型匹配。"
   },
   {
     "flag": "--tvai-scale",
@@ -461,7 +507,8 @@
       4
     ],
     "group": "Topaz 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "Topaz 局部增强的放大倍数，1 表示不放大，不直接设定整幅视频的分辨率。"
   },
   {
     "flag": "--tvai-args",
@@ -469,7 +516,8 @@
     "type": "string",
     "default": "preblur=0:noise=0:details=0:halo=0:blur=0:compression=0:estimate=8:blend=0.2:device=-2:vram=1:instances=1",
     "group": "Topaz 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "Topaz 增强滤镜的高级参数，格式和值由当前 Topaz 版本校验，错误参数会导致失败。"
   },
   {
     "flag": "--tvai-workers",
@@ -478,7 +526,8 @@
     "default": 2,
     "group": "Topaz 增强",
     "scope": "video",
-    "min": 1
+    "min": 1,
+    "description": "并行运行的 Topaz 工作进程数，增加可能提高吞吐量，也会增加显存和内存占用。"
   },
   {
     "flag": "--tvai-denoise",
@@ -486,7 +535,8 @@
     "type": "boolean",
     "default": false,
     "group": "Topaz 增强",
-    "scope": "video"
+    "scope": "video",
+    "description": "在 Topaz 模型前先去噪，可能改善噪声输入，同时增加耗时和显存需求。"
   },
   {
     "flag": "--detection-model",
@@ -494,7 +544,8 @@
     "type": "string",
     "default": "rfdetr-v6",
     "group": "检测与跟踪",
-    "scope": "common"
+    "scope": "common",
+    "description": "定位马赛克的检测模型，图片与视频共用。它确定修复区域，不负责生成内容；可用模型取决于官方目录中的文件。"
   },
   {
     "flag": "--detection-model-path",
@@ -502,7 +553,8 @@
     "type": "string",
     "default": "",
     "group": "检测与跟踪",
-    "scope": "common"
+    "scope": "common",
+    "description": "覆盖共用检测模型的文件位置，默认由官方按模型和设备选择，错误文件会导致检测失败。"
   },
   {
     "flag": "--detection-score-threshold",
@@ -512,7 +564,8 @@
     "group": "检测与跟踪",
     "scope": "common",
     "min": 0,
-    "max": 1
+    "max": 1,
+    "description": "接受检测结果的最低置信度。降低可减少漏检并增加误检，提高可减少误检并增加漏检；默认由检测模型决定。"
   },
   {
     "flag": "--max-detection-gap",
@@ -521,7 +574,8 @@
     "default": 2,
     "group": "检测与跟踪",
     "scope": "video",
-    "min": 0
+    "min": 0,
+    "description": "当马赛克在相近位置再次出现时补齐短暂检测缺失。0 关闭通用补齐，LTX 自带的短缺失补齐仍由官方处理。"
   },
   {
     "flag": "--min-detection-duration",
@@ -530,7 +584,8 @@
     "default": 2,
     "group": "检测与跟踪",
     "scope": "video",
-    "min": 0
+    "min": 0,
+    "description": "丢弃持续时间短于指定帧数的检测以减少瞬时误检。0 关闭过滤，过高可能漏掉短暂出现的马赛克。"
   },
   {
     "flag": "--scene-detection",
@@ -539,7 +594,8 @@
     "default": true,
     "negatable": true,
     "group": "检测与跟踪",
-    "scope": "video"
+    "scope": "video",
+    "description": "检测视频硬切镜头，在切换处终止跟踪片段，避免不同镜头共同参与修复。仅用于视频。"
   },
   {
     "flag": "--vr-mode",
@@ -554,7 +610,8 @@
       "tb"
     ],
     "group": "VR 视频",
-    "scope": "video"
+    "scope": "video",
+    "description": "指定普通、左右、左右鱼眼或上下等视频布局，自动由官方判断，不会把普通视频转换为 VR。"
   },
   {
     "flag": "--stream-port",
@@ -564,7 +621,8 @@
     "group": "流媒体",
     "scope": "stream",
     "min": 1,
-    "max": 65535
+    "max": 65535,
+    "description": "本地流媒体播放器监听端口。被其他程序占用时可能无法启动，修改后播放地址也会改变。"
   },
   {
     "flag": "--stream-segment-duration",
@@ -573,7 +631,8 @@
     "default": 4.0,
     "group": "流媒体",
     "scope": "stream",
-    "min": 0.01
+    "min": 0.01,
+    "description": "HLS 流媒体每个分段的时长，单位为秒，影响分段开销和延迟，仅用于流媒体。"
   },
   {
     "flag": "--no-browser",
@@ -581,7 +640,8 @@
     "type": "boolean",
     "default": false,
     "group": "流媒体",
-    "scope": "stream"
+    "scope": "stream",
+    "description": "开启表示禁止流媒体启动时自动打开浏览器，仍可手动访问播放地址。"
   },
   {
     "flag": "--codec",
@@ -594,7 +654,8 @@
       "av1"
     ],
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "导出视频编码，影响兼容性、体积与硬件需求。流媒体固定 H.264，指定时间段处理要求与输入编码一致。"
   },
   {
     "flag": "--cq",
@@ -604,7 +665,8 @@
     "group": "编码与时间范围",
     "scope": "video",
     "min": 0,
-    "max": 63
+    "max": 63,
+    "description": "视频编码质量，较低通常质量更高且体积更大。NVIDIA H.264/HEVC 为 1–51、AV1 为 1–63；AMD H.264/HEVC 为 0–51、AV1 为 1–51，最终由官方检查。"
   },
   {
     "flag": "--encoder-settings",
@@ -612,7 +674,8 @@
     "type": "string",
     "default": "",
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "编码器高级选项，支持官方接受的 JSON 对象或 key=value 列表。不要重复填写 CQ 控件已设置的质量值，未知参数会报错。"
   },
   {
     "flag": "--lut",
@@ -620,7 +683,8 @@
     "type": "string",
     "default": "",
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "输出视频使用的 .cube 颜色查找表，用于调整画面颜色，不参与马赛克检测或图片修复。"
   },
   {
     "flag": "--sharpen",
@@ -630,7 +694,8 @@
     "group": "编码与时间范围",
     "scope": "video",
     "min": 0,
-    "max": 1
+    "max": 1,
+    "description": "视频编码前的锐化强度，0 为关闭。提高会增强边缘，过高可能出现过锐或光晕。"
   },
   {
     "flag": "--retarget-high-fps",
@@ -638,7 +703,8 @@
     "type": "boolean",
     "default": false,
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "通过保留隔帧把 60/59.94 FPS 转成 30/29.97 FPS，其他帧率不变，不用于流媒体或指定时间段处理。"
   },
   {
     "flag": "--frame-generation",
@@ -650,7 +716,8 @@
       "2x"
     ],
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "RTX 视频补帧，2x 将帧率加倍，需要支持的 RTX 硬件；与流媒体、指定时间段和 LTX 自动分流互斥。"
   },
   {
     "flag": "--fmp4",
@@ -658,7 +725,8 @@
     "type": "boolean",
     "default": false,
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "输出可在写入时播放、且中断后更容易读取的 MP4/MOV。与流媒体、指定时间段及分流互斥，不等于模型检查点恢复。"
   },
   {
     "flag": "--segments",
@@ -666,7 +734,8 @@
     "type": "string",
     "default": "",
     "group": "编码与时间范围",
-    "scope": "video"
+    "scope": "video",
+    "description": "只修复指定时间段，例如 10-25,01:10-01:30.5。仅用于单个视频，与流媒体、分流、补帧、整幅放大等互斥。"
   },
   {
     "flag": "--post-export-action",
@@ -679,7 +748,8 @@
       "command"
     ],
     "group": "导出后操作",
-    "scope": "video"
+    "scope": "video",
+    "description": "本次官方调用的全部视频完成后执行操作。本地逐文件启动官方程序，因此它不是整个本地队列的完成动作；关机会立即影响电脑。"
   },
   {
     "flag": "--post-export-command",
@@ -687,7 +757,8 @@
     "type": "string",
     "default": "",
     "group": "导出后操作",
-    "scope": "video"
+    "scope": "video",
+    "description": "导出后操作选择执行命令时运行，由官方解释执行，作用于本次官方调用，不代表整个本地队列。"
   },
   {
     "flag": "--post-export-video-command",
@@ -695,7 +766,8 @@
     "type": "string",
     "default": "",
     "group": "导出后操作",
-    "scope": "video"
+    "scope": "video",
+    "description": "每个视频成功导出后执行的命令，可使用官方支持的路径占位符；与全部完成后的命令独立。"
   },
   {
     "flag": "--benchmark-filter",
@@ -703,7 +775,8 @@
     "type": "string",
     "default": null,
     "group": "性能测试",
-    "scope": "benchmark"
+    "scope": "benchmark",
+    "description": "独立性能测试的项目筛选，语法和可用项目由官方程序决定，不影响已保存的图片和视频修复参数。"
   },
   {
     "flag": "--benchmark-video",
@@ -711,7 +784,8 @@
     "type": "lines",
     "default": null,
     "group": "性能测试",
-    "scope": "benchmark"
+    "scope": "benchmark",
+    "description": "独立性能测试的视频路径，每行一个，会重复传递 --benchmark-video；未指定时使用官方默认输入。"
   },
   {
     "flag": "--ltx-vae-encoder",
@@ -725,7 +799,8 @@
       "max"
     ],
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "选择 LTX 读取视频时的 VAE 编码精度。完整通常更细致但较慢，一半和最快减少计算；自动随 LTX 质量档位决定，首次切换可能需要下载模型文件。"
   },
   {
     "flag": "--ltx-vae-decoder",
@@ -739,6 +814,7 @@
       "max"
     ],
     "group": "视频修复",
-    "scope": "video"
+    "scope": "video",
+    "description": "选择 LTX 把生成结果转换回视频时的 VAE 解码方式。完整通常更细致，最快可能略柔和；自动随质量档位决定，与编码器分别保存。"
   }
 ]

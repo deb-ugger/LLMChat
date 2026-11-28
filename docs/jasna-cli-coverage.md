@@ -4,7 +4,7 @@
 
 - 官方源码：https://github.com/Kruk2/jasna/blob/main/jasna/cli_parser.py
 - 参数清单：`frontend/src/jasnaCliOptions.json`，前端控件与 Rust 内嵌的 Python 调度器共用，共 71 项配置。
-- 其他入口：`--input`、`--output` 由文件／文件夹队列管理；`--stream`、`--benchmark` 由处理方式选择；`--license-code`、`--online`、`--activation-status`、`--version`、`--help` 在 Jasna 设置中操作。
+- 其他入口：`--input`、`--output` 由文件／文件夹队列管理；`--stream` 由任务方式选择，`--benchmark` 由独立性能测试入口启动；`--license-code`、`--online`、`--activation-status`、`--version`、`--help` 在 Jasna 设置中操作。
 - 支持布尔参数的正反开关、重复的 `--benchmark-video`、图片多候选与文件夹结果列表；空的可选项使用官方默认值。
 - 长期配置（程序、Python、结果目录）保存在 Jasna 设置；单次参数在处理页调整并随处理记录保存。许可证码仅在激活时提交，不写入本地配置、处理历史和日志。
 - 输入期间保留数字草稿，允许删空和暂时超出范围；失焦后空值标红，有效数字按上下限截取。未显式设置的可选数字不产生空值错误；编辑后可用“使用默认”移除覆盖值。
@@ -13,6 +13,18 @@
 - 停止使用本仓库的取消标记与 Windows Job 结束该任务的进程树；不是官方 GUI 的暂停协议。重试相同参数和输出目录的中断任务复用输出编号，供官方 LTX／时间范围检查点恢复。更改参数或重新处理完成项会生成新结果。
 - 官方 GUI 专用交互（分段编辑器、实时视频播放器、图片交互编辑、蒙版建议和种子预览）没有对应 CLI 参数，保留“打开官方界面”入口，不伪造这些 API。
 - 日志实时展示并保留尾部 64 KiB；明确报告官方未检测到马赛克的单张图片结果。
+
+## 页面分类与参数归属
+
+- 左侧文件队列、可拖分隔条、右侧参数 Tab；复用 `useDatasetListSplit`，默认 280px、最小 220px，右侧预留 360px（另留 10px 分隔条），支持拖动、双击、方向键与 Home/End。队列宽度单独存储在 `llmchat-jasna-queue-width`，不进入处理记录。
+- 每个 Tab 按通用、图片、视频排列。通用字段无标题、无背景、无边框；图片为淡绿，视频为淡蓝，无字段的分段不显示。
+- 不存在全局随机种子。图片的 `seed` 对应 `--sd15-seed`；视频 LTX 的 `cli["--ltx-seed"]` 独立保存。BasicVSR++ 不显示 LTX 种子。现有按字段保存的 session 结构继续使用，旧记录无需重复迁移。
+- 视频模型家族与 LTX 质量分开展示；质量档位仍对应 `ltx-basic`、`ltx`、`ltx-4step`、`ltx-8step`、`ltx-undistilled`，不改变官方模型名。
+- FreeU 官方默认开启。整幅放大目标高度只允许 1080、1440、2160；工作与续跑目录仅作用于视频，不混入图片调用。
+- `jasnaLayout.ts` 对 71 项参数明确分类并按队列条目过滤 CLI。文件夹批处理同时保留图片和视频参数，流媒体过滤图片与文件夹，且前后端均拒绝 LTX 流媒体。
+- 参数标签旁的说明按钮支持键盘和触屏，显示详细作用、适用类型、官方默认、范围或枚举；相关帧数上限随配置变化。说明使用原生非模态 popover，可用 Escape 或点击外部关闭。
+- 高级字段错误会定位到对应 Tab 并展开高级参数；隐藏的图片错误不阻止纯视频处理。程序、授权、Python、结果目录和 Topaz 程序位置在独立设置入口中。
+- 导出后操作保留官方单次调用语义，不能标成整个本地队列完成动作；操作说明明确其对单个文件／一次文件夹批处理的作用范围。
 
 ## 配置映射
 
@@ -49,7 +61,7 @@
 | RTX 增强 | `--rtx-denoise` · RTX 去噪 | string | medium | none / low / medium / high / ultra |
 | RTX 增强 | `--rtx-deblur` · RTX 去模糊 | string | none | none / low / medium / high / ultra |
 | 整幅放大 | `--upscale` · 整幅视频放大模型 | string | none | none / span / realplksr / rtx-super-res / dlss5 |
-| 整幅放大 | `--upscale-height` · 整幅视频目标高度 | integer | 2160 | 由官方校验 |
+| 整幅放大 | `--upscale-height` · 整幅视频目标高度 | integer | 2160 | 1080 / 1440 / 2160 |
 | 整幅放大 | `--upscale-strength` · 整幅视频放大强度 | number | 1.0 | 0–1 |
 | 整幅放大 | `--upscale-rtx-quality` · 整幅 RTX 质量 | string | high | low / medium / high / ultra |
 | 整幅放大 | `--upscale-rtx-denoise` · 整幅 RTX 去噪 | string | none | none / low / medium / high / ultra |
