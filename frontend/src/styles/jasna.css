@@ -196,3 +196,28 @@ body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:
 .jasna-field-range input[type=range]::-webkit-slider-thumb { appearance:none; inline-size:14px; block-size:14px; border-radius:50%; background:var(--bg-panel); border:2px solid color-mix(in srgb,#64834b 80%,var(--text)); box-shadow:0 0 0 1px var(--border); }
 .jasna-field-range input[type=range]::-moz-range-thumb { inline-size:14px; block-size:14px; border-radius:50%; background:var(--bg-panel); border:2px solid color-mix(in srgb,#64834b 80%,var(--text)); }
 .jasna-range-value { flex:none; min-inline-size:24px; text-align:right; font-size:var(--fs-body); font-variant-numeric:tabular-nums; color:var(--text); }
+
+@supports (appearance: base-select) {
+  :is(.jasna-page, .jasna-configuration) select option[data-description]:not([data-description=""]) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:start;
+    row-gap:4px;
+    font-weight:600;
+  }
+  :is(.jasna-page, .jasna-configuration) select option[data-description]:not([data-description=""])::after {
+    content:attr(data-description);
+    grid-column:1;
+    grid-row:2;
+    font-size:var(--fs-caption);
+    font-weight:400;
+    line-height:1.45;
+    color:var(--text-muted);
+    white-space:pre-line;
+    overflow-wrap:anywhere;
+  }
+  :is(.jasna-page, .jasna-configuration) select option[data-description]::checkmark { grid-column:2; grid-row:1; }
+}
+.jasna-model-choice small { white-space:pre-line; line-height:1.45; }
+.jasna-secondary-choices>button.unity-btn { flex:1 1 220px; display:flex; flex-direction:column; align-items:flex-start; gap:4px; block-size:auto; min-block-size:54px; padding:8px 10px; white-space:normal; text-align:start; }
+.jasna-secondary-choices>button.unity-btn>small { color:var(--text-muted); font-size:var(--fs-caption); font-weight:400; line-height:1.45; white-space:pre-line; }

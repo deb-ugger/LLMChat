@@ -76,8 +76,12 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   function renderSelect(label: string, description: string, value: string, choices: string[][], change: (value: string) => void) {
     const field: JasnaCliField = { flag: label, label, type: "string", default: choices[0][1], group: "本地选项", scope: label === "视频解码器" ? "video" : "common", description, choices: choices.map(choice => choice[1]) };
     return <label className="jasna-field">{renderLabel(field)}
-      <select aria-label={label} data-tooltip={jasnaOptionHint(field, value, options)} value={value} disabled={readOnly || busy && label !== "队列完成后"} onChange={event => change(event.target.value)}>{choices.map(([key,text]) => <option key={key} value={key} data-tooltip={jasnaOptionHint(field, key, options)}>{text}</option>)}</select>
+      <select aria-label={label} data-tooltip="" value={value} disabled={readOnly || busy && label !== "队列完成后"} onChange={event => change(event.target.value)}>{choices.map(([key,text]) => <option key={key} value={key} {...optionAttributes(field, key)}>{text}</option>)}</select>
     </label>;
+  }
+  function optionAttributes(field: JasnaCliField, value: string) {
+    const description = jasnaOptionHint(field, value, options) || undefined;
+    return { "data-tooltip": "", "data-description": description, "aria-description": description };
   }
   function modelStatus(name: string) {
     const model = models?.models.find(item => item.name === name);
@@ -113,13 +117,13 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       {renderLabel(field)}
       {field.type === "boolean" ? <select aria-label={field.label} data-tooltip="" disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value === "true")}>
         <option value="true" data-tooltip="">开启</option><option value="false" data-tooltip="">关闭</option>
-      </select> : field.choices ? <select aria-label={field.label} data-tooltip={jasnaOptionHint(field, String(value), options)} disabled={disabled} value={String(value)} aria-invalid={!!cliErrors[field.flag]} onChange={event => {
+      </select> : field.choices ? <select aria-label={field.label} data-tooltip="" disabled={disabled} value={String(value)} aria-invalid={!!cliErrors[field.flag]} onChange={event => {
           if (field.flag === "--codec" && event.target.value === "source") setOptions(previous => { const cli = { ...previous.cli };delete cli[field.flag];return { ...previous, cli }; });
           else changeCli(field.flag, event.target.value);
         }}>
-        {value !== "source" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)}>无效选项：{String(value)}</option>}
-        {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source" data-tooltip={jasnaOptionHint(field, "source", options)}>保持原视频编码</option>}
-        {field.choices.map(choice => <option key={choice} value={String(choice)} data-tooltip={jasnaOptionHint(field, String(choice), options)}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
+        {value !== "source" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)} data-tooltip="">无效选项：{String(value)}</option>}
+        {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source" {...optionAttributes(field, "source")}>保持原视频编码</option>}
+        {field.choices.map(choice => <option key={choice} value={String(choice)} {...optionAttributes(field, String(choice))}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
       </select> : field.type === "lines" ? <textarea aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value)} />
         : field.flag === "--ltx-seed" ? renderSeedControl(input, "video", disabled) : input}
       {cliErrors[field.flag] && <small id={numericId + field.flag + "-error"} className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
@@ -188,10 +192,10 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       {renderFields(["--fp16"])}
       {renderTypeBlock("video", <>
       <div className="jasna-model-choices" role="radiogroup" aria-label="模型类型">
-        <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model === "basicvsrpp"} disabled={busy} data-tooltip={jasnaOfficialHint("model_basicvsrpp")}
-          onClick={() => setOptions(previous => ({ ...previous,ltxModel:previous.model.startsWith("ltx") ? previous.model : previous.ltxModel,model:"basicvsrpp" }))}><strong>BasicVSR++</strong><small>速度快</small></button>
-        <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model.startsWith("ltx")} disabled={busy || options.operation === "stream"} data-tooltip={jasnaOfficialHint("model_ltx")}
-          onClick={() => setOptions(previous => ({ ...previous,model:previous.ltxModel ?? (previous.model.startsWith("ltx") ? previous.model : "ltx") }))}><strong>LTX</strong><small>画质最好，速度慢</small></button>
+        <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model === "basicvsrpp"} disabled={busy} data-tooltip=""
+          onClick={() => setOptions(previous => ({ ...previous,ltxModel:previous.model.startsWith("ltx") ? previous.model : previous.ltxModel,model:"basicvsrpp" }))}><strong>BasicVSR++</strong><small>{jasnaOfficialHint("model_basicvsrpp")}</small></button>
+        <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model.startsWith("ltx")} disabled={busy || options.operation === "stream"} data-tooltip=""
+          onClick={() => setOptions(previous => ({ ...previous,model:previous.ltxModel ?? (previous.model.startsWith("ltx") ? previous.model : "ltx") }))}><strong>LTX</strong><small>{jasnaOfficialHint("model_ltx")}</small></button>
       </div>
       {options.model.startsWith("ltx") && options.operation !== "stream" ? <>
         {renderSelect("模型", jasnaOfficialHint("ltx_model")!, options.model, [["ltx-basic","基础画质"],["ltx","标准画质（推荐）"],["ltx-4step","良好画质"],["ltx-8step","高画质"],["ltx-undistilled","顶级画质"]], value => setOptions(previous => ({ ...previous,model:value,ltxModel:value })))}
@@ -213,9 +217,9 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       <section aria-label="整个视频"><h3>整个视频</h3><div className="jasna-fields">{renderCli(cliField("--upscale"))}</div>{renderFields(["--upscale-height","--upscale-strength","--upscale-rtx-quality","--upscale-rtx-denoise","--upscale-rtx-deblur","--upscale-dlss5-preset","--upscale-dlss5-style","--upscale-dlss5-intensity"])}</section>
       <section aria-label="修复区域"><h3>{renderLabel(cliField("--secondary-restoration"), "修复区域")}</h3>
       <div className="jasna-secondary-choices" role="radiogroup" aria-label="修复区域">{[
-        ["none","无","secondary_restoration"],["unet-4x","UNet 4x (高质量，快速)","secondary_unet_4x"],["tvai","Topaz TVAI (高质量，慢)","secondary_tvai"],["rtx-super-res","RTX Super Res (质量尚可，非常快)","secondary_rtx"],
-      ].map(([key,label,hint]) => <button type="button" role="radio" key={key} className="unity-btn" aria-checked={options.secondary === key} data-tooltip={jasnaOfficialHint(hint)}
-        disabled={busy || options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"] && !["none","rtx-super-res"].includes(key)} onClick={() => setOptions(previous => ({ ...previous,secondary:key }))}>{label}</button>)}</div>
+        ["none","无"],["unet-4x","UNet 4x"],["tvai","Topaz TVAI"],["rtx-super-res","RTX Super Res"],
+      ].map(([key,label]) => <button type="button" role="radio" key={key} className="unity-btn" aria-checked={options.secondary === key} data-tooltip=""
+        disabled={busy || options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"] && !["none","rtx-super-res"].includes(key)} onClick={() => setOptions(previous => ({ ...previous,secondary:key }))}><strong>{label}</strong><small>{jasnaOptionHint(cliField("--secondary-restoration"), key, options)}</small></button>)}</div>
       {renderFields(["--rtx-scale","--rtx-quality","--rtx-denoise","--rtx-deblur","--tvai-ffmpeg-path","--tvai-model","--tvai-scale","--tvai-workers","--tvai-denoise"])}</section>
       </>)}
     </section>;
@@ -276,7 +280,7 @@ export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
   return <div className="jasna-configuration" data-readonly={readOnly}>
     {preset ? <>
             <div className="jasna-preset-bar">
-              <label>预设<select data-tooltip="按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。" aria-label="预设" value={preset.store.selected} disabled={busy} onChange={event => preset.onSelect(event.target.value)}><option value="default" data-tooltip="使用出厂参数。">Default</option>{preset.store.presets.map(preset => <option key={preset.id} value={preset.id} data-tooltip="应用此预设保存的图片、视频和输出参数。">{preset.name}</option>)}</select></label>
+              <label>{renderInfo("预设", "按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。", "Default、自定义预设")}<select data-tooltip="" aria-label="预设" value={preset.store.selected} disabled={busy} onChange={event => preset.onSelect(event.target.value)}><option value="default" data-tooltip="" data-description="使用出厂参数。" aria-description="使用出厂参数。">Default</option>{preset.store.presets.map(preset => <option key={preset.id} value={preset.id} data-tooltip="" data-description="应用此预设保存的图片、视频和输出参数。" aria-description="应用此预设保存的图片、视频和输出参数。">{preset.name}</option>)}</select></label>
               {(isJasnaPresetModified(preset.store, options) || numericFields.some(field => drafts[field] !== String(options[field]))) && <span className="hint">已修改</span>}
               <button type="button" className="unity-btn" disabled={busy || preset.store.selected === "default"} onClick={() => preset.onSave(true)}>保存预设</button>
               <button type="button" className="unity-btn" disabled={busy} onClick={() => preset.onSelect(preset.store.selected)}>恢复预设</button>

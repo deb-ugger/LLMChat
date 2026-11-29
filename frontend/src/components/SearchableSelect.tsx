@@ -113,7 +113,7 @@ export function SearchableSelect({ children, className, style, disabled, value, 
       aria-activedescendant={open && active >= 0 && filtered[active] ? `${listId}-${active}` : undefined}
       aria-label={props["aria-label"]} aria-labelledby={props["aria-labelledby"]} disabled={unavailable} autoFocus={props.autoFocus}
       aria-description={selectedDescription || props["aria-description"]}
-      data-tooltip={title || selected?.label || displayValue} autoComplete="off" spellCheck={false} placeholder={hasChoices ? selected?.label || placeholder : emptyLabel}
+      data-tooltip={selectedDescription ? "" : title || selected?.label || displayValue} autoComplete="off" spellCheck={false} placeholder={hasChoices ? selected?.label || placeholder : emptyLabel}
       value={query ?? (selected && !selected.disabled ? selected.label : displayValue || "")}
       onFocus={show} onClick={() => { if (!open) show(); }}
       onChange={event => { setQuery(event.target.value); setActive(0); if (!open) { position(); menu.current?.showPopover(); setOpen(true); } }}
@@ -143,7 +143,7 @@ export function SearchableSelect({ children, className, style, disabled, value, 
     <select {...props} ref={native} value={value} defaultValue={defaultValue} disabled={unavailable} hidden tabIndex={-1} aria-hidden="true">{children}</select>
     <div ref={menu} id={listId} className="searchable-select-menu" popover="manual" role="listbox" aria-label={props["aria-label"] || "可选项"}>
       {open && (filtered.length ? filtered.map((choice, index) => <button key={choice.value} id={`${listId}-${index}`} data-index={index} type="button" role="option"
-        aria-selected={choice.value === selectedValue} disabled={choice.disabled} data-tooltip={optionDescriptions?.[choice.value] ? choice.label + "\n" + optionDescriptions[choice.value] : choice.label}
+        aria-selected={choice.value === selectedValue} disabled={choice.disabled} data-tooltip={optionDescriptions?.[choice.value] ? "" : choice.label}
         aria-label={choice.label} aria-description={optionDescriptions?.[choice.value]}
         className={`searchable-select-option${index === active ? " is-active" : ""}`}
         onPointerDown={event => event.preventDefault()} onMouseEnter={() => setActive(index)}

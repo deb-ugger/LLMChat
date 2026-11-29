@@ -32,6 +32,11 @@ export function jasnaParameterHint(field: JasnaCliField, options: JasnaOptions, 
   return parts.filter(Boolean).join("\n\n");
 }
 
+function optionLine(key: string, label: string): string {
+  const prefix = label + "：";
+  return (jasnaOfficialHint(key) ?? "").split("\n").find(line => line.startsWith(prefix))?.slice(prefix.length).trim() ?? "";
+}
+
 export function jasnaOptionHint(field: JasnaCliField, value: string, options: JasnaOptions): string {
   if (field.type === "boolean") return "";
   if (field.flag === "模型" || field.flag === "--restoration-model-name") {
@@ -39,6 +44,34 @@ export function jasnaOptionHint(field: JasnaCliField, value: string, options: Ja
       "ltx-4step": "model_ltx_distilled4", "ltx-8step": "model_ltx_distilled", "ltx-undistilled": "model_ltx_undistilled" }[value];
     if (key) return jasnaOfficialHint(key);
   }
+  if (field.flag === "--detection-model") {
+    const prefix = value.startsWith("lada-") || value.startsWith("lada_mosaic_detection_") ? "Lada YOLO 模型" : value;
+    return optionLine("detection_model", prefix);
+  }
+  if (field.flag === "--secondary-restoration") {
+    if (value === "none") return "不对修复区域进行二次增强。";
+    const key = { "unet-4x": "secondary_unet_4x", tvai: "secondary_tvai", "rtx-super-res": "secondary_rtx" }[value];
+    return key ? jasnaOfficialHint(key) : "";
+  }
+  if (field.flag === "--upscale") {
+    if (value === "none") return "不对整幅视频进行放大。";
+    const prefix = { span: "SPAN", realplksr: "RealPLKSR", "rtx-super-res": "RTX Super Res", dlss5: "DLSS 5" }[value];
+    return prefix ? optionLine("upscale_model", prefix) : "";
+  }
+  if (field.flag === "--ltx-vae-encoder" || field.flag === "--ltx-vae-decoder") {
+    const encoder = field.flag === "--ltx-vae-encoder";
+    if (value === "auto") return options.model === "ltx-basic" ? (encoder ? "基础画质自动使用半量编码。" : "基础画质自动使用极速解码。")
+      : (encoder ? "当前画质自动使用完整编码。" : "当前画质自动使用完整解码。");
+    return { full: "最清晰，最慢。", half: "更快。", max: "最快，画面稍柔和。" }[value] ?? "";
+  }
+  if (field.flag === "--tvai-model") return value === "iris-2" ? "推荐选择，质量均衡。" : ["iris-3", "prob-4", "nyx-1"].includes(value) ? "可尝试此模型，比较其处理效果。" : "";
+  if (field.flag === "--frame-generation") return value === "none" ? "不进行视频插帧。" : value === "2x" ? "在每两帧之间生成一帧，使帧率翻倍；音频和时长不变，需要 NVIDIA RTX 40 系列或更新显卡。" : "";
+  if (field.flag === "--upscale-dlss5-preset" && ["l", "m"].includes(value)) return "重建更多细节纹理。";
+  if (field.flag === "--upscale-height") return "保存视频高度为 " + value + " 像素，宽度按画面比例变化；已有高度达到此值时不再放大。";
+  if (field.flag === "--ltx-overlap") return "LTX 相邻片段共享 " + value + " 帧。";
+  if (["--rtx-scale", "--tvai-scale"].includes(field.flag)) return "修复区域的二次增强使用 " + value + " 倍，不改变整幅视频的输出分辨率。";
+  if (["--rtx-denoise", "--upscale-rtx-denoise"].includes(field.flag) && value === "none") return "跳过降噪。";
+  if (["--rtx-deblur", "--upscale-rtx-deblur"].includes(field.flag) && value === "none") return "跳过去模糊。";
   const descriptions: Record<string, Record<string, string>> = {
     "文件冲突": { auto_rename: "自动更换输出文件名后保存结果。", overwrite: "用新结果覆盖已有输出文件。", skip: "已有输出文件时跳过当前文件。" },
     "过时的进度": { ask: "由你选择如何处理与当前文件或参数不匹配的旧进度。", start_over: "保留旧工作目录，使用新的工作子目录从头处理。", skip: "保留旧进度并跳过当前文件。" },
@@ -50,5 +83,6 @@ export function jasnaOptionHint(field: JasnaCliField, value: string, options: Ja
     "--vr-mode": { auto: "遇到 VR 视频时自动开启 VR180 处理。", off: "将所有视频按普通视频处理。", sbs: "将所有视频按左右并排 VR180 分眼处理。", "sbs-fisheye": "按左右并排 VR180 分眼处理，并对马赛克使用鱼眼修复。", tb: "将所有视频按左眼在上的上下排列 VR180 处理。" },
     "--log-level": { debug: "记录详细的调试信息，便于排查问题。", info: "记录常规处理进度和运行信息。", warning: "记录警告和错误信息。", error: "记录错误信息。" },
   };
-  return descriptions[field.flag]?.[value] || jasnaParameterHint(field, options, field.label);
+  // Missing option-specific copy is intentionally empty; full field help belongs to its caption.
+  return descriptions[field.flag]?.[value] ?? "";
 }

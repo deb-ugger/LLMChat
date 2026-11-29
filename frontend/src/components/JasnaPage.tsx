@@ -520,7 +520,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       <strong>Jasna</strong>
       <label className="jasna-mode">{renderInfo("任务方式", "文件导出保存图片或视频结果；流媒体只播放视频，不输出处理后的文件，并且不支持 LTX。性能测试从独立入口运行。", "文件导出、流媒体播放", "文件导出")}<select aria-label="处理方式" value={options.operation ?? "process"} disabled={busy}
         onChange={event => setOptions(previous => ({ ...previous, operation: event.target.value as JasnaOptions["operation"] }))}>
-        <option value="process" data-tooltip="处理图片或视频，并将结果保存为文件。">文件导出</option><option value="stream" data-tooltip="实时播放处理后的视频，支持 BasicVSR++。">流媒体播放</option>
+        <option value="process" data-tooltip="" data-description="处理图片或视频，并将结果保存为文件。" aria-description="处理图片或视频，并将结果保存为文件。">文件导出</option><option value="stream" data-tooltip="" data-description="实时播放处理后的视频，支持 BasicVSR++。" aria-description="实时播放处理后的视频，支持 BasicVSR++。">流媒体播放</option>
       </select></label>
       <div className="jasna-toolbar-tools">
         <button type="button" className="unity-btn" aria-pressed={benchmarkPage} disabled={busy} onClick={() => { setBenchmarkPage(value => !value); setSettingsPage(false); }}>性能测试</button>
@@ -576,7 +576,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
             </div>
             <label>{renderInfo("许可证码", "提交到官方程序进行激活，不写入本地处理历史和保存配置。不同支持者模型的可用性由官方授权判定。", "官方颁发的许可证码", "不保存，需手动输入")}<input aria-label="许可证码" type="password" autoComplete="off" value={licenseCode} disabled={busy || checking} onChange={event => setLicenseCode(event.target.value)} /></label>
             <label>{renderInfo("激活方式", "个人电脑由官方判断离线授权能力；租用或共享电脑选择在线验证。该选择随许可证码一起提交官方。", "个人电脑、租用或共享电脑", "个人电脑")}<select aria-label="激活方式" value={online ? "online" : "personal"} disabled={busy || checking} onChange={event => setOnline(event.target.value === "online")}>
-              <option value="personal" data-tooltip="由官方程序判断个人电脑的离线授权能力。">个人电脑（由官方判断离线能力）</option><option value="online" data-tooltip="通过在线验证使用租用或共享电脑的授权。">租用或共享电脑（在线验证）</option></select></label>
+              <option value="personal" data-tooltip="" data-description="由官方程序判断个人电脑的离线授权能力。" aria-description="由官方程序判断个人电脑的离线授权能力。">个人电脑（由官方判断离线能力）</option><option value="online" data-tooltip="" data-description="通过在线验证使用租用或共享电脑的授权。" aria-description="通过在线验证使用租用或共享电脑的授权。">租用或共享电脑（在线验证）</option></select></label>
             <button type="button" className="unity-btn" disabled={busy || checking || !licenseCode.trim()} onClick={() => void officialQuery("activate")}>提交官方激活</button>
             <details className="jasna-dispatch" open><summary>调度环境</summary>
               <label>{renderInfo("Python", "运行本地调度脚本的 Python，需要 NumPy 与 Pillow 等脚本依赖。实际 GPU 推理由官方 Jasna 负责，与此处的 Python 环境分开。")}
