@@ -26,7 +26,8 @@ const entry = [
   "import'./styles.css';import'./unityOffline.css';",
   "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];",
   "window.appGuards=new Set();window.closeSafely=async()=>{for(const guard of window.appGuards)await guard();};",
-  "window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
+  "window.chosenProject='E:/chosen/project';window.chosenPython='D:/manual/python.exe';window.fileDialogs=[];",
+  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw')return {environments:{aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'}};if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
   "window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));",
   "window.downloads=[];HTMLAnchorElement.prototype.click=function(){window.downloads.push(fetch(this.href).then(r=>r.arrayBuffer()));};",
@@ -78,6 +79,24 @@ try {
   assert.equal(await page.locator(".scheme-test-actions").getByRole("button",{name:"检查接口",exact:true}).count(),0);
   assert.deepEqual(await controls.locator(".scheme-test-scheme-stack").evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).overflowY)),["visible","visible"]);
   assert.equal(await internal.locator(".scheme-test-scheme-hint").evaluate(element=>getComputedStyle(element).paddingInlineStart),"0px");
+  const unselectedConfig=external.locator("[data-scheme-id='aletheia']");
+  assert.equal(await unselectedConfig.getByRole("checkbox").isChecked(),false);
+  await unselectedConfig.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).click();
+  assert.equal(await unselectedConfig.locator(".scheme-test-scheme-env").isVisible(),true);
+  assert.equal(await unselectedConfig.getByRole("checkbox").isChecked(),false,"opening configuration never selects the scheme");
+  await unselectedConfig.getByRole("button",{name:"选择 Aletheia 源码目录",exact:true}).click();
+  assert.equal(await unselectedConfig.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"E:/chosen/project");
+  const python=unselectedConfig.getByRole("combobox",{name:"Python 程序",exact:true});
+  await page.waitForFunction(()=>document.querySelector('[data-scheme-id="aletheia"] optgroup[label="training"]'));
+  await python.selectOption("D:/conda/envs/training/python.exe");
+  assert.equal(await python.inputValue(),"D:/conda/envs/training/python.exe");
+  assert.equal(await python.locator("option").last().getAttribute("value"),"__manual__");
+  await python.selectOption("__manual__");await page.waitForFunction(()=>JSON.parse(localStorage.getItem("fixture-environments")).aletheia.python==="D:/manual/python.exe");
+  await page.evaluate(()=>window.chosenPython=null);await python.selectOption("__manual__");
+  await page.waitForFunction(()=>window.fileDialogs.length===3);assert.equal(await python.inputValue(),"D:/manual/python.exe");
+  assert.equal(await page.evaluate(()=>window.fileDialogs[0].directory),true);
+  assert.equal(await unselectedConfig.getByRole("checkbox").isChecked(),false,"directory and Python selection never select the scheme");
+  await unselectedConfig.getByRole("button",{name:"收起 Aletheia 配置",exact:true}).click();
   await controls.getByRole("button",{name:"全选",exact:true}).click();
   assert.equal(await controls.getByRole("button",{name:"取消全选",exact:true}).count(),1);
   await controls.getByRole("button",{name:"取消全选",exact:true}).click();
@@ -114,6 +133,8 @@ try {
   const aletheia=external.locator("[data-scheme-id='aletheia']");
   assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("title"),"接口故障");
   assert.equal(await external.locator("[data-scheme-id='codeformer'] .scheme-test-scheme-badge").getAttribute("data-tone"),"ok");
+  assert.equal(await aletheia.locator(".scheme-test-scheme-env").isVisible(),false,"selecting a scheme does not expand configuration");
+  await aletheia.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).click();
   await aletheia.getByRole("textbox",{name:"源码目录",exact:true}).fill("configured-a");
   assert.equal(await aletheia.locator(".scheme-test-scheme-badge").getAttribute("title"),"待检查");
   await aletheia.locator(".scheme-test-scheme-badge").click();assert.equal(await aletheia.getByRole("checkbox").isChecked(),true);
@@ -123,8 +144,12 @@ try {
   assert.equal(await aletheia.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"configured-a");
   await aletheia.getByRole("button",{name:"收起 Aletheia 配置",exact:true}).click();
   const detector=external.locator("[data-scheme-id='hentai']");
-  await detector.getByRole("checkbox").uncheck();assert.equal(await detector.locator(".scheme-test-scheme-env,.scheme-test-scheme-badge").count(),0);
-  await detector.getByRole("checkbox").check();assert.equal(await detector.locator(".scheme-test-scheme-env").count(),1);
+  await detector.getByRole("checkbox").uncheck();assert.equal(await detector.locator(".scheme-test-scheme-badge").count(),0);
+  await detector.getByRole("button",{name:/^展开 .* 配置$/}).click();
+  assert.equal(await detector.locator(".scheme-test-scheme-env").isVisible(),true);assert.equal(await detector.getByRole("checkbox").isChecked(),false);
+  await detector.getByRole("textbox",{name:"源码目录",exact:true}).fill("E:/unchecked/source");
+  assert.equal(await detector.getByRole("checkbox").isChecked(),false,"editing an unselected scheme does not select it");
+  await detector.getByRole("checkbox").check();assert.equal(await detector.locator(".scheme-test-scheme-env").isVisible(),true);
   const divider=page.getByRole("separator",{name:"调整方案栏宽度",exact:true});
   const seed=page.getByRole("textbox",{name:"测试种子",exact:true});
   assert.equal(await seed.getAttribute("type"),"text");assert.match(await seed.getAttribute("title"),/复现.*4294967295/);
@@ -158,6 +183,8 @@ try {
   await page.getByRole("spinbutton",{name:"每行最多",exact:false}).fill("3");
   await page.getByRole("button",{name:"缩略图",exact:true}).click();
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("same");
+  await detector.getByRole("checkbox").uncheck();
+  assert.equal(await detector.locator(".scheme-test-scheme-env").isVisible(),true,"unchecking does not collapse an open configuration");
   if(process.env.SCHEME_TEST_SCREENSHOT){
     await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT});
     const color=await internal.locator(".scheme-test-scheme-badge").evaluate(element=>getComputedStyle(element).color);
@@ -182,12 +209,16 @@ try {
   assert.equal(await page.evaluate(()=>window.runs.length),0,"restoring results never restarts model work");
   await page.getByRole("button",{name:"展开测试方案",exact:true}).click();
   assert.equal(await page.getByRole("textbox",{name:"测试种子",exact:true}).inputValue(),"42");
-  assert.equal(await page.locator(".scheme-test-scheme-stack input:checked").count(),5);
+  assert.equal(await page.locator(".scheme-test-scheme-stack input:checked").count(),4);
   const restoredEnvironment=page.locator("[data-scheme-id='aletheia']");
   assert.equal(await restoredEnvironment.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).getAttribute("aria-expanded"),"false");
   assert.equal(await restoredEnvironment.locator(".scheme-test-scheme-env").isVisible(),false);
   await restoredEnvironment.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).click();
   assert.equal(await restoredEnvironment.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"configured-a");
+  const restoredUnselected=page.locator("[data-scheme-id='hentai']");
+  assert.equal(await restoredUnselected.getByRole("checkbox").isChecked(),false);
+  assert.equal(await restoredUnselected.locator(".scheme-test-scheme-env").isVisible(),true,"expanded state restores independently of selection");
+  assert.equal(await restoredUnselected.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"E:/unchecked/source");
   assert.equal(await stage().locator("rect[data-mosaic-box]").getAttribute("x"),"41");
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("");
   await page.getByRole("button",{name:"下一页",exact:true}).click();
@@ -209,6 +240,16 @@ try {
   assert.equal(await rows().count(),1,"uploaded file bytes survive a new window");
 
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);
+  await page.evaluate(()=>window.closeSafely());await page.close();
+  const migration=await context.newPage();await migration.goto("http://localhost:14277/");
+  await migration.evaluate(()=>new Promise((resolve,reject)=>{
+    const opening=indexedDB.open("llmchat-scheme-test-session",1);
+    opening.onsuccess=()=>{const db=opening.result,tx=db.transaction("session","readwrite"),store=tx.objectStore("session"),get=store.get("current");
+      get.onsuccess=()=>{const value=get.result;delete value.expandedEnvironments;value.engines=["aletheia"];value.collapsedEnvironments=[];store.put(value,"current");};
+      tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>reject(tx.error);};opening.onerror=()=>reject(opening.error);
+  }));await migration.close();page=await openPage();
+  await page.locator("[data-scheme-id='aletheia'] .scheme-test-scheme-env").waitFor();
+  assert.equal(await page.locator("[data-scheme-id='codeformer'] .scheme-test-scheme-env").isVisible(),false,"legacy sessions retain their original visible configurations");
   assert.deepEqual(errors,[]);
-  console.log("Scheme page checks passed: all selected environments probe sequentially under an exclusive-worker gate, failure continuation, independent checkbox/config folding and fold persistence, canonical seed range/leading zeros/compact width; existing ComfyUI, ZIP and IndexedDB restore behavior.");
+  console.log("Scheme page checks passed: configuration viewing/editing independent of selection, folder picker and detected/manual Python with cancellation, independent view-state persistence and legacy restore; sequential probes, seed validation, ZIP and image/result persistence retained.");
 } finally {await browser.close();}

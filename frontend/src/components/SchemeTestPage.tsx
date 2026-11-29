@@ -1,12 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { open as choosePath } from "@tauri-apps/plugin-dialog";
+import { fileStat } from "../localDocFile";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { FeatureIcon } from "./FeatureIcon";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
-import { cancelScheme, discoverSchemeEnvironments, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
-  schemeChoices, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
+import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
+  schemeChoices, type SchemeEnvironment, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
 import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
 import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory } from "../benchmark/schemeTestSession";
 import { registerAppCloseGuard } from "../appClose";
@@ -24,6 +26,20 @@ type Sample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"] };
 type UploadSample = Sample & { blob: Blob };
 type Result = SchemeTestResult;
 type MaskHistory = SchemeMaskHistory;
+type InstalledEnvironments = { environments: SchemeEnvironments; pythons: string[] };
+async function readInstalledEnvironments(): Promise<InstalledEnvironments> {
+  if (!isTauri()) return { environments: {}, pythons: [] };
+  const inventory = await invoke<{ environments: SchemeEnvironments; training?: { python?: string } }>("run_style_redraw", {
+    directory: "", image: "", steps: 1, regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>(),
+  });
+  const paths = [...new Set([...Object.values(inventory.environments).map(environment => environment?.python), inventory.training?.python].filter((path): path is string => !!path))];
+  const checked = await Promise.all(paths.map(async path => { try { await fileStat(path); return path; } catch { return undefined; } }));
+  return { environments: inventory.environments, pythons: checked.filter((path): path is string => !!path) };
+}
+function pythonEnvironmentName(path: string) {
+  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean), parent = parts.at(-2);
+  return /^(scripts|bin)$/i.test(parent || "") ? parts.at(-3) || "Python" : parent || "Python";
+}
 const initialMasks = (sample: Sample): DatasetMask[] => (sample.image.annotation.mosaic?.boxes ?? []).map(box => ({ box: [...box] as MosaicBox, part: "" }));
 const archiveSafe = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim() || "image";
 const imageStem = (name: string) => name.replace(/\.[^.]+$/, "") || name;
@@ -152,8 +168,11 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const [selected, setSelected] = useState(() => new Set(initial?.selected ?? []));
   const [engines, setEngines] = useState(() => new Set<SchemeId>(initial?.engines.filter(engine => schemeChoices.some(choice => choice.id === engine)) ?? ["illustrious-line-refine"]));
   const [environments, setEnvironments] = useState<SchemeEnvironments>(readSchemeEnvironments);
+  const [detectedPythons, setDetectedPythons] = useState<string[]>([]);
+  const installationScan = useRef<Promise<InstalledEnvironments> | undefined>(undefined);
   const [inspection, setInspection] = useState<Record<string, string>>({});
-  const [collapsedEnvironments, setCollapsedEnvironments] = useState(() => new Set<SchemeId>(initial?.collapsedEnvironments ?? []));
+  const [expandedEnvironments, setExpandedEnvironments] = useState(() => new Set<SchemeId>(initial?.expandedEnvironments ??
+    schemeChoices.filter(choice => isExternalScheme(choice.id) && engines.has(choice.id) && !initial?.collapsedEnvironments?.includes(choice.id)).map(choice => choice.id)));
   const [checking, setChecking] = useState(false);
   const [history, setHistory] = useState<Record<string, MaskHistory>>(initial?.history ?? {});
   const [seed, setSeed] = useState(initial?.seed ?? 1);
@@ -189,9 +208,9 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const task = useRef<{ controller: AbortController; job?: { id: string; engine: SchemeId } } | undefined>(undefined);
   const persistedStatus = busy ? "上次测试未完成" : status;
   const snapshot = useMemo<SchemeTestSession>(() => ({ path, activeId, selected: [...selected], engines: [...engines], seed, search, page,
-    controlsHidden, maxPerRow, status: persistedStatus, history, results, collapsedEnvironments: [...collapsedEnvironments],
+    controlsHidden, maxPerRow, status: persistedStatus, history, results, expandedEnvironments: [...expandedEnvironments],
     uploads: uploads.map(({ image, blob }) => ({ image, blob })),
-  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, collapsedEnvironments]);
+  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, expandedEnvironments]);
   const latestSession = useRef(snapshot); latestSession.current = snapshot;
   useEffect(() => {
     void saveSchemeTestSession(snapshot).catch(error => showAppNotice("保存方案测试状态失败：" + String(error), "error"));
@@ -207,11 +226,35 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const list = useRef<HTMLUListElement>(null), keyboardFocus = useRef<"list" | "canvas" | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    void discoverSchemeEnvironments().then(defaults => { if (live) setEnvironments(previous => {
-      const next = mergeSchemeEnvironments(previous, defaults); saveSchemeEnvironments(next); return next;
-    }); }).catch(error => { if (live) setStatus("本地环境自动发现失败 · " + String(error)); });
+    void installations().then(value => { if (live) {
+      setDetectedPythons(value.pythons);
+      setEnvironments(previous => { const next = mergeSchemeEnvironments(previous, value.environments); saveSchemeEnvironments(next); return next; });
+    } }).catch(error => { if (live) setStatus("本地环境自动发现失败 · " + String(error)); });
     return () => { live = false; };
   }, []);
+  function installations() {
+    return installationScan.current ??= readInstalledEnvironments().finally(() => { installationScan.current = undefined; });
+  }
+  function refreshPythonChoices() {
+    void installations().then(value => setDetectedPythons(value.pythons)).catch(error => showAppNotice("检测 Python 程序失败：" + String(error), "error"));
+  }
+  function changeEnvironment(engine: keyof SchemeEnvironments, patch: Partial<SchemeEnvironment>) {
+    setEnvironments(previous => {
+      const next = { ...previous, [engine]: { project: "", python: "", weights: "", ...previous[engine], ...patch } };
+      saveSchemeEnvironments(next); return next;
+    });
+    setInspection(previous => ({ ...previous, [engine]: "待检查" }));
+  }
+  async function browseEnvironment(engine: keyof SchemeEnvironments, field: "project" | "python") {
+    const label = schemeChoices.find(choice => choice.id === engine)?.label ?? engine;
+    try {
+      const value = await choosePath(field === "project" ? { directory: true, multiple: false, title: "选择 " + label + " 源码目录", defaultPath: environments[engine]?.project || undefined }
+        : { multiple: false, title: "选择 Python 程序", defaultPath: environments[engine]?.python || undefined, filters: [{ name: "Python 程序", extensions: ["exe"] }] });
+      if (typeof value !== "string") return;
+      if (field === "python") await fileStat(value);
+      changeEnvironment(engine, { [field]: value });
+    } catch (error) { showAppNotice("选择环境路径失败：" + String(error), "error"); }
+  }
   useEffect(() => {
     const refresh = () => setCatalog(readDatasetCatalog());
     window.addEventListener("llmchat-training-datasets-changed", refresh); window.addEventListener("storage", refresh);
@@ -246,6 +289,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const shown = visible.slice(currentPage * 48, (currentPage + 1) * 48);
   const activeInPage = shown.some(sample => sample.image.id === activeId);
   const allSelected = engines.size === schemeChoices.length;
+  const pythonChoices = [...new Set([...detectedPythons, ...Object.values(environments).map(environment => environment?.python)].filter((path): path is string => !!path))];
   useLayoutEffect(() => {
     const focus = keyboardFocus.current;
     if (!focus) return;
@@ -494,7 +538,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
               <div className="scheme-test-scheme-stack" role="group" aria-label={group.title}>
                 {choices.map(choice => {
                   const checked = engines.has(choice.id);
-                  const collapsed = collapsedEnvironments.has(choice.id);
+                  const expanded = expandedEnvironments.has(choice.id);
                   const environment = external ? environments[choice.id as keyof SchemeEnvironments] : undefined;
                   return <div key={choice.id} className="scheme-test-scheme-item" data-scheme-id={choice.id}>
                     <div className="scheme-test-scheme-row" data-checked={checked}>
@@ -509,24 +553,43 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                           {choice.description && <small>{choice.description}</small>}
                         </span>
                       </label>
-                      {external && checked && <div className="scheme-test-scheme-row-actions">
-                        <SchemeInspectionBadge value={inspection[choice.id] || (environment?.project && environment.python ? "待检查" : "未配置")} />
-                        <button type="button" className="scheme-test-env-toggle" aria-expanded={!collapsed} aria-controls={id + "-env-" + choice.id}
-                          aria-label={(collapsed ? "展开 " : "收起 ") + choice.label + " 配置"} data-tooltip={collapsed ? "展开配置" : "收起配置"}
-                          onClick={() => setCollapsedEnvironments(previous => {
-                            const next = new Set(previous); if (collapsed) next.delete(choice.id); else next.add(choice.id); return next;
+                      {external && <div className="scheme-test-scheme-row-actions">
+                        {checked && <SchemeInspectionBadge value={inspection[choice.id] || (environment?.project && environment.python ? "待检查" : "未配置")} />}
+                        <button type="button" className="scheme-test-env-toggle" aria-expanded={expanded} aria-controls={id + "-env-" + choice.id}
+                          aria-label={(expanded ? "收起 " : "展开 ") + choice.label + " 配置"} data-tooltip={expanded ? "收起配置" : "展开配置"}
+                          onClick={() => setExpandedEnvironments(previous => {
+                            const next = new Set(previous); if (expanded) next.delete(choice.id); else next.add(choice.id); return next;
                           })}>
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
                         </button>
                       </div>}
                     </div>
-                    {external && checked && <div id={id + "-env-" + choice.id} className="scheme-test-scheme-env" hidden={collapsed} role="group" aria-label={choice.label + "环境"}>
+                    {external && <div id={id + "-env-" + choice.id} className="scheme-test-scheme-env" hidden={!expanded} role="group" aria-label={choice.label + "环境"}>
                       {([['project','源码目录'],['python','Python 程序'],['weights','权重路径（Lada）']] as const)
-                        .filter(([field]) => field !== "weights" || choice.id === "lada").map(([field,label]) =>
-                        <label key={field}>{label}<input value={environment?.[field] || ""} disabled={busy || checking} onChange={event => {
-                          const next = { ...environments, [choice.id]: { project: "", python: "", weights: "", ...environment, [field]: event.target.value } };
-                          setEnvironments(next); saveSchemeEnvironments(next); setInspection(previous => ({ ...previous, [choice.id]: "待检查" }));
-                        }} /></label>)}
+                        .filter(([field]) => field !== "weights" || choice.id === "lada").map(([field,label]) => {
+                          const controlId = id + "-env-" + choice.id + "-" + field;
+                          const engine = choice.id as keyof SchemeEnvironments;
+                          return <div key={field} className="scheme-test-env-field">
+                            <label htmlFor={controlId}>{label}</label>
+                            {field === "python" ? <select id={controlId} className="scheme-test-python-select" value={environment?.python || ""} disabled={busy || checking}
+                              title={environment?.python ? pythonEnvironmentName(environment.python) + "\n" + environment.python : undefined}
+                              onFocus={refreshPythonChoices} onPointerDown={refreshPythonChoices} onChange={event => {
+                                if (event.target.value === "__manual__") void browseEnvironment(engine, "python");
+                                else changeEnvironment(engine, { python: event.target.value });
+                              }}>
+                              {!environment?.python && <option value="" disabled>选择 Python 程序</option>}
+                              {pythonChoices.map(python => <optgroup key={python} label={pythonEnvironmentName(python)}><option value={python}>{python}</option></optgroup>)}
+                              <option value="__manual__">手动选择 Python…</option>
+                            </select> : <div className={"scheme-test-path-control" + (field === "project" ? " has-browse" : "")}>
+                              <input id={controlId} value={environment?.[field] || ""} title={environment?.[field] || ""} disabled={busy || checking}
+                                onChange={event => changeEnvironment(engine, { [field]: event.target.value })} />
+                              {field === "project" && <button type="button" className="scheme-test-path-browse" aria-label={"选择 " + choice.label + " 源码目录"}
+                                data-tooltip="选择源码目录" disabled={busy || checking} onClick={() => void browseEnvironment(engine, "project")}>
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M3 7V4h7l2 3h9v13H3V7Zm0 3h18" /></svg>
+                              </button>}
+                            </div>}
+                          </div>;
+                        })}
                     </div>}
                   </div>;
                 })}

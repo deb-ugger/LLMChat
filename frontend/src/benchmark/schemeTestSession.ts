@@ -11,6 +11,7 @@ export type SchemeTestSession = {
   path: string; activeId: string; selected: string[]; engines: SchemeId[]; seed: number;
   search: string; page: number; controlsHidden: boolean; maxPerRow: number; status: string;
   collapsedEnvironments?: SchemeId[];
+  expandedEnvironments?: SchemeId[];
   history: Record<string, SchemeMaskHistory>;
   uploads: { image: AnnotatedImage; blob: Blob }[];
   results: SchemeTestResult[];
