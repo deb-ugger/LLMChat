@@ -683,6 +683,78 @@ class JasnaBatchContracts(unittest.TestCase):
             return 0,"done"
         return run
 
+    def scheme_profile(self, root):
+        uploads=root/"state/scheme-uploads";uploads.mkdir(parents=True,exist_ok=True)
+        jobs=[]
+        for index,color in enumerate(((22,44,66,120),(44,55,66,255))):
+            path=uploads/(str(index)+".bin")
+            Image.new("RGBA",(12,8),color).save(path,"PNG")
+            jobs.append({"id":"scheme-"+str(index),"input":str(path),"regions":[{"box":[2,1,7,6]}]})
+        return {"executable":sys.executable,"stateDirectory":str(root/"state"),"operation":"scheme-image-batch",
+                "model":"ltx","seed":111,"steps":30,"strength":.5,"cli":{"--sd15-freeu":False},"jobs":jobs}
+
+    def test_scheme_queue_batches_uncached_images_and_keeps_per_image_masks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.scheme_profile(root)
+            # The same pixels with a different mask share inference, but retain separate results.
+            profile["jobs"].append({**profile["jobs"][0],"id":"same-pixels","regions":[{"box":[7,2,10,7]}]})
+            originals={job["id"]:np.asarray(Image.open(job["input"]).convert("RGBA")) for job in profile["jobs"]}
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                result=worker.jasna_scheme_image_batch(profile)
+            self.assertEqual(len(commands),1)
+            self.assertEqual(len(list((root/"state/image-previews").glob("*.png"))),2)
+            self.assertEqual(list((root/"state/scheme-uploads").iterdir()),[])
+            self.assertEqual(len(result["items"]),3)
+            events=[json.loads(call.args[1].removeprefix("JASNA_SCHEME_ITEM ")) for call in self.events.call_args_list if str(call.args[1]).startswith("JASNA_SCHEME_ITEM ")]
+            returned={event["id"]:event["result"] for event in events if "result" in event}
+            for job in profile["jobs"]:
+                pixels=np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(returned[job["id"]]["image"]))))
+                original=originals[job["id"]];mask=worker.selected_mask(Image.fromarray(original),job["regions"])
+                np.testing.assert_array_equal(pixels[~mask],original[~mask]);np.testing.assert_array_equal(pixels[:,:,3],original[:,:,3])
+                np.testing.assert_array_equal(pixels[mask,:3],np.broadcast_to([77,88,99],pixels[mask,:3].shape))
+            profile=self.scheme_profile(root)
+            with patch.object(worker,"run_jasna_command") as process: cached=worker.jasna_scheme_image_batch(profile)
+            process.assert_not_called();self.assertTrue(all("error" not in item for item in cached["items"]))
+
+    def test_scheme_batch_reuses_single_image_cache_and_reports_bad_items(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.scheme_profile(root);commands=[]
+            first=profile["jobs"][0]
+            data={"image":worker.base64.b64encode(Path(first["input"]).read_bytes()).decode(),"regions":first["regions"],"profile":profile}
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                worker.jasna_scheme_image(data)
+                bad=root/"state/scheme-uploads/bad.bin";bad.write_bytes(b"broken image")
+                profile["jobs"].append({"id":"bad","input":str(bad),"regions":first["regions"]})
+                outside=root/"original.png";outside.write_bytes(Path(first["input"]).read_bytes())
+                profile["jobs"].append({"id":"outside","input":str(outside),"regions":first["regions"]})
+                result=worker.jasna_scheme_image_batch(profile)
+                self.assertTrue(outside.is_file(),"batch staging cleanup never deletes an original outside the upload directory")
+            self.assertEqual(len(commands),2) # Single-image cache is reused; only the second image starts a process.
+            self.assertIn("error",result["items"][-1]);self.assertTrue(all("error" not in item for item in result["items"][:2]))
+            self.assertEqual(list((root/"state/scheme-uploads").iterdir()),[])
+
+    def test_scheme_batch_failed_outputs_do_not_poison_preview_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.scheme_profile(root);commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands,fail=0)):
+                failed=worker.jasna_scheme_image_batch(profile)
+            self.assertIn("error",failed["items"][0]);self.assertNotIn("error",failed["items"][1])
+            self.assertEqual(len(list((root/"state/image-previews").glob("*.png"))),1)
+            profile=self.scheme_profile(root)
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                retried=worker.jasna_scheme_image_batch(profile)
+            self.assertTrue(all("error" not in item for item in retried["items"]))
+            self.assertEqual(len(list((root/"state/image-previews").glob("*.png"))),2)
+            profile=self.scheme_profile(root);profile["jobs"]=profile["jobs"][:1];profile["seed"]=222
+            def malformed(command, directory, **kwargs):
+                output=Path(command[command.index("--output")+1]);output.parent.mkdir(parents=True,exist_ok=True)
+                output.write_bytes(b"broken generated PNG");return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=malformed):
+                broken=worker.jasna_scheme_image_batch(profile)
+            self.assertIn("error",broken["items"][0])
+            self.assertEqual(len(list((root/"state/image-previews").glob("*.png"))),2,"invalid PNG never becomes a preview cache entry")
+
     def test_mixed_batch_reuses_two_processes_and_maps_collisions_and_variants(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)

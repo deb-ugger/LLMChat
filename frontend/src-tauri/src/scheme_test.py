@@ -617,10 +617,12 @@ def jasna_release_batch_input(plan):
     if not any((root / "input").iterdir()): shutil.rmtree(root)
 
 
-def jasna_batch(profile, *, report_items=True):
+def jasna_batch(profile, *, report_items=True, on_item=None):
     """Use the official folder CLI for compatible queue items, retaining per-item records."""
     entries, results, reserved = [], {}, set()
     def event(entry, **data):
+        if on_item:
+            on_item({"id":entry["id"], **data}); return
         if not report_items:
             if data.get("running"): emit("status", "正在处理 · " + Path(entry["profile"]["input"]).name, sys.__stdout__)
             return
@@ -904,12 +906,7 @@ def restore(image, mask, regions, profile):
     return paste_selected(image, result, mask), None
 
 
-def jasna_scheme_image(data):
-    profile=data["profile"]
-    original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
-    mask=selected_mask(original,data["regions"])
-    if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
-        raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
+def jasna_scheme_source(original, profile):
     root=jasna_state_directory(profile)/"scheme-inputs";root.mkdir(parents=True,exist_ok=True)
     encoded=io.BytesIO();original.save(encoded,"PNG")
     content=encoded.getvalue();source=root/(hashlib.sha256(content).hexdigest()+".png")
@@ -917,11 +914,85 @@ def jasna_scheme_image(data):
         temporary=source.with_suffix("."+uuid.uuid4().hex+".tmp")
         try: temporary.write_bytes(content);temporary.replace(source)
         finally: temporary.unlink(missing_ok=True)
-    preview=jasna_preview({**profile,"input":str(source)})
-    with Image.open(preview["path"]) as generated:
-        result=paste_selected(original,generated,mask)
+    return source
+
+
+def jasna_scheme_result(source, generated, regions):
+    with Image.open(source) as image:
+        original=image.convert("RGBA")
+    with Image.open(generated) as image:
+        result=paste_selected(original,image,selected_mask(original,regions))
     output=io.BytesIO();result.save(output,"PNG")
-    return {"image":base64.b64encode(output.getvalue()).decode("ascii"),"log":preview["log"]}
+    return {"image":base64.b64encode(output.getvalue()).decode("ascii")}
+
+
+def jasna_scheme_image(data):
+    profile=data["profile"]
+    original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
+    selected_mask(original,data["regions"])
+    if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
+        raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
+    source=jasna_scheme_source(original,profile)
+    preview=jasna_preview({**profile,"input":str(source)})
+    return {**jasna_scheme_result(source,preview["path"],data["regions"]),"log":preview["log"]}
+
+
+def jasna_scheme_image_batch(profile):
+    if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
+        raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
+    uploads=(jasna_state_directory(profile)/"scheme-uploads").resolve()
+    prepared, missing, outcomes, staged = {}, {}, {}, set()
+    def event(identifier, **value):
+        emit("status", "JASNA_SCHEME_ITEM " + json.dumps({"id":identifier,**value},ensure_ascii=True),sys.__stdout__)
+    def complete(identifier, error=None, generated=None):
+        if identifier in outcomes: return
+        try:
+            if error: raise RuntimeError(error)
+            item=prepared[identifier];plan=item["plan"]
+            result=jasna_scheme_result(plan["source"],generated or plan["output"],item["regions"])
+            if generated: Path(generated).replace(plan["output"])
+            jasna_write_preview_index(plan)
+        except Exception as failure: result={"error":str(failure)}
+        outcomes[identifier]={"id":identifier,**({"error":result["error"]} if "error" in result else {})}
+        event(identifier,result=result)
+    try:
+        for job in profile.get("jobs",[]):
+            identifier=job["id"]
+            try:
+                path=Path(job["input"])
+                if path.resolve().parent != uploads: raise ValueError("批处理图片必须位于 Jasna 暂存目录")
+                staged.add(path)
+                with Image.open(path) as image: original=image.convert("RGBA")
+                selected_mask(original,job["regions"])
+                source=jasna_scheme_source(original,profile)
+                plan=jasna_preview_plan({**profile,"input":str(source)})
+                prepared[identifier]={"plan":plan,"regions":job["regions"]}
+                if plan["output"].is_file(): complete(identifier)
+                else: missing.setdefault(plan["key"],[]).append(identifier)
+            except Exception as error: complete(identifier,error)
+    finally:
+        for path in staged: path.unlink(missing_ok=True)
+    jobs=[]; aliases={}
+    generated_root=jasna_state_directory(profile)/"image-previews"/(".scheme-batch-"+uuid.uuid4().hex)
+    for identifiers in missing.values():
+        identifier=identifiers[0];plan=prepared[identifier]["plan"]
+        aliases[identifier]=identifiers
+        jobs.append({"id":identifier,"input":str(plan["source"]),"outputDirectory":str(generated_root),
+                     "cli":{**profile.get("cli",{}),"--output-pattern":plan["key"]+".png"}})
+    def on_item(value):
+        identifiers=aliases[value["id"]]
+        for identifier in identifiers:
+            if value.get("running"): event(identifier,running=True)
+        if "result" in value:
+            result=value["result"];first=identifiers[0]
+            complete(first,result.get("error"),result.get("path"))
+            for identifier in identifiers[1:]: complete(identifier,outcomes[first].get("error"))
+    try:
+        if jobs:
+            jasna_batch({**profile,"jobs":jobs,"sameAsInput":False,"fileConflict":"overwrite","outdatedProgress":"start_over"},on_item=on_item)
+    finally:
+        if generated_root.exists(): shutil.rmtree(generated_root)
+    return {"items":[outcomes[job["id"]] for job in profile.get("jobs",[])]}
 
 def run(data):
     profile = data["profile"]
@@ -954,7 +1025,10 @@ def run(data):
     if missing:
         raise ValueError("缺少文件：" + "、".join(missing))
     if profile["engine"] == "jasna":
-        emit("result", jasna_scheme_image(data) if profile.get("operation")=="scheme-image" else process_jasna(profile, data.get("cancelPath")))
+        if profile.get("operation")=="scheme-image": result=jasna_scheme_image(data)
+        elif profile.get("operation")=="scheme-image-batch": result=jasna_scheme_image_batch(profile)
+        else: result=process_jasna(profile,data.get("cancelPath"))
+        emit("result",result)
         return
     image = Image.open(io.BytesIO(base64.b64decode(data["image"], validate=True))).convert("RGBA")
     mask = selected_mask(image, data["regions"]) if profile["engine"] != "hentai" else None

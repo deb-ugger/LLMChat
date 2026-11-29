@@ -8,7 +8,7 @@ import { ImageBrowser, routeImageBrowserKey, useImageListLayout } from "./ImageB
 import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
-import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
+import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, runJasnaSchemeBatch, saveSchemeEnvironments,
   schemeChoices, type SchemeEnvironment, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
 import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
 import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory, type SchemeQueuedImage, type SchemeImageFilter } from "../benchmark/schemeTestSession";
@@ -483,22 +483,63 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     const controller = new AbortController(); const current = { controller, job: undefined as { id: string; engine: SchemeId } | undefined };
     task.current = current; setBusy(true);
     try {
-      for (const sample of targets) {
-        setRunningId(sample.image.id);
-        const source = await sample.read(sample.image, controller.signal);
-        const boxes = (history[sample.image.id]?.masks ?? initialMasks(sample)).map(mask => mask.box);
-        for (const engine of engines) {
+      for (const engine of engines) {
+        controller.signal.throwIfAborted();
+        if (engine === "jasna") {
+          const batchId = crypto.randomUUID(); current.job = { id: batchId, engine };
+          const jobs: { id: string; source: Blob; boxes: MosaicBox[] }[] = [];
+          const pending = new Map<string, Omit<Result, "seconds">>(), started = new Map<string, number>();
+          for (const sample of targets) {
+            controller.signal.throwIfAborted();
+            try {
+              const source = await sample.read(sample.image, controller.signal);
+              const boxes = (history[sample.image.id]?.masks ?? initialMasks(sample)).map(mask => mask.box);
+              const base = { id: crypto.randomUUID(), image: sample.image, engine, seed, source, boxes,
+                jasnaOptions: structuredClone({ ...jasnaOptions, seed }) };
+              if (!boxes.length) {
+                setResults(previous => [...previous, { ...base, seconds: 0, error: "请先在原图上添加蒙版，或先运行 hent-AI 检测" }]);
+                continue;
+              }
+              pending.set(base.id, base); jobs.push({ id: base.id, source, boxes });
+            } catch (error) {
+              controller.signal.throwIfAborted();
+              showAppNotice(sample.image.name + "：" + String(error), "error");
+            }
+          }
+          const batchStarted = performance.now();
+          try {
+            if (jobs.length) await runJasnaSchemeBatch({ config: jasnaConfig ?? await loadJasnaConfig(), options: jasnaOptions,
+              jobs, seed, promptId: batchId, signal: controller.signal, progress: setStatus, onItem: event => {
+                if (controller.signal.aborted) return;
+                const base = pending.get(event.id); if (!base) return;
+                if (event.running) { started.set(event.id, performance.now());setRunningId(base.image.id);setStatus(base.image.name + " · Jasna"); }
+                if (event.result) {
+                  pending.delete(event.id);
+                  setResults(previous => [...previous, { ...base, ...event.result,
+                    seconds: (performance.now() - (started.get(event.id) ?? batchStarted)) / 1000 }]);
+                }
+              } });
+          } catch (error) {
+            if (!controller.signal.aborted) setResults(previous => [...previous, ...[...pending.values()].map(base => ({
+              ...base, error: String(error), seconds: (performance.now() - (started.get(base.id) ?? batchStarted)) / 1000,
+            }))]);
+          }
           controller.signal.throwIfAborted();
+          continue;
+        }
+        for (const sample of targets) {
+          controller.signal.throwIfAborted();
+          setRunningId(sample.image.id);
+          const source = await sample.read(sample.image, controller.signal);
+          const boxes = (history[sample.image.id]?.masks ?? initialMasks(sample)).map(mask => mask.box);
           const job = { id: crypto.randomUUID(), engine }; current.job = job;
           const started = performance.now();
-          const base = { id: job.id, image: sample.image, engine, seed, boxes, source,
-            ...(engine==="jasna"?{jasnaOptions:structuredClone({...jasnaOptions,seed})}:{}) };
+          const base = { id: job.id, image: sample.image, engine, seed, boxes, source };
           setStatus(sample.image.name + " · " + schemeChoices.find(item => item.id === engine)!.label);
           try {
             if (!boxes.length && engine !== "hentai") throw new Error("请先在原图上添加蒙版，或先运行 hent-AI 检测");
             const value = await runScheme({ engine, source, boxes, seed,
               environment: isExternalScheme(engine) ? environments[engine] : undefined,
-              jasna:engine === "jasna"?{options:{...jasnaOptions,seed},config:jasnaConfig ?? await loadJasnaConfig()}:undefined,
               promptId: job.id, signal: controller.signal, progress: setStatus });
             setResults(previous => [...previous, { ...base, blob: value.blob,
               detected: "boxes" in value ? value.boxes : undefined, seconds: (performance.now()-started)/1000 }]);
@@ -507,7 +548,6 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
             setResults(previous => [...previous, { ...base, error: String(error), seconds: (performance.now()-started)/1000 }]);
           }
         }
-        controller.signal.throwIfAborted();
       }
     } catch (error) { if (!controller.signal.aborted) showAppNotice(String(error), "error"); }
     finally { task.current = undefined; setBusy(false); setRunningId(""); setStatus(controller.signal.aborted ? "已停止" : "测试完成"); }
