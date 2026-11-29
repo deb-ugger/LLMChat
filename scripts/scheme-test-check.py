@@ -17,6 +17,20 @@ spec.loader.exec_module(worker)
 worker.JASNA_SCHEMA = json.loads((Path(__file__).resolve().parents[1] / "frontend/src/jasnaCliOptions.json").read_text(encoding="utf-8"))
 
 class SchemeContracts(unittest.TestCase):
+    def test_worker_events_remain_json_lines_with_concurrent_progress(self):
+        class YieldingOutput(io.StringIO):
+            def write(self,text):
+                count=super().write(text)
+                if text!="\n":worker.time.sleep(.001)
+                return count
+        output=YieldingOutput()
+        threads=[worker.threading.Thread(target=lambda index=index:[worker.emit("status",str(index)+":"+str(item),output) for item in range(20)]) for index in range(4)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join()
+        events=[json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(len(events),80)
+        self.assertEqual(len({event["value"] for event in events}),80)
+
     def test_only_selected_visible_pixels_change(self):
         pixels = np.full((32,48,4), 100, np.uint8)
         pixels[:,:,3] = 255
@@ -987,6 +1001,73 @@ class JasnaPreprocessContracts(unittest.TestCase):
         return {"executable":sys.executable,"input":str(source),"seed":111,"stateDirectory":str(root/"state"),
                 "outputDirectory":str(root/"out"),"operation":"image-preview-batch","cli":{"--sd15-variants":"2"},
                 "preprocess":{"mode":mode,"tileSize":256,"overlap":64,"feather":16,"padding":32,"minimumSize":256}}
+    def test_preprocessed_original_progress_streams_before_silent_process_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root)
+            Image.new("RGBA",(512,256),(22,44,66,120)).save(profile["input"])
+            other=root/"other.png";Image.new("RGBA",(512,256),(50,60,70,255)).save(other)
+            profile.update(operation="batch",preprocess={"mode":"tiles","tileSize":256,"overlap":0,"feather":0},
+                jobs=[{"id":"one","input":profile["input"]},{"id":"two","input":str(other)}])
+            marker=root/"producer-ended";completed=[];calls=[]
+            actual_run=worker.run_jasna_command
+            script="""import sys,time
+from pathlib import Path
+from PIL import Image
+source,output=Path(sys.argv[1]),Path(sys.argv[2])
+count=int(sys.argv[3])
+for path in sorted(source.iterdir()):
+    with Image.open(path) as image:size=image.size
+    for index in range(count):
+        target=output/(path.stem+('_v'+str(index+1) if count>1 else '')+'.png')
+        Image.new('RGB',size,(111+index,90,120)).save(target)
+        time.sleep(.18)
+Path(sys.argv[4]).write_text('done')
+"""
+            def official(command,cwd,**kwargs):
+                calls.append(command)
+                source=command[command.index("--input")+1];output=command[command.index("--output")+1]
+                count=command[command.index("--sd15-variants")+1]
+                return actual_run([sys.executable,"-c",script,source,output,count,str(marker)],cwd,**kwargs)
+            def emitted(kind,value,*args):
+                if not str(value).startswith("JASNA_ITEM "):return
+                event=json.loads(value.removeprefix("JASNA_ITEM "))
+                if "result" not in event:return
+                self.assertNotIn("error",event["result"])
+                self.assertEqual(len(event["result"]["paths"]),2)
+                for path in event["result"]["paths"]:
+                    with Image.open(path) as image:self.assertEqual(image.size,(512,256))
+                completed.append(event["id"])
+                if len(completed)==1:self.assertFalse(marker.exists(),"first original must complete while the official process is still running")
+            with patch.object(worker,"run_jasna_command",side_effect=official),patch.object(worker,"emit",side_effect=emitted):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(calls),1);self.assertEqual(completed,["one","two"])
+            self.assertTrue(all("error" not in item for item in result["items"]))
+
+    def test_preprocessed_progress_waits_for_all_variants_and_keeps_completed_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"regions")
+            other=root/"other.png";Image.new("RGBA",(400,300),(50,60,70,255)).save(other)
+            profile.update(operation="batch",jobs=[{"id":"one","input":profile["input"]},{"id":"two","input":str(other)}])
+            def completed():
+                return [json.loads(call.args[1].removeprefix("JASNA_ITEM ")) for call in self.events.call_args_list
+                    if str(call.args[1]).startswith("JASNA_ITEM ") and "result" in json.loads(call.args[1].removeprefix("JASNA_ITEM "))]
+            def official(command,cwd,**kwargs):
+                source=Path(command[command.index("--input")+1]);output=Path(command[command.index("--output")+1])
+                first,second=sorted(source.iterdir())
+                expected=worker.jasna_variant_paths(output/(first.stem+".png"),2)
+                Image.new("RGB",(400,300),"red").save(expected[0]);kwargs["on_tick"]()
+                self.assertEqual(len(completed()),0,"one variant is not a completed original")
+                expected[1].write_bytes(b"partial PNG");kwargs["on_tick"]()
+                self.assertEqual(len(completed()),0,"an incomplete PNG is not complete")
+                Image.new("RGB",(400,300),"blue").save(expected[1]);kwargs["on_tick"]()
+                self.assertEqual(len(completed()),1)
+                worker.jasna_variant_paths(output/(second.stem+".png"),2)[0].write_bytes(b"partial PNG")
+                kwargs["on_tick"]();self.assertEqual(len(completed()),1)
+                return 1,"stopped on next image"
+            with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.jasna_batch(profile)
+            self.assertNotIn("error",result["items"][0]);self.assertIn("error",result["items"][1])
+            self.assertEqual([event["id"] for event in completed()],["one","two"])
+
     def test_tiles_batch_variants_preserve_size_alpha_and_cache(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.profile(root)

@@ -88,7 +88,10 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
           if (event.result) outcomes.set(event.id, event.result);
           progress(event.id, event.result);
         }, detail => report({ completed, total: inputs.images.length, detail })));
-        if (!signal.aborted) for (const { id, ...result } of summary.items) outcomes.set(id, { ...outcomes.get(id), ...result });
+        if (!signal.aborted) for (const { id, ...result } of summary.items) {
+          outcomes.set(id, { ...outcomes.get(id), ...result });
+          progress(id, result);
+        }
       }
     } catch (error) { batchFailure = error; }
     finally { signal.removeEventListener("abort", cancel); }

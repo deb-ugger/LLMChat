@@ -22,8 +22,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 
+_EMIT_LOCK = threading.Lock()
+
 def emit(kind, value, output=None):
-    print(json.dumps({"type": kind, "value": value}, ensure_ascii=True), file=output, flush=True)
+    with _EMIT_LOCK:
+        print(json.dumps({"type": kind, "value": value}, ensure_ascii=True), file=output, flush=True)
 
 
 def selected_mask(image, regions):
@@ -77,10 +80,11 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm")
 
 
-def run_jasna_command(command, directory, secrets=(), environment=None, on_line=None):
+def run_jasna_command(command, directory, secrets=(), environment=None, on_line=None, on_tick=None):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     tail = bytearray()
     started = time.monotonic()
+    next_heartbeat = started + 5
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags, env=environment) as process:
         callback_errors = []
@@ -108,11 +112,15 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
         reader.start()
         while True:
             try:
-                code = process.wait(timeout=5)
+                code = process.wait(timeout=.25 if on_tick else 5)
                 break
             except subprocess.TimeoutExpired:
-                emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
+                if on_tick: on_tick()
+                if time.monotonic() >= next_heartbeat:
+                    emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
+                    next_heartbeat = time.monotonic() + 5
         reader.join()
+        if on_tick: on_tick()
         if callback_errors: raise callback_errors[0]
     logs = tail.decode("utf-8", errors="replace")
     for secret in secrets: logs = logs.replace(secret, "[许可证码]")
@@ -548,8 +556,11 @@ def jasna_blend_preprocessed(original, rectangles, generated, feather):
     return Image.fromarray(result,"RGBA")
 
 
-def jasna_preprocess_batch(entries):
+def jasna_preprocess_batch(entries, *, on_item=None):
     outcomes={};prepared=[]
+    def complete(entry,result):
+        outcomes[entry["id"]]=result
+        if on_item: on_item(entry["id"],result)
     first=entries[0]["profile"]
     state=jasna_state_directory(first);state.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="preprocess-",dir=state) as directory:
@@ -567,7 +578,7 @@ def jasna_preprocess_batch(entries):
                     original.crop(rect).save(inputs/(name+".png"),"PNG");names.append(name)
                 prepared.append({**entry,"settings":settings,"rectangles":rects,"names":names,"sourceStat":(stat.st_size,stat.st_mtime_ns)})
                 original.close()
-            except Exception as error:outcomes[entry["id"]]={"error":str(error)}
+            except Exception as error:complete(entry,{"error":str(error)})
         if not prepared:return outcomes
         args=jasna_arguments(first,image=True)
         for flag in ("--working-directory","--output-pattern"):
@@ -575,26 +586,49 @@ def jasna_preprocess_batch(entries):
                 index=args.index(flag);del args[index:index+2]
         command=[first["executable"],"--input",str(inputs),"--output",str(outputs),*args,"--output-pattern","{original}.png"]
         if "--log-level" not in command:command+=["--log-level","info"]
-        code,logs=run_jasna_command(command,Path(first["executable"]).parent)
-        for entry in prepared:
+        verified=set();log_lines=[]
+        def remember_log(line):
+            log_lines.append(line)
+            if len(log_lines)>1200:del log_lines[:600]
+        def paths_for(entry,variant):
+            return [jasna_variant_paths(outputs/(name+".png"),entry["count"])[variant] for name in entry["names"]]
+        def ready(entry):
+            for variant in range(entry["count"]):
+                for path in paths_for(entry,variant):
+                    if path in verified:continue
+                    try:
+                        with Image.open(path) as image:image.verify()
+                    except (OSError,SyntaxError,ValueError):return False
+                    verified.add(path)
+            return True
+        def finish(entry,logs,error=None):
             original=None
             try:
-                if code:raise RuntimeError("Jasna 分块修复失败。"+logs[-6000:])
+                if error:raise RuntimeError(error)
                 stat=Path(entry["input"]).stat()
                 if (stat.st_size,stat.st_mtime_ns)!=entry["sourceStat"]:raise ValueError("原图在处理期间发生变化，请重新运行")
                 with Image.open(entry["input"]) as image: original=ImageOps.exif_transpose(image).convert("RGBA")
                 targets=jasna_variant_paths(Path(entry["output"]),entry["count"])
                 for variant,target in enumerate(targets):
-                    paths=[jasna_variant_paths(outputs/(name+".png"),entry["count"])[variant] for name in entry["names"]]
+                    paths=paths_for(entry,variant)
                     if not all(path.is_file() for path in paths):raise RuntimeError("Jasna 未生成全部裁块结果")
                     blended=jasna_blend_preprocessed(original,entry["rectangles"],paths,entry["settings"].get("feather",0))
                     target.parent.mkdir(parents=True,exist_ok=True);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
                     try:blended.save(temporary,"PNG");temporary.replace(target)
                     finally:temporary.unlink(missing_ok=True)
-                outcomes[entry["id"]]={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs}
-            except Exception as error:outcomes[entry["id"]]={"error":str(error),"log":logs}
+                result={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs}
+            except Exception as failure:result={"error":str(failure),"log":logs}
             finally:
                 if original is not None:original.close()
+            complete(entry,result)
+        def publish_ready():
+            for entry in prepared:
+                if entry["id"] not in outcomes and ready(entry):finish(entry,"\n".join(tuple(log_lines))[-65536:])
+        code,logs=run_jasna_command(command,Path(first["executable"]).parent,
+            environment={**os.environ,"PYTHONUNBUFFERED":"1"},on_line=remember_log,on_tick=publish_ready if on_item else None)
+        for result in outcomes.values():result["log"]=logs
+        for entry in prepared:
+            if entry["id"] not in outcomes:finish(entry,logs,"Jasna 分块修复失败。"+logs[-6000:] if code else None)
     return outcomes
 
 
@@ -833,10 +867,12 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
     for (image, suffix, args, saved_root), group in groups.items():
         if image and any(jasna_preprocess_settings(entry["profile"])["mode"]!="none" for entry in group):
             for entry in group:event(entry,running=True);jasna_write_manifest(entry["plan"],"running")
-            processed=jasna_preprocess_batch([{"id":entry["id"],"input":entry["profile"]["input"],"output":entry["plan"]["path"],"count":entry["plan"]["variants"],"profile":entry["profile"]} for entry in group])
-            for entry in group:
-                result=processed[entry["id"]];jasna_write_manifest(entry["plan"],"failed" if result.get("error") else "done")
-                results[entry["id"]]=result;event(entry,result=result)
+            by_id={entry["id"]:entry for entry in group}
+            def completed(identifier,result):
+                entry=by_id[identifier]
+                jasna_write_manifest(entry["plan"],"failed" if result.get("error") else "done")
+                results[identifier]=result;event(entry,result=result)
+            jasna_preprocess_batch([{"id":entry["id"],"input":entry["profile"]["input"],"output":entry["plan"]["path"],"count":entry["plan"]["variants"],"profile":entry["profile"]} for entry in group],on_item=completed)
             continue
         if len(group) == 1:
             single(group[0]); continue
