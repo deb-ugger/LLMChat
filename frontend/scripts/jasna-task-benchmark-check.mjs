@@ -141,7 +141,7 @@ try{
   assert.ok((await page.locator('.game-benchmark-config-layout').boundingBox()).height<160,'the unselected configuration returns to its compact height');
   if(process.env.JASNA_TASK_VISUAL)console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
   await configButton.click();await page.getByRole('region',{name:'Jasna 图片工作区'}).waitFor();
-  await page.getByRole('button',{name:'添加任务',exact:true}).click();const second=await configWindow();
+  await page.getByRole('button',{name:'添加任务配置',exact:true}).click();const second=await configWindow();
   await first.getByRole('textbox',{name:'种子',exact:true}).fill('111');await first.getByRole('textbox',{name:'种子',exact:true}).press('Tab');await first.getByRole('button',{name:'保存配置',exact:true}).click();
   await second.getByRole('textbox',{name:'种子',exact:true}).fill('222');await second.getByRole('textbox',{name:'种子',exact:true}).press('Tab');
   await second.getByRole('slider',{name:'变体数量',exact:true}).evaluate(input=>{input.value='2';input.dispatchEvent(new Event('input',{bubbles:true}));});await second.getByRole('slider',{name:'变体数量',exact:true}).press('Tab');
@@ -162,7 +162,7 @@ try{
   realQueue=true;
   const queuedUi=await build(uiOptions);
   ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels}));
-  await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'添加任务',exact:true}).click();
+  await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
   await page.getByRole('spinbutton',{name:'循环轮次',exact:true}).fill('2');
   await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
   await page.getByRole('button',{name:'加入队列',exact:true}).click();

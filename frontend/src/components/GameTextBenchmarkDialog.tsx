@@ -1703,7 +1703,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
               if (config.mosaic && sampleSettings) config.mosaic.selection = sampleSettings.selection;
               setConfigs(previous => [...previous, config]);
               toggleConfig(config.id, true);
-            }}>添加任务</button>
+            }}>添加任务配置</button>
             <button type="button" className="unity-btn" disabled={!validRounds || serialized === savedQueue}
               onClick={() => {
                 try { if (saveQueue()) showAppNotice("任务配置已保存"); }
