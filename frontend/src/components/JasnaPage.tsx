@@ -8,7 +8,7 @@ import { readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem a
 import { registerAppCloseGuard } from "../appClose";
 import { addDownload, updateDownload } from "../appDownloads";
 import type { JasnaResult } from "../jasna";
-import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
+import { GameImageViewer, useImageBlobUrl, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { usePersistedWidth } from "../hooks/usePersistedWidth";
@@ -23,10 +23,29 @@ import { getFixedMenuPoint } from "../viewportLayout";
 import { useJasnaHistoryHost } from "../jasnaHistoryWindow";
 import { JasnaConfigurationPanel, createJasnaParameterControls, numericFields, numericSettings, numericError, type JasnaConfigurationProps } from "./JasnaConfigurationPanel";
 import "../styles/jasna.css";
+import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples } from "./DatasetImagePicker";
+import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
+import { readDatasetCatalog, openTrainingDataset, type TrainingDataset } from "../benchmark/trainingDatasets";
+import { ImageFileMenuItems } from "./ImageContextMenu";
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const states = { queued: "待处理", running: "处理中", done: "完成", failed: "失败", stopped: "已停止", skipped: "已跳过" };
 const defaultOptions = defaultJasnaOptions;
+function QueueImage({ path }: { path: string }) {
+  const [blob, setBlob] = useState<Blob>();
+  const element = useRef<HTMLSpanElement>(null);
+  useEffect(() => { let live = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void readFileBytes(path).then(bytes => { if (live) setBlob(new Blob([bytes])); }).catch(error => { if (live) showAppNotice("读取缩略图失败：" + String(error), "error"); });
+    }, { rootMargin: "200px" });
+    if (element.current) observer.observe(element.current);
+    return () => { live = false; observer.disconnect(); };
+  }, [path]);
+  const url = useImageBlobUrl(blob);
+  return <span ref={element} className="jasna-queue-thumbnail">{url ? <img src={url} alt="" draggable={false} loading="lazy" decoding="async" /> : "读取图片…"}</span>;
+}
 export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunningChange?: (running: boolean) => void }) {
   const [session, setSession] = useState<JasnaSession | null>();
   const [error, setError] = useState(""), [retry, setRetry] = useState(0);
@@ -43,6 +62,33 @@ export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunn
 
 function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean; onRunningChange?: (running: boolean) => void; initial: JasnaSession | null }) {
   const numericId = useId();
+  const [queueLayout, setQueueLayout] = useImageListLayout("llmchat-jasna-queue-layout");
+  const [datasetCatalog, setDatasetCatalog] = useState(readDatasetCatalog);
+  const [datasetPath, setDatasetPath] = useState(() => localStorage.getItem("llmchat-jasna-dataset-path") || "");
+  const [datasetOpen, setDatasetOpen] = useState(() => localStorage.getItem("llmchat-jasna-dataset-open") === "true");
+  const [browseDataset, setBrowseDataset] = useState<TrainingDataset>();
+  const [datasetLoading, setDatasetLoading] = useState(false);
+  const [datasetSelected, setDatasetSelected] = useState(new Set<string>());
+  const [datasetActive, setDatasetActive] = useState("");
+  const [datasetSearch, setDatasetSearch] = useState(""), [datasetFilter, setDatasetFilter] = useState("all"), [datasetPage, setDatasetPage] = useState(0);
+  const [datasetLayout, setDatasetLayout] = useImageListLayout("llmchat-jasna-dataset-layout");
+  const datasetList = useRef<HTMLUListElement>(null);
+  const datasetSplit = useDatasetListSplit(datasetOpen, { storageKey: "llmchat-jasna-dataset-width", defaultWidth: 280, minWidth: 200,
+    reserveDetail: 300, dividerLabel: "调整图片查看宽度", resetTooltip: "拖动调整图片查看宽度；双击恢复280px；方向键调整，Home/End到边界" });
+  useEffect(() => {
+    localStorage.setItem("llmchat-jasna-dataset-path", datasetPath); let live = true;
+    setBrowseDataset(undefined); if (!datasetPath) { setDatasetLoading(false); return; }
+    setDatasetLoading(true);
+    void openTrainingDataset(datasetPath, datasetCatalog.find(item => item.path === datasetPath)?.workId).then(value => { if (live) setBrowseDataset(value); })
+      .catch(error => { if (live) showAppNotice("读取数据集失败：" + String(error), "error"); }).finally(() => { if (live) setDatasetLoading(false); });
+    return () => { live = false; };
+  }, [datasetPath]);
+  useEffect(() => { localStorage.setItem("llmchat-jasna-dataset-open", String(datasetOpen)); }, [datasetOpen]);
+  useEffect(() => {
+    const refresh = () => setDatasetCatalog(readDatasetCatalog());
+    window.addEventListener("storage", refresh); window.addEventListener("llmchat-training-datasets-changed", refresh);
+    return () => { window.removeEventListener("storage", refresh); window.removeEventListener("llmchat-training-datasets-changed", refresh); };
+  }, []);
   const [config, setConfig] = useState<JasnaConfig>({ executable: "", python: "", outputDirectory: "" });
   const [loaded, setLoaded] = useState(false), [checking, setChecking] = useState(false);
   const [authorization, setAuthorization] = useState("尚未检查");
@@ -252,6 +298,22 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       }
       setItems(previous => [...previous, ...values.filter(input => !previous.some(item => item.input === input)).map(input => ({ id: crypto.randomUUID(), input, state: "queued" as const }))]);
     } catch (error) { showAppNotice(String(error), "error"); }
+  }
+  const datasetSamples = useMemo(() => browseDataset ? datasetBrowseSamples(browseDataset) : [], [browseDataset]);
+  const queuedInputs = new Set(items.map(item => item.input));
+  const testedInputs = new Set(items.filter(item => item.state === "done" || item.state === "failed").map(item => item.input));
+  const datasetVisible = datasetSamples.filter(sample => {
+    if (!sample.image.name.toLowerCase().includes(datasetSearch.toLowerCase())) return false;
+    const queued = queuedInputs.has(sample.sourcePath!), tested = testedInputs.has(sample.sourcePath!), masks = !!sample.image.annotation.mosaic?.boxes?.length;
+    return datasetFilter === "all" || datasetFilter === "queued" && queued || datasetFilter === "unqueued" && !queued ||
+      datasetFilter === "masks" && masks || datasetFilter === "no-masks" && !masks || datasetFilter === "tested" && tested || datasetFilter === "untested" && !tested;
+  });
+  const datasetPages = Math.max(1, Math.ceil(datasetVisible.length / 48)), datasetCurrentPage = Math.min(datasetPage, datasetPages - 1);
+  const datasetShown = datasetVisible.slice(datasetCurrentPage * 48, (datasetCurrentPage + 1) * 48);
+  function addDatasetImages() {
+    const values = datasetSamples.filter(sample => datasetSelected.has(sample.image.id) && !queuedInputs.has(sample.sourcePath!)).map(sample => sample.sourcePath!);
+    setItems(previous => [...previous, ...values.filter(input => !previous.some(item => item.input === input)).map(input => ({ id: crypto.randomUUID(), input, state: "queued" as const }))]);
+    showAppNotice("已加入 " + values.length + " 张图片", "success");
   }
   async function check() {
     setChecking(true); setAuthorization("检查中…"); setAuthorizationTone("idle");
@@ -486,6 +548,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     } catch (error) { showAppNotice(String(error), "error"); }
   }
   const detail = items.find(item => item.id === selected);
+  const contextItem = items.find(item => item.id === queueContext?.id);
   const visibleOutputDirectory = options.sameAsInput ? detail?.input.replace(/[/\\][^/\\]+$/, "") : config.outputDirectory;
   function selectItem(id: string) { setSelected(id); setResultIndex(0); setResultsOpen(true); }
   async function refreshModels(notify = false) {
@@ -576,6 +639,10 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         onChange={event => setOptions(previous => ({ ...previous, operation: event.target.value as JasnaOptions["operation"] }))}>
         <option value="process" data-tooltip="" data-description="处理图片或视频，并将结果保存为文件。" aria-description="处理图片或视频，并将结果保存为文件。">文件导出</option><option value="stream" data-tooltip="" data-description="实时播放处理后的视频，支持 BasicVSR++。" aria-description="实时播放处理后的视频，支持 BasicVSR++。">流媒体播放</option>
       </select></label>
+      <button type="button" className="unity-btn" aria-expanded={datasetOpen} onClick={() => setDatasetOpen(open => !open)}>{datasetOpen ? "收起图片查看" : "图片查看"}</button>
+      <DatasetSourceSelect catalog={datasetCatalog} value={datasetPath} disabled={busy || datasetLoading} onChange={value => {
+        setDatasetPath(value); setDatasetOpen(true); setDatasetSelected(new Set()); setDatasetActive(""); setDatasetPage(0);
+      }} />
       <div className="jasna-toolbar-tools">
         <button type="button" className="unity-btn" aria-pressed={benchmarkPage} disabled={busy} onClick={() => { setBenchmarkPage(value => !value); setSettingsPage(false); }}>性能测试</button>
         <button type="button" className="unity-btn" aria-pressed={settingsPage} onClick={() => { setSettingsPage(value => !value); setBenchmarkPage(false); }}>{settingsPage ? "返回处理" : "Jasna 设置"}</button>
@@ -585,17 +652,19 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       <div className="jasna-layout" style={{ gridTemplateColumns: `${queueSplit.width}px 10px minmax(0, 1fr) 10px ${historySplit.width}px`, "--jasna-queue-width":`${queueSplit.width}px` } as CSSProperties}>
         <aside className="jasna-queue" aria-label="文件队列">
           <div className="jasna-queue-head"><h3>文件队列</h3><span>{items.length} 项</span></div>
+          <ImageListViewToggle value={queueLayout} onChange={setQueueLayout} />
           <div className="jasna-buttons jasna-queue-actions">
             <button type="button" className="unity-btn" disabled={busy || !loaded} onClick={() => void addFiles()}>添加文件</button>
             <button type="button" className="unity-btn" disabled={busy || !loaded || options.operation === "stream"} onClick={() => void addFiles(true)}>文件夹</button>
           </div>
-          <div className="jasna-queue-list">
+          <div className="jasna-queue-list" data-layout={queueLayout}>
             {!items.length && <p className="hint">添加图片、视频或文件夹。</p>}
             {items.map(item => <article key={item.id} className="jasna-queue-item" data-selected={item.id === selected} onContextMenu={event=>{
               event.preventDefault();event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();
               setQueueContext({id:item.id,x:event.clientX || rect.left,y:event.clientY || rect.bottom});
             }}>
               <button type="button" className="jasna-file" title={item.input} onClick={() => selectItem(item.id)}>{filename(item.input)}</button>
+              {queueLayout === "thumbnails" && isJasnaImage(item.input) && <QueueImage path={item.input} />}
               <div className="jasna-file-meta"><span className={"jasna-type jasna-type-" + (item.kind ?? (isJasnaImage(item.input) ? "image" : "video"))}>{item.kind === "folder" ? "文件夹" : item.kind === "benchmark" ? "性能测试" : isJasnaImage(item.input) ? "图片" : "视频"}</span>
                 <span className="jasna-item-state">{states[item.state]}</span>{item.seconds !== undefined && <span>{item.seconds.toFixed(1)} 秒</span>}</div>
               {(isJasnaImage(item.input) || item.output) && <div className="jasna-buttons jasna-file-actions">
@@ -607,6 +676,28 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
           <div className="jasna-buttons jasna-queue-footer"><button type="button" className="unity-btn" disabled={busy || !items.length} onClick={() => { setItems([]); setSelected(""); setStatus(""); }}>清空列表</button></div>
         </aside>
         <button {...queueSplit.dividerProps} className="jasna-queue-divider" />
+        <div className="jasna-parameter-workspace" ref={datasetSplit.workspaceRef}>
+        {datasetOpen && <>
+          <ImageBrowser className="jasna-dataset-browser" style={{ width: datasetSplit.width }} listProps={{ className: "training-dataset-image-list", "aria-label": "数据集图片查看" }}
+            getListImage={target => { const sample = datasetSamples.find(sample => sample.image.id === target.closest<HTMLElement>("[data-image-id]")?.dataset.imageId); return sample ? () => sample.read(sample.image, new AbortController().signal) : undefined; }}
+            onListKeyDown={event => {
+              if (busy || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || (event.target as Element).closest("input,textarea,select,[contenteditable]")) return;
+              const index = datasetVisible.findIndex(sample => sample.image.id === datasetActive);
+              let next = index;
+              if (event.key === "PageDown") next = Math.min(datasetPages - 1, datasetCurrentPage + 1) * 48;
+              else if (event.key === "PageUp") next = Math.max(0, datasetCurrentPage - 1) * 48;
+              else if (["ArrowDown", "ArrowRight"].includes(event.key)) next = Math.min(datasetVisible.length - 1, index + 1);
+              else if (["ArrowUp", "ArrowLeft"].includes(event.key)) next = Math.max(0, index - 1);
+              else return;
+              if (!datasetVisible[next]) return; event.preventDefault(); setDatasetPage(Math.floor(next / 48)); setDatasetActive(datasetVisible[next].image.id);
+              requestAnimationFrame(() => datasetList.current?.querySelector<HTMLElement>('[data-image-id="' + CSS.escape(datasetVisible[next].image.id) + '"] button')?.focus({ preventScroll: true }));
+            }} list={<DatasetImageList samples={datasetSamples} shown={datasetShown} total={datasetVisible.length} activeId={datasetActive} selected={datasetSelected} setSelected={setDatasetSelected}
+              onActivate={setDatasetActive} layout={datasetLayout} setLayout={setDatasetLayout} listRef={datasetList} search={datasetSearch} onSearch={value => { setDatasetSearch(value); setDatasetPage(0); }}
+              filter={datasetFilter} onFilter={value => { setDatasetFilter(value); setDatasetPage(0); }} page={datasetCurrentPage} pages={datasetPages} onPage={setDatasetPage}
+              busy={busy || datasetLoading || !loaded} adding={false} canAdd={options.operation !== "stream" && datasetSamples.some(sample => datasetSelected.has(sample.image.id) && !queuedInputs.has(sample.sourcePath!))}
+              onAdd={addDatasetImages} onClose={() => setDatasetOpen(false)} />} />
+          <button {...datasetSplit.dividerProps} className="jasna-queue-divider" />
+        </>}
         <main className="jasna-params" aria-label={settingsPage ? "Jasna 设置" : benchmarkPage ? "性能测试参数" : "处理参数"}>
           {settingsPage ? <div className="jasna-settings">        <details className="jasna-settings-card" open>
           <summary className="jasna-card-head"><h3>官方程序与授权</h3></summary>
@@ -660,6 +751,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
             <JasnaConfigurationPanel {...configurationProps} preset={{store:presetStore,name:presetName,onName:setPresetName,onSelect:applyPreset,onSave:savePreset,onDelete:deletePreset}} />
           </>}
         </main>
+        </div>
         <button type="button" className="jasna-queue-divider jasna-history-divider" role="separator"
           aria-label="调整输出历史宽度" aria-orientation="vertical"
           aria-valuemin={240} aria-valuemax={historyMaxWidth} aria-valuenow={Math.round(historySplit.width)}
@@ -718,6 +810,11 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     </footer>
     {decision && <div className="jasna-decision-backdrop"><section role="dialog" aria-modal="true" aria-label="过时的进度" className="jasna-decision"><h3>过时的进度</h3><p>{decision.text}</p><div className="jasna-buttons">{([["start_over","重新开始"],["skip","跳过"],["cancel","取消队列"]] as const).map(([answer,label]) => <button type="button" className="unity-btn" key={answer} onClick={() => { decision.resolve(answer);setDecision(undefined); }}>{label}</button>)}</div></section></div>}
     <div ref={queueMenu} popover="auto" className="jasna-history-menu" role="menu" aria-label="文件队列操作">
+      {contextItem && isJasnaImage(contextItem.input) && <ImageFileMenuItems name={filename(contextItem.input)}
+        read={async () => new Blob([await readFileBytes(contextItem.input)])} onSelect={() => queueMenu.current?.hidePopover()} />}
+      <button type="button" role="menuitem" disabled={!contextItem || contextItem.kind === "benchmark"} onClick={() => {
+        queueMenu.current?.hidePopover(); if (contextItem) void api.revealPath(contextItem.input).catch(error => showAppNotice("定位文件失败：" + String(error), "error"));
+      }}>在文件夹中打开</button>
       <button type="button" role="menuitem" disabled={busy} onClick={()=>{
         queueMenu.current?.hidePopover();if(!queueContext || busy)return;
         const remaining=items.filter(item=>item.id!==queueContext.id);setItems(remaining);

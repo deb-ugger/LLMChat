@@ -19,25 +19,26 @@ const schemeMock = [
 const datasetMock = [
   "export const datasetParts={male_external:'男',female_external:'女',other:'其他'};",
   "export const readDatasetCatalog=()=>[{path:'fixture',title:'测试集',count:54}];",
-  "export async function openTrainingDataset(){return {reference:{path:'fixture',title:'测试集'},data:{images:Array.from({length:54},(_,i)=>({id:'image-'+i,name:i<2?'same.png':'sample-'+i+'.png',file:'image-'+i+'.png',width:800,height:600,sourceHash:'hash-'+i,annotation:{mosaic:{boxes:[[40,50,120,130]]}}})),read:()=>window.imageBlob()}};}",
+  "export async function openTrainingDataset(){return {reference:{path:'E:/datasets/set/manifest.json',title:'测试集'},data:{images:Array.from({length:54},(_,i)=>({id:'image-'+i,name:i<2?'same.png':'sample-'+i+'.png',file:'image-'+i+'.png',width:800,height:600,sourceHash:'hash-'+i,annotation:{mosaic:{boxes:[[40,50,120,130]]}}})),read:()=>window.imageBlob()}};}",
 ].join("\n");
 const entry = [
   "import{JasnaSchemeConfigurationWindow}from'./components/JasnaSchemeConfigurationWindow';import{isJasnaSchemeWindow}from'./jasnaSchemeConfiguration';",
   "import React,{StrictMode} from 'react';import{createRoot}from'react-dom/client';",
-  "import{SchemeTestPage}from'./components/SchemeTestPage';import{getAppDownloads}from'./appDownloads';",
+  "import{JasnaPage}from'./components/JasnaPage';import{SchemeTestPage}from'./components/SchemeTestPage';import{getAppDownloads}from'./appDownloads';",
   "import'./styles.css';import'./unityOffline.css';",
-  "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];",
+  "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];window.revealed=[];",
   "window.appGuards=new Set();window.closeSafely=async()=>{for(const guard of window.appGuards)await guard();};",
   "window.chosenProject='E:/chosen/project';window.chosenPython='D:/manual/python.exe';window.fileDialogs=[];",
-  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw'&&args.profile?.engine==='jasna'&&args.profile.inspect)return {ready:true,missing:[],authorization:'Active offline'};if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/conda/envs/detected/python.exe'},aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
+  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw'&&args.profile?.engine==='jasna'&&args.profile.inspect)return {ready:true,missing:[],authorization:'Active offline'};if(cmd==='run_style_redraw'&&args.profile?.operation==='models')return {directory:'E:/Jasna/models',models:[],detectionModels:[]};if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/conda/envs/detected/python.exe'},aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='read_file_bytes')return (await window.imageBlob()).arrayBuffer();if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
   "window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));",
   "window.downloads=[];HTMLAnchorElement.prototype.click=function(){window.downloads.push(fetch(this.href).then(r=>r.arrayBuffer()));};",
-  "window.fixtureRoot=createRoot(document.getElementById('root'));window.fixtureRoot.render(<StrictMode>{isJasnaSchemeWindow?<JasnaSchemeConfigurationWindow/>:<SchemeTestPage/>}</StrictMode>);",
+  "window.fixtureRoot=createRoot(document.getElementById('root'));window.fixtureRoot.render(<StrictMode>{isJasnaSchemeWindow?<JasnaSchemeConfigurationWindow/>:localStorage.getItem('fixture-page')==='jasna'?<JasnaPage active/>:<SchemeTestPage/>}</StrictMode>);",
 ].join("\n");
 const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL("../src",import.meta.url)),loader:"tsx",contents:entry},
   bundle:true,write:false,platform:"browser",format:"iife",outfile:"fixture.js",
   plugins:[{name:"offline-scheme-fixture",setup(builder){
+    builder.onLoad({filter:/[\\/]api\.ts$/},()=>({contents:"export const API_BASE='';export const api={revealPath:async path=>window.revealed.push(path),openPath:async()=>{}};",loader:"ts"}));
     builder.onLoad({filter:/[\\/]WindowControls\.tsx$/},()=>({contents:"export function AuxiliaryWindowChrome({title,children}){return <div className='game-aux-shell'><header className='window-bar'>{title}</header><div className='game-aux-content'>{children}</div></div>;}",loader:"tsx"}));
     builder.onLoad({filter:/[\\/]benchmark[\\/]schemeTests\.ts$/},()=>({contents:schemeMock,loader:"ts"}));
     builder.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({contents:datasetMock,loader:"ts"}));
@@ -61,20 +62,21 @@ try {
     if(failRead){await page.getByRole("alert").filter({hasText:"模拟读取失败"}).waitFor();await page.getByRole("button",{name:"重试",exact:true}).click();}
     await page.getByRole("combobox",{name:"数据集",exact:true}).waitFor();return page;
   }
+  if(process.env.SCHEME_QUEUE_CHECK){const {checkSchemeQueue}=await import("./scheme-test-queue-check.mjs");await checkSchemeQueue({context,openPage,javascript,errors});}else{
   let page=await openPage();
-  const rows=()=>page.locator(".scheme-test-tile"), stage=()=>page.locator(".training-dataset-canvas").first();
+  const rows=()=>page.locator(".scheme-test-browser .scheme-test-tile"), stage=()=>page.locator(".training-dataset-canvas").first();
   const source=page.getByRole("toolbar",{name:"数据来源"});
   assert.equal(await source.locator(".scheme-test-source-field").innerText(),"选择已有数据集\n测试集 · 54 张");
   assert.equal(await source.locator(".scheme-test-scheme-panel-toggle").evaluate(element=>getComputedStyle(element).borderRightWidth),"0px");
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");
   await rows().first().waitFor();assert.equal(await rows().count(),48);
   await rows().first().locator(".training-dataset-sample").click();await stage().locator("img").waitFor();
-  const view=page.getByRole("group",{name:"图片列表展示方式",exact:true});
+  const view=page.locator(".scheme-test-browser").getByRole("group",{name:"图片列表展示方式",exact:true});
   assert.equal(await view.locator("svg").count(),2);
   assert.equal(await view.locator("button.unity-btn").count(),0,"view switch differs from action buttons");
   await view.getByRole("button",{name:"缩略图",exact:true}).focus();await page.keyboard.press("Space");
-  assert.equal(await page.locator(".scheme-test-images").getAttribute("data-layout"),"thumbnails");
-  assert.equal(await page.locator(".scheme-test-tile-check input:checked").count(),0,"view-switch keys do not change image selection");
+  assert.equal(await page.locator(".scheme-test-browser .scheme-test-images").getAttribute("data-layout"),"thumbnails");
+  assert.equal(await page.locator(".dataset-picker-check input:checked").count(),0,"view-switch keys do not change image selection");
   await view.getByRole("button",{name:"列表",exact:true}).click();
   const controls=page.locator(".scheme-test-controls"),internal=page.getByRole("region",{name:"内置方案",exact:true}),external=page.getByRole("region",{name:"外部方案",exact:true});
   assert.equal(await controls.locator(".scheme-test-controls-head input[aria-label='测试种子']").count(),1);
@@ -170,6 +172,8 @@ try {
   assert.ok(await controls.evaluate(element=>element.scrollWidth<=element.clientWidth+1),"minimum-width sidebar does not overflow horizontally");
   await divider.dblclick();
   await rows().first().getByRole("checkbox").check();await rows().nth(1).getByRole("checkbox").check();
+  await page.getByRole("button",{name:"加入任务队列",exact:true}).click();
+  await page.locator(".scheme-test-task-queue .scheme-test-queue-item").first().waitFor();
   await seed.fill("42");
   await stage().locator("img").waitFor();
   await stage().focus();await page.keyboard.press("v");
@@ -189,7 +193,7 @@ try {
   await page.getByRole("button",{name:"下载全部结果",exact:true}).click();
   await page.waitForFunction(()=>window.downloads.length===2);
   await page.getByRole("spinbutton",{name:"每行最多",exact:false}).fill("3");
-  await page.getByRole("button",{name:"缩略图",exact:true}).click();
+  await page.locator(".scheme-test-browser").getByRole("button",{name:"缩略图",exact:true}).click();
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("same");
   await detector.getByRole("checkbox").uncheck();
   assert.equal(await detector.locator(".scheme-test-scheme-env").isVisible(),true,"unchecking does not collapse an open configuration");
@@ -208,9 +212,9 @@ try {
   assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"fixture");
   await rows().first().waitFor();assert.equal(await rows().count(),2);
   assert.equal(await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).inputValue(),"same");
-  assert.equal(await page.locator(".scheme-test-tile-check input:checked").count(),2);
-  assert.equal(await page.locator("[data-image-id='image-0']").getAttribute("data-active"),"true");
-  assert.equal(await page.locator(".scheme-test-images").getAttribute("data-layout"),"thumbnails");
+  assert.equal(await page.locator(".dataset-picker-check input:checked").count(),2);
+  assert.equal(await page.locator(".scheme-test-browser [data-image-id='image-0']").getAttribute("data-active"),"true");
+  assert.equal(await page.locator(".scheme-test-browser .scheme-test-images").getAttribute("data-layout"),"thumbnails");
   assert.equal(await page.getByRole("spinbutton",{name:"每行最多",exact:false}).inputValue(),"3");
   assert.equal(await page.locator(".scheme-result:not(.scheme-result-original)").count(),5,"results including errors survive closing the window");
   await page.waitForFunction(()=>[...document.querySelectorAll(".scheme-result:not(.scheme-result-original) .image-canvas-stage img")].filter(image=>image.naturalWidth===800).length===3);
@@ -230,16 +234,19 @@ try {
   assert.equal(await stage().locator("rect[data-mosaic-box]").getAttribute("x"),"41");
   await page.getByRole("searchbox",{name:"查找测试图片",exact:true}).fill("");
   await page.getByRole("button",{name:"下一页",exact:true}).click();
-  await page.locator("[data-image-id='image-48'] .training-dataset-sample").click();
+  await page.locator(".scheme-test-browser [data-image-id='image-48'] .training-dataset-sample").click();
   await page.evaluate(()=>window.closeSafely());await page.reload();await page.addScriptTag({content:javascript});
-  await page.locator("[data-image-id='image-48'][data-active=true]").waitFor();
+  await page.locator(".scheme-test-browser [data-image-id='image-48'][data-active=true]").waitFor();
   assert.equal(await rows().count(),6,"the list page survives reload");
 
   const upload=await page.evaluate(async()=>Array.from(new Uint8Array(await (await window.imageBlob()).arrayBuffer())));
   await page.locator("input[type=file]").setInputFiles({name:"uploaded.png",mimeType:"image/png",buffer:Buffer.from(upload)});
   await page.waitForFunction(()=>document.querySelector(".training-dataset-editor-identity strong")?.textContent==="uploaded.png");
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");
-  await page.locator(".scheme-test-tile .training-dataset-sample").click();
+  await page.locator(".scheme-test-browser .scheme-test-tile .training-dataset-sample").click();
+  await rows().first().getByRole("checkbox").check();
+  await page.getByRole("button",{name:"加入任务队列",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll(".scheme-test-queue-item").length===3);
   await page.getByRole("button",{name:"测试当前图",exact:true}).click();
   await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
   await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();
@@ -262,7 +269,7 @@ try {
   await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="测试种子"]')?.value==='111');assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
   await jasnaPopup.close();
   for(const checkbox of await page.locator('.scheme-test-scheme-select input[type=checkbox]').all())await checkbox.uncheck();
-  await jasnaRow.getByRole('checkbox').check();await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture');await page.waitForFunction(()=>document.querySelectorAll('.scheme-test-tile').length===48);await rows().first().locator('.training-dataset-sample').click();await page.waitForFunction(()=>document.querySelector('.training-dataset-editor-identity strong')?.textContent==='same.png');await stage().locator('rect[data-mosaic-box]').first().waitFor();
+  await jasnaRow.getByRole('checkbox').check();await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture');await page.waitForFunction(()=>document.querySelectorAll('.scheme-test-browser .scheme-test-tile').length===48);await rows().first().locator('.training-dataset-sample').click();await page.waitForFunction(()=>document.querySelector('.training-dataset-editor-identity strong')?.textContent==='same.png');await stage().locator('rect[data-mosaic-box]').first().waitFor();
   await page.getByRole('button',{name:'环境检测',exact:true}).click();await page.getByRole('status').filter({hasText:'环境检测完成：1 个通过，0 个待处理'}).waitFor();
   assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').innerText(),'就绪');assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').getAttribute('data-tone'),'ok');assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').getAttribute('title'),'官方程序与授权就绪');
   await page.getByRole('button',{name:'测试当前图',exact:true}).click();await page.waitForFunction(()=>window.runs.some(run=>run.engine==='jasna'));await page.getByRole('status').filter({hasText:'测试完成'}).waitFor();
@@ -283,4 +290,5 @@ try {
   assert.equal(await page.getByRole("textbox",{name:"测试种子",exact:true}).inputValue(),"111");
   assert.deepEqual(errors,[]);
   console.log("Scheme page checks passed: Jasna settings icon and independent editable shared form, saved parameters and synchronized test seed, official inspection and image execution; configuration viewing/editing independent of selection, folder picker and detected/manual Python with cancellation, independent view-state persistence and legacy restore; sequential probes, seed validation, ZIP and image/result persistence retained.");
+  }
 } finally {await browser.close();}

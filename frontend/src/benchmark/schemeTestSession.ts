@@ -8,14 +8,17 @@ type Mask = { box: MosaicBox; part: DatasetPart | "" };
 export type SchemeMaskHistory = { masks: Mask[]; past: Mask[][]; future: Mask[][] };
 export type SchemeTestResult = { id: string; image: AnnotatedImage; engine: SchemeId; seed: number; seconds: number;
   boxes: MosaicBox[]; source: Blob; blob?: Blob; detected?: MosaicBox[]; error?: string; jasnaOptions?:JasnaOptions };
+export type SchemeQueuedImage = { image: AnnotatedImage; blob: Blob; sourcePath?: string };
+export type SchemeImageFilter = "all" | "queued" | "unqueued" | "masks" | "no-masks" | "tested" | "untested";
 export type SchemeTestSession = {
   path: string; activeId: string; selected: string[]; engines: SchemeId[]; seed: number;
   jasnaOptions?:JasnaOptions;
+  queue?: SchemeQueuedImage[]; queueSelected?: string[]; browserOpen?: boolean; imageFilter?: SchemeImageFilter;
   search: string; page: number; controlsHidden: boolean; maxPerRow: number; status: string;
   collapsedEnvironments?: SchemeId[];
   expandedEnvironments?: SchemeId[];
   history: Record<string, SchemeMaskHistory>;
-  uploads: { image: AnnotatedImage; blob: Blob }[];
+  uploads: SchemeQueuedImage[];
   results: SchemeTestResult[];
 };
 

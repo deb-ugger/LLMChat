@@ -1,0 +1,15 @@
+.dataset-picker-source { display:flex; align-items:center; min-width:0; }
+.dataset-picker-source select { min-width:0; max-width:min(420px,calc(100vw - 90px)); min-height:28px; padding:4px 8px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; }
+.dataset-picker-head { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px; }
+.dataset-picker-head h3 { flex:1; margin:0; }
+.dataset-picker-close { margin-inline-start:auto; flex:none; }
+.dataset-picker-batch { display:flex; flex-wrap:wrap; gap:5px; margin:0 8px 8px; }
+.dataset-picker-filter { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 8px 8px; font-size:12px; }
+.dataset-picker-filter select { flex:1; min-width:0; max-width:180px; min-height:28px; padding:3px 6px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; }
+.dataset-picker-filter>span { color:var(--text-muted); }
+.dataset-picker-images .training-dataset-tile { position:relative; }
+.dataset-picker-images[data-layout=list] .training-dataset-sample { padding-inline-end:30px; }
+.dataset-picker-images[data-layout=thumbnails] .training-dataset-thumbnail img { object-fit:contain; }
+.dataset-picker-check { position:absolute; inset-block:0; inset-inline-end:6px; display:flex; align-items:center; margin:0; cursor:pointer; }
+.dataset-picker-images[data-layout=thumbnails] .dataset-picker-check { inset-block:6px auto; padding:2px; border-radius:3px; background:var(--bg-panel); }
+.dataset-picker-empty { padding:12px; list-style:none; }

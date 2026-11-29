@@ -1,21 +1,23 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as choosePath } from "@tauri-apps/plugin-dialog";
-import { fileStat } from "../localDocFile";
+import { fileStat, readFileBytes } from "../localDocFile";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { FeatureIcon } from "./FeatureIcon";
-import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
+import { ImageBrowser, routeImageBrowserKey, useImageListLayout } from "./ImageBrowser";
 import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
 import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
   schemeChoices, type SchemeEnvironment, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
 import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
-import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory } from "../benchmark/schemeTestSession";
+import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory, type SchemeQueuedImage, type SchemeImageFilter } from "../benchmark/schemeTestSession";
+import { SchemeImageQueue } from "./SchemeImageQueue";
+import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples } from "./DatasetImagePicker";
 import { registerAppCloseGuard } from "../appClose";
 import { mosaicDefaultSteps, type MosaicBox } from "../gameMosaic";
 import { sha256Hex } from "../fileFingerprint";
-import { SamplePicture, TrainingDatasetImage, type DatasetMask } from "./TrainingDatasetImage";
+import { TrainingDatasetImage, type DatasetMask } from "./TrainingDatasetImage";
 import { GameImageViewer, useImageBlobUrl } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useImageContextMenu } from "./ImageContextMenu";
@@ -25,7 +27,7 @@ import "../styles/schemeTests.css";
 import { defaultJasnaOptions, loadJasnaConfig, saveJasnaConfig, inspectJasna, type JasnaOptions, type JasnaConfig } from "../jasna";
 import { useJasnaSchemeHost, openJasnaSchemeConfiguration } from "../jasnaSchemeConfiguration";
 
-type Sample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"] };
+type Sample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"]; sourcePath?: string };
 type UploadSample = Sample & { blob: Blob };
 type Result = SchemeTestResult;
 type MaskHistory = SchemeMaskHistory;
@@ -163,6 +165,11 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const [dataset, setDataset] = useState<TrainingDataset>();
   const [loading, setLoading] = useState(!!initial?.path);
   const [uploads, setUploads] = useState<UploadSample[]>(() => (initial?.uploads ?? []).map(value => ({ ...value, read: async () => value.blob })));
+  const [queue, setQueue] = useState<SchemeQueuedImage[]>(initial?.queue ?? []);
+  const [queueSelected, setQueueSelected] = useState(() => new Set(initial?.queueSelected ?? []));
+  const [browserOpen, setBrowserOpen] = useState(initial?.browserOpen ?? true);
+  const [imageFilter, setImageFilter] = useState<SchemeImageFilter>(initial?.imageFilter ?? "all");
+  const [adding, setAdding] = useState(false), [runningId, setRunningId] = useState("");
   const [activeId, setActiveId] = useState(initial?.activeId ?? "");
   const [selected, setSelected] = useState(() => new Set(initial?.selected ?? []));
   const [engines, setEngines] = useState(() => new Set<SchemeId>(initial?.engines.filter(engine => schemeChoices.some(choice => choice.id === engine)) ?? ["illustrious-line-refine"]));
@@ -199,7 +206,11 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     dividerLabel: "调整方案栏宽度",
     resetTooltip: "拖动调整方案栏宽度；双击恢复240px；方向键调整，Home/End到边界",
   });
-  const listSplit = useDatasetListSplit(true, {
+  const queueSplit = useDatasetListSplit(true, {
+    storageKey: "llmchat-scheme-test-queue-width", defaultWidth: 240, minWidth: 200, reserveDetail: 540,
+    dividerLabel: "调整图片队列宽度", resetTooltip: "拖动调整图片队列宽度；双击恢复240px；方向键调整，Home/End到边界",
+  });
+  const listSplit = useDatasetListSplit(browserOpen, {
     storageKey: "llmchat-scheme-test-list-width",
     defaultWidth: 260,
     minWidth: 200,
@@ -211,8 +222,9 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const persistedStatus = busy ? "上次测试未完成" : status;
   const snapshot = useMemo<SchemeTestSession>(() => ({ path, activeId, selected: [...selected], engines: [...engines], seed, search, page,
     controlsHidden, maxPerRow, status: persistedStatus, history, results, expandedEnvironments: [...expandedEnvironments],
-    uploads: uploads.map(({ image, blob }) => ({ image, blob })), jasnaOptions,
-  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, expandedEnvironments,jasnaOptions]);
+    uploads: uploads.map(({ image, blob, sourcePath }) => ({ image, blob, sourcePath })), jasnaOptions,
+    queue, queueSelected: [...queueSelected], browserOpen, imageFilter,
+  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, expandedEnvironments,jasnaOptions,queue,queueSelected,browserOpen,imageFilter]);
   useJasnaSchemeHost({load:async()=>{
     const config=jasnaConfig ?? await loadJasnaConfig();setJasnaConfig(config);
     return {options:{...jasnaOptions,seed},config};
@@ -286,19 +298,27 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     const job = task.current?.job;
     if (job) void cancelScheme(job.id, job.engine).catch(() => {});
   }, []);
-  const samples = useMemo<Sample[]>(() => [...(dataset?.data.images.map(image => ({ image, read: dataset.data.read })) ?? []), ...uploads], [dataset, uploads]);
-  const active = samples.find(sample => sample.image.id === activeId);
+  const samples = useMemo<Sample[]>(() => [...(dataset ? datasetBrowseSamples(dataset) : []), ...uploads], [dataset, uploads]);
+  const queuedSamples = useMemo<Sample[]>(() => queue.map(item => ({ ...item, read: async () => item.blob })), [queue]);
+  const active = samples.find(sample => sample.image.id === activeId) ?? queuedSamples.find(sample => sample.image.id === activeId);
   useEffect(() => {
     const controller = new AbortController(); setOriginal(undefined);
     if (active) void active.read(active.image, controller.signal).then(blob => { if (!controller.signal.aborted) setOriginal(blob); })
       .catch(error => { if (!controller.signal.aborted) showAppNotice(String(error), "error"); });
     return () => controller.abort();
   }, [active]);
-  const visible = samples.filter(sample => sample.image.name.toLowerCase().includes(search.toLowerCase()));
+  const queuedIds = new Set(queue.map(item => item.image.id));
+  const testedIds = useMemo(() => new Set(results.map(result => result.image.id)), [results]);
+  const visible = samples.filter(sample => {
+    if (!sample.image.name.toLowerCase().includes(search.toLowerCase())) return false;
+    const hasMasks = !!(history[sample.image.id]?.masks ?? initialMasks(sample)).length;
+    const tested = testedIds.has(sample.image.id);
+    return imageFilter === "all" || imageFilter === "queued" && queuedIds.has(sample.image.id) || imageFilter === "unqueued" && !queuedIds.has(sample.image.id) ||
+      imageFilter === "masks" && hasMasks || imageFilter === "no-masks" && !hasMasks || imageFilter === "tested" && tested || imageFilter === "untested" && !tested;
+  });
   const pageCount = Math.max(1, Math.ceil(visible.length / 48));
   const currentPage = Math.min(page, pageCount - 1);
   const shown = visible.slice(currentPage * 48, (currentPage + 1) * 48);
-  const activeInPage = shown.some(sample => sample.image.id === activeId);
   const allSelected = engines.size === schemeChoices.length;
   const pythonChoices = [...new Set([...detectedPythons, ...Object.values(environments).map(environment => environment?.python)].filter((path): path is string => !!path))];
   useLayoutEffect(() => {
@@ -401,7 +421,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         : { masks: next, past: stack.slice(0,-1), future: [...old.future, old.masks] } };
     });
   }
-  async function upload(files: File[]) {
+  async function upload(files: File[], sourcePaths: string[] = []) {
     setLoading(true);
     try {
       const additions: UploadSample[] = [];
@@ -412,14 +432,50 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
           const image: AnnotatedImage = { id: crypto.randomUUID(), file: file.name, container: "本地上传", objectId: "", kind: "Texture2D",
             name: file.name, width: bitmap.width, height: bitmap.height, sourceFile: file.name, sourceHash: hash,
             renderedFile: "", renderedHash: "", selected: true, ocrCompleted: false, completed: false, error: "", regions: [], annotation: {} };
-          additions.push({ image, blob: file, read: async () => file });
+          additions.push({ image, blob: file, read: async () => file, sourcePath: sourcePaths[additions.length] });
         } finally { bitmap.close(); }
       }
       setUploads(previous => [...previous, ...additions]);
+      setBrowserOpen(true); setImageFilter("all"); setPage(0);
       setSelected(previous => new Set([...previous, ...additions.map(sample => sample.image.id)]));
       if (additions.length) setActiveId(additions[0].image.id);
     } catch (error) { showAppNotice("读取图片失败 · " + String(error), "error"); }
     finally { setLoading(false); }
+  }
+  async function chooseUploads() {
+    if (!isTauri()) { input.current?.click(); return; }
+    try {
+      const paths = await choosePath({ multiple: true, title: "选择测试图片", filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"] }] });
+      if (!paths) return;
+      const values = typeof paths === "string" ? [paths] : paths;
+      setLoading(true);
+      const files = await Promise.all(values.map(async path => new File([await readFileBytes(path)], path.split(/[\\/]/).at(-1) || "image.png")));
+      await upload(files, values);
+    } catch (error) { showAppNotice("读取图片失败：" + String(error), "error"); }
+    finally { setLoading(false); }
+  }
+  async function addToQueue() {
+    if (adding || busy) return;
+    const targets = samples.filter(sample => selected.has(sample.image.id) && !queuedIds.has(sample.image.id));
+    if (!targets.length) { showAppNotice("所选图片已在任务队列中"); return; }
+    setAdding(true);
+    const additions: SchemeQueuedImage[] = [], failures: string[] = [];
+    for (const sample of targets) {
+      try { additions.push({ image: sample.image, sourcePath: sample.sourcePath, blob: await sample.read(sample.image, new AbortController().signal) }); }
+      catch (error) { failures.push(sample.image.name + "：" + String(error)); }
+    }
+    setQueue(previous => [...previous, ...additions.filter(item => !previous.some(old => old.image.id === item.image.id))]);
+    setQueueSelected(previous => new Set([...previous, ...additions.map(item => item.image.id)]));
+    if (additions.length) setActiveId(additions[0].image.id);
+    setAdding(false);
+    showAppNotice("已加入 " + additions.length + " 张图片" + (failures.length ? "；" + failures.length + " 张读取失败：" + failures.join("；") : ""), failures.length ? "error" : "success");
+  }
+  function removeQueued(ids: Set<string>) {
+    if (busy) return;
+    const remaining = queue.filter(item => !ids.has(item.image.id));
+    setQueue(remaining);
+    setQueueSelected(previous => new Set([...previous].filter(id => !ids.has(id))));
+    if (ids.has(activeId) && !samples.some(sample => sample.image.id === activeId)) setActiveId(remaining[0]?.image.id ?? "");
   }
   async function run(targets: Sample[]) {
     if (task.current) return;
@@ -428,6 +484,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     task.current = current; setBusy(true);
     try {
       for (const sample of targets) {
+        setRunningId(sample.image.id);
         const source = await sample.read(sample.image, controller.signal);
         const boxes = (history[sample.image.id]?.masks ?? initialMasks(sample)).map(mask => mask.box);
         for (const engine of engines) {
@@ -453,7 +510,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         controller.signal.throwIfAborted();
       }
     } catch (error) { if (!controller.signal.aborted) showAppNotice(String(error), "error"); }
-    finally { task.current = undefined; setBusy(false); setStatus(controller.signal.aborted ? "已停止" : "测试完成"); }
+    finally { task.current = undefined; setBusy(false); setRunningId(""); setStatus(controller.signal.aborted ? "已停止" : "测试完成"); }
   }
   async function stop() {
     const current = task.current; if (!current) return;
@@ -512,13 +569,14 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         <FeatureIcon feature={controlsHidden ? "scheme-panel-collapsed" : "chat-sidebar"} size={20} />
       </button>
       <div className="scheme-test-source-controls">
-      <label className="scheme-test-source-field"><select aria-label="数据集" value={path} disabled={busy || loading} onChange={event => {
-        setPath(event.target.value); setDataset(undefined); setSelected(new Set()); setActiveId(""); setPage(0);
-      }}>
-        <option value="">选择已有数据集</option>{catalog.map(item => <option key={item.path} value={item.path}>{item.displayTitle || item.title} · {item.count} 张</option>)}</select></label>
-      <button type="button" className="unity-btn" disabled={busy || loading} onClick={() => input.current?.click()}>上传图片</button>
+      <button type="button" className="chat-icon-button" aria-label={browserOpen ? "收起图片查看" : "打开图片查看"} aria-expanded={browserOpen} aria-controls={id + "-image-list"}
+        data-tooltip={browserOpen ? "收起图片查看" : "打开图片查看"} onClick={() => setBrowserOpen(open => !open)}><FeatureIcon feature="folder" size={19} /></button>
+      <div className="scheme-test-source-field"><DatasetSourceSelect catalog={catalog} value={path} disabled={busy || loading || adding} onChange={value => {
+        setPath(value); setDataset(undefined); setSelected(new Set()); setPage(0); setBrowserOpen(true);
+      }} /></div>
+      <button type="button" className="unity-btn" disabled={busy || loading || adding} onClick={() => void chooseUploads()}>上传图片</button>
       <input ref={input} type="file" accept="image/*" multiple hidden onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-      <span className="scheme-test-source-stat">{samples.length} 张 · 已选 {selected.size} 张</span>
+      <span className="scheme-test-source-stat">{samples.length} 张 · 已选 {selected.size} 张 · 队列 {queue.length} 张</span>
       </div>
     </header>
     <div className={"scheme-test-layout" + (controlsHidden ? " is-controls-hidden" : "")}
@@ -609,70 +667,38 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         </aside>
         <button {...schemeSplit.dividerProps} aria-controls={id + "-scheme-controls"} />
       </>}
+      <div ref={queueSplit.workspaceRef} className="scheme-test-queue-workspace">
+      <SchemeImageQueue items={queue} selected={queueSelected} setSelected={setQueueSelected} activeId={activeId} onActivate={setActiveId}
+        onRemove={removeQueued} busy={busy || adding} runningId={runningId} results={results} style={{ "--scheme-test-queue-width": `${queueSplit.width}px` } as CSSProperties} />
+      <button {...queueSplit.dividerProps} />
       <ImageBrowser ref={listSplit.workspaceRef} className="training-dataset-workspace scheme-test-browser"
         style={{ ["--training-dataset-list-width" as string]: `${listSplit.width}px` }}
         listProps={{ className: "training-dataset-image-list", id: id + "-image-list", role: "complementary", "aria-label": "测试图片列表" }}
         onListKeyDown={navigateSamples} onPreviewKeyDown={navigateSamples}
+        onKeyDown={event => { if (!browserOpen) routeImageBrowserKey(event, key => {
+          const offset = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1, PageUp: -48, PageDown: 48 }[key.key];
+          if (offset === undefined || busy || !queue.length) return;
+          key.preventDefault();
+          const index = queue.findIndex(item => item.image.id === activeId);
+          setActiveId(queue[Math.max(0, Math.min(queue.length - 1, index + offset))].image.id);
+        }); }}
         getListImage={target => {
           const sample = samples.find(item => item.image.id === target.closest<HTMLElement>("[data-image-id]")?.dataset.imageId);
           return sample ? () => sample.read(sample.image, new AbortController().signal) : undefined;
         }}
-        divider={<button {...listSplit.dividerProps} aria-controls={id + "-image-list"} />}
-        list={<>
-          <header className="training-dataset-list-head">
-            <div className="training-dataset-list-head-row training-dataset-list-head-row-actions">
-              <h3 className="training-dataset-list-title">图片列表</h3>
-              <ImageListViewToggle value={layout} onChange={setLayout} />
-              <div className="training-dataset-pagination training-dataset-list-batch" aria-label="批量选择">
-                <button type="button" className="unity-btn" disabled={busy || !shown.length} onClick={() => setSelected(previous => new Set([...previous, ...shown.map(sample => sample.image.id)]))}>选中本页</button>
-                <button type="button" className="unity-btn" disabled={busy} onClick={() => setSelected(new Set())}>取消选择</button>
-                <button type="button" className="unity-btn" disabled={busy || loading || packing || !selected.size} onClick={() => void downloadSelected()}>下载已选</button>
-                <span className="training-dataset-result-count" aria-live="polite">已选 {selected.size} 张</span>
-              </div>
-            </div>
-            <label className="training-dataset-search-field" style={{ margin: "0 8px 8px" }}>
-              <span className="training-dataset-search-icon" aria-hidden="true">⌕</span>
-              <input type="search" aria-label="查找测试图片" placeholder="查找图片" disabled={busy} value={search}
-                onChange={event => { setSearch(event.target.value); setPage(0); }} />
-            </label>
-          </header>
-          <ul ref={list} className="training-dataset-images image-browser-items scheme-test-images" data-layout={layout} role="listbox" aria-multiselectable="true" aria-label="测试图片" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight PageUp PageDown Home End Space">
-            {shown.map((sample, index) => {
-              const activeItem = activeId === sample.image.id;
-              const picked = selected.has(sample.image.id);
-              return <li key={sample.image.id} className="training-dataset-tile scheme-test-tile" data-image-id={sample.image.id} data-image-name={sample.image.name} data-active={activeItem} data-selected={picked} role="option" aria-selected={picked}>
-                <button type="button" className="training-dataset-sample" tabIndex={activeItem || (!activeInPage && index === 0) ? 0 : -1}
-                  aria-current={activeItem ? "true" : undefined} disabled={busy || loading}
-                  onClick={() => setActiveId(sample.image.id)}>
-                  <span className="training-dataset-thumbnail"><SamplePicture image={sample.image} read={sample.read} /></span>
-                  <span className="training-dataset-tile-meta">
-                    <strong title={sample.image.name}>{sample.image.name}</strong>
-                    <small>{sample.image.width} × {sample.image.height}</small>
-                  </span>
-                </button>
-                <label className="scheme-test-tile-check"><input type="checkbox" aria-label={"选中 " + sample.image.name} checked={picked} disabled={busy}
-                  onChange={event => setSelected(previous => {
-                    const next = new Set(previous); if (event.target.checked) next.add(sample.image.id); else next.delete(sample.image.id); return next;
-                  })} /></label>
-              </li>;
-            })}
-            {!samples.length && <li className="hint scheme-test-list-empty">选择数据集，或上传要比较方案的图片。</li>}
-          </ul>
-          <footer className="training-dataset-list-footer">
-            <nav className="training-dataset-pagination training-dataset-list-footer-nav" aria-label="图片分页">
-              <div className="training-dataset-page-controls">
-                <button type="button" className="unity-btn" disabled={busy || !currentPage} aria-label="上一页" onClick={() => setPage(currentPage - 1)}>‹</button>
-                <span>{currentPage + 1} / {pageCount}</span>
-                <button type="button" className="unity-btn" disabled={busy || currentPage + 1 >= pageCount} aria-label="下一页" onClick={() => setPage(currentPage + 1)}>›</button>
-              </div>
-            </nav>
-          </footer>
-        </>}>
+        divider={browserOpen && <button {...listSplit.dividerProps} aria-controls={id + "-image-list"} />}
+        list={browserOpen ? <DatasetImageList samples={samples} shown={shown} total={visible.length} activeId={activeId}
+          selected={selected} setSelected={setSelected} onActivate={setActiveId} layout={layout} setLayout={setLayout} listRef={list}
+          search={search} onSearch={value => { setSearch(value); setPage(0); }} filter={imageFilter}
+          onFilter={value => { setImageFilter(value as SchemeImageFilter); setPage(0); }} page={currentPage} pages={pageCount} onPage={setPage}
+          busy={busy || loading || packing} adding={adding} canAdd={samples.some(sample => selected.has(sample.image.id) && !queuedIds.has(sample.image.id))}
+          onAdd={() => void addToQueue()} onClose={() => setBrowserOpen(false)} onDownload={() => void downloadSelected()} /> : null}>
         <div className="training-dataset-detail scheme-test-detail">
           <div className="scheme-test-actions" role="toolbar" aria-label="方案测试操作">
             <div className="scheme-test-actions-group">
-              <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || loading || !active} onClick={() => active && void run([active])}>测试当前图</button>
-              <button type="button" className="unity-btn" disabled={busy || checking || loading || !selected.size} onClick={() => void run(samples.filter(sample => selected.has(sample.image.id)))}>测试已选图片</button>
+              <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || adding || !queuedIds.has(activeId)} data-tooltip="测试队列中当前查看的图片" onClick={() => { const sample = queuedSamples.find(sample => sample.image.id === activeId); if (sample) void run([sample]); }}>测试当前图</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || adding || !queueSelected.size} onClick={() => void run(queuedSamples.filter(sample => queueSelected.has(sample.image.id)))}>测试已选图片</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || adding || !queue.length} onClick={() => void run(queuedSamples)}>测试任务队列</button>
               <button type="button" className="unity-btn" disabled={packing || !active || !results.some(result => result.image.id === activeId && result.blob)}
                 data-tooltip="打包下载当前图片的全部测试结果" onClick={() => active && void downloadArchive([active], false)}>下载全部结果</button>
               {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}
@@ -698,6 +724,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
           </> : <p className="hint training-dataset-gallery-empty">从左侧列表选择一张图片进行蒙版编辑与测试。</p>}
         </div>
       </ImageBrowser>
+      </div>
     </div>
     {viewer?.blob && <GameImageViewer title={viewer.image.name} views={[
       { label: "原图", width: viewer.image.width, height: viewer.image.height, src: viewer.source },

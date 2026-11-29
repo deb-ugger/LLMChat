@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import {resolve} from "node:path";
+
+// Run with SCHEME_QUEUE_CHECK=1 node scripts/scheme-test-page-check.mjs.
+export async function checkSchemeQueue({context,openPage,javascript,errors}) {
+  let page=await openPage();
+  const queue=()=>page.getByRole("complementary",{name:"图片任务队列",exact:true});
+  const browse=()=>page.locator(".scheme-test-browser>.image-browser-list");
+  const rows=()=>browse().locator(".scheme-test-tile");
+  const queued=()=>queue().locator(".scheme-test-queue-item");
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");
+  await rows().first().waitFor();assert.equal(await rows().count(),48);assert.equal(await queued().count(),0);
+  await rows().first().locator(".training-dataset-sample").click();
+  assert.equal(await page.getByRole("button",{name:"测试当前图",exact:true}).isDisabled(),true,"browsing alone never schedules a task");
+  await rows().first().getByRole("checkbox").check();await rows().nth(1).getByRole("checkbox").check();
+  await browse().getByRole("button",{name:"加入任务队列",exact:true}).click();await queued().nth(1).waitFor();
+  assert.equal(await queued().count(),2);assert.equal(await browse().getByRole("button",{name:"加入任务队列",exact:true}).isDisabled(),true);
+  await browse().getByRole("combobox",{name:"筛选图片",exact:true}).selectOption("queued");assert.equal(await rows().count(),2);
+  await browse().getByRole("combobox",{name:"筛选图片",exact:true}).selectOption("unqueued");assert.equal(await rows().count(),48);
+  await browse().getByRole("combobox",{name:"筛选图片",exact:true}).selectOption("no-masks");assert.equal(await rows().count(),0);
+  await browse().getByRole("combobox",{name:"筛选图片",exact:true}).selectOption("all");
+  await queue().getByRole("button",{name:"缩略图",exact:true}).click();assert.equal(await queue().locator(".scheme-test-images").getAttribute("data-layout"),"thumbnails");
+  await queued().first().locator(".training-dataset-sample").click({button:"right"});
+  await page.getByRole("menuitem",{name:"图片另存为",exact:true}).click();await page.waitForFunction(()=>window.saveCalls.length===1);
+  await page.waitForFunction(()=>window.getDownloads().some(item=>item.status==='completed'));
+  await queued().first().locator(".training-dataset-sample").click({button:"right"});await page.getByRole("menuitem",{name:"在文件夹中打开",exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.revealed),["E:/datasets/set/images/hash-0.png"]);
+  await queued().first().getByRole("button",{name:"查看",exact:true}).click();await page.getByRole("dialog").waitFor();await page.getByRole("button",{name:"关闭图片",exact:true}).click();
+  if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/scheme-test-queue-open.png")});
+  await page.getByRole("button",{name:"关闭图片查看",exact:true}).click();assert.equal(await browse().count(),0);assert.equal(await queued().count(),2);
+  await page.getByRole("button",{name:"测试任务队列",exact:true}).click();await page.waitForFunction(()=>window.runs.length===2);await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");assert.equal(await queued().count(),2,"changing sources preserves the queue");
+  await page.getByRole("button",{name:"关闭图片查看",exact:true}).click();
+  if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/scheme-test-queue-closed.png")});
+  await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();await queued().nth(1).waitFor();
+  assert.equal(await browse().count(),0,"closed source viewer is restored");assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"");
+  await queued().first().locator(".training-dataset-sample").click({button:"right"});await page.getByRole("menuitem",{name:"从队列移除",exact:true}).click();assert.equal(await queued().count(),1);
+  await queue().getByRole("button",{name:"移除已选",exact:true}).click();assert.equal(await queued().count(),0);
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");await rows().first().waitFor();assert.equal(await rows().count(),48,"removal never removes source images");
+  await rows().first().getByRole("checkbox").check();await browse().getByRole("button",{name:"加入任务队列",exact:true}).click();await queued().first().waitFor();
+  await queue().getByRole("button",{name:"清空队列",exact:true}).click();assert.equal(await queued().count(),0);
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");await page.evaluate(()=>window.chosenPython="E:/uploads/new.png");
+  await page.getByRole("button",{name:"上传图片",exact:true}).click();await rows().first().waitFor();
+  await browse().getByRole("button",{name:"加入任务队列",exact:true}).click();await queued().first().waitFor();
+  await queued().first().locator(".training-dataset-sample").click({button:"right"});await page.getByRole("menuitem",{name:"在文件夹中打开",exact:true}).click();
+  assert.equal((await page.evaluate(()=>window.revealed)).at(-1),"E:/uploads/new.png","native uploads retain the full original path");
+  assert.deepEqual(errors,[]);await page.evaluate(()=>window.closeSafely());await page.close();
+
+  page=await context.newPage();page.on("pageerror",error=>errors.push(error.message));await page.goto("http://localhost:14277/");
+  await page.evaluate(()=>localStorage.setItem("fixture-page","jasna"));await page.addScriptTag({content:javascript});
+  await page.getByRole("button",{name:"Jasna 设置",exact:true}).waitFor();
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");
+  const jasnaBrowse=()=>page.locator(".jasna-dataset-browser");
+  await jasnaBrowse().getByRole("checkbox").first().waitFor();await jasnaBrowse().getByRole("checkbox").first().check();
+  await jasnaBrowse().getByRole("button",{name:"加入任务队列",exact:true}).click();assert.equal(await page.locator(".jasna-queue-item").count(),1);
+  assert.match(await page.locator(".jasna-file").getAttribute("title"),/E:\/datasets\/set\/images\/hash-0.png/);
+  assert.equal(await jasnaBrowse().getByRole("button",{name:"加入任务队列",exact:true}).isDisabled(),true);
+  await jasnaBrowse().getByRole("combobox",{name:"筛选图片",exact:true}).selectOption("queued");assert.equal(await jasnaBrowse().locator(".scheme-test-tile").count(),1);
+  await jasnaBrowse().getByRole("button",{name:"缩略图",exact:true}).click();
+  await page.locator(".jasna-queue").getByRole("button",{name:"缩略图",exact:true}).click();await page.locator(".jasna-queue-thumbnail img").waitFor();
+  assert.ok(await page.locator(".jasna-dataset-browser>.training-dataset-image-list").evaluate(n=>n.clientWidth>=200),"shared browser keeps the full panel width");
+  await page.locator(".jasna-queue-item").click({button:"right"});await page.getByRole("menuitem",{name:"在文件夹中打开",exact:true}).click();
+  assert.equal((await page.evaluate(()=>window.revealed)).at(-1),"E:/datasets/set/images/hash-0.png");
+  if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/jasna-dataset-picker.png")});
+  await jasnaBrowse().getByRole("button",{name:"关闭图片查看",exact:true}).click();assert.equal(await jasnaBrowse().count(),0);assert.equal(await page.locator(".jasna-queue-item").count(),1);
+  await page.evaluate(()=>window.closeSafely());await page.close();
+  page=await context.newPage();page.on("pageerror",error=>errors.push(error.message));await page.goto("http://localhost:14277/");await page.addScriptTag({content:javascript});
+  await page.locator(".jasna-queue-item").waitFor();assert.equal(await page.locator(".jasna-dataset-browser").count(),0);
+  await page.getByRole("button",{name:"图片查看",exact:true}).click();await page.locator(".jasna-dataset-browser .scheme-test-tile").first().waitFor();
+  assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"fixture");
+  for(const width of [1440,1024,650]){await page.setViewportSize({width,height:1080});assert.ok(await page.locator(".jasna-page").evaluate(n=>n.scrollWidth<=n.clientWidth+1));}
+  assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);
+  await page.close();
+  console.log("Dataset/queue checks passed: independent persistent task queue, filters, duplicate prevention, list/thumbnail views, save/download history, exact file reveal, removal without source deletion, native uploads, source-panel close/reopen, queue execution and shared Jasna dataset picker.");
+}
