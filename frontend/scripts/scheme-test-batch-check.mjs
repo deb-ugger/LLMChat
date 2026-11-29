@@ -39,6 +39,9 @@ try {
   assert.deepEqual(await page.evaluate(() => window.schemeBatches.map(batch => batch.jobs.length)), [2]);
   assert.equal(await page.evaluate(() => new Set(window.runs.map(run => run.promptId)).size), 1);
   assert.ok(await page.evaluate(() => window.runs.every(run => run.engine === "jasna" && run.boxes.length === 1)));
+  assert.match(await page.locator('.scheme-result:not(.scheme-result-original) .scheme-result-title').first().innerText(),/本批耗时 37\.6 秒/,'backend batch duration updates an already streamed result');
+  await page.locator('.scheme-result:not(.scheme-result-original) .image-canvas-stage>img').first().waitFor();
+  assert.equal(await page.locator('.scheme-result:not(.scheme-result-original) .image-canvas-stage>img').count(),1,'timing-only summaries keep the streamed image blob');
   const resultCount = await page.locator(".scheme-result:not(.scheme-result-original)").count();
   await page.evaluate(() => window.holdScheme = true);
   await page.getByRole("button", { name: "测试任务队列", exact: true }).click();
@@ -53,10 +56,21 @@ try {
   await page.getByRole("button", { name: "测试已选图片", exact: true }).click();
   await page.getByRole("status").filter({ hasText: "测试完成" }).waitFor();
   assert.equal(await page.evaluate(() => window.schemeBatches.at(-1).jobs.length), 1);
+  await page.evaluate(()=>window.schemeCacheHit=true);
+  await page.getByRole("button",{name:"测试当前图",exact:true}).click();await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
+  assert.match(await page.locator('.scheme-result:not(.scheme-result-original) .scheme-result-title').last().innerText(),/复用缓存/);
+  await page.evaluate(()=>window.cacheClearFail=true);
+  await page.locator('.scheme-test-queue-item').first().click({button:'right'});await page.getByRole('menuitem',{name:'从队列移除',exact:true}).click();
+  await page.waitForFunction(()=>window.notices.some(item=>item.message.includes('模拟缓存清理失败')));
+  assert.equal(await page.locator('.scheme-test-queue-item').count(),2,'failed disk cleanup keeps the queue and its result references for retry');
+  await page.evaluate(()=>window.cacheClearFail=false);
+  await page.locator('.scheme-test-queue-item').first().click({button:'right'});await page.getByRole('menuitem',{name:'从队列移除',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.scheme-test-queue-item').length===1);
+  assert.ok(await page.evaluate(()=>window.cacheClears.at(-1).retained.length>0),'removal protects other images results');
 
   // Exercise the actual adapter independently of the page's model fixture.
   const protocol = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "ts",
-    contents: 'import {runJasnaSchemeBatch} from "./benchmark/schemeTests";window.runProtocol=runJasnaSchemeBatch;' },
+    contents: 'import {runJasnaSchemeBatch,clearJasnaSchemeCache} from "./benchmark/schemeTests";window.runProtocol=runJasnaSchemeBatch;window.clearProtocol=clearJasnaSchemeCache;' },
     bundle: true, write: false, platform: "browser", format: "iife", plugins: [{ name: "protocol", setup(builder) {
       builder.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, () => ({ path: "core", namespace: "protocol" }));
       builder.onLoad({ filter: /.*/, namespace: "protocol" }, () => ({ contents: "export class Channel{};export const invoke=(...args)=>window.protocolInvoke(...args);export const isTauri=()=>true;" }));
@@ -78,14 +92,15 @@ try {
       args.progress.onmessage("JASNA_SCHEME_ITEM " + JSON.stringify({ id: first.id, result: { image: btoa("restored") } }));
       if (mode === "abort-result") controller.abort();
       if (args.profile.jobs[1]) args.progress.onmessage("JASNA_SCHEME_ITEM " + JSON.stringify({ id: "two", result: { error: "bad item" } }));
-      return { items: args.profile.jobs.map(job => ({ id: job.id })) };
+      return { items: args.profile.jobs.map(job => ({ id: job.id,seconds:42.75,timingScope:'batch',cached:job.id==='two',cacheKey:'a'.repeat(64) })) };
     };
     const run = (variants = 1) => window.runProtocol({ config, options: { steps: 30, strength: .5, seed: 1, model: "ltx", secondary: "none", cli: { "--sd15-freeu": false, "--sd15-variants": String(variants) } },
       jobs, seed: 111, promptId: "batch-id", signal: controller.signal, progress: text => statuses.push(text), onItem: event => events.push(event) });
     await run();
     const request = invokeCalls.find(call => call.command === "run_style_redraw");
     const normal = { writes: invokeCalls.filter(call => call.command === "write_file_bytes").length,
-      profile: request.args.profile, blob: await events.find(event => event.result?.blob).result.blob.text(), error: events.at(-1).result.error, statuses };
+      profile: request.args.profile, blob: await events.find(event => event.result?.blob).result.blob.text(), error: events.find(event=>event.result?.error).result.error,
+      summary:events.slice(-2).map(event=>event.result),statuses };
     invokeCalls.length = 0;
     let variantsRejected = false;try { await run(2); } catch (error) { variantsRejected = error.message.includes("变体数量"); }
     const invalidCalls = invokeCalls.length;
@@ -99,9 +114,22 @@ try {
   assert.equal(checked.normal.writes, 2); assert.equal(checked.normal.blob, "restored");assert.equal(checked.normal.error, "bad item");
   assert.equal(checked.normal.profile.operation, "scheme-image-batch");assert.equal(checked.normal.profile.cli["--sd15-seed"], "111");
   assert.equal(checked.normal.profile.cli["--sd15-freeu"], false);
+  assert.equal(checked.normal.summary[0].seconds,42.75);assert.equal(checked.normal.summary[0].timingScope,'batch');assert.equal(checked.normal.summary[1].cached,true);
   assert.ok(checked.normal.profile.jobs.every(job => job.input.startsWith("E:/state/scheme-uploads/") && !job.image && job.regions.length === 1));
   assert.ok(checked.variantsRejected);assert.equal(checked.invalidCalls, 0);
   assert.ok(checked.stageAborted && checked.resultAborted);assert.equal(checked.stageCalls, 0);assert.equal(checked.completed, 1);
+  const cleanup=await page.evaluate(async()=>{
+    const requests=[];window.protocolInvoke=async(command,args)=>{requests.push({command,args});return {removed:1};};
+    const config={executable:'E:/Jasna/jasna.exe',python:'D:/python.exe',stateDirectory:'E:/state',outputDirectory:'E:/out'};
+    const base={engine:'jasna',source:new Blob(['source']),image:{id:'one'},seed:111,jasnaOptions:{steps:25,strength:.6,seed:111,model:'basicvsrpp',secondary:'none'}};
+    await window.clearProtocol(config,[{...base,cacheKey:'a'.repeat(64)}],[{...base,cacheKey:'a'.repeat(64)}]);
+    const protectedCalls=requests.length;
+    await window.clearProtocol(config,[{...base,cacheKey:'b'.repeat(64)}],[{...base,cacheKey:'a'.repeat(64)}]);
+    await window.clearProtocol(config,[base],[]);
+    return {protectedCalls,profiles:requests.map(request=>request.args.profile)};
+  });
+  assert.equal(cleanup.protectedCalls,0);assert.deepEqual(cleanup.profiles[0].cacheKeys,['b'.repeat(64)]);assert.deepEqual(cleanup.profiles[0].protectedKeys,['a'.repeat(64)]);
+  assert.equal(cleanup.profiles[1].legacySources.length,1);assert.equal(cleanup.profiles[1].legacySources[0].configurations[0].seed,111);
   await context.close();
 
   // The dataset -> normal Jasna queue path must also remain a single batch.

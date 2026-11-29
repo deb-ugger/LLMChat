@@ -8,7 +8,7 @@ import { ImageBrowser, routeImageBrowserKey, useImageListLayout } from "./ImageB
 import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
-import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, runJasnaSchemeBatch, saveSchemeEnvironments,
+import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, runJasnaSchemeBatch, clearJasnaSchemeCache, saveSchemeEnvironments,
   schemeChoices, type SchemeEnvironment, type SchemeEnvironments, type SchemeId } from "../benchmark/schemeTests";
 import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
 import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory, type SchemeQueuedImage, type SchemeImageFilter } from "../benchmark/schemeTestSession";
@@ -77,7 +77,8 @@ function ResultPicture({ result, onView, onMasks, onDelete }: { result: Result; 
   </> });
   return <article className={"scheme-result" + (result.error ? " is-error" : "")}
     onContextMenuCapture={event => context.open(event, async () => result.blob!, imageStem(result.image.name) + "-" + result.engine + ".png")}>
-    <div className="scheme-result-title"><strong title={label}>{label}</strong><span>{result.seconds.toFixed(1)} 秒 · 种子 {result.seed}</span></div>
+    <div className="scheme-result-title"><strong title={label}>{label}</strong><span>{result.cached ? "复用缓存" : result.seconds === undefined ? "耗时未记录" :
+      (result.timingScope === "batch" ? "本批耗时 " : "") + (result.seconds < .1 ? "<0.1" : result.seconds.toFixed(1)) + " 秒"} · 种子 {result.seed}</span></div>
     {result.error ? <div className="scheme-result-media"><p className="game-mosaic-error" role="alert">{result.error}</p></div>
       : <div className="scheme-result-media"><ResultCanvas result={result} url={url} label={label} /></div>}
     {context.element}
@@ -187,6 +188,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const [jasnaOptions,setJasnaOptions]=useState<JasnaOptions>(()=>structuredClone(initial?.jasnaOptions ?? defaultJasnaOptions));
   const [jasnaConfig,setJasnaConfig]=useState<JasnaConfig>();
   const [results, setResults] = useState<Result[]>(initial?.results ?? []);
+  const [clearing, setClearing] = useState(false);
   const [viewer, setViewer] = useState<Result>();
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.status ?? ""), [packing, setPacking] = useState(false);
   const [search, setSearch] = useState(initial?.search ?? ""), [page, setPage] = useState(initial?.page ?? 0);
@@ -230,7 +232,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     const config=jasnaConfig ?? await loadJasnaConfig();setJasnaConfig(config);
     return {options:{...jasnaOptions,seed},config};
   },save:value=>{
-    if(busy || checking)throw new Error("请等待当前测试或检查结束后再保存配置");
+    if(busy || checking || clearing)throw new Error("请等待当前测试或检查结束后再保存配置");
     setJasnaOptions(structuredClone(value.options));setSeed(value.options.seed);setJasnaConfig(value.config);saveJasnaConfig(value.config);
     setInspection(previous=>({...previous,jasna:"待检查"}));
   }});
@@ -370,7 +372,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   }
 
   async function inspectEngines(scope: "internal" | "external") {
-    if (busy || checking) return;
+    if (busy || checking || clearing) return;
     const label = scope === "internal" ? "接口检测" : "环境检测";
     const choices = schemeChoices.filter(choice => engines.has(choice.id) && isExternalScheme(choice.id) === (scope === "external"));
     if (!choices.length) { showAppNotice("请先选择要检查的方案"); return; }
@@ -460,7 +462,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     finally { setLoading(false); }
   }
   async function addToQueue() {
-    if (adding || busy) return;
+    if (adding || busy || clearing) return;
     const targets = samples.filter(sample => selected.has(sample.image.id) && !queuedIds.has(sample.image.id));
     if (!targets.length) { showAppNotice("所选图片已在任务队列中"); return; }
     setAdding(true);
@@ -475,14 +477,35 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     setAdding(false);
     showAppNotice("已加入 " + additions.length + " 张图片" + (failures.length ? "；" + failures.length + " 张读取失败：" + failures.join("；") : ""), failures.length ? "error" : "success");
   }
-  function removeQueued(ids: Set<string>) {
-    if (busy) return;
-    const remaining = queue.filter(item => !ids.has(item.image.id));
-    setQueue(remaining);
-    setQueueSelected(previous => new Set([...previous].filter(id => !ids.has(id))));
-    setResults(previous => previous.filter(result => !ids.has(result.image.id)));
-    setViewer(previous => previous && ids.has(previous.image.id) ? undefined : previous);
-    if (ids.has(activeId) && !samples.some(sample => sample.image.id === activeId)) setActiveId(remaining[0]?.image.id ?? "");
+  async function clearResults(targets: Result[]) {
+    if (!targets.length) return;
+    const ids = new Set(targets.map(result => result.id));
+    const retained = results.filter(result => !ids.has(result.id));
+    if (targets.some(result => result.engine === "jasna")) {
+      const config = jasnaConfig ?? await loadJasnaConfig();
+      await clearJasnaSchemeCache(config, targets, retained);
+    }
+    setResults(previous => previous.filter(result => !ids.has(result.id)));
+    setViewer(previous => previous && ids.has(previous.id) ? undefined : previous);
+  }
+  async function removeResult(result: Result) {
+    if (busy || clearing) return;
+    setClearing(true);
+    try { await clearResults([result]); }
+    catch (error) { showAppNotice("清理结果缓存失败，结果仍保留：" + String(error), "error"); }
+    finally { setClearing(false); }
+  }
+  async function removeQueued(ids: Set<string>) {
+    if (busy || clearing) return;
+    setClearing(true);
+    try {
+      await clearResults(results.filter(result => ids.has(result.image.id)));
+      const remaining = queue.filter(item => !ids.has(item.image.id));
+      setQueue(remaining);
+      setQueueSelected(previous => new Set([...previous].filter(id => !ids.has(id))));
+      if (ids.has(activeId) && !samples.some(sample => sample.image.id === activeId)) setActiveId(remaining[0]?.image.id ?? "");
+    } catch (error) { showAppNotice("清理结果缓存失败，图片仍保留在队列：" + String(error), "error"); }
+    finally { setClearing(false); }
   }
   async function run(targets: Sample[]) {
     if (task.current) return;
@@ -495,7 +518,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         if (engine === "jasna") {
           const batchId = crypto.randomUUID(); current.job = { id: batchId, engine };
           const jobs: { id: string; source: Blob; boxes: MosaicBox[] }[] = [];
-          const pending = new Map<string, Omit<Result, "seconds">>(), started = new Map<string, number>();
+          const pending = new Map<string, Omit<Result, "seconds">>();
           for (const sample of targets) {
             controller.signal.throwIfAborted();
             try {
@@ -509,22 +532,22 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
               showAppNotice(sample.image.name + "：" + String(error), "error");
             }
           }
-          const batchStarted = performance.now();
           try {
             if (jobs.length) await runJasnaSchemeBatch({ config: jasnaConfig ?? await loadJasnaConfig(), options: jasnaOptions,
               jobs, seed, promptId: batchId, signal: controller.signal, progress: setStatus, onItem: event => {
                 if (controller.signal.aborted) return;
-                const base = pending.get(event.id); if (!base) return;
-                if (event.running) { started.set(event.id, performance.now());setRunningId(base.image.id);setStatus(base.image.name + " · Jasna"); }
+                const base = pending.get(event.id);
+                if (event.running && base) { setRunningId(base.image.id);setStatus(base.image.name + " · Jasna"); }
                 if (event.result) {
-                  pending.delete(event.id);
-                  setResults(previous => [...previous, { ...base, ...event.result,
-                    seconds: (performance.now() - (started.get(event.id) ?? batchStarted)) / 1000 }]);
+                  if (base) {
+                    pending.delete(event.id);
+                    setResults(previous => [...previous, { ...base, ...event.result }]);
+                  } else setResults(previous => previous.map(result => result.id === event.id ? { ...result, ...event.result } : result));
                 }
               } });
           } catch (error) {
             if (!controller.signal.aborted) setResults(previous => [...previous, ...[...pending.values()].map(base => ({
-              ...base, error: String(error), seconds: (performance.now() - (started.get(base.id) ?? batchStarted)) / 1000,
+              ...base, error: String(error),
             }))]);
           }
           controller.signal.throwIfAborted();
@@ -633,7 +656,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
               title="整次测试共用的随机种子，用于复现结果；范围 0–4294967295，仅限整数。"
               data-tooltip="整次测试共用的随机种子，用于复现结果；范围 0–4294967295，仅限整数。"
               onChange={event => { if (/^\d*$/.test(event.target.value)) setSeed(Math.min(4294967295,Number(event.target.value))); }} /></label>
-            <button type="button" className="unity-btn" disabled={busy || checking}
+            <button type="button" className="unity-btn" disabled={busy || checking || clearing}
               onClick={() => setEngines(allSelected ? new Set() : new Set(schemeChoices.map(choice => choice.id)))}>
               {allSelected ? "取消全选" : "全选"}
             </button>
@@ -645,7 +668,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
             return <section key={group.scope} className="scheme-test-scheme-section" aria-labelledby={id + "-" + group.scope}>
               <div className="scheme-test-scheme-section-head">
                 <h4 id={id + "-" + group.scope}>{group.title}</h4>
-                <button type="button" className="unity-btn" aria-busy={checking} disabled={busy || checking || !selectedChoices.length}
+                <button type="button" className="unity-btn" aria-busy={checking} disabled={busy || checking || clearing || !selectedChoices.length}
                   onClick={() => void inspectEngines(group.scope)}>{group.action}</button>
                 <span className="scheme-test-scheme-count" aria-label={"已选 " + selectedChoices.length + " / " + choices.length}>
                   {selectedChoices.length} / {choices.length}
@@ -661,7 +684,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                   return <div key={choice.id} className="scheme-test-scheme-item" data-scheme-id={choice.id}>
                     <div className="scheme-test-scheme-row" data-checked={checked}>
                       <label className="scheme-test-scheme-select">
-                        <input type="checkbox" checked={checked} disabled={busy || checking} onChange={event => setEngines(previous => {
+                        <input type="checkbox" checked={checked} disabled={busy || checking || clearing} onChange={event => setEngines(previous => {
                           const next = new Set(previous);
                           if (event.target.checked) next.add(choice.id); else next.delete(choice.id);
                           return next;
@@ -673,7 +696,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                       </label>
                       {external && <div className="scheme-test-scheme-row-actions">
                         {checked && <SchemeInspectionBadge value={inspection[choice.id] || (choice.id==="jasna" ? jasnaConfig?.executable && jasnaConfig.python ? "待检查" : "未配置" : environment?.project && environment.python ? "待检查" : "未配置")} />}
-                        {choice.id==="jasna" ? <button type="button" className="scheme-test-env-toggle" aria-label="配置 Jasna" data-tooltip="打开 Jasna 独立配置窗口" disabled={busy || checking} onClick={()=>void openJasnaSchemeConfiguration().catch(error=>showAppNotice(String(error),"error"))}><FeatureIcon feature="settings" size={17}/></button> : <button type="button" className="scheme-test-env-toggle" aria-expanded={expanded} aria-controls={id + "-env-" + choice.id}
+                        {choice.id==="jasna" ? <button type="button" className="scheme-test-env-toggle" aria-label="配置 Jasna" data-tooltip="打开 Jasna 独立配置窗口" disabled={busy || checking || clearing} onClick={()=>void openJasnaSchemeConfiguration().catch(error=>showAppNotice(String(error),"error"))}><FeatureIcon feature="settings" size={17}/></button> : <button type="button" className="scheme-test-env-toggle" aria-expanded={expanded} aria-controls={id + "-env-" + choice.id}
                           aria-label={(expanded ? "收起 " : "展开 ") + choice.label + " 配置"} data-tooltip={expanded ? "收起配置" : "展开配置"}
                           onClick={() => setExpandedEnvironments(previous => {
                             const next = new Set(previous); if (expanded) next.delete(choice.id); else next.add(choice.id); return next;
@@ -690,13 +713,13 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                           return <div key={field} className="scheme-test-env-field">
                             <label htmlFor={controlId}>{label}</label>
                             {field === "python" ? <PythonEnvironmentSelect id={controlId} className="scheme-test-python-select" aria-label="Python 程序"
-                              value={environment?.python || ""} paths={pythonChoices} globalPython={globalPython} disabled={busy || checking}
+                              value={environment?.python || ""} paths={pythonChoices} globalPython={globalPython} disabled={busy || checking || clearing}
                               onRefresh={refreshPythonChoices} onBrowse={() => void browseEnvironment(engine, "python")}
                               onChange={python => changeEnvironment(engine, { python })} /> : <div className={"scheme-test-path-control" + (field === "project" ? " has-browse" : "")}>
-                              <input id={controlId} value={environment?.[field] || ""} title={environment?.[field] || ""} disabled={busy || checking}
+                              <input id={controlId} value={environment?.[field] || ""} title={environment?.[field] || ""} disabled={busy || checking || clearing}
                                 onChange={event => changeEnvironment(engine, { [field]: event.target.value })} />
                               {field === "project" && <button type="button" className="scheme-test-path-browse" aria-label={"选择 " + choice.label + " 源码目录"}
-                                data-tooltip="选择源码目录" disabled={busy || checking} onClick={() => void browseEnvironment(engine, "project")}>
+                                data-tooltip="选择源码目录" disabled={busy || checking || clearing} onClick={() => void browseEnvironment(engine, "project")}>
                                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true"><path d="M3 7V4h7l2 3h9v13H3V7Zm0 3h18" /></svg>
                               </button>}
                             </div>}
@@ -713,7 +736,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
       </>}
       <div ref={queueSplit.workspaceRef} className="scheme-test-queue-workspace">
       <SchemeImageQueue items={queue} selected={queueSelected} setSelected={setQueueSelected} activeId={activeId} onActivate={setActiveId}
-        onRemove={removeQueued} busy={busy || adding} runningId={runningId} results={results} style={{ "--scheme-test-queue-width": `${queueSplit.width}px` } as CSSProperties} />
+        onRemove={ids => void removeQueued(ids)} busy={busy || adding || clearing} runningId={runningId} results={results} style={{ "--scheme-test-queue-width": `${queueSplit.width}px` } as CSSProperties} />
       <button {...queueSplit.dividerProps} />
       <ImageBrowser ref={listSplit.workspaceRef} className="training-dataset-workspace scheme-test-browser"
         style={{ ["--training-dataset-list-width" as string]: `${listSplit.width}px` }}
@@ -735,14 +758,14 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
           selected={selected} setSelected={setSelected} onActivate={setActiveId} layout={layout} setLayout={setLayout} listRef={list}
           search={search} onSearch={value => { setSearch(value); setPage(0); }} filter={imageFilter}
           onFilter={value => { setImageFilter(value as SchemeImageFilter); setPage(0); }} page={currentPage} pages={pageCount} onPage={setPage}
-          busy={busy || loading || packing} adding={adding} canAdd={samples.some(sample => selected.has(sample.image.id) && !queuedIds.has(sample.image.id))}
+          busy={busy || loading || packing || clearing} adding={adding} canAdd={samples.some(sample => selected.has(sample.image.id) && !queuedIds.has(sample.image.id))}
           onAdd={() => void addToQueue()} onClose={() => changeDataset("")} onDownload={() => void downloadSelected()} /> : null}>
         <div className="training-dataset-detail scheme-test-detail">
           <div className="scheme-test-actions" role="toolbar" aria-label="方案测试操作">
             <div className="scheme-test-actions-group">
-              <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || adding || !queuedIds.has(activeId)} data-tooltip="测试队列中当前查看的图片" onClick={() => { const sample = queuedSamples.find(sample => sample.image.id === activeId); if (sample) void run([sample]); }}>测试当前图</button>
-              <button type="button" className="unity-btn" disabled={busy || checking || adding || !queueSelected.size} onClick={() => void run(queuedSamples.filter(sample => queueSelected.has(sample.image.id)))}>测试已选图片</button>
-              <button type="button" className="unity-btn" disabled={busy || checking || adding || !queue.length} onClick={() => void run(queuedSamples)}>测试任务队列</button>
+              <button type="button" className="unity-btn unity-btn-primary" disabled={busy || checking || adding || clearing || !queuedIds.has(activeId)} data-tooltip="测试队列中当前查看的图片" onClick={() => { const sample = queuedSamples.find(sample => sample.image.id === activeId); if (sample) void run([sample]); }}>测试当前图</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || adding || clearing || !queueSelected.size} onClick={() => void run(queuedSamples.filter(sample => queueSelected.has(sample.image.id)))}>测试已选图片</button>
+              <button type="button" className="unity-btn" disabled={busy || checking || adding || clearing || !queue.length} onClick={() => void run(queuedSamples)}>测试任务队列</button>
               <button type="button" className="unity-btn" disabled={packing || !active || !results.some(result => result.image.id === activeId && result.blob)}
                 data-tooltip="打包下载当前图片的全部测试结果" onClick={() => active && void downloadArchive([active], false)}>下载全部结果</button>
               {busy && <button type="button" className="unity-btn" onClick={() => void stop()}>停止</button>}
@@ -752,7 +775,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                 const value = Number(event.target.value);
                 if (Number.isSafeInteger(value) && value > 0) { setMaxPerRow(value); localStorage.setItem("llmchat-scheme-test-max-columns", String(value)); }
               }} />张</label>
-            <p className="scheme-test-actions-status" role="status" data-tooltip={packing ? "正在打包下载…" : status}>{packing ? "正在打包下载…" : status}</p>
+            <p className="scheme-test-actions-status" role="status" data-tooltip={clearing ? "正在清理结果缓存…" : packing ? "正在打包下载…" : status}>{clearing ? "正在清理结果缓存…" : packing ? "正在打包下载…" : status}</p>
           </div>
           {active ? <>
             <div className="scheme-test-stage scheme-test-results-tray" data-game-image-preview-pane="">
@@ -762,7 +785,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                   onChange={async next => updateMasks(active, next)} onUndo={() => undo()} canUndo={!!activeHistory?.past.length}
                   onRedo={() => undo(true)} canRedo={!!activeHistory?.future.length} onPreview={() => {}} />}
                 onView={setViewer} onMasks={result => active && updateMasks(active, (result.detected ?? []).map(box => ({ box, part: "" })))}
-                onDelete={result => setResults(previous => previous.filter(item => item.id !== result.id))} />
+                onDelete={result => void removeResult(result)} />
               {!originalUrl && <p className="hint">正在读取原图…</p>}
             </div>
           </> : <p className="hint training-dataset-gallery-empty">从左侧列表选择一张图片进行蒙版编辑与测试。</p>}

@@ -705,6 +705,41 @@ class JasnaBatchContracts(unittest.TestCase):
         return {"executable":sys.executable,"stateDirectory":str(root/"state"),"operation":"scheme-image-batch",
                 "model":"ltx","seed":111,"steps":30,"strength":.5,"cli":{"--sd15-freeu":False},"jobs":jobs}
 
+    def test_scheme_backend_timing_and_cache_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.scheme_profile(root);commands=[]
+            original=Path(profile["jobs"][0]["input"]).read_bytes()
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)), patch.object(worker.time,"monotonic",side_effect=[10.0,52.75]):
+                report=worker.jasna_scheme_image_batch(profile)
+            self.assertEqual([item["seconds"] for item in report["items"]],[42.75,42.75])
+            self.assertTrue(all(item["timingScope"]=="batch" and not item["cached"] for item in report["items"]))
+            keys=[item["cacheKey"] for item in report["items"]]
+            cache=root/"state/image-previews"
+            self.assertTrue(all((cache/("scheme-"+key+".json")).is_file() for key in keys))
+            cached_profile=self.scheme_profile(root)
+            with patch.object(worker,"run_jasna_command") as process:
+                cached=worker.jasna_scheme_image_batch(cached_profile)
+            process.assert_not_called()
+            self.assertTrue(all(item["cached"] and "seconds" not in item for item in cached["items"]),"cache lookup is never reported as fresh inference time")
+            (cache/"unrelated-output.png").write_bytes(b"keep")
+            value=worker.jasna_delete_scheme_cache({**profile,"cacheKeys":keys,"protectedKeys":[keys[1]]})
+            self.assertEqual(value["removed"],1)
+            self.assertFalse((cache/(keys[0]+".png")).exists());self.assertTrue((cache/(keys[1]+".png")).is_file())
+            self.assertTrue((cache/"unrelated-output.png").is_file())
+            worker.run({"profile":{**profile,"engine":"jasna","operation":"delete-scheme-cache","executable":"X:/not-installed.exe","cacheKeys":[keys[0]]}})
+            self.assertEqual(self.events.call_args.args[0],"result","cache-only cleanup does not require the official executable")
+            (cache/("scheme-"+keys[1]+".json")).unlink()
+            legacy_image=Path(self.scheme_profile(root)["jobs"][1]["input"]).read_bytes()
+            worker.jasna_delete_scheme_cache({**profile,"legacySources":[{"image":worker.base64.b64encode(legacy_image).decode(),
+                "configurations":[{"options":{"steps":30,"strength":.5,"seed":111,"model":"ltx","secondary":"none","cli":{"--sd15-freeu":False}},"seed":111}]}]})
+            self.assertFalse((cache/(keys[1]+".png")).exists())
+            unmanaged="f"*64;(cache/(unmanaged+".png")).write_bytes(original)
+            with self.assertRaisesRegex(ValueError,"只能清理方案测试"):
+                worker.jasna_delete_scheme_cache({**profile,"cacheKeys":[unmanaged]})
+            self.assertTrue((cache/(unmanaged+".png")).is_file(),"standalone Jasna caches and user outputs are never deleted")
+            with self.assertRaisesRegex(ValueError,"标识无效"):
+                worker.jasna_delete_scheme_cache({**profile,"cacheKeys":["../../original"]})
+
     def test_scheme_queue_batches_images_without_cutting_native_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.scheme_profile(root)

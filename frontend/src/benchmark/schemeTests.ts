@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { cancelMosaicRedraw, mosaicDefaultSteps, mosaicModelChoices, redrawMosaic, type MosaicBox, type MosaicModel } from "../gameMosaic";
 import { cancelJasna, type JasnaConfig, type JasnaOptions } from "../jasna";
 import { sha256Hex } from "../fileFingerprint";
+import type { SchemeTestResult } from "./schemeTestSession";
 
 export const externalSchemes = [
   { id: "aletheia", label: "Aletheia-Lens", description: "ONNX 马赛克修复，使用手动蒙版。需要项目源码和 mosaic.onnx。" },
@@ -77,7 +78,8 @@ export async function runScheme(input: { engine: SchemeId; source: Blob; boxes: 
   return { blob: new Blob([Uint8Array.from(atob(result.image), value => value.charCodeAt(0))], { type: "image/png" }), boxes: result.boxes };
 }
 export type JasnaSchemeJob = { id: string; source: Blob; boxes: MosaicBox[] };
-export type JasnaSchemeEvent = { id: string; running?: boolean; result?: { blob?: Blob; error?: string } };
+type JasnaSchemeMetadata = { error?: string; seconds?: number; cached?: boolean; timingScope?: "batch"; cacheKey?: string };
+export type JasnaSchemeEvent = { id: string; running?: boolean; result?: JasnaSchemeMetadata & { blob?: Blob } };
 export async function runJasnaSchemeBatch(input: { config: JasnaConfig; options: JasnaOptions; jobs: JasnaSchemeJob[];
   seed: number; promptId: string; signal: AbortSignal; onItem: (event: JasnaSchemeEvent) => void; progress: (message: string) => void }) {
   if (!input.config.executable || !input.config.python) throw new Error("请在 Jasna 配置窗口选择官方程序与 Python 程序");
@@ -107,17 +109,34 @@ export async function runJasnaSchemeBatch(input: { config: JasnaConfig; options:
   progress.onmessage = message => {
     if (input.signal.aborted) return;
     if (!message.startsWith("JASNA_SCHEME_ITEM ")) { input.progress(message); return; }
-    const event = JSON.parse(message.slice("JASNA_SCHEME_ITEM ".length)) as { id: string; running?: boolean; result?: { image?: string; error?: string } };
-    input.onItem({ id: event.id, running: event.running, result: event.result && {
-      error: event.result.error,
-      blob: event.result.image ? new Blob([Uint8Array.from(atob(event.result.image), value => value.charCodeAt(0))], { type: "image/png" }) : undefined,
+    const event = JSON.parse(message.slice("JASNA_SCHEME_ITEM ".length)) as { id: string; running?: boolean; result?: JasnaSchemeMetadata & { image?: string } };
+    const { image, ...metadata } = event.result ?? {};
+    input.onItem({ id: event.id, running: event.running, result: event.result && { ...metadata,
+      ...(image ? { blob: new Blob([Uint8Array.from(atob(image), value => value.charCodeAt(0))], { type: "image/png" }) } : {}),
     } });
   };
-  await invoke("run_style_redraw", { directory: input.config.executable.replace(/[^/\\]+$/, ""), image: "", regions: [], steps: 1,
+  const summary = await invoke<{ items: ({ id: string } & JasnaSchemeMetadata)[] }>("run_style_redraw", { directory: input.config.executable.replace(/[^/\\]+$/, ""), image: "", regions: [], steps: 1,
     mode: "scheme-test", progress, profile: { ...input.config, ...input.options, seed: input.seed,
       cli: { ...input.options.cli, "--sd15-seed": String(input.seed) }, jobs, promptId: input.promptId,
       engine: "jasna", operation: "scheme-image-batch" } });
   input.signal.throwIfAborted();
+  for (const { id, ...metadata } of summary.items) input.onItem({ id, result: metadata });
+}
+export async function clearJasnaSchemeCache(config: JasnaConfig, removed: SchemeTestResult[], retained: SchemeTestResult[]) {
+  const targets = removed.filter(result => result.engine === "jasna");
+  if (!targets.length) return;
+  const protectedKeys = [...new Set(retained.flatMap(result => result.cacheKey ? [result.cacheKey] : []))];
+  const cacheKeys = [...new Set(targets.flatMap(result => result.cacheKey && !protectedKeys.includes(result.cacheKey) ? [result.cacheKey] : []))];
+  const sources = new Map<string, { source: Blob; configurations: { options: JasnaOptions; seed: number }[] }>();
+  for (const result of targets.filter(result => !result.cacheKey)) {
+    if (!result.jasnaOptions) throw new Error("旧结果缺少 Jasna 配置，无法确认对应的磁盘缓存");
+    const source = sources.get(result.image.id) ?? { source: result.source, configurations: [] };
+    source.configurations.push({ options: result.jasnaOptions, seed: result.seed }); sources.set(result.image.id, source);
+  }
+  const legacySources = await Promise.all([...sources.values()].map(async source => ({ image: await encoded(source.source), configurations: source.configurations })));
+  if (!cacheKeys.length && !legacySources.length) return;
+  await invoke("run_style_redraw", { directory: config.executable.replace(/[^/\\]+$/, ""), image: "", regions: [], steps: 1,
+    mode: "scheme-test", progress: new Channel<string>(), profile: { ...config, engine: "jasna", operation: "delete-scheme-cache", cacheKeys, protectedKeys, legacySources } });
 }
 export function cancelScheme(promptId: string, engine: SchemeId) {
   if(engine === "jasna")return cancelJasna(promptId);

@@ -944,16 +944,22 @@ def jasna_scheme_image_batch(profile):
     prepared, missing, outcomes, staged = {}, {}, {}, set()
     def event(identifier, **value):
         emit("status", "JASNA_SCHEME_ITEM " + json.dumps({"id":identifier,**value},ensure_ascii=True),sys.__stdout__)
-    def complete(identifier, error=None, generated=None):
+    def complete(identifier, error=None, generated=None, cached=False):
         if identifier in outcomes: return
+        plan=prepared.get(identifier,{}).get("plan")
         try:
+            if plan:
+                plan["root"].mkdir(parents=True,exist_ok=True)
+                (plan["root"]/("scheme-"+plan["key"]+".json")).write_text(json.dumps({"source":str(plan["source"].resolve()),"identity":plan["identity"].name}),encoding="utf-8")
             if error: raise RuntimeError(error)
             item=prepared[identifier];plan=item["plan"]
             result=jasna_scheme_result(plan["source"],generated or plan["output"])
             if generated: Path(generated).replace(plan["output"])
             jasna_write_preview_index(plan)
         except Exception as failure: result={"error":str(failure)}
-        outcomes[identifier]={"id":identifier,**({"error":result["error"]} if "error" in result else {})}
+        result["cached"]=bool(cached and "error" not in result)
+        if plan: result["cacheKey"]=plan["key"]
+        outcomes[identifier]={"id":identifier,**{key:value for key,value in result.items() if key!="image"}}
         event(identifier,result=result)
     try:
         for job in profile.get("jobs",[]):
@@ -966,7 +972,7 @@ def jasna_scheme_image_batch(profile):
                 source=jasna_scheme_source(original,profile)
                 plan=jasna_preview_plan({**profile,"input":str(source)})
                 prepared[identifier]={"plan":plan}
-                if plan["output"].is_file(): complete(identifier)
+                if plan["output"].is_file(): complete(identifier,cached=True)
                 else: missing.setdefault(plan["key"],[]).append(identifier)
             except Exception as error: complete(identifier,error)
     finally:
@@ -986,17 +992,54 @@ def jasna_scheme_image_batch(profile):
             result=value["result"];first=identifiers[0]
             complete(first,result.get("error"),result.get("path"))
             for identifier in identifiers[1:]: complete(identifier,outcomes[first].get("error"))
+    started=time.monotonic()
     try:
         if jobs:
             jasna_batch({**profile,"jobs":jobs,"sameAsInput":False,"fileConflict":"overwrite","outdatedProgress":"start_over"},on_item=on_item)
     finally:
         if generated_root.exists(): shutil.rmtree(generated_root)
+    seconds=time.monotonic()-started
+    for identifiers in aliases.values():
+        for identifier in identifiers:
+            outcomes[identifier]["seconds"]=seconds
+            if len(jobs)>1: outcomes[identifier]["timingScope"]="batch"
     return {"items":[outcomes[job["id"]] for job in profile.get("jobs",[])]}
+
+def jasna_delete_scheme_cache(profile):
+    state=jasna_state_directory(profile)
+    root=(state/"image-previews").resolve()
+    inputs=(state/"scheme-inputs").resolve()
+    keys=set(profile.get("cacheKeys",[]));protected=set(profile.get("protectedKeys",[]));owned={}
+    for key in keys|protected:
+        if not isinstance(key,str) or not re.fullmatch(r"[0-9a-f]{64}",key): raise ValueError("方案测试缓存标识无效")
+    for source in profile.get("legacySources",[]):
+        with Image.open(io.BytesIO(base64.b64decode(source["image"],validate=True))) as image:
+            path=jasna_scheme_source(image.convert("RGBA"),profile)
+        for configuration in source["configurations"]:
+            options=configuration["options"];seed=configuration["seed"]
+            plan=jasna_preview_plan({**profile,**options,"executable":profile["executable"],"stateDirectory":str(state),"input":str(path),"seed":seed,
+                "cli":{**options.get("cli",{}),"--sd15-seed":str(seed)}})
+            keys.add(plan["key"]);owned[plan["key"]]=plan["identity"]
+    keys-=protected
+    for key in keys:
+        marker=root/("scheme-"+key+".json")
+        if marker.is_file():
+            record=json.loads(marker.read_text(encoding="utf-8"))
+            if Path(record["source"]).resolve().parent!=inputs or not re.fullmatch(r"identity-[0-9a-f]{64}\.json",record["identity"]): raise ValueError("方案测试缓存索引无效")
+            owned[key]=root/record["identity"]
+        if key not in owned and (root/(key+".png")).exists(): raise ValueError("只能清理方案测试生成的结果缓存")
+    for key in keys:
+        (root/(key+".png")).unlink(missing_ok=True)
+        if key in owned: owned[key].unlink(missing_ok=True)
+        (root/("scheme-"+key+".json")).unlink(missing_ok=True)
+    return {"removed":len(keys)}
 
 def run(data):
     profile = data["profile"]
     global JASNA_SCHEMA
     if data.get("jasnaSchema"): JASNA_SCHEMA = json.loads(data["jasnaSchema"])
+    if profile.get("engine")=="jasna" and profile.get("operation")=="delete-scheme-cache":
+        emit("result",jasna_delete_scheme_cache(profile));return
     sys.path.insert(0, str(Path.cwd()))
     if profile.get("packages"):
         import site
