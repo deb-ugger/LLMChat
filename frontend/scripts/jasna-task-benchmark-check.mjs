@@ -65,6 +65,7 @@ try{
   assert.equal(core.calls[1].options.seed,222);assert.equal(core.failures.failed,1);assert.ok(core.aborted);assert.equal(core.partial,1);assert.equal(core.cancelled,1);assert.equal(core.standalone.selected,0);await context.close();
 
   const entry=`import React,{useEffect}from'react';import{createRoot}from'react-dom/client';import{GameTextBenchmarkHost,openGameTextBenchmark}from'./components/GameTextBenchmarkDialog';
+    import{GameAuxiliaryHost,GameAuxiliaryWindow}from'./components/GameAuxWindows';import{currentGameAuxWindow,openBenchmarkReview}from'./gameAuxWindows';window.openResultWindow=openBenchmarkReview;
     import{isJasnaSchemeWindow,useJasnaSchemeHost}from'./jasnaSchemeConfiguration';import{JasnaSchemeConfigurationWindow}from'./components/JasnaSchemeConfigurationWindow';import{defaultJasnaOptions}from'./jasna';import{benchmarkRunner,useFormalWorkflowActivity}from'./benchmark/benchmarkRunner';import{readGameBenchmarkHistory}from'./gameTextBenchmark';import{readImageBenchmarkDetails}from'./benchmark/imageBenchmarkHistory';window.readTaskDetails=readImageBenchmarkDetails;window.getTaskSnapshot=benchmarkRunner.snapshot;window.startTaskQueue=()=>benchmarkRunner.startQueue();window.readTaskHistory=readGameBenchmarkHistory;import'./styles.css';import'./unityOffline.css';
     window.enqueued=[];window.defaultSaved=false;window.fileChoices=window.fixtureSettings?.fileChoices||['E:/extra.png'];window.nativeBatches=[];window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));
     window.nativeInvoke=async(cmd,args)=>{if(cmd==='read_file_bytes')return new Uint8Array(window.fixtureSettings.pixels).buffer;if(cmd==='run_style_redraw'&&args.profile?.operation==='models')return {directory:'E:/models',models:[{name:'SD 1.5',installed:true,missing:[]}],detectionModels:[]};if(cmd==='run_style_redraw'&&args.profile?.operation==='batch'){const p=args.profile;window.nativeBatches.push(p);if(window.holdNative)await new Promise(resolve=>window.releaseNative=resolve);const items=[];for(const job of p.jobs){args.progress.onmessage('JASNA_ITEM '+JSON.stringify({id:job.id,running:true}));const result={path:p.outputDirectory+'/'+job.id+'.png',paths:[p.outputDirectory+'/'+job.id+'.png'],log:'done'};items.push({id:job.id,...result});args.progress.onmessage('JASNA_ITEM '+JSON.stringify({id:job.id,result}));}return {items};}if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/python.exe'}}};if(cmd==='file_stat')return [100,1];return null;};
@@ -73,8 +74,8 @@ try{
     window.enqueueTask=seed=>benchmarkRunner.enqueue({scope:'jasna-test-tasks',current,models:[],getWorkload:()=>({entries:[],selected:[]}),onMessage:()=>{}},{scope:'jasna-test-tasks',step:'jasna',configs:[{...current,id:crypto.randomUUID(),label:'队列 '+seed,models:{text:{id:'',lanes:1},dialogue:{id:'',lanes:1},names:{id:'',lanes:1}},jasna:{options:{...defaultJasnaOptions,seed}}}],rounds:1,imagePaths:window.fileChoices});
     function FormalRegistration({item}){useFormalWorkflowActivity(item.active,'正式工程',item.id,0,1,item.unfinished);return null;}
     function FormalActivities(){const[items,setItems]=React.useState([]);window.setFormalActivities=setItems;return items.map(item=><FormalRegistration key={item.id} item={item}/>);}
-    function App(){useEffect(()=>{openGameTextBenchmark(window.fixtureSettings?.standalone?undefined:{scope:'fixture-game',current,models:[],mosaicRoot:'fixture-game',initialPart:'mosaic',getWorkload:()=>({entries:[],selected:[]}),onMessage:()=>{}});},[]);return <><GameTextBenchmarkHost/><DefaultHost/><FormalActivities/></>;}
-    createRoot(document.getElementById('root')).render(isJasnaSchemeWindow?<JasnaSchemeConfigurationWindow/>:<App/>);`;
+    function App(){useEffect(()=>{openGameTextBenchmark(window.fixtureSettings?.standalone?undefined:{scope:'fixture-game',current,models:[],mosaicRoot:'fixture-game',initialPart:'mosaic',getWorkload:()=>({entries:[],selected:[]}),onMessage:()=>{}});},[]);return <><GameTextBenchmarkHost/><DefaultHost/><FormalActivities/><GameAuxiliaryHost/></>;}
+    const aux=currentGameAuxWindow();createRoot(document.getElementById('root')).render(isJasnaSchemeWindow?<JasnaSchemeConfigurationWindow/>:aux?<GameAuxiliaryWindow kind={aux}/>:<App/>);`;
   let realQueue=false;
   const uiOptions={stdin:{resolveDir:sourceRoot,loader:'tsx',contents:entry},bundle:true,write:false,platform:'browser',format:'iife',outfile:'fixture.js',define:{'import.meta.env.DEV':'false','import.meta.env.VITE_API_BASE':'""'},logOverride:{'empty-import-meta':'silent'},plugins:[{name:'task-ui',setup(b){
     b.onResolve({filter:/^@techstark\/opencv-js$/},()=>({path:"opencv",namespace:"opencv-fixture"}));
@@ -83,7 +84,7 @@ try{
     b.onResolve({filter:/^@tauri-apps\/plugin-dialog$/},()=>({path:'dialog',namespace:'task-ui'}));
     b.onLoad({filter:/.*/,namespace:'task-ui'},args=>({loader:'js',contents:args.path==='core'?'export class Channel{};export const isTauri=()=>false;export const invoke=(...args)=>window.nativeInvoke(...args);':'export const open=async()=>window.fileChoices;export const save=async()=>null;'}));
     for(const [file,name]of [['JasnaPage','JasnaPage'],['SchemeTestPage','SchemeTestPage'],['TrainingDatasetsPage','TrainingDatasetsPage'],['BuildSpeedTest','BuildSpeedTest']])b.onLoad({filter:new RegExp('[\\\\/]'+file+'\\.tsx$')},()=>({loader:'tsx',contents:'export function '+name+'(){return null;}'}));
-    b.onLoad({filter:/[\\/]WindowControls\.tsx$/},()=>({loader:'tsx',contents:'export function AuxiliaryWindowChrome({title,children}){return <div><header>{title}</header>{children}</div>;}export const positionWindowPopover=()=>{};'}));
+    b.onLoad({filter:/[\\/]WindowControls\.tsx$/},()=>({loader:'tsx',contents:'export function AuxiliaryWindowChrome({title,children}){return <div style={{height:"100vh",display:"flex",flexDirection:"column"}}><header>{title}</header><div style={{flex:1,minHeight:0}}>{children}</div></div>;}export const positionWindowPopover=()=>{};'}));
     b.onLoad({filter:/[\\/]appClose\.ts$/},()=>({loader:'ts',contents:'export const registerAppCloseGuard=async()=>()=>{};'}));
     b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:"export const datasetParts={other:'其他'};export const readDatasetCatalog=()=>[{path:'fixture-dataset',title:'测试集',count:2}];export const writeTrainingDatasetFile=async()=>{};export const openTrainingDataset=async()=>({reference:{path:'E:/fixture/manifest.json'},data:{images:[1,2].map(i=>({id:'dataset-'+i,name:'dataset-'+i+'.png',file:'dataset-'+i+'.png',sourceHash:String(i).repeat(64),width:960,height:640,annotation:{},selected:true,regions:[]})),read:async()=>new Blob([new Uint8Array(window.fixtureSettings.pixels)],{type:'image/png'})}});"}));
     b.onLoad({filter:/[\\/]gameTextBenchmark\.ts$/},()=>realQueue?undefined:({loader:'ts',contents:"export const benchmarkRoles=['text','dialogue','names'];export const groupBenchmarkTasks=()=>[];export const readGameBenchmarkHistory=async()=>[];export const readGameFormalHistory=async()=>[];export const inspectBenchmarkSample=async()=>({selected:0,text:0,dialogue:0,retained:0});"}));
@@ -214,6 +215,11 @@ try{
   await page.getByRole('button',{name:'加入队列',exact:true}).click();
   const importedTask=await page.evaluate(()=>window.enqueued[1]);assert.equal(importedTask.configs.length,7);assert.deepEqual(importedTask.imagePaths,['E:/extra.png']);
   assert.deepEqual(importedTask.configs.map(config=>config.jasna.options.preprocess.mode),['none','none','none','regions','regions','regions','tiles']);
+  const configName=page.getByRole('textbox',{name:'第 1 项名称',exact:true}),longName='05-局部512-Large025 · 用于检查长名称完整显示和参数摘要的测试配置';
+  await configName.fill(longName);assert.equal(await configName.evaluate(element=>element.tagName),'TEXTAREA');
+  assert.ok(await configName.evaluate(element=>element.scrollHeight<=element.clientHeight+1),'configuration names wrap instead of clipping');
+  assert.ok((await configName.boundingBox()).width>200);
+  if(process.env.JASNA_RESULT_VISUAL)console.log('IMAGE:'+(await page.locator('.game-benchmark-config').screenshot({type:'jpeg',quality:45})).toString('base64'));
   assert.equal(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error').length),0);
   assert.deepEqual(errors,[]);await context.close();
   realQueue=true;
@@ -267,8 +273,36 @@ try{
   await record.locator(':scope > summary').click();
   const archivedRun=record.locator('.game-benchmark-record-runs > details').first();
   await archivedRun.locator(':scope > summary').click();
-  await archivedRun.getByRole('button',{name:/结果 1$/}).first().click();
-  await page.getByRole('dialog').locator('img').first().waitFor({state:'visible'});
+  assert.equal(await archivedRun.getByRole('button',{name:'查看结果',exact:true}).count(),1);
+  assert.equal(await archivedRun.getByRole('button',{name:/结果 1$/}).count(),0,'result filenames are not expanded inside the archive card');
+  const resultReady=page.waitForEvent('popup');await archivedRun.getByRole('button',{name:'查看结果',exact:true}).click();
+  const resultPage=await resultReady;resultPage.on('pageerror',error=>errors.push(error.message));await resultPage.waitForLoadState();await resultPage.evaluate(pixels=>window.fixtureSettings={pixels},core.pixels);
+  await resultPage.addScriptTag({content:queuedUi.outputFiles.find(file=>file.path.endsWith('.js')).text});
+  await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  const resultList=resultPage.getByRole('listbox',{name:'生成结果',exact:true});assert.equal(await resultList.getByRole('option').count(),2);
+  const resultGeometry=await resultPage.locator('.jasna-result-browser').evaluate(element=>{const list=element.querySelector('.image-browser-list').getBoundingClientRect(),preview=element.querySelector('.jasna-result-preview').getBoundingClientRect();return {list:{x:list.x,y:list.y,width:list.width},preview:{x:preview.x,y:preview.y,width:preview.width,bottom:preview.bottom},height:innerHeight};});
+  assert.ok(resultGeometry.list.width>=180&&resultGeometry.preview.x>resultGeometry.list.x+resultGeometry.list.width,'the result list and canvas occupy separate columns');
+  assert.ok(resultGeometry.preview.bottom<=resultGeometry.height+1,'the image canvas remains inside the window');
+  await resultPage.getByRole('button',{name:'下一张',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).getByText(/^图片 2/).waitFor();
+  await resultPage.getByRole('button',{name:'原图',exact:true}).click();assert.equal(await resultPage.getByRole('button',{name:'原图',exact:true}).getAttribute('aria-pressed'),'true');
+  await resultPage.getByRole('button',{name:'生成结果',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  const zoomBefore=await resultPage.getByRole('button',{name:'恢复原始比例',exact:true}).innerText();await resultPage.getByRole('button',{name:'放大图片',exact:true}).click();assert.notEqual(await resultPage.getByRole('button',{name:'恢复原始比例',exact:true}).innerText(),zoomBefore);
+  await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').click({button:'right'});await resultPage.getByRole('menuitem',{name:'复制图片',exact:true}).waitFor();await resultPage.keyboard.press('Escape');
+  await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').dblclick();await resultPage.getByRole('dialog').locator('.image-canvas-stage img').waitFor({state:'visible'});await resultPage.getByRole('button',{name:'关闭图片',exact:true}).click();
+  if(process.env.JASNA_RESULT_VISUAL){console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));await resultPage.evaluate(()=>document.documentElement.dataset.theme='ink');console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));}
+  for(const width of [640,390]){await resultPage.setViewportSize({width,height:800});assert.ok(await resultPage.locator('.jasna-result-window').evaluate(element=>element.scrollWidth<=element.clientWidth+1));}
+  await resultPage.setViewportSize({width:1180,height:800});
+  const replacementRun=archived.find(run=>run.performance.taskId!==archived[0].performance.taskId);
+  await page.evaluate(run=>window.openResultWindow({kind:'benchmark-review',queueId:run.performance.benchmark.queueId,runId:run.performance.taskId,step:'jasna',label:'另一次运行',itemUnit:'张'}),replacementRun);
+  await resultPage.getByText('另一次运行',{exact:true}).waitFor();assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'different runs reuse the window while refreshing its contents');
+  await page.evaluate(()=>{
+    localStorage.setItem('llmchat-benchmark-images:failed-result',JSON.stringify([{id:'failed',file:'failed.png',width:960,height:640,sourceHash:'failed',category:'测试',checked:true}]));
+    localStorage.setItem('llmchat-benchmark-images:failed-result:run',JSON.stringify({0:{status:'失败',category:'Jasna 失败',reason:'模型处理失败',inputPath:'E:/original.png',seed:111}}));
+    return window.openResultWindow({kind:'benchmark-review',queueId:'failed-result',runId:'run',step:'jasna',label:'失败记录',itemUnit:'张'});
+  });
+  await resultPage.getByRole('region',{name:'结果图片',exact:true}).getByRole('alert').filter({hasText:'模型处理失败'}).waitFor();
+  await resultPage.getByRole('button',{name:'原图',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  await resultPage.close();
   assert.deepEqual(errors,[]);await context.close();
   ({page,context}=await openFixture(queuedUi,{standalone:true,pixels:core.pixels}));
   await page.getByRole('button',{name:'配置 Jasna',exact:true}).waitFor();
@@ -293,5 +327,5 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.nativeBatches.map(batch=>batch.seed)),[111,222],'eligible tests execute in insertion order');
   assert.equal(await page.evaluate(()=>window.getTaskSnapshot().formalJobs[0].state),'unfinished','paused formal tasks never resume automatically');
   assert.deepEqual(errors,[]);await context.close();
-  console.log('Jasna task checks passed: isolated batch tasks and archives; formal execution priority; paused formal tasks release queued tests; workspace unmount does not stop tests; ready-first queue display and FIFO execution.');
+  console.log('Jasna task checks passed: isolated batch tasks and archives; formal/paused task scheduling; wrapped configuration names; independent reusable result window, source/result navigation, shared canvas/context/full-size controls, failure details, themes and narrow layouts.');
 }finally{await browser.close();}

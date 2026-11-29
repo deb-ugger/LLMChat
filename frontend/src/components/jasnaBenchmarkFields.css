@@ -1,18 +1,24 @@
-.jasna-task-config, .jasna-task-source-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.jasna-task-config { margin-inline-start:auto; }
-.jasna-task-config>span, .jasna-task-source-actions>span { color:var(--text-muted); font-size:var(--fs-caption); }
-.jasna-task-outputs { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
-.jasna-task-outputs>div { display:flex; flex-wrap:wrap; gap:6px; }
-.jasna-task-outputs>.unity-btn { align-self:flex-start; }
-.jasna-task-output-error { color:var(--danger); font-size:var(--fs-caption); overflow-wrap:anywhere; }
+.jasna-task-source-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.jasna-task-source-actions>span { color:var(--text-muted); font-size:var(--fs-caption); }
+.jasna-task-config { display:flex; align-items:center; flex-wrap:wrap; gap:12px; grid-column:1 / -1; }
+.jasna-task-config > button { order:1; margin-inline-start:auto; flex:none; }
+.jasna-task-config-summary { flex:1; min-inline-size:0; display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 16px; }
+.jasna-task-config-summary > span { font-weight:600; }
+.jasna-task-config-summary dl { display:flex; flex-wrap:wrap; gap:6px 16px; margin:0; font-size:var(--fs-caption); }
+.jasna-task-config-summary dl > div { display:flex; gap:6px; white-space:nowrap; }
+.jasna-task-config-summary dt { color:var(--text-muted); }
+.jasna-task-config-summary dd { margin:0; font-variant-numeric:tabular-nums; }
+.jasna-task-results-open { justify-self:start; margin-block:8px; }
 .game-benchmark-browser-fallback:has(.is-editing-images) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
 .game-benchmark-config-layout.is-editing-images { flex:1; grid-template-rows:auto minmax(260px, 1fr); min-block-size:min(600px, calc(100cqh - 140px)); }
 .is-jasna-config > .game-benchmark-config-list { max-block-size:150px; }
-.is-jasna-config > .game-benchmark-editor { min-block-size:0; overflow:visible; }
-.is-jasna-config .game-benchmark-editor-head { display:flex; flex-wrap:wrap; gap:8px 12px; margin:0; padding-block:8px; }
-.is-jasna-config .game-benchmark-editor-name { flex:0 1 220px; }
-.is-jasna-config .game-benchmark-editor-name input { min-inline-size:80px; }
-.is-jasna-config .game-benchmark-editor-foot { gap:8px; padding:4px 12px; }
+.is-jasna-config > .game-benchmark-editor { min-block-size:0; overflow:visible; container-type:inline-size; }
+.is-jasna-config .game-benchmark-editor-head { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px 16px; margin:0; padding-block:12px; }
+.is-jasna-config .game-benchmark-editor-head > .game-benchmark-switch { grid-column:2; grid-row:1; }
+.is-jasna-config .game-benchmark-item-fields .game-benchmark-editor-name { grid-column:1; grid-row:1; grid-template-columns:auto minmax(0,1fr); gap:8px; }
+.is-jasna-config .game-benchmark-editor-name textarea { field-sizing:content; resize:vertical; box-sizing:border-box; inline-size:100%; min-inline-size:0; min-block-size:40px; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-input,var(--bg-panel)); color:var(--text); font:inherit; line-height:1.5; overflow-wrap:anywhere; }
+.is-jasna-config .game-benchmark-editor-foot { align-items:center; gap:8px; padding:8px 12px; }
+.is-jasna-config .game-benchmark-editor-order { flex:0 1 auto; margin-inline-start:auto; }
 .is-jasna-config .game-benchmark-editor-foot > span { display:none; }
 .is-jasna-config .game-benchmark-item-fields { padding-block:0; }
 .is-jasna-config .game-benchmark-run-summary { max-block-size:180px; overflow:auto; }
@@ -53,3 +59,43 @@
 .jasna-task-picture > header button { margin-inline-start:auto; }
 .jasna-task-picture > .training-dataset-canvas-frame { flex:1; min-block-size:0; }
 .jasna-task-picture-empty { padding:16px; }
+
+.jasna-result-window { display:flex; flex-direction:column; min-block-size:0; min-inline-size:0; block-size:100%; padding:12px; gap:12px; background:var(--bg-panel); }
+.jasna-result-header { display:flex; align-items:start; gap:12px; flex:none; }
+.jasna-result-header > div { flex:1; min-inline-size:0; display:grid; gap:4px; }
+.jasna-result-header strong { overflow-wrap:anywhere; }
+.jasna-result-browser { display:grid; flex:1; min-block-size:0; min-inline-size:0; border:1px solid var(--border); border-radius:var(--radius-sm); overflow:hidden; }
+.jasna-result-browser > .image-browser-list { display:flex; flex-direction:column; min-inline-size:0; overflow:hidden; }
+.jasna-result-browser h3 { flex:none; margin:0; padding:12px; border-block-end:1px solid var(--border); font-size:var(--fs-body); }
+.jasna-result-browser ul { list-style:none; margin:0; padding:6px; overflow:auto; min-block-size:0; }
+.jasna-result-browser li > button { display:grid; gap:6px; inline-size:100%; min-inline-size:0; padding:10px; text-align:start; background:transparent; color:var(--text); border:1px solid transparent; border-radius:var(--radius-sm); font:inherit; cursor:pointer; }
+.jasna-result-browser li[aria-selected="true"] > button { border-color:var(--accent); background:var(--bg-hover); }
+.jasna-result-browser li > button:hover { background:var(--bg-hover); }
+.jasna-result-browser li strong { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 8px; font-size:var(--fs-body); }
+.jasna-result-browser li strong span { font-size:var(--fs-caption); font-weight:normal; font-variant-numeric:tabular-nums; }
+.jasna-result-file { overflow-wrap:anywhere; font-size:var(--fs-caption); color:var(--text-muted); }
+.jasna-result-state { font-size:var(--fs-caption); color:var(--text-muted); overflow-wrap:anywhere; }
+.jasna-result-state[data-error="true"] { color:var(--danger); }
+.jasna-result-divider { position:relative; min-inline-size:0; padding:0; border:0; border-radius:0; background:transparent; cursor:col-resize; touch-action:none; }
+.jasna-result-divider::before { content:""; position:absolute; inset-block:0; inset-inline-start:50%; inline-size:1px; background:var(--border); }
+.jasna-result-divider:is(:hover,:focus-visible)::before { background:var(--accent); }
+.jasna-result-preview { display:flex; flex-direction:column; min-inline-size:0; min-block-size:0; }
+.jasna-result-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:10px; border-block-end:1px solid var(--border); }
+.jasna-result-toolbar > strong { flex:1 0 100%; font-size:var(--fs-body); overflow-wrap:anywhere; }
+.jasna-result-toolbar > div { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.jasna-result-toolbar > div:last-child { margin-inline-start:auto; }
+.jasna-result-toolbar button { padding:5px 9px; }
+.jasna-result-toolbar button[aria-pressed="true"] { color:var(--accent); border-color:var(--accent); }
+.jasna-result-canvas { flex:1; block-size:100%; min-inline-size:0; min-block-size:0; overflow:auto; background:var(--bg-app,var(--bg-panel)); cursor:grab; }
+.jasna-result-canvas.is-panning { cursor:grabbing; }
+.jasna-result-canvas > p { padding:16px; overflow-wrap:anywhere; }
+@container (max-width:360px) {
+  .is-jasna-config .game-benchmark-editor-head { grid-template-columns:minmax(0,1fr); }
+  .is-jasna-config .game-benchmark-editor-head > .game-benchmark-switch { grid-column:1; grid-row:2; }
+  .jasna-task-config { gap:8px; }
+}
+@media (max-width:640px) {
+  .jasna-result-browser { grid-template-columns:minmax(0,1fr)!important; grid-template-rows:minmax(100px,180px) minmax(0,1fr); }
+  .jasna-result-divider { display:none; }
+  .jasna-result-toolbar > div:last-child { margin-inline-start:0; }
+}

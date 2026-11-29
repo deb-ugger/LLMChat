@@ -8,6 +8,7 @@ import { showAppNotice } from "./AppNotice";
 import { GameTestConfigurations } from "./GameTestConfigurations";
 import { GameWorkflowHelpPage } from "./GameWorkflowHelp";
 import { BenchmarkReviewWindow } from "./RunComparePanel";
+import { JasnaBenchmarkResultWindow } from "./JasnaBenchmarkResultWindow";
 import { AuxiliaryWindowChrome } from "./WindowControls";
 import { openBrowserAuxiliaryWindow } from "../auxiliaryWindows";
 
@@ -27,7 +28,7 @@ export function GameAuxiliaryHost() {
       const sameContext = setup.kind === "help"
         ? previous?.kind === "help" && previous.mode === setup.mode && previous.supportsImages === setup.supportsImages
         : setup.kind === "benchmark-review"
-          ? previous?.kind === "benchmark-review" && previous.queueId === setup.queueId
+          ? previous?.kind === "benchmark-review" && previous.queueId === setup.queueId && previous.runId === setup.runId && previous.step === setup.step
           : previous?.kind === "configuration" && previous.scope === setup.scope;
       sessions[setup.kind] = { ...setup, session: sameContext ? previous!.session : crypto.randomUUID() };
       opening.add(setup.kind);
@@ -92,7 +93,7 @@ export function GameAuxiliaryWindow({ kind }: { kind: GameAuxKind }) {
     let active = true;
     const channel = new BroadcastChannel(gameAuxChannel);
     const read = () => void requestGameAux<GameAuxSetup>(channel, { action: "setup", kind }).then(setup => {
-      if (active) { setPage({ setup, channel }); setError(""); }
+      if (active) { setPage({ setup, channel }); setError(""); document.title = (setup.kind === "benchmark-review" && setup.step === "jasna" ? "Jasna 测试结果" : windowTitles[kind]) + " · LLMChat"; }
     }).catch(error => { if (active) setError(error instanceof Error ? error.message : String(error)); });
     channel.onmessage = event => { if (event.data?.type === "setup-changed" && event.data.kind === kind) read(); };
     document.title = windowTitles[kind] + " · LLMChat";
@@ -105,12 +106,14 @@ export function GameAuxiliaryWindow({ kind }: { kind: GameAuxKind }) {
   };
   const setup = page?.setup;
   const channel = page?.channel;
-  return <AuxiliaryWindowChrome title={windowTitles[kind]}>
+  return <AuxiliaryWindowChrome title={setup?.kind === "benchmark-review" && setup.step === "jasna" ? "Jasna 测试结果" : windowTitles[kind]}>
     {!setup || !channel || error ? <main className="game-aux-loading">
       <p role={error ? "alert" : "status"}>{error || "正在加载" + windowTitles[kind] + "…"}</p>
       <button type="button" className="unity-btn" onClick={close}>关闭</button>
     </main> : setup.kind === "help" ? <GameWorkflowHelpPage {...setup} onClose={close} />
-      : setup.kind === "benchmark-review" ? <BenchmarkReviewWindow key={setup.session} setup={setup} onClose={close} />
+      : setup.kind === "benchmark-review" ? setup.step === "jasna"
+        ? <JasnaBenchmarkResultWindow key={setup.session} setup={setup} onClose={close} />
+        : <BenchmarkReviewWindow key={setup.session} setup={setup} onClose={close} />
       : <GameTestConfigurations key={setup.session} setup={setup}
         capture={() => requestGameAux<GameTestConfiguration>(channel, { action: "capture", session: setup.session })}
         onApply={(row, part) => requestGameAux<void>(channel, { action: "apply", session: setup.session, row, part }, 120000)} onClose={close} />}

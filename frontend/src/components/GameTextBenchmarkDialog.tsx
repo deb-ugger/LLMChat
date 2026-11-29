@@ -5,7 +5,7 @@ import { BuildSpeedTest } from "./BuildSpeedTest";
 import { JasnaPage } from "./JasnaPage";
 import { defaultJasnaOptions } from "../jasna";
 import { createStandaloneJasnaBenchmark } from "../benchmark/jasnaBenchmark";
-import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkResults, JasnaBenchmarkArchive } from "./JasnaBenchmarkFields";
+import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkResults } from "./JasnaBenchmarkFields";
 import { JasnaTaskImages } from "./JasnaTaskImages";
 import { writeOutput } from "../appOutput";
 import { SchemeTestPage } from "./SchemeTestPage";
@@ -825,7 +825,6 @@ function GameBenchmarkPage(props: BenchmarkPageInput) {
 function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult; queueId: string; step: Target }) {
   const { taskId: runId, endedAt, elapsedMs, scope, benchmark } = run.performance;
   const [metrics, setMetrics] = useState<{ review?: number; score?: string; matches?: string }>({});
-  const [jasnaDetails, setJasnaDetails] = useState<ImageBenchmarkDetails>();
   const referenceKey = runReferenceKey(queueId);
   const [reference, setReference] = useState(() => readViewPreference(referenceKey));
   useEffect(() => {
@@ -841,13 +840,12 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
   const hasDetails = benchmark?.imageDetails === true;
 
   useEffect(() => {
-    if (!hasDetails || !runId) return;
+    if (!hasDetails || !runId || step === "jasna") return;
     let active = true;
     setMetrics({});
     void (async () => {
       const details = await readImageBenchmarkDetails(queueId, runId);
       if (!active) return;
-      if (step === "jasna") setJasnaDetails(details);
       const outcomes = Object.values(details.results);
       const review = outcomes.length ? outcomes.filter(outcome => outcome.category === mosaicStatusLabels.review &&
         outcome.status !== "失败" && outcome.status !== "跳过").length : undefined;
@@ -861,7 +859,7 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
       setMetrics({ review, score, matches: row.evaluatedBoxes > 0 ? row.foundBoxes + "/" + row.evaluatedBoxes : undefined });
     })().catch(() => { /* Optional archive metrics can be unavailable for older runs. */ });
     return () => { active = false; };
-  }, [hasDetails, queueId, runId, run, stage, referencePath, reference]);
+  }, [hasDetails, queueId, runId, run, step, stage, referencePath, reference]);
 
   const archivedReview = /(?:^| · )待(?:人工)?复核 (\d+) 张/.exec(run.summary || "")?.[1];
   const failed = run.status === "失败" || run.failed > 0;
@@ -884,7 +882,7 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
         <dd style={{ margin: 0, fontVariantNumeric: "tabular-nums" }}><strong>{value}</strong></dd>
       </div>)}
     </dl>
-    {step === "jasna" && jasnaDetails && <JasnaBenchmarkResults details={jasnaDetails} />}
+    {step === "jasna" && runId && <JasnaBenchmarkResults queueId={queueId} runId={runId} label={run.label} />}
     {step !== "jasna" && <footer className="game-benchmark-run-summary-foot">
       <button type="button" className="unity-btn" onClick={() => void openBenchmarkReview({
         kind: "benchmark-review", queueId, scope, step, label: benchmarkTargetLabel(step), itemUnit,
@@ -1018,8 +1016,10 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
             <span>启用</span>
           </label>
           <label className="game-benchmark-editor-name">名称
-            <input aria-label={"第 " + (index + 1) + " 项名称"} value={config.label}
+            {step === "jasna" ? <textarea rows={1} aria-label={"第 " + (index + 1) + " 项名称"} value={config.label}
               onChange={event => update(config.id, previous => ({ ...previous, label: event.target.value }))} />
+              : <input aria-label={"第 " + (index + 1) + " 项名称"} value={config.label}
+                onChange={event => update(config.id, previous => ({ ...previous, label: event.target.value }))} />}
           </label>
         {step === "jasna" && <JasnaBenchmarkConfigFields config={config} scope={(resultQueueId ? "task-" + resultQueueId : "draft") + "-" + config.id} locked={locked} />}
         </div>
@@ -1435,7 +1435,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
          </summary>
          <BenchmarkDetailRows rows={parameters} fixedLabels />
          {taskStep === "jasna" && result.performance.taskId &&
-           <JasnaBenchmarkArchive queueId={task.id} runId={result.performance.taskId} />}
+           <JasnaBenchmarkResults queueId={task.id} runId={result.performance.taskId} label={result.label} />}
          {result.detail && <p>{result.detail}</p>}
          <BenchmarkRunMeasurements result={result} formal={formal} />
          <RunPerformanceDetails run={result.performance} source={formal ? "formal" : "benchmark"} />

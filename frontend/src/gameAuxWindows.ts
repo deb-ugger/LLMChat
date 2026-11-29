@@ -10,7 +10,7 @@ export type GameConfigurationSetup = {
   kind: "configuration"; scope: string; models: string[]; current: GameTestConfiguration; initialPart: "text" | "images";
 };
 export type GameBenchmarkReviewSetup = {
-  kind: "benchmark-review"; queueId: string; scope?: string; step?: string; label: string; itemUnit: "条" | "张"; formal?: boolean;
+  kind: "benchmark-review"; queueId: string; runId?: string; scope?: string; step?: string; label: string; itemUnit: "条" | "张"; formal?: boolean;
 };
 export type GameAuxOpenSetup = GameHelpSetup | GameConfigurationSetup | GameBenchmarkReviewSetup;
 export type GameAuxSetup = GameAuxOpenSetup & { session: string };
