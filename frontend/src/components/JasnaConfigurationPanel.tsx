@@ -126,12 +126,34 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   function imageNumber(field: JasnaNumericField) {
     const flag = field === "steps" ? "--sd15-steps" : field === "strength" ? "--sd15-strength" : "--sd15-seed";
     if (!offered(cliField(flag))) return null;
-    const input = (<input aria-label={numericSettings[field].label} type="text" inputMode={field === "strength" ? "decimal" : "numeric"} value={drafts[field]} disabled={busy}
+    const input = field === "steps" ? <span className="jasna-field-range">
+      <input aria-label={numericSettings.steps.label} type="range" min={numericSettings.steps.min} max={numericSettings.steps.max}
+        step={numericSettings.steps.integer ? 1 : "any"} value={drafts.steps} disabled={busy} aria-valuetext={drafts.steps}
+        aria-invalid={!!errors.steps} aria-describedby={errors.steps ? numericId + "steps-error" : undefined}
+        onInput={event => editNumber("steps", event.currentTarget.value)} onPointerUp={() => finishNumber("steps")}
+        onKeyUp={() => finishNumber("steps")} onBlur={() => finishNumber("steps")} />
+      <span className="jasna-range-value" aria-hidden="true">{drafts.steps}</span>
+    </span> : <input aria-label={numericSettings[field].label} type="text" inputMode={field === "strength" ? "decimal" : "numeric"} value={drafts[field]} disabled={busy}
         aria-invalid={!!errors[field]} aria-describedby={errors[field] ? numericId + field + "-error" : undefined}
-        onChange={event => editNumber(field, event.target.value)} onBlur={() => finishNumber(field)} />);
+        onChange={event => editNumber(field, event.target.value)} onBlur={() => finishNumber(field)} />;
     return <label className="jasna-field" key={field} data-cli={flag}><span className="jasna-label-row">{numericSettings[field].label}{renderHelp(cliField(flag), numericSettings[field].label)}</span>
       {field === "seed" ? renderSeedControl(input, "image", busy) : input}
       {errors[field] && <small className="jasna-field-error" id={numericId + field + "-error"} role="alert">{errors[field]}</small>}
+    </label>;
+  }
+  function variantsRange() {
+    const field = cliField("--sd15-variants"), bounds = jasnaFieldBounds(field, options);
+    const value = String(jasnaFieldValue(field, options));
+    return <label className="jasna-field" data-cli={field.flag}>
+      <span className="jasna-label-row">{field.label}{renderHelp(field)}</span>
+      <span className="jasna-field-range">
+        <input type="range" aria-label={field.label} min={bounds.min} max={bounds.max} step={1} value={value} aria-valuetext={value}
+          disabled={busy || !jasnaFieldEnabled(field, effectiveOptions)} aria-invalid={!!cliErrors[field.flag]}
+          aria-describedby={cliErrors[field.flag] ? numericId + field.flag + "-error" : undefined}
+          onInput={event => changeCli(field.flag, event.currentTarget.value)} onBlur={() => finishCliNumber(field)} />
+        <span className="jasna-range-value" aria-hidden="true">{value}</span>
+      </span>
+      {cliErrors[field.flag] && <small id={numericId + field.flag + "-error"} className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
     </label>;
   }
   function renderSplit() {
@@ -201,15 +223,28 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         {renderFields(["--codec","--cq","--sharpen","--retarget-high-fps","--frame-generation","--fmp4","--lut","--encoder-settings","--working-directory","--post-export-video-command"])}
       </>)}
     </section>;
-    if (tab === "图片") return <section className="jasna-official-section">
-      {renderTypeBlock("image", <>
-      <p className="jasna-model-note">静态图片会自动使用：Jasna 找到马赛克，并用 SD 1.5 模型重绘。视频会忽略这些设置。</p>
-      <div className="jasna-model-status-row"><span>模型{renderHelp(cliField("--image-restoration-model-name"))}</span><span>{readOnly ? "SD 1.5" : models?.models.find(model => model.name === "SD 1.5")?.installed ? "已安装 ✓" : "尚未安装或未检查"}</span></div>
-      <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>
-      <div className="jasna-fields jasna-param-grid">{imageNumber("steps")}{imageNumber("strength")}{offered(cliField("--sd15-variants")) && renderCli(cliField("--sd15-variants"))}</div>
-      <div className="jasna-fields">{imageNumber("seed")}{offered(cliField("--sd15-freeu")) && renderCli(cliField("--sd15-freeu"))}</div>
-      </>)}
-    </section>;
+    if (tab === "图片") {
+      const model = models?.models.find(item => item.name === "SD 1.5");
+      return <section className="jasna-official-section">
+        <section className="jasna-type-block jasna-type-block-image" aria-label="图片参数">
+          <header className="jasna-image-list-head">
+            <div><h3>图片处理</h3><span className="jasna-install-chip" role="status"
+              data-tone={model ? model.installed ? "ok" : "warn" : "unknown"}
+              data-tooltip={model && !model.installed ? "缺少：" + model.missing.join("、") : undefined}>
+              {model ? model.installed ? "SD 1.5 文件已安装" : "SD 1.5 需下载或更新" : "SD 1.5 尚未检查"}
+            </span></div>
+            <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>
+          </header>
+          <div className="jasna-image-list">
+            {offered(cliField("--sd15-steps")) && <div className="jasna-image-list-row" data-field="steps">{imageNumber("steps")}</div>}
+            {offered(cliField("--sd15-variants")) && <div className="jasna-image-list-row" data-field="variants">{variantsRange()}</div>}
+            {offered(cliField("--sd15-strength")) && <div className="jasna-image-list-row" data-field="strength">{imageNumber("strength")}</div>}
+            {offered(cliField("--sd15-freeu")) && <div className="jasna-image-list-row" data-field="freeu">{renderCli(cliField("--sd15-freeu"))}</div>}
+            {offered(cliField("--sd15-seed")) && <div className="jasna-image-list-row" data-field="seed">{imageNumber("seed")}</div>}
+          </div>
+        </section>
+      </section>;
+    }
     const otherFields = jasnaCliFields.filter(field => jasnaFieldPlacement(field).tab === "其他");
     return <section className="jasna-official-section">
       <div className="jasna-fields">{otherFields.filter(field => jasnaFieldPlacement(field).scope === "common").map(renderCli)}</div>
