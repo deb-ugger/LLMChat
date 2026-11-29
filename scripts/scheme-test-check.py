@@ -59,7 +59,7 @@ class SchemeContracts(unittest.TestCase):
             self.assertIn("模型权重路径", value["missing"])
 
 class JasnaContracts(unittest.TestCase):
-    def test_scheme_image_uses_official_preview_and_only_changes_selected_pixels(self):
+    def test_scheme_image_keeps_official_result_without_hard_mask_edges(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);image=Image.new("RGBA",(30,20),(40,50,60,123));encoded=io.BytesIO();image.save(encoded,"PNG")
             generated=root/"generated.png";Image.new("RGB",image.size,"red").save(generated)
@@ -71,22 +71,34 @@ class JasnaContracts(unittest.TestCase):
                 with contextlib.redirect_stdout(output):worker.run(data)
                 value=json.loads(output.getvalue())["value"]
                 result=np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(value["image"]))))
-                mask=worker.selected_mask(image,data["regions"]);original=np.asarray(image)
-                np.testing.assert_array_equal(result[~mask],original[~mask]);np.testing.assert_array_equal(result[:,:,3],original[:,:,3])
-                np.testing.assert_array_equal(result[mask,:3],np.broadcast_to([255,0,0],result[mask,:3].shape))
+                original=np.asarray(image)
+                np.testing.assert_array_equal(result[:,:,3],original[:,:,3])
+                np.testing.assert_array_equal(result[:,:,:3],np.broadcast_to([255,0,0],result[:,:,:3].shape))
                 profile=preview.call_args.args[0];self.assertEqual(profile["seed"],111);self.assertEqual(profile["steps"],30)
                 self.assertEqual(profile["strength"],.5);self.assertFalse(profile["cli"]["--sd15-freeu"])
                 source=Path(profile["input"]);stamp=source.stat().st_mtime_ns
                 worker.jasna_scheme_image(data);self.assertEqual(source.stat().st_mtime_ns,stamp)
 
-    def test_scheme_image_rejects_missing_masks_and_multiple_candidates_before_starting(self):
+    def test_scheme_image_rejects_multiple_candidates_before_starting(self):
         encoded=io.BytesIO();Image.new("RGBA",(12,10),"white").save(encoded,"PNG")
-        data={"image":worker.base64.b64encode(encoded.getvalue()).decode(),"regions":[],"profile":{}}
+        data={"image":worker.base64.b64encode(encoded.getvalue()).decode(),"regions":[],"profile":{"cli":{"--sd15-variants":"2"}}}
         with patch.object(worker,"jasna_preview") as preview:
-            with self.assertRaisesRegex(ValueError,"蒙版"):worker.jasna_scheme_image(data)
-            data.update(regions=[{"box":[1,1,5,5]}],profile={"cli":{"--sd15-variants":"2"}})
             with self.assertRaisesRegex(ValueError,"变体数量"):worker.jasna_scheme_image(data)
             preview.assert_not_called()
+
+    def test_scheme_image_without_masks_uses_auto_detection_and_preserves_alpha(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);original=Image.new("RGBA",(12,10),(40,50,60,123));original.putpixel((0,0),(4,5,6,0))
+            encoded=io.BytesIO();original.save(encoded,"PNG")
+            generated=root/"generated.png";Image.new("RGB",original.size,"red").save(generated)
+            data={"image":worker.base64.b64encode(encoded.getvalue()).decode(),"regions":[],"profile":{"seed":111,"stateDirectory":str(root/"state")}}
+            with patch.object(worker,"jasna_preview",return_value={"path":str(generated),"log":"automatic"}) as preview:
+                value=worker.jasna_scheme_image(data)
+            preview.assert_called_once()
+            pixels=np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(value["image"]))))
+            before=np.asarray(original);opaque=before[:,:,3]>0
+            np.testing.assert_array_equal(pixels[opaque,:3],np.broadcast_to([255,0,0],pixels[opaque,:3].shape))
+            np.testing.assert_array_equal(pixels[:,:,3],before[:,:,3]);np.testing.assert_array_equal(pixels[~opaque],before[~opaque])
 
     def test_official_online_and_offline_activation(self):
         for message in ("Active offline", "Active online; offline devices: 1"):
@@ -693,10 +705,10 @@ class JasnaBatchContracts(unittest.TestCase):
         return {"executable":sys.executable,"stateDirectory":str(root/"state"),"operation":"scheme-image-batch",
                 "model":"ltx","seed":111,"steps":30,"strength":.5,"cli":{"--sd15-freeu":False},"jobs":jobs}
 
-    def test_scheme_queue_batches_uncached_images_and_keeps_per_image_masks(self):
+    def test_scheme_queue_batches_images_without_cutting_native_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.scheme_profile(root)
-            # The same pixels with a different mask share inference, but retain separate results.
+            # Test-page masks do not change the native Jasna result or its cache.
             profile["jobs"].append({**profile["jobs"][0],"id":"same-pixels","regions":[{"box":[7,2,10,7]}]})
             originals={job["id"]:np.asarray(Image.open(job["input"]).convert("RGBA")) for job in profile["jobs"]}
             commands=[]
@@ -710,12 +722,28 @@ class JasnaBatchContracts(unittest.TestCase):
             returned={event["id"]:event["result"] for event in events if "result" in event}
             for job in profile["jobs"]:
                 pixels=np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(returned[job["id"]]["image"]))))
-                original=originals[job["id"]];mask=worker.selected_mask(Image.fromarray(original),job["regions"])
-                np.testing.assert_array_equal(pixels[~mask],original[~mask]);np.testing.assert_array_equal(pixels[:,:,3],original[:,:,3])
-                np.testing.assert_array_equal(pixels[mask,:3],np.broadcast_to([77,88,99],pixels[mask,:3].shape))
+                original=originals[job["id"]]
+                np.testing.assert_array_equal(pixels[:,:,3],original[:,:,3])
+                np.testing.assert_array_equal(pixels[:,:,:3],np.broadcast_to([77,88,99],pixels[:,:,:3].shape))
             profile=self.scheme_profile(root)
             with patch.object(worker,"run_jasna_command") as process: cached=worker.jasna_scheme_image_batch(profile)
             process.assert_not_called();self.assertTrue(all("error" not in item for item in cached["items"]))
+
+    def test_scheme_queue_accepts_images_without_manual_masks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.scheme_profile(root)
+            for job in profile["jobs"]: job["regions"]=[]
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                value=worker.jasna_scheme_image_batch(profile)
+            self.assertEqual(len(commands),1);self.assertTrue(all("error" not in item for item in value["items"]))
+            events=[json.loads(call.args[1].removeprefix("JASNA_SCHEME_ITEM ")) for call in self.events.call_args_list if str(call.args[1]).startswith("JASNA_SCHEME_ITEM ")]
+            results=[event["result"] for event in events if "result" in event]
+            self.assertEqual(len(results),2)
+            for result,alpha in zip(results,(120,255)):
+                pixels=np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(result["image"]))))
+                np.testing.assert_array_equal(pixels[:,:,:3],np.broadcast_to([77,88,99],pixels[:,:,:3].shape))
+                self.assertTrue((pixels[:,:,3]==alpha).all())
 
     def test_scheme_batch_reuses_single_image_cache_and_reports_bad_items(self):
         with tempfile.TemporaryDirectory() as directory:

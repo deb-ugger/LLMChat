@@ -503,10 +503,6 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
               const boxes = (history[sample.image.id]?.masks ?? initialMasks(sample)).map(mask => mask.box);
               const base = { id: crypto.randomUUID(), image: sample.image, engine, seed, source, boxes,
                 jasnaOptions: structuredClone({ ...jasnaOptions, seed }) };
-              if (!boxes.length) {
-                setResults(previous => [...previous, { ...base, seconds: 0, error: "请先在原图上添加蒙版，或先运行 hent-AI 检测" }]);
-                continue;
-              }
               pending.set(base.id, base); jobs.push({ id: base.id, source, boxes });
             } catch (error) {
               controller.signal.throwIfAborted();

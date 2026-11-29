@@ -917,11 +917,12 @@ def jasna_scheme_source(original, profile):
     return source
 
 
-def jasna_scheme_result(source, generated, regions):
+def jasna_scheme_result(source, generated):
     with Image.open(source) as image:
         original=image.convert("RGBA")
     with Image.open(generated) as image:
-        result=paste_selected(original,image,selected_mask(original,regions))
+        # Preserve the native repair and source alpha; test masks must not crop its transitions.
+        result=paste_selected(original,image,np.asarray(original)[:,:,3]>0)
     output=io.BytesIO();result.save(output,"PNG")
     return {"image":base64.b64encode(output.getvalue()).decode("ascii")}
 
@@ -929,12 +930,11 @@ def jasna_scheme_result(source, generated, regions):
 def jasna_scheme_image(data):
     profile=data["profile"]
     original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
-    selected_mask(original,data["regions"])
     if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
     source=jasna_scheme_source(original,profile)
     preview=jasna_preview({**profile,"input":str(source)})
-    return {**jasna_scheme_result(source,preview["path"],data["regions"]),"log":preview["log"]}
+    return {**jasna_scheme_result(source,preview["path"]),"log":preview["log"]}
 
 
 def jasna_scheme_image_batch(profile):
@@ -949,7 +949,7 @@ def jasna_scheme_image_batch(profile):
         try:
             if error: raise RuntimeError(error)
             item=prepared[identifier];plan=item["plan"]
-            result=jasna_scheme_result(plan["source"],generated or plan["output"],item["regions"])
+            result=jasna_scheme_result(plan["source"],generated or plan["output"])
             if generated: Path(generated).replace(plan["output"])
             jasna_write_preview_index(plan)
         except Exception as failure: result={"error":str(failure)}
@@ -963,10 +963,9 @@ def jasna_scheme_image_batch(profile):
                 if path.resolve().parent != uploads: raise ValueError("批处理图片必须位于 Jasna 暂存目录")
                 staged.add(path)
                 with Image.open(path) as image: original=image.convert("RGBA")
-                selected_mask(original,job["regions"])
                 source=jasna_scheme_source(original,profile)
                 plan=jasna_preview_plan({**profile,"input":str(source)})
-                prepared[identifier]={"plan":plan,"regions":job["regions"]}
+                prepared[identifier]={"plan":plan}
                 if plan["output"].is_file(): complete(identifier)
                 else: missing.setdefault(plan["key"],[]).append(identifier)
             except Exception as error: complete(identifier,error)

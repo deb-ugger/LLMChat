@@ -9,7 +9,7 @@ export const externalSchemes = [
   { id: "hentai", label: "hent-AI · ONNX 检测", description: "使用 Aletheia 转换的 Mask R-CNN 权重。检测框可用于其他修复方案。" },
   { id: "codeformer", label: "CodeFormer", description: "人脸补全实验，输入应为对齐的人脸。需要 codeformer_inpainting.pth。" },
   { id: "lada", label: "Lada · 单图实验", description: "使用 BasicVSR++ 权重，以重复帧运行单图实验，不包含真实时序信息。" },
-  { id: "jasna", label: "Jasna", description: "SD 1.5 自动检测修复，按测试蒙版回贴；需要官方程序与支持者授权。" },
+  { id: "jasna", label: "Jasna", description: "SD 1.5 自动检测修复，无需预先添加蒙版；需要官方程序与支持者授权。" },
 ] as const;
 export type ExternalScheme = typeof externalSchemes[number]["id"];
 export type SchemeId = MosaicModel | ExternalScheme;

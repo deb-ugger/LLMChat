@@ -284,6 +284,7 @@ try {
   await jasnaPopup.evaluate(()=>{window.pendingModels.find(item=>item.executable==='E:/missing-slow/jasna.exe').resolve();window.holdModels=false;});
   await jasnaPopup.waitForTimeout(50);assert.equal(await jasnaPopup.getByText('SD 1.5 文件已安装',{exact:true}).count(),1,'late checks from a previous program cannot replace current installation status');
   assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/测试种子.*同步更新/);
+  assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/无需预先添加蒙版.*不按测试蒙版裁切/);
   assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
   await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).evaluate(input=>{input.value='33';input.dispatchEvent(new Event('input',{bubbles:true}));});await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).press('Tab');
   for(const [label,value]of [['强度','0.5'],['种子','111']]){const input=jasnaPopup.getByRole('textbox',{name:label,exact:true});await input.fill(value);await input.press('Tab');}
@@ -292,7 +293,7 @@ try {
   await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="测试种子"]')?.value==='111');assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
   await jasnaPopup.close();
   for(const checkbox of await page.locator('.scheme-test-scheme-select input[type=checkbox]').all())await checkbox.uncheck();
-  await jasnaRow.getByRole('checkbox').check();await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture');await page.waitForFunction(()=>document.querySelectorAll('.scheme-test-browser .scheme-test-tile').length===48);await rows().first().locator('.training-dataset-sample').click();await page.waitForFunction(()=>document.querySelector('.training-dataset-editor-identity strong')?.textContent==='same.png');await stage().locator('rect[data-mosaic-box]').first().waitFor();
+  await jasnaRow.getByRole('checkbox').check();assert.equal(await stage().locator('rect[data-mosaic-box]').count(),0,'uploaded image starts without a manual mask');
   await page.getByRole('button',{name:'环境检测',exact:true}).click();await page.getByRole('status').filter({hasText:'环境检测完成：1 个通过，0 个待处理'}).waitFor();
   assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').innerText(),'就绪');assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').getAttribute('data-tone'),'ok');assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').getAttribute('title'),'官方程序与授权就绪');
   await page.evaluate(()=>window.holdScheme=true);
@@ -317,7 +318,7 @@ try {
   assert.deepEqual(await statusLayout(),beforeStatus,'clearing status keeps the image position');
   await page.evaluate(()=>{window.holdScheme=false;window.finishScheme();});
   await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
-  const jasnaRun=(await page.evaluate(()=>window.runs)).at(-1);assert.ok(jasnaRun,JSON.stringify(await page.locator('.scheme-result.is-error').allTextContents()));assert.equal(jasnaRun.engine,'jasna');assert.equal(jasnaRun.seed,111);assert.equal(jasnaRun.jasna.options.steps,33);assert.equal(jasnaRun.jasna.options.strength,.5);assert.equal(jasnaRun.jasna.options.cli['--sd15-freeu'],false);
+  const jasnaRun=(await page.evaluate(()=>window.runs)).at(-1);assert.ok(jasnaRun,JSON.stringify(await page.locator('.scheme-result.is-error').allTextContents()));assert.equal(jasnaRun.engine,'jasna');assert.deepEqual(jasnaRun.boxes,[],'Jasna receives images without requiring a separate mask');assert.equal(jasnaRun.seed,111);assert.equal(jasnaRun.jasna.options.steps,33);assert.equal(jasnaRun.jasna.options.strength,.5);assert.equal(jasnaRun.jasna.options.cli['--sd15-freeu'],false);
   if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,'-jasna-scheme.png')});
 
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);

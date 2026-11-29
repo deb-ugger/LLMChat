@@ -93,7 +93,7 @@ export function JasnaSchemeConfigurationWindow() {
   }
   const close=()=>{if(isTauri())void getCurrentWindow().close();else window.close();};
   return <AuxiliaryWindowChrome title="Jasna 方案测试配置"><main className="jasna-history-window">
-    <header className="jasna-history-metadata"><p>使用 SD 1.5 自动检测修复，按测试蒙版回贴。每次比较一张结果。</p>
+    <header className="jasna-history-metadata"><p>使用 SD 1.5 自动检测修复，无需预先添加蒙版；使用完整修复结果，不按测试蒙版裁切。每次比较一张结果。</p>
       <p>Jasna 使用方案测试页面顶部的“测试种子”；在此修改种子并保存后，会同步更新测试页的种子。</p>
       <details><summary>程序与运行环境</summary><div className="jasna-fields">{(["executable","python"] as const).map(field=><label className="jasna-field" key={field}>{field==="executable"?"Jasna 程序":"Python 程序"}
         <input aria-label={field==="executable"?"Jasna 测试程序":"Jasna 测试 Python"} value={config[field]} disabled={pending} onChange={event=>setConfig(previous=>({...previous,[field]:event.target.value}))}/><button type="button" className="unity-btn" disabled={pending} onClick={()=>void browse(field)}>选择程序</button></label>)}</div></details>
