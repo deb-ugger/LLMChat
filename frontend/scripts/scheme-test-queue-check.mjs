@@ -28,9 +28,10 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   await queued().first().getByRole("button",{name:"查看",exact:true}).click();await page.getByRole("dialog").waitFor();await page.getByRole("button",{name:"关闭图片",exact:true}).click();
   if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/scheme-test-queue-open.png")});
   await page.getByRole("button",{name:"关闭图片查看",exact:true}).click();assert.equal(await browse().count(),0);assert.equal(await queued().count(),2);
+  assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"","closing the viewer clears its dataset selection");
   await page.getByRole("button",{name:"测试任务队列",exact:true}).click();await page.waitForFunction(()=>window.runs.length===2);await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
-  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");assert.equal(await queued().count(),2,"changing sources preserves the queue");
-  await page.getByRole("button",{name:"关闭图片查看",exact:true}).click();
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");await rows().first().waitFor();
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");assert.equal(await queued().count(),2,"changing sources preserves the queue");assert.equal(await browse().count(),0,"the first dataset option closes the viewer");
   if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/scheme-test-queue-closed.png")});
   await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();await queued().nth(1).waitFor();
   assert.equal(await browse().count(),0,"closed source viewer is restored");assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"");
@@ -44,6 +45,8 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   await browse().getByRole("button",{name:"加入任务队列",exact:true}).click();await queued().first().waitFor();
   await queued().first().locator(".training-dataset-sample").click({button:"right"});await page.getByRole("menuitem",{name:"在文件夹中打开",exact:true}).click();
   assert.equal((await page.evaluate(()=>window.revealed)).at(-1),"E:/uploads/new.png","native uploads retain the full original path");
+  assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"__local_uploads__","uploads have an explicit source, leaving the first option for closing");
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");assert.equal(await browse().count(),0);assert.equal(await queued().count(),1);
   assert.deepEqual(errors,[]);await page.evaluate(()=>window.closeSafely());await page.close();
 
   page=await context.newPage();page.on("pageerror",error=>errors.push(error.message));await page.goto("http://localhost:14277/");
@@ -63,10 +66,15 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   assert.equal((await page.evaluate(()=>window.revealed)).at(-1),"E:/datasets/set/images/hash-0.png");
   if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/jasna-dataset-picker.png")});
   await jasnaBrowse().getByRole("button",{name:"关闭图片查看",exact:true}).click();assert.equal(await jasnaBrowse().count(),0);assert.equal(await page.locator(".jasna-queue-item").count(),1);
+  assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"");
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");await jasnaBrowse().locator(".scheme-test-tile").first().waitFor();
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");assert.equal(await jasnaBrowse().count(),0,"Jasna also closes when the first option is chosen");assert.equal(await page.locator(".jasna-queue-item").count(),1);
   await page.evaluate(()=>window.closeSafely());await page.close();
   page=await context.newPage();page.on("pageerror",error=>errors.push(error.message));await page.goto("http://localhost:14277/");await page.addScriptTag({content:javascript});
   await page.locator(".jasna-queue-item").waitFor();assert.equal(await page.locator(".jasna-dataset-browser").count(),0);
-  await page.getByRole("button",{name:"图片查看",exact:true}).click();await page.locator(".jasna-dataset-browser .scheme-test-tile").first().waitFor();
+  assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"","a closed viewer restores with the placeholder selected");
+  await page.getByRole("button",{name:"图片查看",exact:true}).click();await page.keyboard.press("Escape");assert.equal(await jasnaBrowse().count(),0,"opening the chooser does not show an empty browser");
+  await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");await page.locator(".jasna-dataset-browser .scheme-test-tile").first().waitFor();
   assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"fixture");
   for(const width of [1440,1024,650]){await page.setViewportSize({width,height:1080});assert.ok(await page.locator(".jasna-page").evaluate(n=>n.scrollWidth<=n.clientWidth+1));}
   assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);

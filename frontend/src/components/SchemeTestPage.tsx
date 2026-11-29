@@ -13,7 +13,7 @@ import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments,
 import { schemeResultBalancedRows } from "../benchmark/schemeResultLayout";
 import { readSchemeTestSession, saveSchemeTestSession, type SchemeTestSession, type SchemeTestResult, type SchemeMaskHistory, type SchemeQueuedImage, type SchemeImageFilter } from "../benchmark/schemeTestSession";
 import { SchemeImageQueue } from "./SchemeImageQueue";
-import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples } from "./DatasetImagePicker";
+import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples, localUploadSource, openDatasetSourcePicker } from "./DatasetImagePicker";
 import { registerAppCloseGuard } from "../appClose";
 import { mosaicDefaultSteps, type MosaicBox } from "../gameMosaic";
 import { sha256Hex } from "../fileFingerprint";
@@ -160,18 +160,19 @@ export function SchemeTestPage() {
 
 function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null }) {
   const id = useId();
+  const initialBrowserOpen = initial?.browserOpen !== false && (!!initial?.path || !!initial?.uploads.length);
   const [catalog, setCatalog] = useState(readDatasetCatalog);
-  const [path, setPath] = useState(initial?.path ?? "");
+  const [path, setPath] = useState(initialBrowserOpen ? initial?.path ?? "" : "");
   const [dataset, setDataset] = useState<TrainingDataset>();
-  const [loading, setLoading] = useState(!!initial?.path);
+  const [loading, setLoading] = useState(initialBrowserOpen && !!initial?.path);
   const [uploads, setUploads] = useState<UploadSample[]>(() => (initial?.uploads ?? []).map(value => ({ ...value, read: async () => value.blob })));
   const [queue, setQueue] = useState<SchemeQueuedImage[]>(initial?.queue ?? []);
   const [queueSelected, setQueueSelected] = useState(() => new Set(initial?.queueSelected ?? []));
-  const [browserOpen, setBrowserOpen] = useState(initial?.browserOpen ?? true);
+  const [browserOpen, setBrowserOpen] = useState(initialBrowserOpen);
   const [imageFilter, setImageFilter] = useState<SchemeImageFilter>(initial?.imageFilter ?? "all");
   const [adding, setAdding] = useState(false), [runningId, setRunningId] = useState("");
   const [activeId, setActiveId] = useState(initial?.activeId ?? "");
-  const [selected, setSelected] = useState(() => new Set(initial?.selected ?? []));
+  const [selected, setSelected] = useState(() => new Set(initialBrowserOpen ? initial?.selected ?? [] : []));
   const [engines, setEngines] = useState(() => new Set<SchemeId>(initial?.engines.filter(engine => schemeChoices.some(choice => choice.id === engine)) ?? ["illustrious-line-refine"]));
   const [environments, setEnvironments] = useState<SchemeEnvironments>(readSchemeEnvironments);
   const [detectedPythons, setDetectedPythons] = useState<string[]>([]);
@@ -244,6 +245,10 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
       .catch(error => showAppNotice("注册方案测试保存流程失败：" + String(error), "error"));
     return () => { live = false; unregister?.(); };
   }, []);
+  function changeDataset(value: string) {
+    const local = value === localUploadSource;
+    setPath(local ? "" : value); setDataset(undefined); setSelected(new Set()); setPage(0); setBrowserOpen(local || !!value);
+  }
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null), keyboardFocus = useRef<"list" | "canvas" | undefined>(undefined);
   useEffect(() => {
@@ -286,7 +291,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   useEffect(() => {
     let live = true;
     setDataset(undefined);
-    if (!path) return;
+    if (!path) { setLoading(false); return; }
     setLoading(true);
     void openTrainingDataset(path, catalog.find(item => item.path === path)?.workId).then(value => {
       if (live) setDataset(value);
@@ -610,10 +615,11 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
       </button>
       <div className="scheme-test-source-controls">
       <button type="button" className="chat-icon-button" aria-label={browserOpen ? "收起图片查看" : "打开图片查看"} aria-expanded={browserOpen} aria-controls={id + "-image-list"}
-        data-tooltip={browserOpen ? "收起图片查看" : "打开图片查看"} onClick={() => setBrowserOpen(open => !open)}><FeatureIcon feature="folder" size={19} /></button>
-      <div className="scheme-test-source-field"><DatasetSourceSelect catalog={catalog} value={path} disabled={busy || loading || adding} onChange={value => {
-        setPath(value); setDataset(undefined); setSelected(new Set()); setPage(0); setBrowserOpen(true);
-      }} /></div>
+        data-tooltip={browserOpen ? "收起图片查看" : "打开图片查看"} disabled={!browserOpen && (busy || loading || adding)} onClick={event => {
+          if (browserOpen) changeDataset(""); else openDatasetSourcePicker(event.currentTarget);
+        }}><FeatureIcon feature="folder" size={19} /></button>
+      <div className="scheme-test-source-field"><DatasetSourceSelect catalog={catalog} value={browserOpen && !path && uploads.length ? localUploadSource : path}
+        uploadCount={uploads.length} disabled={busy || loading || adding} onChange={changeDataset} /></div>
       <button type="button" className="unity-btn" disabled={busy || loading || adding} onClick={() => void chooseUploads()}>上传图片</button>
       <input ref={input} type="file" accept="image/*" multiple hidden onChange={event => { void upload(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
       <span className="scheme-test-source-stat">{samples.length} 张 · 已选 {selected.size} 张 · 队列 {queue.length} 张</span>
@@ -732,7 +738,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
           search={search} onSearch={value => { setSearch(value); setPage(0); }} filter={imageFilter}
           onFilter={value => { setImageFilter(value as SchemeImageFilter); setPage(0); }} page={currentPage} pages={pageCount} onPage={setPage}
           busy={busy || loading || packing} adding={adding} canAdd={samples.some(sample => selected.has(sample.image.id) && !queuedIds.has(sample.image.id))}
-          onAdd={() => void addToQueue()} onClose={() => setBrowserOpen(false)} onDownload={() => void downloadSelected()} /> : null}>
+          onAdd={() => void addToQueue()} onClose={() => changeDataset("")} onDownload={() => void downloadSelected()} /> : null}>
         <div className="training-dataset-detail scheme-test-detail">
           <div className="scheme-test-actions" role="toolbar" aria-label="方案测试操作">
             <div className="scheme-test-actions-group">

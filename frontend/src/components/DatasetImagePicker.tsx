@@ -11,11 +11,18 @@ export type DatasetBrowseSample = { image: AnnotatedImage; read: TrainingDataset
 export const datasetBrowseSamples = (dataset: TrainingDataset): DatasetBrowseSample[] => dataset.data.images.map(image => ({ image, read: dataset.data.read,
   sourcePath: dataset.reference.path.replaceAll("\\", "/").replace(/[^/]+$/, "") + "images/" + image.sourceHash + ".png" }));
 
-export function DatasetSourceSelect({ catalog, value, disabled, onChange }: {
-  catalog: DatasetReference[]; value: string; disabled?: boolean; onChange: (path: string) => void;
+export const localUploadSource = "__local_uploads__";
+export function openDatasetSourcePicker(button: HTMLButtonElement) {
+  button.parentElement?.querySelector<HTMLSelectElement>(".dataset-picker-source select")?.showPicker();
+}
+
+export function DatasetSourceSelect({ catalog, value, disabled, onChange, uploadCount = 0 }: {
+  catalog: DatasetReference[]; value: string; disabled?: boolean; onChange: (path: string) => void; uploadCount?: number;
 }) {
   return <label className="dataset-picker-source"><select aria-label="数据集" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-    <option value="">选择已有数据集</option>{catalog.map(item => <option key={item.path} value={item.path}>{item.displayTitle || item.title} · {item.count} 张</option>)}
+    <option value="">选择已有数据集</option>
+    {!!uploadCount && <option value={localUploadSource}>本地上传 · {uploadCount} 张</option>}
+    {catalog.map(item => <option key={item.path} value={item.path}>{item.displayTitle || item.title} · {item.count} 张</option>)}
   </select></label>;
 }
 
