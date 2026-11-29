@@ -1,15 +1,22 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import cliSchema from "./jasnaCliOptions.json";
 
-export type JasnaConfig = { executable: string; python: string; outputDirectory: string };
+export type JasnaConfig = { executable: string; python: string; outputDirectory: string; stateDirectory?: string };
 export type JasnaOptions = { steps: number; strength: number; seed: number; model: string;
-  secondary: string; ltxModel?: string; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
+  secondary: string; ltxModel?: string;
+  fileConflict?: "auto_rename" | "overwrite" | "skip"; outdatedProgress?: "ask" | "start_over" | "skip";
+  sameAsInput?: boolean; decoder?: "auto" | "vali" | "pyav-hw" | "pyav-sw"; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
 export type JasnaCliField = { flag: string; label: string; type: string; default: string | number | boolean | null;
   group: string; scope: string; description: string; choices?: (string | number)[]; min?: number; max?: number; negatable?: boolean };
 export const jasnaCliFields = cliSchema as JasnaCliField[];
 export const jasnaVideoModels = ["basicvsrpp", "ltx-basic", "ltx", "ltx-4step", "ltx-8step", "ltx-undistilled"];
 export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX · 标准", "LTX · 良好", "LTX · 高", "LTX · 最高"];
-export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean };
+export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none", cli: { "--output-pattern": "{original}_restored.mp4" },
+  fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process" };
+export type JasnaView = "simple" | "advanced" | "expert";
+export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean; skipped?: boolean; cacheKey?: string };
+export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
+export type JasnaModelStatus = { models: { name: string; installed: boolean; missing: string[] }[]; directory: string };
 export function jasnaFieldEnabled(field: JasnaCliField, options: JasnaOptions) {
   const flag = field.flag, cli = options.cli ?? {}, ltx = options.model.startsWith("ltx");
   const stream = options.operation === "stream", split = ltx && !!cli["--ltx-auto-split"], segments = !!cli["--segments"];
@@ -54,6 +61,7 @@ export async function loadJasnaConfig(): Promise<JasnaConfig> {
   let saved: Partial<JasnaConfig> = {};
   try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { /* Use the installed defaults. */ }
   return { executable: saved?.executable || installed?.executable || "", python: saved?.python || installed?.python || "",
+    stateDirectory: value.softwareDirectory.replace(/[\\/]$/, "") + "/jasna-state",
     outputDirectory: saved?.outputDirectory || value.softwareDirectory.replace(/[\\/]$/, "") + "/jasna-output" };
 }
 function argumentsFor(config: JasnaConfig) {
@@ -66,7 +74,7 @@ export async function inspectJasna(config: JasnaConfig) {
   });
 }
 export async function processJasna(config: JasnaConfig, input: string, options: JasnaOptions, promptId: string,
-  onProgress: (message: string) => void, task: { outputToken?: string; resume?: boolean } = {}) {
+  onProgress: (message: string) => void, task: { outputToken?: string; resume?: boolean; jobId?: string; staleDecision?: "start_over" | "skip" } = {}) {
   const progress = new Channel<string>(); progress.onmessage = onProgress;
   return invoke<JasnaResult>("run_style_redraw", { ...argumentsFor(config), progress,
     profile: { ...config, ...options, ...task, input, promptId, engine: "jasna", operation: options.operation ?? "process" } });
@@ -81,3 +89,15 @@ export function queryJasna(config: JasnaConfig, operation: "help" | "version" | 
   return invoke<JasnaResult>("run_style_redraw", { ...argumentsFor(config), progress: new Channel<string>(),
     profile: { ...config, engine: "jasna", operation, licenseCode, online } });
 }
+
+export function jasnaOperation<T>(config: JasnaConfig, operation: string, data: Record<string, unknown> = {}, onProgress?: (message: string) => void) {
+  const progress = new Channel<string>(); if (onProgress) progress.onmessage = onProgress;
+  return invoke<T>("run_style_redraw", { ...argumentsFor(config), progress,
+    profile: { ...config, ...data, engine: "jasna", operation } });
+}
+export const planJasna = (config: JasnaConfig, input: string, options: JasnaOptions, jobId: string) =>
+  jasnaOperation<JasnaPlan>(config, "plan", { ...options, input, jobId });
+export const inspectJasnaModels = (config: JasnaConfig, options: JasnaOptions) =>
+  jasnaOperation<JasnaModelStatus>(config, "models", options);
+export const finishJasnaQueue = (config: JasnaConfig, action: string, command: string, promptId: string) =>
+  jasnaOperation<JasnaResult>(config, "queue-complete", { action, command, promptId });

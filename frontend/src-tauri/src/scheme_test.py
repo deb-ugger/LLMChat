@@ -9,6 +9,9 @@ import sys
 import subprocess
 import threading
 import time
+import hashlib
+import shutil
+import uuid
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -69,12 +72,12 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm")
 
 
-def run_jasna_command(command, directory, secrets=()):
+def run_jasna_command(command, directory, secrets=(), environment=None):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     tail = bytearray()
     started = time.monotonic()
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags) as process:
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags, env=environment) as process:
         def drain():
             while True:
                 chunk = os.read(process.stdout.fileno(), 4096)
@@ -102,7 +105,7 @@ def run_jasna_command(command, directory, secrets=()):
 def jasna_values(profile):
     if not JASNA_SCHEMA: raise ValueError("Jasna 接口清单未加载")
     values = {"--image-restoration-model-name": "sd-15-jav", "--sd15-steps": profile.get("steps", 25), "--sd15-strength": profile.get("strength", .6),
-              "--sd15-seed": profile.get("seed", 1), "--restoration-model-name": profile.get("model", "basicvsrpp"),
+              "--sd15-seed": profile.get("seed", 0), "--restoration-model-name": profile.get("model", "basicvsrpp"),
               "--secondary-restoration": profile.get("secondary", "none")}
     if "seed" in profile and "cli" not in profile: values["--ltx-seed"] = profile["seed"]
     advanced = profile.get("cli", {})
@@ -148,7 +151,7 @@ def jasna_arguments(profile, *, image=False, folder=False, operation="process"):
     command = []
     for field in JASNA_SCHEMA:
         key, scope = field["flag"], field["scope"]
-        if key not in values: continue
+        if key not in values or key in ("--post-export-action", "--post-export-command"): continue
         if scope == "image" and not (image or folder): continue
         if scope == "video" and not video: continue
         if scope == "folder" and not folder: continue
@@ -184,6 +187,184 @@ def jasna_arguments(profile, *, image=False, folder=False, operation="process"):
     return command
 
 
+def jasna_state_directory(profile):
+    path = Path(profile.get("stateDirectory") or str(Path(profile.get("outputDirectory", "")) / ".jasna-state"))
+    if not path.is_absolute(): raise ValueError("Jasna 内部状态目录必须为绝对路径")
+    return path
+
+
+def jasna_variant_paths(output, variants):
+    return [output.with_stem(output.stem + f"_v{i}") for i in range(1, variants + 1)] if variants > 1 else [output]
+
+
+def jasna_resolve_conflict(output, source, variants, policy):
+    if policy not in ("auto_rename", "overwrite", "skip"): raise ValueError("无效的文件冲突策略")
+    expected = jasna_variant_paths(output, variants)
+    if output.resolve() == source.resolve() or any(path.resolve() == source.resolve() for path in expected):
+        if policy != "auto_rename": raise ValueError("输出不能覆盖输入文件，请修改命名模板")
+    elif not any(path.exists() for path in expected) or policy == "overwrite": return output, False
+    elif policy == "skip": return output, True
+    index = 1
+    while True:
+        candidate = output.with_stem(output.stem + f"_{index}")
+        paths = jasna_variant_paths(candidate, variants)
+        if not any(path.exists() or path.resolve() == source.resolve() for path in paths): return candidate, False
+        index += 1
+
+
+def jasna_output_path(profile, source, image):
+    directory = source.parent if profile.get("sameAsInput") else Path(profile.get("outputDirectory", ""))
+    if not directory.is_absolute(): raise ValueError("请选择绝对路径的输出目录")
+    pattern = str(profile.get("cli", {}).get("--output-pattern") or "{original}_restored")
+    name = pattern.replace("{original}", source.stem)
+    if not name or Path(name).name != name or any(char in name for char in '<>:"/\\|?*') or name in (".", ".."):
+        raise ValueError("命名模板只能包含文件名，不能包含目录、通配符或保留字符")
+    extension = ".png" if image else ".mp4" if profile.get("cli", {}).get("--fmp4") else ".mkv"
+    # The official GUI pattern may include a video extension. Image output remains PNG.
+    if Path(name).suffix.lower() in IMAGE_SUFFIXES + VIDEO_SUFFIXES:
+        name = str(Path(name).with_suffix(extension if image else Path(name).suffix))
+    else: name += extension
+    return directory / name
+
+
+def jasna_plan(profile):
+    source = Path(profile.get("input", ""))
+    executable = Path(profile.get("executable", ""))
+    if not source.is_absolute() or not source.is_file(): raise ValueError("请选择存在的图片或视频文件")
+    if not executable.is_absolute() or not executable.is_file(): raise ValueError("请选择官方 Jasna 程序")
+    image = source.suffix.lower() in IMAGE_SUFFIXES
+    if not image and source.suffix.lower() not in VIDEO_SUFFIXES: raise ValueError("不支持的图片或视频格式")
+    args = jasna_arguments(profile, image=image)
+    token = str(profile.get("jobId") or profile.get("outputToken") or profile.get("promptId", ""))
+    if not token: raise ValueError("缺少任务编号")
+    key = hashlib.sha256(token.encode()).hexdigest()[:24]
+    root = jasna_state_directory(profile) / "jobs" / key
+    manifest = root / "job.json"
+    previous = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else None
+    ignored = {"--codec", "--cq", "--encoder-settings", "--lut", "--sharpen", "--post-export-action", "--post-export-command", "--post-export-video-command"}
+    ignored.update(("--log-level", "--no-progress", "--output-pattern"))
+    processing = []
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        takes_value = index + 1 < len(args) and not args[index+1].startswith("--")
+        if flag not in ignored:
+            processing.append(flag)
+            if takes_value: processing.append(args[index+1])
+        index += 2 if takes_value else 1
+    source_stat, exe_stat = source.stat(), executable.stat()
+    signature = hashlib.sha256(json.dumps({"input":str(source.resolve()),"size":source_stat.st_size,"mtime":source_stat.st_mtime_ns,
+        "program":str(executable.resolve()),"programSize":exe_stat.st_size,"programMtime":exe_stat.st_mtime_ns,
+        "parameters":processing,"decoder":profile.get("decoder","auto"),"destination":str(jasna_output_path(profile,source,image))},sort_keys=True,ensure_ascii=True).encode()).hexdigest()
+    resumable = not image and (str(profile.get("model","")).startswith("ltx") or bool(profile.get("cli",{}).get("--segments")))
+    unfinished = previous and previous.get("state") != "done" and previous.get("resumable",False)
+    stale = bool(unfinished and previous["signature"] != signature)
+    policy = profile.get("staleDecision") or profile.get("outdatedProgress", "ask")
+    if policy not in ("ask", "start_over", "skip"): raise ValueError("无效的过时进度策略")
+    if stale and policy == "ask": return {"path":previous["path"],"stale":True,"reason":"输入文件、修复参数或官方程序已变化；旧进度与当前任务不一致。"}
+    if stale and policy == "skip": return {"path":previous["path"],"stale":True,"skipped":True}
+    resumable = not image and (str(profile.get("model","")).startswith("ltx") or bool(profile.get("cli",{}).get("--segments")))
+    resume = bool(unfinished and not stale and resumable)
+    values = jasna_values(profile)
+    variants = int(values.get("--sd15-variants",1)) if image else 1
+    output = Path(previous["path"]) if resume else jasna_output_path(profile, source, image)
+    if profile.get("cli",{}).get("--fmp4") and not image and output.suffix.lower() not in (".mp4",".mov"):
+        raise ValueError("fMP4 输出模板必须使用 .mp4 或 .mov 扩展名")
+    skipped = False
+    if not resume: output, skipped = jasna_resolve_conflict(output, source, variants, profile.get("fileConflict","auto_rename"))
+    generation = previous["generation"] if resume else uuid.uuid4().hex
+    work_root = Path(profile.get("cli",{}).get("--working-directory") or root / "work")
+    if not work_root.is_absolute(): raise ValueError("工作目录必须为绝对路径")
+    work = Path(previous["work"]) if resume else work_root / generation
+    return {"path":str(output),"stale":stale,"skipped":skipped,"resume":resume,"signature":signature,"generation":generation,
+            "work":str(work),"manifest":str(manifest),"variants":variants,"image":image,"resumable":resumable,"arguments":args}
+
+
+def jasna_write_manifest(plan, state):
+    path = Path(plan["manifest"]); path.parent.mkdir(parents=True,exist_ok=True)
+    value = {key:plan[key] for key in ("path","signature","generation","work","resumable")}; value["state"]=state
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value,ensure_ascii=True),encoding="utf-8");temporary.replace(path)
+
+
+def jasna_models(profile):
+    root = Path(profile["executable"]).parent / "model_weights"
+    sd = root / "sd-15-jav"
+    sd_missing = []
+    if not any((sd/name).is_file() for name in ("sd15-200000.ckpt", "sd15-200000.ckpt.enc")): sd_missing.append("sd15-200000.ckpt.enc")
+    if not (sd/"unet/config.json").is_file(): sd_missing.append("unet/config.json")
+    models = [{"name":"SD 1.5","installed":not sd_missing,"missing":sd_missing}]
+    selected = profile.get("model","basicvsrpp")
+    custom = profile.get("cli",{}).get("--restoration-model-path")
+    custom_path = Path(custom) if custom else None
+    if custom_path is not None and not custom_path.is_absolute(): custom_path = Path(profile["executable"]).parent / custom_path
+    basic = custom_path if custom_path is not None and selected == "basicvsrpp" else root / "lada_mosaic_restoration_model_generic_v1.2.pth"
+    models.append({"name":"BasicVSR++","installed":basic.is_file(),"missing":[] if basic.is_file() else [basic.name]})
+    model = profile.get("model","ltx")
+    suffix = {"ltx-basic":"-distill1","ltx":"-distill2","ltx-4step":"-distill4","ltx-8step":"-distill8","ltx-undistilled":""}.get(model,"-distill2")
+    precision = "nvfp4" if profile.get("cli",{}).get("--ltx-fast") else "int8"
+    encoder = profile.get("cli",{}).get("--ltx-vae-encoder") or "auto"
+    decoder = profile.get("cli",{}).get("--ltx-vae-decoder") or "auto"
+    if encoder == "auto": encoder = "half" if model == "ltx-basic" else "full"
+    if decoder == "auto": decoder = "max" if model == "ltx-basic" else "full"
+    names = [f"ltx-restore-alpha1{suffix}-{precision}.safetensors.enc", "vae.safetensors.enc", f"vae-decoder-{decoder}.safetensors.enc"]
+    if encoder != "full": names.append(f"vae-encoder-{encoder}.safetensors.enc")
+    ltx_directory = custom_path if custom_path is not None and str(selected).startswith("ltx") else root / "ltx-restore"
+    missing = [name for name in names if not (ltx_directory/name).is_file()]
+    models.append({"name":"LTX","installed":not missing,"missing":missing})
+    return {"models":models,"directory":str(root)}
+
+
+def jasna_queue_complete(profile):
+    action, command = profile.get("action","none"), str(profile.get("command","")).strip()
+    if action not in ("none","shutdown","command"): raise ValueError("无效的队列完成操作")
+    if action == "command" and not command: raise ValueError("请填写队列完成后的命令")
+    if action != "none":
+        invocation = (["shutdown","/s","/t","0"] if os.name=="nt" else ["systemctl","poweroff"]) if action=="shutdown" else (["cmd.exe","/d","/s","/c",command] if os.name=="nt" else ["/bin/sh","-c",command])
+        code,logs=run_jasna_command(invocation,Path(profile["executable"]).parent)
+        if code: raise RuntimeError("队列完成操作失败。"+logs[-3000:])
+    return {"path":"","paths":[],"log":"队列完成操作已执行"}
+
+
+def jasna_preview(profile):
+    source = Path(profile.get("input",""))
+    if not source.is_file() or source.suffix.lower() not in IMAGE_SUFFIXES: raise ValueError("请选择图片")
+    root = jasna_state_directory(profile) / "image-previews"
+    cli = {**profile.get("cli",{}),"--sd15-variants":"1"}
+    args = jasna_arguments({**profile,"cli":cli},image=True)
+    executable = Path(profile["executable"])
+    key = hashlib.sha256(json.dumps({"source":str(source.resolve()),"mtime":source.stat().st_mtime_ns,"size":source.stat().st_size,
+        "program":str(executable),"programMtime":executable.stat().st_mtime_ns,"programSize":executable.stat().st_size,"args":args},sort_keys=True).encode()).hexdigest()
+    output = root / (key + ".png")
+    if output.is_file(): return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":"使用已有候选"}
+    root.mkdir(parents=True,exist_ok=True)
+    partial = root / (key + ".partial.png")
+    command=[str(executable),"--input",str(source),"--output",str(partial),*args]
+    if "--log-level" not in command: command += ["--log-level","info"]
+    code,logs = run_jasna_command(command,executable.parent)
+    if code or not partial.is_file(): raise RuntimeError("官方图片候选生成失败。"+logs[-6000:])
+    with Image.open(partial) as image: image.verify()
+    partial.replace(output)
+    return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":logs}
+
+
+def jasna_save_preview(profile):
+    key = str(profile.get("cacheKey",""))
+    if len(key)!=64 or any(char not in "0123456789abcdef" for char in key): raise ValueError("候选编号无效")
+    cached = jasna_state_directory(profile)/"image-previews"/(key+".png")
+    if not cached.is_file(): raise ValueError("候选文件不存在，请重新生成")
+    source = Path(profile["input"])
+    output, skipped = jasna_resolve_conflict(jasna_output_path(profile,source,True),source,1,profile.get("fileConflict","auto_rename"))
+    if not skipped:
+        output.parent.mkdir(parents=True,exist_ok=True)
+        temporary = output.with_name("." + output.name + ".jasna-save-" + uuid.uuid4().hex + ".tmp")
+        try:
+            shutil.copy2(cached,temporary);temporary.replace(output)
+        finally:
+            if temporary.exists(): temporary.unlink()
+    return {"path":str(output),"paths":[str(output)],"skipped":skipped,"log":"已跳过已有文件" if skipped else "已保存所选候选"}
+
+
 def process_jasna(profile):
     operation = profile.get("operation", "process")
     executable = Path(profile.get("executable", ""))
@@ -200,53 +381,62 @@ def process_jasna(profile):
         if code_value: logs = logs.replace(code_value, "[许可证码]")
         if code: raise RuntimeError("官方 Jasna 执行失败。" + logs[-6000:])
         return {"path": "", "paths": [], "log": logs}
-    if operation not in ("process", "stream", "benchmark"): raise ValueError("不支持的 Jasna 操作")
-    source = Path(profile.get("input", ""))
-    if operation != "benchmark" and (not source.is_absolute() or not source.exists()):
-        raise ValueError("请选择存在的图片、视频或文件夹")
-    folder = operation != "benchmark" and source.is_dir()
-    image = operation != "benchmark" and source.suffix.lower() in IMAGE_SUFFIXES and not folder
-    if operation == "stream" and (folder or image): raise ValueError("流媒体仅支持单个视频")
-    if operation != "benchmark" and not (folder or image or source.suffix.lower() in VIDEO_SUFFIXES):
-        raise ValueError("不支持的图片或视频格式")
-    args = jasna_arguments(profile, image=image, folder=folder, operation=operation)
-    command = [str(executable)]
-    output = None
-    if operation == "benchmark": command.append("--benchmark")
-    else: command += ["--input", str(source)]
-    if operation == "stream": command.append("--stream")
+    if operation == "models": return jasna_models(profile)
+    if operation == "queue-complete": return jasna_queue_complete(profile)
+    if operation == "image-preview": return jasna_preview(profile)
+    if operation == "save-preview": return jasna_save_preview(profile)
+    if operation == "list-folder":
+        source=Path(profile.get("input",""))
+        if not source.is_absolute() or not source.is_dir(): raise ValueError("请选择存在的文件夹")
+        return {"paths":[str(path) for path in sorted(source.rglob("*")) if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES+VIDEO_SUFFIXES]}
+    if operation == "plan": return jasna_plan(profile)
+    if operation not in ("process","stream","benchmark"): raise ValueError("不支持的 Jasna 操作")
+    source = Path(profile.get("input",""))
+    if operation != "benchmark" and (not source.is_absolute() or not source.exists()): raise ValueError("请选择存在的图片、视频或文件夹")
+    if operation == "process" and source.is_dir():
+        destination=Path(profile.get("outputDirectory",""))/(source.name+"_restored")
+        if not destination.is_absolute() or destination.resolve().is_relative_to(source.resolve()): raise ValueError("输出目录不能位于输入文件夹内")
+        files=[path for path in sorted(source.rglob("*")) if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES+VIDEO_SUFFIXES]
+        paths=[]
+        for path in files:
+            result=process_jasna({**profile,"input":str(path),"sameAsInput":False,"outputDirectory":str(destination/path.relative_to(source).parent),
+                "jobId":str(profile.get("jobId",profile.get("promptId","")))+":"+str(path.relative_to(source))})
+            paths.extend(result.get("paths",[]))
+        return {"path":str(destination),"paths":paths,"skipped":not paths,"log":f"文件夹处理完成：{len(files)} 个文件"}
     if operation == "process":
-        directory = Path(profile.get("outputDirectory", ""))
-        if not directory.is_absolute(): raise ValueError("请选择绝对路径的输出目录")
-        # A stable token lets official LTX/range checkpoints be reused after interruption.
-        token = str(profile.get("outputToken", profile["promptId"]))
-        if not token or any(c not in "0123456789abcdef-" for c in token.lower()): raise ValueError("结果编号无效")
-        values = jasna_values(profile)
-        extension = ".png" if image else ".mp4" if values.get("--fmp4") else ".mkv"
-        output = directory / (source.stem + ".jasna-" + token[:8] + ("" if folder else extension))
-        variants = int(values.get("--sd15-variants", 1)) if image else 1
-        expected = [output.with_stem(output.stem + f"_v{i}") for i in range(1, variants+1)] if variants > 1 else [output]
-        if any(path.exists() for path in expected) and not profile.get("resume"):
-            raise ValueError("结果文件已存在，请重新运行以生成新的结果文件")
-        if output.resolve() == source.resolve(): raise ValueError("输出不能覆盖输入")
-        if folder and (output.resolve().is_relative_to(source.resolve())): raise ValueError("输出目录不能位于输入文件夹内")
-        directory.mkdir(parents=True, exist_ok=True)
-        command += ["--output", str(output)]
-    command += args
-    if "--log-level" not in command: command += ["--log-level", "info"]
-    emit("status", "官方 Jasna 正在处理文件", sys.__stdout__)
-    code, logs = run_jasna_command(command, executable.parent)
-    if code: raise RuntimeError("官方 Jasna 执行失败。" + logs[-6000:])
-    paths = []
-    if output is not None:
-        if folder:
-            paths = [str(path) for path in sorted(output.rglob("*")) if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES + VIDEO_SUFFIXES] if output.is_dir() else []
-        else:
-            paths = [str(path) for path in expected if path.is_file()]
-            if len(paths) != len(expected): raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
-        if not paths: raise RuntimeError("官方 Jasna 未生成结果，请检查其检测、授权和模型日志")
-    return {"path": str(output) if folder else (paths[0] if paths else ""), "paths": paths, "log": logs,
-            "unchanged": "No mosaics detected" in logs and not folder}
+        plan=jasna_plan(profile)
+        if plan.get("skipped"): return {"path":plan["path"],"paths":[],"skipped":True,"log":"按策略跳过"}
+        if plan.get("stale") and "manifest" not in plan: raise ValueError("旧进度与当前任务不一致，请选择重新开始或跳过")
+        output=Path(plan["path"]);output.parent.mkdir(parents=True,exist_ok=True)
+        args=plan["arguments"]
+        if "--working-directory" in args:
+            index=args.index("--working-directory");del args[index:index+2]
+        if not plan["image"]: args += ["--working-directory",plan["work"]]
+        command=[str(executable),"--input",str(source),"--output",str(output),*args]
+        jasna_write_manifest(plan,"running")
+    else:
+        if operation == "stream" and (source.is_dir() or source.suffix.lower() in IMAGE_SUFFIXES): raise ValueError("流媒体仅支持单个视频")
+        args=jasna_arguments(profile,operation=operation)
+        command=[str(executable),"--benchmark"] if operation=="benchmark" else [str(executable),"--input",str(source),"--stream"]
+        command+=args
+    if "--log-level" not in command: command += ["--log-level","info"]
+    decoder=profile.get("decoder","auto")
+    if decoder not in ("auto","vali","pyav-hw","pyav-sw"): raise ValueError("无效的视频解码器")
+    emit("status","官方 Jasna 正在处理文件",sys.__stdout__)
+    try:
+        if "decoder" in profile: code,logs=run_jasna_command(command,executable.parent,environment={**os.environ,"JASNA_DECODE_BACKEND":decoder})
+        else: code,logs=run_jasna_command(command,executable.parent)
+        if code: raise RuntimeError("官方 Jasna 执行失败。"+logs[-6000:])
+        paths=[]
+        if operation=="process":
+            expected=jasna_variant_paths(output,plan["variants"])
+            paths=[str(path) for path in expected if path.is_file()]
+            if len(paths)!=len(expected): raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
+            jasna_write_manifest(plan,"done")
+        return {"path":paths[0] if paths else "","paths":paths,"log":logs,"unchanged":"No mosaics detected" in logs}
+    except Exception:
+        if operation=="process": jasna_write_manifest(plan,"failed")
+        raise
 
 
 def restore(image, mask, regions, profile):

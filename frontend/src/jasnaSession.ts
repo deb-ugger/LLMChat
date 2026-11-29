@@ -1,6 +1,6 @@
 import type { JasnaOptions } from "./jasna";
 
-export type JasnaItem = { id: string; input: string; state: "queued" | "running" | "done" | "failed" | "stopped";
+export type JasnaItem = { id: string; input: string; state: "queued" | "running" | "done" | "failed" | "stopped" | "skipped";
   configuration?: JasnaOptions; outputDirectory?: string; kind?: "folder" | "benchmark"; outputToken?: string; outputs?: string[]; unchanged?: boolean; output?: string; error?: string; log?: string; seconds?: number; parameters?: string };
 export type JasnaNumericField = "steps" | "strength" | "seed";
 export type JasnaSession = { items: JasnaItem[]; selected: string; options: JasnaOptions;

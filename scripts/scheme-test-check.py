@@ -88,8 +88,9 @@ class JasnaContracts(unittest.TestCase):
             self.assertNotIn("--license-code",command)
             self.assertTrue(Path(result["path"]).is_file())
             self.assertEqual(source.read_bytes(),original)
-            with self.assertRaisesRegex(ValueError,"已存在"):
-                worker.process_jasna(profile)
+            with patch.object(worker,"run_jasna_command",side_effect=official): renamed=worker.process_jasna(profile)
+            self.assertNotEqual(result["path"],renamed["path"])
+            self.assertEqual(source.read_bytes(),original)
 
     def test_video_paid_models_stay_in_official_program(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -204,8 +205,8 @@ class JasnaContracts(unittest.TestCase):
             profile={"input":str(source),"outputDirectory":str(Path(directory)/"out"),"executable":sys.executable,
                      "promptId":"abcdef12-1234-1234-1234-123456789abc","cli":{"--output-pattern":"{original}_out"}}
             def folder(command,cwd):
-                output=Path(command[command.index("--output")+1]);output.mkdir()
-                Image.new("RGB",(8,8)).save(output/"a_out.png")
+                output=Path(command[command.index("--output")+1])
+                Image.new("RGB",(8,8)).save(output)
                 return 0,"done"
             with patch.object(worker,"run_jasna_command",side_effect=folder):result=worker.process_jasna(profile)
             self.assertTrue(Path(result["path"]).is_dir());self.assertEqual(len(result["paths"]),1)
@@ -246,7 +247,109 @@ class JasnaContracts(unittest.TestCase):
             operation="stream" if field["scope"]=="stream" else "benchmark" if field["scope"]=="benchmark" else "process"
             with self.subTest(flag=flag):
                 args=worker.jasna_arguments(profile,image=field["scope"]=="image",folder=field["scope"]=="folder",operation=operation)
-                self.assertIn(flag,args)
+                if flag in ("--post-export-action","--post-export-command"): self.assertNotIn(flag,args)
+                else: self.assertIn(flag,args)
+
+    def test_output_conflict_policies_and_input_protection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"source.png";Image.new("RGB",(8,8)).save(source)
+            output=Path(directory)/"source_restored.png";output.write_bytes(b"old")
+            def official(command,cwd):
+                Image.new("RGB",(8,8),(1,2,3)).save(Path(command[command.index("--output")+1]));return 0,"done"
+            profile={"input":str(source),"outputDirectory":directory,"executable":sys.executable,"promptId":"conflict-job"}
+            with patch.object(worker,"run_jasna_command",side_effect=official) as run:
+                skipped=worker.process_jasna({**profile,"fileConflict":"skip"});self.assertTrue(skipped["skipped"]);run.assert_not_called()
+                renamed=worker.process_jasna({**profile,"fileConflict":"auto_rename"});self.assertNotEqual(renamed["path"],str(output));self.assertEqual(output.read_bytes(),b"old")
+                replaced=worker.process_jasna({**profile,"fileConflict":"overwrite"});self.assertEqual(replaced["path"],str(output));self.assertNotEqual(output.read_bytes(),b"old")
+            named=worker.jasna_plan({**profile,"cli":{"--output-pattern":"{original}_chosen.mp4"}})
+            self.assertEqual(Path(named["path"]).name,"source_chosen.png")
+            with self.assertRaisesRegex(ValueError,"覆盖输入"):
+                worker.jasna_plan({**profile,"sameAsInput":True,"fileConflict":"overwrite","cli":{"--output-pattern":"{original}.png"}})
+            with self.assertRaisesRegex(ValueError,"目录"):
+                worker.jasna_plan({**profile,"cli":{"--output-pattern":"../escape"}})
+
+    def test_stale_progress_ask_skip_restart_and_encoding_reuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"video.mp4";source.write_bytes(b"video")
+            profile={"input":str(source),"outputDirectory":directory,"stateDirectory":str(Path(directory)/"state"),"executable":sys.executable,"jobId":"one","model":"ltx","cli":{"--ltx-seed":"7"}}
+            original=worker.jasna_plan(profile);worker.jasna_write_manifest(original,"running")
+            resumed=worker.jasna_plan(profile);self.assertTrue(resumed["resume"]);self.assertEqual(resumed["work"],original["work"])
+            encoding=worker.jasna_plan({**profile,"cli":{"--ltx-seed":"7","--cq":"22"}});self.assertTrue(encoding["resume"])
+            image_seed=worker.jasna_plan({**profile,"seed":999});self.assertTrue(image_seed["resume"])
+            changed={**profile,"cli":{"--ltx-seed":"9"}}
+            asked=worker.jasna_plan(changed);self.assertTrue(asked["stale"]);self.assertNotIn("manifest",asked)
+            skipped=worker.jasna_plan({**changed,"outdatedProgress":"skip"});self.assertTrue(skipped["skipped"])
+            restarted=worker.jasna_plan({**changed,"staleDecision":"start_over"});self.assertNotEqual(restarted["work"],original["work"])
+            self.assertTrue(Path(original["manifest"]).is_file(),"restart planning preserves old metadata")
+            source.write_bytes(b"changed");self.assertTrue(worker.jasna_plan(profile)["stale"])
+
+    def test_queue_action_is_not_forwarded_and_runs_only_explicitly(self):
+        args=worker.jasna_arguments({"cli":{"--post-export-action":"command","--post-export-command":"test-command"}})
+        self.assertNotIn("--post-export-action",args);self.assertNotIn("test-command",args)
+        with patch.object(worker,"run_jasna_command",return_value=(0,"done")) as run:
+            worker.process_jasna({"executable":sys.executable,"operation":"queue-complete","action":"none"});run.assert_not_called()
+            worker.process_jasna({"executable":sys.executable,"operation":"queue-complete","action":"command","command":"test-command"})
+            self.assertEqual(run.call_count,1);self.assertIn("test-command",run.call_args.args[0])
+
+    def test_model_presence_requires_the_actual_bundle_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable=Path(directory)/"jasna.exe";executable.write_bytes(b"fixture")
+            profile={"executable":str(executable),"operation":"models","model":"ltx"}
+            sd=executable.parent/"model_weights/sd-15-jav";sd.mkdir(parents=True)
+            (sd/"sd15-200000.ckpt.enc").write_bytes(b"weights")
+            self.assertFalse(worker.process_jasna(profile)["models"][0]["installed"])
+            (sd/"unet").mkdir();(sd/"unet/config.json").write_text("{}")
+            self.assertTrue(worker.process_jasna(profile)["models"][0]["installed"])
+            self.assertFalse(worker.process_jasna(profile)["models"][1]["installed"])
+            custom=Path(directory)/"custom.pth";custom.write_bytes(b"custom model")
+            self.assertTrue(worker.process_jasna({**profile,"model":"basicvsrpp","cli":{"--restoration-model-path":str(custom)}})["models"][1]["installed"])
+
+    def test_interactive_preview_cache_and_selective_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"image.png";Image.new("RGB",(8,8)).save(source)
+            profile={"executable":sys.executable,"operation":"image-preview","input":str(source),"seed":7,"cli":{},"outputDirectory":str(Path(directory)/"output"),"stateDirectory":str(Path(directory)/"state")}
+            def official(command,cwd):
+                Image.new("RGB",(8,8),(1,2,3)).save(Path(command[command.index("--output")+1]));return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=official) as run:
+                first=worker.process_jasna(profile);same=worker.process_jasna(profile);self.assertEqual(run.call_count,1);self.assertEqual(first["path"],same["path"])
+                other=worker.process_jasna({**profile,"seed":8});self.assertNotEqual(first["cacheKey"],other["cacheKey"])
+            self.assertFalse(Path(profile["outputDirectory"]).exists(),"generating does not export unselected candidates")
+            saved=worker.process_jasna({**profile,"operation":"save-preview","cacheKey":first["cacheKey"]})
+            self.assertEqual(Path(saved["path"]).read_bytes(),Path(first["path"]).read_bytes())
+            self.assertTrue(Path(other["path"]).is_file(),"unselected candidates stay in the preview cache")
+            destination=Path(saved["path"]);destination.write_bytes(b"old export")
+            def interrupted_copy(source,target):
+                Path(target).write_bytes(b"partial");raise OSError("disk full")
+            with patch.object(worker.shutil,"copy2",side_effect=interrupted_copy),self.assertRaises(OSError):
+                worker.process_jasna({**profile,"operation":"save-preview","cacheKey":first["cacheKey"],"fileConflict":"overwrite"})
+            self.assertEqual(destination.read_bytes(),b"old export")
+            self.assertFalse(list(destination.parent.glob("*.tmp")))
+            with self.assertRaisesRegex(ValueError,"编号"):
+                worker.process_jasna({**profile,"operation":"save-preview","cacheKey":"../../input"})
+
+    def test_failed_preview_is_never_reused_as_a_completed_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"input.png";Image.new("RGB",(8,8)).save(source)
+            profile={"executable":sys.executable,"operation":"image-preview","input":str(source),"stateDirectory":str(Path(directory)/"state"),"outputDirectory":directory,"cli":{}}
+            def failed(command,cwd):
+                Path(command[command.index("--output")+1]).write_bytes(b"partial");return 1,"stopped"
+            with patch.object(worker,"run_jasna_command",side_effect=failed),self.assertRaisesRegex(RuntimeError,"失败"):
+                worker.process_jasna(profile)
+            self.assertFalse(any(path for path in (Path(directory)/"state/image-previews").glob("*.png") if not path.name.endswith(".partial.png")))
+            def complete(command,cwd):
+                Image.new("RGB",(8,8)).save(Path(command[command.index("--output")+1]));return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=complete) as run:
+                result=worker.process_jasna(profile);self.assertEqual(run.call_count,1);self.assertTrue(Path(result["path"]).is_file())
+
+    def test_decoder_goes_through_environment_not_a_fake_cli_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"video.mp4";source.write_bytes(b"fixture")
+            def official(command,cwd,**kwargs):
+                Path(command[command.index("--output")+1]).write_bytes(b"result")
+                self.assertEqual(kwargs["environment"]["JASNA_DECODE_BACKEND"],"pyav-sw");self.assertNotIn("--decoder",command)
+                return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=official):
+                worker.process_jasna({"executable":sys.executable,"input":str(source),"outputDirectory":directory,"promptId":"decode","decoder":"pyav-sw"})
 
 
 def model_checks(engine_filter=None):
