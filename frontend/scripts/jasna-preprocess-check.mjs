@@ -16,3 +16,5 @@ console.log('Jasna preprocessing checks passed: defaults, numeric bounds, active
 assert.equal(api.validateJasnaPreprocess({mode:'hybrid',minimumSize:512}),undefined);
 assert.deepEqual(api.jasnaPreprocessKeys(api.getJasnaPreprocess({mode:'hybrid'})),['padding','minimumSize','feather']);
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'hybrid'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}));
+
+assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid'}).version,2);

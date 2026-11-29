@@ -258,7 +258,7 @@ try{
   assert.deepEqual(errors,[]);await context.close();
   realQueue=true;
   const queuedUi=await build(uiOptions);
-  ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels,deviceScaleFactor:1.25,repair:{state:'partial',changed:1,total:2,variants:[{index:0,outsideChangedPixels:0,regions:[{index:0,box:[1,1,10,10],pixels:81,changedPixels:1,changedRatio:1/81,meanAbsoluteDifference:.1,state:'changed'},{index:1,box:[20,20,30,30],pixels:100,changedPixels:0,changedRatio:0,meanAbsoluteDifference:0,state:'unchanged'}]}]}}));
+  ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels,deviceScaleFactor:1.25,repair:{state:'partial',changed:1,total:2,variants:[{index:0,outsideChangedPixels:0,regions:[{index:0,box:[1,1,10,10],pixels:81,changedPixels:1,changedRatio:1/81,meanAbsoluteDifference:.1,meanAbs:.1,changedFrac:.0123,state:'changed'},{index:1,box:[20,20,30,30],pixels:100,changedPixels:0,changedRatio:0,meanAbsoluteDifference:0,meanAbs:0,changedFrac:0,state:'unchanged'}]}]}}));
   await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'返回配置',exact:true}).click();
   await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
   await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
@@ -337,6 +337,8 @@ try{
   const report=resultPage.getByRole('region',{name:'逐框变化记录',exact:true});await report.waitFor();
   assert.equal(await report.getByRole('row').count(),3);await report.getByText('未改动 · 待复核',{exact:true}).waitFor();
   assert.ok((await report.innerText()).includes('像素变化不代表修复完成'));
+  assert.ok((await report.innerText()).includes('changedFrac（差 > 8）'));
+  assert.ok((await report.innerText()).includes('1.230%'));
   if(process.env.JASNA_REGION_VISUAL)console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:45})).toString('base64'));
   await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();
   if(process.env.JASNA_RESULT_VISUAL){console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));await resultPage.evaluate(()=>document.documentElement.dataset.theme='ink');console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));}

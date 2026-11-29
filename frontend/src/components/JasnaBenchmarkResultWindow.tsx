@@ -114,6 +114,7 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   const config=configuration?.run.performance.benchmark?.config as BenchmarkConfig|undefined;
   const repair=configuration?.outcome?.repair;
   const variant=repair?.variants.find(item=>item.index===(configuration?.outcome?.outputs?.indexOf(configuration.path??"")??0));
+  const configurationPixels=activePixels?.find(item=>item.id===configuration?.id)?.comparison?.regions;
   function select(index:number){const image=filtered[Math.max(0,Math.min(filtered.length-1,index))];if(image){setSelected(image.id);setPage(Math.floor(filtered.indexOf(image)/48));setConfiguration(undefined);}}
   function navigate(event:KeyboardEvent<HTMLDivElement>){
     if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.nativeEvent.isComposing||(event.target as Element).closest("input,textarea,select"))return;
@@ -138,11 +139,16 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
       </div></header>
       {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="unity-btn" onClick={()=>setConfiguration(undefined)}>返回对照</button></header>
         <p>状态 {configuration.run.status} · 整轮耗时 {gameDuration(configuration.run.performance.elapsedMs)} · 完成 {configuration.run.translated}/{configuration.run.selected}</p>
-        {repair&&<section aria-label="逐框变化记录"><p>{jasnaRepairSummary(repair,variant?.index)}。像素变化不代表修复完成；统计原图非透明像素的 RGB 差异。</p>
-          {variant&&<><table style={{width:"100%",borderSpacing:"12px 6px",textAlign:"left",fontVariantNumeric:"tabular-nums"}}><caption style={{textAlign:"left"}}>当前结果的已有红框</caption><thead><tr><th>框</th><th>改动像素</th><th>改动比例</th><th>平均绝对差</th><th>状态</th></tr></thead>
-            <tbody>{variant.regions.map(region=><tr key={region.index}><td title={"原框："+region.box.join(", ")+(region.crop?"；裁块："+region.crop.join(", "):"")}>{region.index+1}</td><td>{region.changedPixels}/{region.pixels}</td>
-              <td>{region.changedRatio?(region.changedRatio*100).toPrecision(4):"0"}%</td><td>{region.meanAbsoluteDifference?region.meanAbsoluteDifference.toPrecision(6):"0"}</td><td>{region.state==="unchanged"?"未改动 · 待复核":"有改动 · 待复核"}</td></tr>)}</tbody></table>
+        {repair&&<section aria-label="逐框变化记录"><p>{jasnaRepairSummary(repair,variant?.index)}。像素变化不代表修复完成。meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。</p>
+          {variant&&<><table style={{width:"100%",borderSpacing:"12px 6px",textAlign:"left",fontVariantNumeric:"tabular-nums"}}><caption style={{textAlign:"left"}}>当前结果的已有红框</caption><thead><tr><th>框</th><th>可见非零像素</th><th>changedFrac（差 &gt; 8）</th><th>meanAbs</th><th>状态</th></tr></thead>
+            <tbody>{variant.regions.map(region=>{
+              const measured=configurationPixels?.[region.index],fraction=measured?.changedFrac??region.changedFrac,mean=measured?.meanAbs??region.meanAbs;
+              const changed=mean===undefined?region.state!=="unchanged":mean!==0||(fraction??0)!==0;
+              return <tr key={region.index}><td title={"原框："+region.box.join(", ")+(region.crop?"；裁块："+region.crop.join(", "):"")}>{region.index+1}</td><td>{region.changedPixels}/{region.pixels}</td>
+              <td>{fraction===undefined?"未记录":(fraction?(fraction*100).toPrecision(4):"0")+"%"}</td><td>{mean===undefined?"未记录":mean?mean.toPrecision(6):"0"}</td><td>{changed?"有改动 · 待复核":"未改动 · 待复核"}</td></tr>;
+            })}</tbody></table>
             <p className="hint">框外改动 {variant.outsideChangedPixels} 像素（包含融合过渡带）。</p></>}
+          {repair.phaseTimings&&<p className="hint">整批阶段耗时：{[["整图",repair.phaseTimings.wholeMs],["逐框",repair.phaseTimings.retryMs],["低阈值",repair.phaseTimings.lowThresholdMs]].filter(([,value])=>value!==undefined).map(([label,value])=>label+" "+(Number(value)/1000).toFixed(2)+" 秒").join(" · ")}</p>}
         </section>}
         {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
         {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}

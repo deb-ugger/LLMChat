@@ -1053,6 +1053,8 @@ class JasnaPreprocessContracts(unittest.TestCase):
                 self.assertEqual(command[command.index("--sd15-seed")+1],"111")
             report=result["repair"]
             self.assertEqual([attempt["regionIndices"] for attempt in report["attempts"]],[[1,2],[2]])
+            self.assertEqual([attempt["centered"] for attempt in report["attempts"]],[False,True])
+            self.assertEqual(set(report["phaseTimings"]),{"wholeMs","retryMs","lowThresholdMs"})
             self.assertEqual(report["baseline"]["changed"],1);self.assertEqual(report["changed"],3)
             pixels=np.asarray(Image.open(result["path"]))
             self.assertEqual(tuple(pixels[60,60]),(111,90,120,120))
@@ -1194,6 +1196,52 @@ Path(sys.argv[4]).write_text('done')
         rectangles=worker.jasna_preprocess_rectangles((400,300),settings,[[1,1,20,20],[25,25,45,45]])
         self.assertEqual(len(rectangles),2)
         self.assertEqual(rectangles[0],rectangles[1])
+    def test_centered_edge_context_uses_reflection_without_larger_crops(self):
+        settings=worker.jasna_preprocess_settings({"preprocess":{"mode":"regions","padding":96,"minimumSize":512,"centered":True}})
+        boxes=[[368,39,427,186],[369,191,429,246]]
+        rectangles=worker.jasna_preprocess_rectangles((800,600),settings,boxes)
+        self.assertNotEqual(rectangles[0],rectangles[1])
+        for box,rect in zip(boxes,rectangles):
+            self.assertEqual((rect[2]-rect[0],rect[3]-rect[1]),(512,512))
+            self.assertAlmostEqual((box[1]+box[3])/2-rect[1],256,delta=.5)
+        self.assertLess(rectangles[1][1],0)
+        pixels=np.zeros((600,800,4),np.uint8);pixels[:,:,0]=np.arange(600)[:,None]%256;pixels[:,:,3]=120
+        crop=np.asarray(worker.jasna_context_crop(Image.fromarray(pixels,"RGBA"),rectangles[1]))
+        left,top,_,_=rectangles[1]
+        np.testing.assert_array_equal(crop[-top,0],pixels[0,left])
+        np.testing.assert_array_equal(crop[0,0],pixels[-top,left])
+    def test_centered_context_pastes_only_in_bounds_target_at_each_edge(self):
+        settings=worker.jasna_preprocess_settings({"preprocess":{"mode":"regions","padding":32,"minimumSize":256,"centered":True}})
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"result.png";Image.new("RGB",(256,256),(111,90,120)).save(path)
+            original=Image.new("RGBA",(400,300),(22,44,66,120))
+            for box in ([1,1,20,20],[380,1,399,20],[1,280,20,299],[380,280,399,299]):
+                with self.subTest(box=box):
+                    rect=worker.jasna_preprocess_rectangles(original.size,settings,[box])[0]
+                    pixels=np.asarray(worker.jasna_blend_preprocessed(original,[rect],[path],0,[box]))
+                    left,top,right,bottom=box;allowed=np.zeros((300,400),bool);allowed[top:bottom,left:right]=True
+                    self.assertTrue(np.all(pixels[top:bottom,left:right,:3]==[111,90,120]))
+                    self.assertTrue(np.all(pixels[~allowed]==[22,44,66,120]))
+                    self.assertTrue(np.all(pixels[:,:,3]==120))
+    def test_report_matches_strict_rgb_eight_threshold_including_hidden_rgb(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"source.png";output=root/"output.png"
+            before=np.zeros((2,2,4),np.uint8);before[:,:,3]=255;before[0,0,3]=0
+            after=before.copy();after[0,0,0]=1;after[0,1,0]=8;after[1,0,0]=9
+            Image.fromarray(before,"RGBA").save(source);Image.fromarray(after,"RGBA").save(output)
+            report=worker.jasna_output_report({"input":str(source),"imageRegions":[[0,0,2,2]]},[output])
+            row=report["repair"]["variants"][0]["regions"][0]
+            self.assertEqual(row["meanAbs"],1.5);self.assertEqual(row["changedFrac"],.25)
+            self.assertEqual(row["pixels"],3);self.assertEqual(row["changedPixels"],2)
+            self.assertEqual(report["repair"]["metricVersion"],"rgb-diff8-v1")
+    def test_hidden_rgb_change_still_has_nonzero_mean_abs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"source.png";output=root/"output.png"
+            Image.new("RGBA",(2,2),(0,0,0,0)).save(source);Image.new("RGBA",(2,2),(1,0,0,0)).save(output)
+            report=worker.jasna_output_report({"input":str(source),"imageRegions":[[0,0,2,2]]},[output])
+            row=report["repair"]["variants"][0]["regions"][0]
+            self.assertGreater(row["meanAbs"],0);self.assertEqual(row["changedFrac"],0)
+            self.assertEqual(row["state"],"changed");self.assertEqual(report["repair"]["changed"],1)
     def test_missed_region_is_not_changed_by_neighbor_feather_or_batch_log(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.profile(root,"regions")

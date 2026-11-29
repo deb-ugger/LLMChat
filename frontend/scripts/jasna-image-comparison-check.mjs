@@ -43,3 +43,6 @@ assert.equal(hybrid.length,1);assert.equal(hybrid[0].options.preprocess.mode,'hy
 assert.equal(validateJasnaPreprocess(hybrid[0].options.preprocess),undefined);assert.equal(jasnaEffectivePreprocess(hybrid[0].options.preprocess).mode,'hybrid');
 for(const field of ['steps','strength','seed'])assert.equal(hybrid[0].options[field],nextPresets[1].options[field]);
 assert.deepEqual(hybrid[0].options.cli,nextPresets[1].options.cli);
+
+assert.match(jasnaRepairSummary({state:'changed',changed:1,total:1,variants:[{index:0,regions:[{changedPixels:0,meanAbs:.1,changedFrac:0}]}]},0),/有改动 1\/1/);
+assert.equal(jasnaEffectivePreprocess({mode:'hybrid'}).version,2);

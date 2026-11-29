@@ -476,13 +476,14 @@ def jasna_preprocess_settings(profile):
         value[key]=int(number)
     if mode=="tiles" and (value["overlap"]*2>value["tileSize"] or value["feather"]*2>value["overlap"]):
         raise ValueError("重叠宽度不能超过分块尺寸的一半，融合宽度不能超过重叠宽度的一半")
+    if raw.get("centered") is True and mode=="regions":value["centered"]=True
     return value
 
 
 def jasna_preprocess_identity(profile):
     value=jasna_preprocess_settings(profile)
     if value["mode"]=="none": return None
-    value["version"]=2 if value["mode"]=="regions" else 1
+    value["version"]=2 if value["mode"] in ("regions","hybrid") else 1
     if value["mode"] in ("regions","hybrid"): value["regions"]=profile.get("imageRegions",[])
     return value
 
@@ -514,12 +515,23 @@ def jasna_preprocess_rectangles(size, settings, regions):
     for left,top,right,bottom in jasna_region_boxes(size,regions):
         crop_width=min(width,max(settings["minimumSize"],right-left+2*settings["padding"]))
         crop_height=min(height,max(settings["minimumSize"],bottom-top+2*settings["padding"]))
-        x=max(0,min(width-crop_width,int((left+right-crop_width)/2)))
-        y=max(0,min(height-crop_height,int((top+bottom-crop_height)/2)))
+        if settings.get("centered"):
+            x=int(np.floor((left+right-crop_width)/2));y=int(np.floor((top+bottom-crop_height)/2))
+        else:
+            x=max(0,min(width-crop_width,int((left+right-crop_width)/2)))
+            y=max(0,min(height-crop_height,int((top+bottom-crop_height)/2)))
         rect=(x,y,x+crop_width,y+crop_height)
         # Equal context windows still represent distinct target regions.
         result.append(rect)
     return result
+
+
+def jasna_context_crop(original, rect):
+    left,top,right,bottom=rect;width,height=original.size
+    if 0<=left and 0<=top and right<=width and bottom<=height:return original.crop(rect)
+    pixels=np.asarray(original)[max(0,top):min(height,bottom),max(0,left):min(width,right)]
+    padded=np.pad(pixels,((max(0,-top),max(0,bottom-height)),(max(0,-left),max(0,right-width)),(0,0)),mode="reflect")
+    return Image.fromarray(padded,"RGBA")
 
 
 def jasna_blend_preprocessed(original, rectangles, generated, feather, regions=None):
@@ -534,6 +546,10 @@ def jasna_blend_preprocessed(original, rectangles, generated, feather, regions=N
         with Image.open(path) as image:
             if image.size!=(right-left,bottom-top):raise ValueError("分块修复结果尺寸与裁块不一致")
             pixels=np.asarray(image.convert("RGB")).astype(np.float32)
+        clipped_left,clipped_top=max(0,left),max(0,top)
+        clipped_right,clipped_bottom=min(width,right),min(height,bottom)
+        pixels=pixels[clipped_top-top:clipped_bottom-top,clipped_left-left:clipped_right-left]
+        left,top,right,bottom=clipped_left,clipped_top,clipped_right,clipped_bottom
         before=source[top:bottom,left:right,:3].astype(np.float32)
         changed=np.any(pixels!=before,axis=2)&(source[top:bottom,left:right,3]>0)
         if boxes:
@@ -563,7 +579,7 @@ def jasna_blend_preprocessed(original, rectangles, generated, feather, regions=N
 
 
 def jasna_output_report(profile, paths):
-    """Measure visible RGB changes; a changed region is not a repair verdict."""
+    """Keep legacy visible changes plus the RGB meanAbs/strict >8 comparator."""
     with Image.open(profile["input"]) as image:original=ImageOps.exif_transpose(image).convert("RGBA")
     before=np.asarray(original);visible=before[:,:,3]>0
     boxes=jasna_region_boxes(original.size,profile.get("imageRegions",[]))
@@ -578,23 +594,24 @@ def jasna_output_report(profile, paths):
             after=np.asarray(output.convert("RGB"))
         difference=np.abs(after.astype(np.int16)-before[:,:,:3].astype(np.int16))
         changed=np.any(difference>0,axis=2)&visible
-        unchanged=unchanged and not bool(changed.any())
+        unchanged=unchanged and not bool(difference.any())
         rows=[]
         for region,(l,t,r,b) in enumerate(boxes):
             pixels=int(visible[t:b,l:r].sum());count=int(changed[t:b,l:r].sum())
             row={"index":region,"box":[l,t,r,b],"pixels":pixels,"changedPixels":count,"changedRatio":count/pixels if pixels else 0,
                  "meanAbsoluteDifference":float(difference[t:b,l:r][visible[t:b,l:r]].mean()) if pixels else 0,
-                 "state":"changed" if count else "unchanged"}
+                 "meanAbs":float(difference[t:b,l:r].mean()),"changedFrac":float(np.any(difference[t:b,l:r]>8,axis=2).mean()),
+                 "state":"changed" if difference[t:b,l:r].any() else "unchanged"}
             if crops:row["crop"]=list(crops[region])
             rows.append(row)
         variants.append({"index":index,"outsideChangedPixels":int((changed&~known).sum()),"regions":rows})
     original.close()
     result={"unchanged":bool(unchanged)}
     if boxes:
-        changed_count=sum(row["changedPixels"]>0 for variant in variants for row in variant["regions"])
+        changed_count=sum(row["state"]=="changed" for variant in variants for row in variant["regions"])
         total=len(boxes)*len(variants)
         result["repair"]={"state":"unchanged" if not changed_count else "changed" if changed_count==total else "partial",
-                          "changed":changed_count,"total":total,"variants":variants}
+                          "changed":changed_count,"total":total,"variants":variants,"metricVersion":"rgb-diff8-v1"}
     return result
 
 
@@ -619,7 +636,7 @@ def jasna_merge_retry(source, baseline, retry, regions, eligible, feather):
 
 
 def jasna_hybrid_batch(entries, *, on_item=None):
-    outcomes={};pending={};state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
+    outcomes={};pending={};timings={};state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="hybrid-",dir=state) as directory:
         root=Path(directory)
         def finish(entry,paths,baseline,attempts,logs,error=None):
@@ -632,13 +649,13 @@ def jasna_hybrid_batch(entries, *, on_item=None):
                 result={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs,
                         **jasna_output_report(entry["profile"],targets)}
                 if "repair" in result:
-                    result["repair"].update(baseline=baseline.get("repair"),attempts=attempts,baselinePreserved=True)
+                    result["repair"].update(baseline=baseline.get("repair"),attempts=attempts,baselinePreserved=True,phaseTimings=timings)
                 if error:result["error"]=error
             except Exception as failure:result={"error":str(failure),"log":logs}
             outcomes[entry["id"]]=result
             if on_item:on_item(entry["id"],result)
         def missing(report):
-            return [sorted(row["index"] for row in variant["regions"] if not row["changedPixels"]) for variant in report.get("repair",{}).get("variants",[])]
+            return [sorted(row["index"] for row in variant["regions"] if not row["meanAbs"] and not row["changedFrac"]) for variant in report.get("repair",{}).get("variants",[])]
         by_id={entry["id"]:entry for entry in entries}
         def baseline_ready(identifier,result):
             entry=by_id[identifier]
@@ -653,7 +670,8 @@ def jasna_hybrid_batch(entries, *, on_item=None):
             else:pending[identifier]={"entry":entry,"paths":result["paths"],"baseline":report,"remaining":remaining,"attempts":[],"log":"整图阶段：\n"+result["log"]}
         baseline_entries=[{**entry,"output":str(root/"baseline"/(str(index)+".png")),
                            "profile":{**entry["profile"],"preprocess":{"mode":"none"}}} for index,entry in enumerate(entries)]
-        jasna_preprocess_batch(baseline_entries,on_item=baseline_ready)
+        stage_started=time.monotonic();jasna_preprocess_batch(baseline_entries,on_item=baseline_ready)
+        timings["wholeMs"]=round((time.monotonic()-stage_started)*1000)
         # One retry at the configured threshold, then at 0.15; no size escalation.
         for phase,threshold in enumerate((None,.15),1):
             phase_entries=[];current={}
@@ -664,9 +682,9 @@ def jasna_hybrid_batch(entries, *, on_item=None):
                 indices=sorted({index for variant in item["remaining"] for index in variant})
                 cli={**entry["profile"].get("cli",{})}
                 if threshold is not None:cli["--detection-score-threshold"]=str(threshold)
-                item["attempts"].append({"threshold":threshold if threshold is not None else float(value) if value is not None else None,"regionIndices":indices})
+                item["attempts"].append({"threshold":threshold if threshold is not None else float(value) if value is not None else None,"regionIndices":indices,"centered":phase==2})
                 emit("status",Path(entry["input"]).name+" · 逐框补检 "+str(phase)+"，仅处理框 "+", ".join(str(i+1) for i in indices),sys.__stdout__)
-                profile={**entry["profile"],"cli":cli,"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions"},
+                profile={**entry["profile"],"cli":cli,"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions","centered":phase==2},
                          "imageRegions":[entry["profile"]["imageRegions"][index] for index in indices]}
                 current[identifier]=item
                 phase_entries.append({**entry,"profile":profile,"output":str(root/("retry-"+str(phase))/(str(len(phase_entries))+".png"))})
@@ -689,7 +707,8 @@ def jasna_hybrid_batch(entries, *, on_item=None):
                     else:item.update(paths=paths,remaining=remaining,log=logs)
                 except Exception as failure:
                     finish(entry,item["paths"],item["baseline"],item["attempts"],logs,str(failure));pending.pop(identifier,None)
-            jasna_preprocess_batch(phase_entries,on_item=retry_ready)
+            stage_started=time.monotonic();jasna_preprocess_batch(phase_entries,on_item=retry_ready)
+            timings["lowThresholdMs" if phase==2 else "retryMs"]=round((time.monotonic()-stage_started)*1000)
     return outcomes
 
 
@@ -713,7 +732,10 @@ def jasna_preprocess_batch(entries, *, on_item=None):
                 names=[]
                 for index,rect in enumerate(rects):
                     name=f"image-{entry_index:06d}-part-{index:06d}"
-                    original.crop(rect).save(inputs/(name+".png"),"PNG");names.append(name)
+                    crop=jasna_context_crop(original,rect)
+                    try:crop.save(inputs/(name+".png"),"PNG")
+                    finally:crop.close()
+                    names.append(name)
                 prepared.append({**entry,"settings":settings,"rectangles":rects,"names":names,"sourceStat":(stat.st_size,stat.st_mtime_ns)})
                 original.close()
             except Exception as error:complete(entry,{"error":str(error)})
