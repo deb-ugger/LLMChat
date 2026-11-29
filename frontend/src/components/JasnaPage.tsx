@@ -9,6 +9,7 @@ import { registerAppCloseGuard } from "../appClose";
 import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
+import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import { jasnaFieldPlacement, jasnaOptionsForInput, jasnaTabs, jasnaFieldLevel, jasnaDetectionFields, type JasnaTab } from "../jasnaLayout";
 import { readJasnaPresets, writeJasnaPresets, jasnaPresetOptions, saveJasnaPreset, isJasnaPresetModified } from "../jasnaPresets";
 import { JasnaImageWorkbench } from "./JasnaImageWorkbench";
@@ -32,12 +33,6 @@ function numericError(field: JasnaNumericField, text: string) {
     return "请输入 " + setting.min + "–" + setting.max + " 之间的" + (setting.integer ? "整数" : "数字");
   return "";
 }
-function pythonEnvironmentName(path: string) {
-  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean);
-  const parent = parts.at(-2);
-  return /^(scripts|bin)$/i.test(parent || "") ? parts.at(-3) || "Python" : parent || "Python";
-}
-
 export function JasnaPage({ active, onRunningChange }: { active: boolean; onRunningChange?: (running: boolean) => void }) {
   const [session, setSession] = useState<JasnaSession | null>();
   const [error, setError] = useState(""), [retry, setRetry] = useState(0);
@@ -60,6 +55,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const [authorizationTone, setAuthorizationTone] = useState<"idle" | "ok" | "warn">("idle");
   const [programs, setPrograms] = useState<string[]>([]), [selectingProgram, setSelectingProgram] = useState(false);
   const [pythons, setPythons] = useState<string[]>([]);
+  const [globalPython, setGlobalPython] = useState<string | null>();
   const discovering = useRef(false);
   const [presetStore, setPresetStore] = useState(readJasnaPresets);
   const [presetName, setPresetName] = useState("");
@@ -172,7 +168,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     if (discovering.current || busy || checking || selectingProgram) return;
     discovering.current = true;
     try {
-      const discovery = await invoke<{ environments: Record<string, { executable?: string; python?: string }>; training?: { python?: string } }>("run_style_redraw", {
+      const discovery = await invoke<{ environments: Record<string, { executable?: string; python?: string }>; training?: { python?: string }; globalPython?: string | null }>("run_style_redraw", {
         directory: "", image: "", steps: 1, regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>(),
       });
       const existing = async (paths: (string | undefined)[]) => {
@@ -186,6 +182,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         existing([...Object.values(discovery.environments).map(environment => environment.python), discovery.training?.python]),
       ]);
       setPrograms(foundPrograms); setPythons(foundPythons);
+      setGlobalPython(discovery.globalPython);
     } catch (error) { showAppNotice("读取安装清单失败：" + String(error), "error"); }
     finally { discovering.current = false; }
   }
@@ -636,14 +633,11 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
               <option value="personal">个人电脑（由官方判断离线能力）</option><option value="online">租用或共享电脑（在线验证）</option></select></label>
             <button type="button" className="unity-btn" disabled={busy || checking || !licenseCode.trim()} onClick={() => void officialQuery("activate")}>提交官方激活</button>
             <details className="jasna-dispatch" open><summary>调度环境</summary>
-              <label><span className="jasna-label-row">Python{renderInfo("Python", "运行本地调度脚本的 Python，需要 NumPy 与 Pillow 等脚本依赖。实际 GPU 推理由官方 Jasna 负责，与此处的 Python 环境分开。")}</span><select className="jasna-python-select" aria-label="Python" value={config.python} title={config.python ? pythonEnvironmentName(config.python) + "\n" + config.python : undefined} disabled={busy || checking || selectingProgram || !loaded}
-                onFocus={() => void refreshInstallations()} onPointerDown={() => void refreshInstallations()} onChange={event => void chooseRuntime("python", event.target.value)}>
-                {!config.python && <option value="" disabled>请选择 Python 程序</option>}
-                {[...new Set([...pythons, config.python].filter(Boolean))].map(python => <optgroup key={python} label={pythonEnvironmentName(python)}>
-                  <option value={python} title={python}>{python}</option>
-                </optgroup>)}
-                <option value="__manual__">手动选择 Python…</option>
-              </select></label>
+              <label><span className="jasna-label-row">Python{renderInfo("Python", "运行本地调度脚本的 Python，需要 NumPy 与 Pillow 等脚本依赖。实际 GPU 推理由官方 Jasna 负责，与此处的 Python 环境分开。")}</span>
+                <PythonEnvironmentSelect className="jasna-python-select" aria-label="Python" value={config.python} paths={pythons} globalPython={globalPython}
+                  disabled={busy || checking || selectingProgram || !loaded} onRefresh={() => void refreshInstallations()}
+                  onChange={python => changeConfig({ python })} onBrowse={() => void chooseRuntime("python", "__manual__")} />
+              </label>
               <p className="hint">模型运行、下载和授权验证由官方 Jasna 程序负责。</p>
             </details>
           </div>

@@ -5,6 +5,7 @@ import { fileStat } from "../localDocFile";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { FeatureIcon } from "./FeatureIcon";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
+import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
 import { openTrainingDataset, readDatasetCatalog, type TrainingDataset } from "../benchmark/trainingDatasets";
 import { cancelScheme, inspectScheme, isExternalScheme, mergeSchemeEnvironments, readSchemeEnvironments, runScheme, saveSchemeEnvironments,
@@ -26,19 +27,15 @@ type Sample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"] };
 type UploadSample = Sample & { blob: Blob };
 type Result = SchemeTestResult;
 type MaskHistory = SchemeMaskHistory;
-type InstalledEnvironments = { environments: SchemeEnvironments; pythons: string[] };
+type InstalledEnvironments = { environments: SchemeEnvironments; pythons: string[]; globalPython?: string | null };
 async function readInstalledEnvironments(): Promise<InstalledEnvironments> {
   if (!isTauri()) return { environments: {}, pythons: [] };
-  const inventory = await invoke<{ environments: SchemeEnvironments; training?: { python?: string } }>("run_style_redraw", {
+  const inventory = await invoke<{ environments: SchemeEnvironments; training?: { python?: string }; globalPython?: string | null }>("run_style_redraw", {
     directory: "", image: "", steps: 1, regions: [], mode: "scheme-environments", profile: {}, progress: new Channel<string>(),
   });
   const paths = [...new Set([...Object.values(inventory.environments).map(environment => environment?.python), inventory.training?.python].filter((path): path is string => !!path))];
   const checked = await Promise.all(paths.map(async path => { try { await fileStat(path); return path; } catch { return undefined; } }));
-  return { environments: inventory.environments, pythons: checked.filter((path): path is string => !!path) };
-}
-function pythonEnvironmentName(path: string) {
-  const parts = path.replaceAll("\\", "/").split("/").filter(Boolean), parent = parts.at(-2);
-  return /^(scripts|bin)$/i.test(parent || "") ? parts.at(-3) || "Python" : parent || "Python";
+  return { environments: inventory.environments, pythons: checked.filter((path): path is string => !!path), globalPython: inventory.globalPython };
 }
 const initialMasks = (sample: Sample): DatasetMask[] => (sample.image.annotation.mosaic?.boxes ?? []).map(box => ({ box: [...box] as MosaicBox, part: "" }));
 const archiveSafe = (name: string) => name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").trim() || "image";
@@ -169,6 +166,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const [engines, setEngines] = useState(() => new Set<SchemeId>(initial?.engines.filter(engine => schemeChoices.some(choice => choice.id === engine)) ?? ["illustrious-line-refine"]));
   const [environments, setEnvironments] = useState<SchemeEnvironments>(readSchemeEnvironments);
   const [detectedPythons, setDetectedPythons] = useState<string[]>([]);
+  const [globalPython, setGlobalPython] = useState<string | null>();
   const installationScan = useRef<Promise<InstalledEnvironments> | undefined>(undefined);
   const [inspection, setInspection] = useState<Record<string, string>>({});
   const [expandedEnvironments, setExpandedEnvironments] = useState(() => new Set<SchemeId>(initial?.expandedEnvironments ??
@@ -228,6 +226,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     let live = true;
     void installations().then(value => { if (live) {
       setDetectedPythons(value.pythons);
+      setGlobalPython(value.globalPython);
       setEnvironments(previous => { const next = mergeSchemeEnvironments(previous, value.environments); saveSchemeEnvironments(next); return next; });
     } }).catch(error => { if (live) setStatus("本地环境自动发现失败 · " + String(error)); });
     return () => { live = false; };
@@ -236,7 +235,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     return installationScan.current ??= readInstalledEnvironments().finally(() => { installationScan.current = undefined; });
   }
   function refreshPythonChoices() {
-    void installations().then(value => setDetectedPythons(value.pythons)).catch(error => showAppNotice("检测 Python 程序失败：" + String(error), "error"));
+    void installations().then(value => { setDetectedPythons(value.pythons); setGlobalPython(value.globalPython); }).catch(error => showAppNotice("检测 Python 程序失败：" + String(error), "error"));
   }
   function changeEnvironment(engine: keyof SchemeEnvironments, patch: Partial<SchemeEnvironment>) {
     setEnvironments(previous => {
@@ -571,16 +570,10 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                           const engine = choice.id as keyof SchemeEnvironments;
                           return <div key={field} className="scheme-test-env-field">
                             <label htmlFor={controlId}>{label}</label>
-                            {field === "python" ? <select id={controlId} className="scheme-test-python-select" value={environment?.python || ""} disabled={busy || checking}
-                              title={environment?.python ? pythonEnvironmentName(environment.python) + "\n" + environment.python : undefined}
-                              onFocus={refreshPythonChoices} onPointerDown={refreshPythonChoices} onChange={event => {
-                                if (event.target.value === "__manual__") void browseEnvironment(engine, "python");
-                                else changeEnvironment(engine, { python: event.target.value });
-                              }}>
-                              {!environment?.python && <option value="" disabled>选择 Python 程序</option>}
-                              {pythonChoices.map(python => <optgroup key={python} label={pythonEnvironmentName(python)}><option value={python}>{python}</option></optgroup>)}
-                              <option value="__manual__">手动选择 Python…</option>
-                            </select> : <div className={"scheme-test-path-control" + (field === "project" ? " has-browse" : "")}>
+                            {field === "python" ? <PythonEnvironmentSelect id={controlId} className="scheme-test-python-select" aria-label="Python 程序"
+                              value={environment?.python || ""} paths={pythonChoices} globalPython={globalPython} disabled={busy || checking}
+                              onRefresh={refreshPythonChoices} onBrowse={() => void browseEnvironment(engine, "python")}
+                              onChange={python => changeEnvironment(engine, { python })} /> : <div className={"scheme-test-path-control" + (field === "project" ? " has-browse" : "")}>
                               <input id={controlId} value={environment?.[field] || ""} title={environment?.[field] || ""} disabled={busy || checking}
                                 onChange={event => changeEnvironment(engine, { [field]: event.target.value })} />
                               {field === "project" && <button type="button" className="scheme-test-path-browse" aria-label={"选择 " + choice.label + " 源码目录"}

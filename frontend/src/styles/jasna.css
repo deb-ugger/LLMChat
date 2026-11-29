@@ -65,8 +65,6 @@
 .jasna-auth-chip[data-tone=warn] { color:var(--warning); }
 .jasna-dispatch { border-top:1px solid var(--border); padding-top:8px; }
 .jasna-dispatch summary { margin-bottom:8px; cursor:pointer; font-size:var(--fs-caption); }
-.jasna-python-select optgroup { font-weight:600; }
-.jasna-python-select optgroup option { font-weight:400; }
 .jasna-test-panel { max-width:920px; }
 .jasna-results { flex:none; min-height:0; border-top:1px solid var(--border); }
 .jasna-results-bar { display:flex; align-items:center; gap:10px; min-width:0; padding:8px 0; }

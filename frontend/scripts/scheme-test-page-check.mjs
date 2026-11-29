@@ -27,7 +27,7 @@ const entry = [
   "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];",
   "window.appGuards=new Set();window.closeSafely=async()=>{for(const guard of window.appGuards)await guard();};",
   "window.chosenProject='E:/chosen/project';window.chosenPython='D:/manual/python.exe';window.fileDialogs=[];",
-  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw')return {environments:{aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'}};if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
+  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw')return {environments:{aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
   "window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));",
   "window.downloads=[];HTMLAnchorElement.prototype.click=function(){window.downloads.push(fetch(this.href).then(r=>r.arrayBuffer()));};",
@@ -84,16 +84,20 @@ try {
   await unselectedConfig.getByRole("button",{name:"展开 Aletheia 配置",exact:true}).click();
   assert.equal(await unselectedConfig.locator(".scheme-test-scheme-env").isVisible(),true);
   assert.equal(await unselectedConfig.getByRole("checkbox").isChecked(),false,"opening configuration never selects the scheme");
+  const rowBounds=await unselectedConfig.locator(".scheme-test-scheme-row").boundingBox(),toggleBounds=await unselectedConfig.locator(".scheme-test-env-toggle").boundingBox();
+  assert.ok(Math.abs(rowBounds.y-toggleBounds.y)<1&&Math.abs(rowBounds.height-toggleBounds.height)<1,"expand button fills the complete item height");
   await unselectedConfig.getByRole("button",{name:"选择 Aletheia 源码目录",exact:true}).click();
   assert.equal(await unselectedConfig.getByRole("textbox",{name:"源码目录",exact:true}).inputValue(),"E:/chosen/project");
   const python=unselectedConfig.getByRole("combobox",{name:"Python 程序",exact:true});
-  await page.waitForFunction(()=>document.querySelector('[data-scheme-id="aletheia"] optgroup[label="training"]'));
-  await python.selectOption("D:/conda/envs/training/python.exe");
-  assert.equal(await python.inputValue(),"D:/conda/envs/training/python.exe");
-  assert.equal(await python.locator("option").last().getAttribute("value"),"__manual__");
-  await python.selectOption("__manual__");await page.waitForFunction(()=>JSON.parse(localStorage.getItem("fixture-environments")).aletheia.python==="D:/manual/python.exe");
-  await page.evaluate(()=>window.chosenPython=null);await python.selectOption("__manual__");
-  await page.waitForFunction(()=>window.fileDialogs.length===3);assert.equal(await python.inputValue(),"D:/manual/python.exe");
+  await python.click();await page.getByRole("option",{name:"本地全局配置",exact:true}).click();
+  assert.equal(await python.inputValue(),"本地全局配置");
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("fixture-environments")).aletheia.python),"D:/global/python.exe");
+  await python.click();await page.getByRole("option",{name:"training",exact:true}).locator("strong").click();
+  assert.equal(await python.inputValue(),"training");
+  assert.equal(await unselectedConfig.locator(".scheme-test-python-select select").inputValue(),"D:/conda/envs/training/python.exe");
+  await python.click();await page.getByRole("option",{name:"手动选择 Python…",exact:true}).click();await page.waitForFunction(()=>JSON.parse(localStorage.getItem("fixture-environments")).aletheia.python==="D:/manual/python.exe");
+  await page.evaluate(()=>window.chosenPython=null);await python.click();await page.getByRole("option",{name:"手动选择 Python…",exact:true}).click();
+  await page.waitForFunction(()=>window.fileDialogs.length===3);assert.equal(await python.inputValue(),"manual");
   assert.equal(await page.evaluate(()=>window.fileDialogs[0].directory),true);
   assert.equal(await unselectedConfig.getByRole("checkbox").isChecked(),false,"directory and Python selection never select the scheme");
   await unselectedConfig.getByRole("button",{name:"收起 Aletheia 配置",exact:true}).click();

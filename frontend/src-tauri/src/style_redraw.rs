@@ -31,10 +31,31 @@ fn mosaic_cancel_marker(id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("llmchat-mosaic-cancel-{id}"))
 }
 
+fn local_global_python() -> Option<String> {
+    fn usable(path: &Path) -> bool {
+        let name = path.to_string_lossy().replace('\\', "/").to_lowercase();
+        path.is_absolute() && path.is_file() && !["/windowsapps/", "/envs/", "/venv/", "/.venv/", "/python_embeded/", "/scripts/"]
+            .iter().any(|part| name.contains(*part))
+    }
+    let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).map(|path| path.join("python.exe")).collect()).unwrap_or_default();
+    if let Some(path) = std::env::var_os("CONDA_PYTHON_EXE") { candidates.push(PathBuf::from(path)); }
+    if let Some(path) = candidates.into_iter().find(|path| usable(path)) { return Some(path.to_string_lossy().into_owned()); }
+    let mut launcher = Command::new("py");
+    launcher.args(["-I", "-S", "-X", "utf8", "-c", "import sys; print(sys.executable)"]);
+    #[cfg(windows)]
+    launcher.creation_flags(0x08000000);
+    let output = launcher.output().ok()?;
+    if !output.status.success() { return None; }
+    let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    usable(&path).then(|| path.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 pub async fn run_style_redraw(directory: String, image: String, steps: u32,
                               regions: serde_json::Value, mode: String, profile: serde_json::Value, progress: Channel<String>) -> Result<serde_json::Value, String> {
     if mode == "scheme-environments" {
+        let global_python = local_global_python();
         let software_directory = std::env::current_exe().map_err(|e|e.to_string())?.parent().map(Path::to_path_buf);
         for directory in [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))].into_iter().flatten() {
             for root in directory.ancestors() {
@@ -47,11 +68,11 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
                         let data: Value = serde_json::from_slice(&fs::read(migration).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
                         data["training"].clone()
                     } else { Value::Null };
-                    return Ok(json!({ "environments": environments, "training": training, "softwareDirectory": software_directory }));
+                    return Ok(json!({ "environments": environments, "training": training, "globalPython": global_python, "softwareDirectory": software_directory }));
                 }
             }
         }
-        return Ok(json!({ "environments": {}, "softwareDirectory": software_directory }));
+        return Ok(json!({ "environments": {}, "globalPython": global_python, "softwareDirectory": software_directory }));
     }
     let marker = profile["promptId"].as_str().filter(|id| (mode == "mosaic" || mode == "scheme-test") && valid_mosaic_prompt_id(id))
         .map(mosaic_cancel_marker);

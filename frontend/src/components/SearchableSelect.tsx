@@ -3,7 +3,9 @@ import { Children, Fragment, isValidElement, useCallback, useEffect, useId, useM
 import "./SearchableSelect.css";
 
 type Choice = { value: string; label: string; group: string; disabled: boolean };
-type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, "multiple" | "size"> & { optionTags?: Readonly<Record<string, readonly string[] | undefined>>; displayValue?:string; placeholder?: string; emptyLabel?: string };
+type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, "multiple" | "size"> & { optionTags?: Readonly<Record<string, readonly string[] | undefined>>;
+  optionDescriptions?: Readonly<Record<string, string | undefined>>; preserveOrder?: boolean; onOpen?: () => void;
+  displayValue?:string; placeholder?: string; emptyLabel?: string };
 type OptionProps = { value?: string | number; label?: string; disabled?: boolean; children?: ReactNode };
 const names = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
@@ -32,7 +34,7 @@ function readChoices(children: ReactNode, group = "", disabled = false): Choice[
 }
 
 /** Keep native select change events so existing settings and task handlers keep their behavior. */
-export function SearchableSelect({ children, className, style, disabled, value, defaultValue, id, title, optionTags, displayValue, placeholder = "请选择", emptyLabel = "没有可用选项", ...props }: Props) {
+export function SearchableSelect({ children, className, style, disabled, value, defaultValue, id, title, optionTags, optionDescriptions, preserveOrder = false, onOpen, displayValue, placeholder = "请选择", emptyLabel = "没有可用选项", ...props }: Props) {
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -41,16 +43,20 @@ export function SearchableSelect({ children, className, style, disabled, value, 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
   const [active, setActive] = useState(-1);
-  const choices = useMemo(() => [...new Map(readChoices(children).map(choice => [choice.value, choice])).values()].sort((a, b) => names.compare(a.label, b.label) || names.compare(a.value, b.value)), [children]);
+  const choices = useMemo(() => {
+    const values = [...new Map(readChoices(children).map(choice => [choice.value, choice])).values()];
+    return preserveOrder ? values : values.sort((a, b) => names.compare(a.label, b.label) || names.compare(a.value, b.value));
+  }, [children, preserveOrder]);
   const hasChoices = choices.some(choice => !choice.disabled);
   const unavailable = disabled || !hasChoices;
   const selectedValue = String(value ?? defaultValue ?? "");
   const selected = choices.find(choice => choice.value === selectedValue);
   const selectedTags = selected && optionTags?.[selected.value];
-  const showCaption = !open && selected && !selected.disabled && !!selectedTags?.length;
+  const selectedDescription = selected && optionDescriptions?.[selected.value];
+  const showCaption = !open && selected && !selected.disabled && (!!selectedTags?.length || !!selectedDescription);
   const words = (query || "").trim().normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const filtered = choices.filter(choice => {
-    const text = `${choice.label} ${choice.value} ${choice.group} ${optionTags?.[choice.value]?.join(" ") || ""}`.normalize("NFKC").toLocaleLowerCase();
+    const text = `${choice.label} ${choice.value} ${choice.group} ${optionDescriptions?.[choice.value] || ""} ${optionTags?.[choice.value]?.join(" ") || ""}`.normalize("NFKC").toLocaleLowerCase();
     return words.every(word => text.includes(word));
   });
   const close = useCallback(() => { menu.current?.hidePopover(); setOpen(false); setQuery(null); }, []);
@@ -70,6 +76,7 @@ export function SearchableSelect({ children, className, style, disabled, value, 
   }, []);
   const show = () => {
     if (input.current?.matches(":disabled")) return;
+    if (!menu.current?.matches(":popover-open")) onOpen?.();
     setQuery("");
     const index = choices.findIndex(choice => choice.value === selectedValue && !choice.disabled);
     setActive(index >= 0 ? index : choices.findIndex(choice => !choice.disabled));
@@ -105,6 +112,7 @@ export function SearchableSelect({ children, className, style, disabled, value, 
     <input ref={input} id={id} className="searchable-select-input" role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={listId}
       aria-activedescendant={open && active >= 0 && filtered[active] ? `${listId}-${active}` : undefined}
       aria-label={props["aria-label"]} aria-labelledby={props["aria-labelledby"]} disabled={unavailable} autoFocus={props.autoFocus}
+      aria-description={selectedDescription || props["aria-description"]}
       data-tooltip={title || selected?.label || displayValue} autoComplete="off" spellCheck={false} placeholder={hasChoices ? selected?.label || placeholder : emptyLabel}
       value={query ?? (selected && !selected.disabled ? selected.label : displayValue || "")}
       onFocus={show} onClick={() => { if (!open) show(); }}
@@ -123,8 +131,9 @@ export function SearchableSelect({ children, className, style, disabled, value, 
           if (next >= 0 && next < filtered.length) setActive(next);
         }
       }} />
-    {showCaption && <span className="searchable-select-caption" aria-hidden="true">
+    {showCaption && <span className={"searchable-select-caption" + (selectedDescription ? " is-described" : "")} aria-hidden="true">
       <span className="searchable-select-caption-title">{selected.label}</span>
+      {selectedDescription && <small className="searchable-select-description">{selectedDescription}</small>}
       <ChoiceTags tags={selectedTags} />
     </span>}
     <button type="button" className="searchable-select-caret" disabled={unavailable} tabIndex={-1} aria-label="展开选项"
@@ -134,11 +143,14 @@ export function SearchableSelect({ children, className, style, disabled, value, 
     <select {...props} ref={native} value={value} defaultValue={defaultValue} disabled={unavailable} hidden tabIndex={-1} aria-hidden="true">{children}</select>
     <div ref={menu} id={listId} className="searchable-select-menu" popover="manual" role="listbox" aria-label={props["aria-label"] || "可选项"}>
       {open && (filtered.length ? filtered.map((choice, index) => <button key={choice.value} id={`${listId}-${index}`} data-index={index} type="button" role="option"
-        aria-selected={choice.value === selectedValue} disabled={choice.disabled} data-tooltip={choice.label} aria-label={choice.label}
+        aria-selected={choice.value === selectedValue} disabled={choice.disabled} data-tooltip={optionDescriptions?.[choice.value] ? choice.label + "\n" + optionDescriptions[choice.value] : choice.label}
+        aria-label={choice.label} aria-description={optionDescriptions?.[choice.value]}
         className={`searchable-select-option${index === active ? " is-active" : ""}`}
         onPointerDown={event => event.preventDefault()} onMouseEnter={() => setActive(index)}
         onClick={event => { event.preventDefault(); choose(choice); }}>
-        <span>{choice.label}</span>{choice.group && <small>{choice.group}</small>}
+        {optionDescriptions?.[choice.value] ? <span className="searchable-select-option-copy"><strong>{choice.label}</strong>
+          <small className="searchable-select-description">{optionDescriptions[choice.value]}</small></span> : <span>{choice.label}</span>}
+        {choice.group && <small>{choice.group}</small>}
         <ChoiceTags tags={optionTags?.[choice.value]} />
       </button>) : <div className="searchable-select-empty">无匹配项</div>)}
     </div>

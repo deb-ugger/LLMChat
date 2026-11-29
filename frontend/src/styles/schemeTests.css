@@ -27,8 +27,9 @@
 .scheme-test-scheme-item { min-inline-size:0; }
 .scheme-test-scheme-row { display:flex; align-items:flex-start; gap:6px; padding:7px 4px; border-radius:var(--radius-sm); }
 .scheme-test-scheme-select { flex:1; min-inline-size:0; display:flex; align-items:flex-start; gap:7px; cursor:pointer; }
-.scheme-test-scheme-row-actions { display:flex; flex:none; align-items:center; gap:4px; padding-inline-start:5px; border-inline-start:1px solid var(--border); }
-.scheme-test-env-toggle { display:grid; place-items:center; flex:none; inline-size:24px; block-size:24px; padding:0; border:1px solid transparent; border-radius:var(--radius-sm); color:var(--text-muted); background:transparent; cursor:pointer; }
+.scheme-test-scheme-row-actions { display:flex; flex:none; align-self:stretch; align-items:stretch; gap:4px; margin-block:-7px; margin-inline-end:-4px; padding-inline-start:5px; border-inline-start:1px solid var(--border); }
+.scheme-test-scheme-row-actions>.scheme-test-scheme-badge { align-self:flex-start; margin-block-start:7px; }
+.scheme-test-env-toggle { display:grid; place-items:center; flex:none; align-self:stretch; inline-size:30px; block-size:auto; min-block-size:28px; padding:0; border:1px solid transparent; border-radius:0 var(--radius-sm) var(--radius-sm) 0; color:var(--text-muted); background:transparent; cursor:pointer; }
 .scheme-test-env-toggle:hover { border-color:var(--border-strong); color:var(--text); background:var(--bg-panel); }
 .scheme-test-env-toggle:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
 .scheme-test-env-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
@@ -52,9 +53,6 @@
 .scheme-test-path-browse:hover:not(:disabled) { color:var(--text); background:var(--bg-muted); }
 .scheme-test-path-browse:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
 .scheme-test-path-browse:disabled { opacity:.45; cursor:not-allowed; }
-.scheme-test-python-select optgroup { padding-block:6px; font-size:12px; font-weight:600; }
-.scheme-test-python-select optgroup+optgroup { border-top:1px solid var(--border); }
-.scheme-test-python-select optgroup option { font-size:11px; font-weight:400; color:var(--text-muted); overflow-wrap:anywhere; }
 @container (width < 220px) { .scheme-test-controls-head { grid-template-columns:minmax(0,1fr) auto; } .scheme-test-global-seed { grid-row:2; grid-column:1/-1; } }
 .scheme-test-browser { flex:1; min-width:0; min-height:0; }
 .scheme-test-browser.training-dataset-workspace { display:flex; position:relative; }
