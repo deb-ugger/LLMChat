@@ -1,33 +1,23 @@
 import type { JasnaCliField, JasnaOptions } from "./jasna";
 import { isJasnaImage, jasnaFieldEnabled } from "./jasna";
 
-export type JasnaTab = "模型" | "检测" | "放大" | "输出" | "图片";
-export type JasnaFieldPlacement = { tab: JasnaTab | "设置" | "测试"; scope: "common" | "image" | "video"; section?: string };
-export const jasnaTabs: JasnaTab[] = ["模型", "检测", "放大", "输出", "图片"];
-
+export type JasnaTab = "模型" | "检测" | "放大" | "输出" | "图片" | "其他";
+export type JasnaFieldPlacement = { tab: JasnaTab | "测试"; scope: "common" | "image" | "video"; section?: string };
+export const jasnaTabs: JasnaTab[] = ["模型", "检测", "放大", "输出", "图片", "其他"];
+// Core pages follow the supplied official screenshots, including conditional model controls.
+export const jasnaModelFields = ["--temporal-overlap", "--denoise", "--max-clip-size", "--ltx-seed", "--ltx-large-canvas", "--ltx-auto-split", "--ltx-overlap", "--ltx-vae-encoder", "--ltx-vae-decoder", "--ltx-trial", "--fp16", "--compile-basicvsrpp"];
+export const jasnaDetectionFields = ["--detection-model", "--detection-score-threshold", "--vr-mode", "--max-detection-gap", "--min-detection-duration", "--scene-detection"];
+export const jasnaOutputFields = ["--codec", "--cq", "--sharpen", "--retarget-high-fps", "--frame-generation", "--fmp4", "--lut", "--encoder-settings", "--working-directory", "--post-export-action", "--post-export-command", "--post-export-video-command"];
 export function jasnaFieldPlacement(field: JasnaCliField): JasnaFieldPlacement {
-  const scope = field.scope === "image" ? "image" : field.scope === "video" || field.scope === "stream" ? "video" : "common";
   const flag = field.flag;
-  if (flag === "--tvai-ffmpeg-path") return { tab: "设置", scope: "video" };
+  const scope = field.scope === "image" ? "image" : field.scope === "video" || field.scope === "stream" ? "video" : "common";
   if (field.scope === "benchmark") return { tab: "测试", scope: "common" };
-  if (flag === "--output-pattern") return { tab: "输出", scope: "common" };
-  if (flag === "--working-directory") return { tab: "输出", scope: "video" };
-  if (["--max-clip-size", "--compile-basicvsrpp"].includes(flag)) return { tab: "模型", scope: "video" };
-  switch (field.group) {
-    case "运行环境": return { tab: "模型", scope };
-    case "图片处理": return { tab: "图片", scope: "image" };
-    case "视频修复": return { tab: "模型", scope: "video" };
-    case "检测与跟踪": return { tab: "检测", scope };
-    case "VR 视频": return { tab: "检测", scope: "video" };
-    case "局部增强": return { tab: "放大", scope: "video", section: "局部增强" };
-    case "RTX 增强": return { tab: "放大", scope: "video", section: "局部增强 · RTX" };
-    case "Topaz 增强": return { tab: "放大", scope: "video", section: "局部增强 · Topaz" };
-    case "整幅放大": return { tab: "放大", scope: "video", section: "整幅放大" };
-    case "流媒体": return { tab: "输出", scope: "video" };
-    case "编码与时间范围": return { tab: flag === "--segments" ? "模型" : "输出", scope: "video" };
-    case "导出后操作": return { tab: "输出", scope: "video", section: "完成后操作" };
-    default: throw new Error("未分类的 Jasna 参数：" + flag);
-  }
+  if (jasnaModelFields.includes(flag) || flag === "--restoration-model-name") return { tab: "模型", scope };
+  if (jasnaDetectionFields.includes(flag)) return { tab: "检测", scope };
+  if (jasnaOutputFields.includes(flag)) return { tab: "输出", scope };
+  if (field.group === "图片处理") return { tab: "图片", scope: "image" };
+  if (["局部增强", "RTX 增强", "Topaz 增强", "整幅放大"].includes(field.group)) return { tab: "放大", scope: "video" };
+  return { tab: "其他", scope };
 }
 
 // Keep the saved schema intact. Only select the flags used by this queue item.

@@ -3,7 +3,7 @@ import cliSchema from "./jasnaCliOptions.json";
 
 export type JasnaConfig = { executable: string; python: string; outputDirectory: string; stateDirectory?: string };
 export type JasnaOptions = { steps: number; strength: number; seed: number; model: string;
-  secondary: string; ltxModel?: string;
+  secondary: string; ltxModel?: string; ltxSplitThreshold?: string;
   fileConflict?: "auto_rename" | "overwrite" | "skip"; outdatedProgress?: "ask" | "start_over" | "skip";
   sameAsInput?: boolean; decoder?: "auto" | "vali" | "pyav-hw" | "pyav-sw"; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
 export type JasnaCliField = { flag: string; label: string; type: string; default: string | number | boolean | null;
@@ -16,7 +16,7 @@ export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed
 export type JasnaView = "simple" | "advanced" | "expert";
 export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean; skipped?: boolean; cacheKey?: string };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
-export type JasnaModelStatus = { models: { name: string; installed: boolean; missing: string[] }[]; directory: string };
+export type JasnaModelStatus = { detectionModels?: string[]; models: { name: string; installed: boolean; missing: string[] }[]; directory: string };
 export function jasnaFieldEnabled(field: JasnaCliField, options: JasnaOptions) {
   const flag = field.flag, cli = options.cli ?? {}, ltx = options.model.startsWith("ltx");
   const stream = options.operation === "stream", split = ltx && !!cli["--ltx-auto-split"], segments = !!cli["--segments"];
@@ -44,11 +44,23 @@ export function jasnaFieldBounds(field: JasnaCliField, options: JasnaOptions) {
   const clip = Number(options.cli?.["--max-clip-size"] || 90);
   let max = field.max;
   if (Number.isFinite(clip) && clip > 0) {
-    if (field.flag === "--temporal-overlap") max = Math.max(0, Math.floor((clip - 1) / 2));
-    if (field.flag === "--max-detection-gap" || field.flag === "--min-detection-duration") max = clip - 1;
+    if (field.flag === "--temporal-overlap") max = Math.min(field.max ?? Infinity, Math.max(0, Math.floor((clip - 1) / 2)));
+    if (field.flag === "--max-detection-gap" || field.flag === "--min-detection-duration") max = Math.min(field.max ?? Infinity, clip - 1);
   }
   if (field.flag === "--cq" && options.cli?.["--codec"] !== "av1") max = 51;
   return { min: field.min, max };
+}
+
+export function jasnaFieldValue(field: JasnaCliField, options: JasnaOptions): string | number | boolean {
+  const value = options.cli?.[field.flag];
+  if (value !== undefined && (value !== "" || field.type !== "boolean" && !field.choices)) return value;
+  if (field.flag === "--log-level") return "info";
+  if (field.flag === "--detection-score-threshold") {
+    const model = String(options.cli?.["--detection-model"] || "rfdetr-v6");
+    return model.includes("yolo") ? .25 : model === "rfdetr-v6-large" || model === "rfdetr-vr-v1" ? .4 : .35;
+  }
+  if (field.flag === "--codec") return options.cli?.["--segments"] || options.model.startsWith("ltx") && options.cli?.["--ltx-auto-split"] ? "source" : "hevc";
+  return field.default ?? field.choices?.[0] ?? "";
 }
 
 const key = "llmchat-jasna-config";

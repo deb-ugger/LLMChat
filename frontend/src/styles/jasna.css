@@ -31,13 +31,6 @@
 .jasna-tabs [role=tab] { padding:8px 13px; border:0; border-bottom:2px solid transparent; background:none; color:var(--text-muted); font:inherit; cursor:pointer; }
 .jasna-tabs [aria-selected=true] { border-bottom-color:var(--signal); color:var(--text); font-weight:600; }
 .jasna-tabs [role=tab]:focus-visible { outline:2px solid var(--signal); outline-offset:-2px; }
-.jasna-block { min-width:0; max-width:1040px; margin-bottom:14px; }
-.jasna-block-image, .jasna-block-video { padding:12px 14px 14px; border:1px solid var(--border); border-radius:var(--radius-md); }
-.jasna-block-common { padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
-.jasna-block-image { background:color-mix(in srgb,#6d8f4e 12%,var(--bg-panel)); border-color:color-mix(in srgb,#64834b 35%,var(--border)); box-shadow:inset 4px 0 0 #64834b; }
-.jasna-block-video { background:color-mix(in srgb,#4a6db8 10%,var(--bg-panel)); border-color:color-mix(in srgb,#5075b6 35%,var(--border)); box-shadow:inset 4px 0 0 #5075b6; }
-.jasna-block h3, .jasna-settings h3, .jasna-test-panel h3 { margin:0 0 10px; font-size:var(--fs-body); }
-.jasna-block h4 { margin:12px 0 8px; font-size:var(--fs-body); font-weight:600; }
 .jasna-model-note { margin:0 0 10px; color:var(--text-muted); font-size:var(--fs-caption); }
 .jasna-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:10px 16px; }
 .jasna-param-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
@@ -53,7 +46,6 @@
 .jasna-params :is(input,select,textarea):disabled { opacity:.6; cursor:not-allowed; }
 .jasna-params input[aria-invalid=true] { border-color:var(--danger); outline-color:var(--danger); }
 .jasna-field-error { margin:0; color:var(--danger); font-size:var(--fs-caption); line-height:1.4; overflow-wrap:anywhere; }
-.jasna-default-button { align-self:flex-end; padding:0; border:0; background:none; color:var(--text-muted); font:inherit; font-size:var(--fs-caption); text-decoration:underline; cursor:pointer; }
 .jasna-model-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-bottom:10px; }
 .jasna-model-choice { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:10px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; text-align:start; cursor:pointer; }
 .jasna-model-choice[aria-checked=true] { border-color:var(--signal); background:color-mix(in srgb,var(--signal) 7%,var(--bg-panel)); }
@@ -131,3 +123,13 @@
 
 .jasna-params .jasna-preset-bar :is(input,select) { inline-size:180px; width:180px; flex:none; }
 .jasna-preset-bar>label { flex:none; white-space:nowrap; }
+
+.jasna-official-section { max-width:1100px; }
+.jasna-official-section>h3 { font-size:var(--fs-body); margin:18px 0 10px; }
+.jasna-official-section>.jasna-fields, .jasna-official-section>.jasna-field { margin-block:12px; }
+.jasna-secondary-choices { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.jasna-secondary-choices [aria-checked=true] { border-color:var(--signal); background:color-mix(in srgb,var(--signal) 10%,var(--bg-panel)); }
+.jasna-split-control { display:flex; align-items:center; gap:8px; }
+.jasna-params .jasna-split-control input[type=checkbox] { inline-size:16px; min-block-size:16px; }
+.jasna-split-control input[type=text] { max-inline-size:180px; }
+body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:min(460px,calc(100vw - 16px)); }

@@ -2,16 +2,17 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, saveJasnaConfig, queryJasna, jasnaCliFields, jasnaFieldEnabled, jasnaFieldBounds, jasnaVideoModels, jasnaModelLabels, type JasnaCliField, type JasnaConfig, type JasnaOptions, defaultJasnaOptions, planJasna, inspectJasnaModels, finishJasnaQueue, jasnaOperation, type JasnaModelStatus, type JasnaView } from "../jasna";
+import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, saveJasnaConfig, queryJasna, jasnaCliFields, jasnaFieldEnabled, jasnaFieldBounds, jasnaFieldValue, type JasnaCliField, type JasnaConfig, type JasnaOptions, defaultJasnaOptions, planJasna, inspectJasnaModels, finishJasnaQueue, jasnaOperation, type JasnaModelStatus, type JasnaView } from "../jasna";
 import { fileStat, readFileBytes } from "../localDocFile";
 import { readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem as Item, type JasnaNumericField } from "../jasnaSession";
 import { registerAppCloseGuard } from "../appClose";
 import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
-import { jasnaFieldPlacement, jasnaOptionsForInput, jasnaTabs, jasnaFieldLevel, type JasnaTab } from "../jasnaLayout";
+import { jasnaFieldPlacement, jasnaOptionsForInput, jasnaTabs, jasnaFieldLevel, jasnaDetectionFields, type JasnaTab } from "../jasnaLayout";
 import { readJasnaPresets, writeJasnaPresets, jasnaPresetOptions, saveJasnaPreset, isJasnaPresetModified } from "../jasnaPresets";
 import { JasnaImageWorkbench } from "./JasnaImageWorkbench";
+import { jasnaOfficialHint, jasnaParameterHint } from "../jasnaHints";
 import "../styles/jasna.css";
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) || path;
@@ -19,9 +20,9 @@ const states = { queued: "待处理", running: "处理中", done: "完成", fail
 const defaultOptions = defaultJasnaOptions;
 const numericFields = ["steps", "strength", "seed"] as const;
 const numericSettings = {
-  steps: { label: "采样步数", min: 1, max: 100, integer: true, help: "控制图片重绘的采样迭代次数，增加步数通常会增加处理耗时。范围 1–100，整数。" },
-  strength: { label: "去噪强度", min: .05, max: .7, integer: false, help: "控制图片重绘对原图的改动幅度。值越低越贴近原图，值越高越允许重新生成细节。范围 0.05–0.70。" },
-  seed: { label: "随机种子", min: 0, max: 4294967295, integer: true, help: "固定随机数起点，在相同输入、模型和参数下便于复现结果；更换种子可得到不同候选。用于图片；LTX 视频使用单独的种子参数。范围 0–4294967295，整数。" },
+  steps: { label: "步数", min: 5, max: 60, integer: true, help: "控制图片重绘的采样迭代次数，增加步数通常会增加处理耗时。范围 5–60，整数。" },
+  strength: { label: "强度", min: .1, max: .7, integer: false, help: "控制图片重绘对原图的改动幅度。值越低越贴近原图，值越高越允许重新生成细节。范围 0.10–0.70。" },
+  seed: { label: "种子", min: 0, max: 4294967295, integer: true, help: "固定随机数起点，在相同输入、模型和参数下便于复现结果；更换种子可得到不同候选。用于图片；LTX 视频使用单独的种子参数。范围 0–4294967295，整数。" },
 };
 function numericError(field: JasnaNumericField, text: string) {
   if (!text.trim()) return "请填写数字";
@@ -87,8 +88,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const effectiveOptions = { ...options, operation: benchmarkPage ? "benchmark" as const : options.operation };
   function revealField(field: JasnaCliField) {
     const place = jasnaFieldPlacement(field);
-    setSettingsPage(place.tab === "设置"); setBenchmarkPage(place.tab === "测试");
-    if (place.tab !== "设置" && place.tab !== "测试") setTab(place.tab);
+    setSettingsPage(false); setBenchmarkPage(place.tab === "测试");
+    if (place.tab !== "测试") setTab(place.tab);
     setView("expert"); localStorage.setItem("llmchat-jasna-view", "expert");
   }
   function changeCli(flag: string, value: string | boolean) {
@@ -252,13 +253,16 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     setErrors(nextErrors);
     if (Object.values(nextErrors).some(Boolean)) { setSettingsPage(false); setBenchmarkPage(false); setTab("图片"); setView("expert"); return; }
     for (const field of extraFields) {
-      const value = options.cli?.[field.flag];
-      if (value === undefined || !jasnaFieldEnabled(field, { ...options, operation })) continue;
+      const rawValue = options.cli?.[field.flag];
+      const value = jasnaFieldValue(field, { ...options, operation });
+      if (!jasnaFieldEnabled(field, { ...options, operation })) continue;
+      if (rawValue === "" && (field.type === "boolean" || field.choices)) continue;
+      if (rawValue === undefined && (field.type !== "integer" && field.type !== "number" || value === "")) continue;
       if (field.scope === "image" && !images) continue;
       if (field.scope === "stream" && operation !== "stream") continue;
       if (field.scope === "benchmark" && operation !== "benchmark") continue;
       if (field.scope === "video" && (operation === "benchmark" || targets.every(item => isJasnaImage(item.input) && item.kind !== "folder"))) continue;
-      if (field.choices && value !== "" && !field.choices.some(choice => String(choice) === String(value))) {
+      if (field.choices && value !== "source" && !field.choices.some(choice => String(choice) === String(value))) {
         setCliErrors(previous => ({ ...previous, [field.flag]: "请选择有效选项" })); revealField(field); return;
       }
       if (field.type === "integer" || field.type === "number") {
@@ -331,11 +335,26 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
           update(item.id, { state: current.controller.signal.aborted ? "stopped" : "failed", error: String(error), seconds: (performance.now()-started)/1000 });
         }
       }
-      const action = String(settings.cli?.["--post-export-action"] || "none");
+      let action = String(latestSession.current.options.cli?.["--post-export-action"] || "none");
       if (!current.controller.signal.aborted && operation === "process" && successful > 0 && action !== "none") {
-        current.promptId = crypto.randomUUID();setStatus("正在执行队列完成操作…");
-        try { await finishJasnaQueue(environment, action, String(settings.cli?.["--post-export-command"] || ""), current.promptId); }
-        catch (error) { if (!current.controller.signal.aborted) showAppNotice("队列完成操作失败：" + String(error), "error"); }
+        if (action === "shutdown") {
+          current.promptId = undefined;
+          const deadline = Date.now() + 60_000;
+          while (!current.controller.signal.aborted && Date.now() < deadline && latestSession.current.options.cli?.["--post-export-action"] === "shutdown") {
+            setStatus(`${Math.ceil((deadline - Date.now()) / 1000)} 秒后关闭电脑，点击停止可取消`);
+            await new Promise<void>(resolve => {
+              const finish = () => { clearTimeout(timer); current.controller.signal.removeEventListener("abort", finish); resolve(); };
+              const timer = setTimeout(finish, 1000);
+              current.controller.signal.addEventListener("abort", finish, { once: true });
+            });
+          }
+        }
+        action = String(latestSession.current.options.cli?.["--post-export-action"] || "none");
+        if (!current.controller.signal.aborted && action !== "none") {
+          current.promptId = crypto.randomUUID();setStatus("正在执行队列完成操作…");
+          try { await finishJasnaQueue(environment, action, String(latestSession.current.options.cli?.["--post-export-command"] || ""), current.promptId); }
+          catch (error) { if (!current.controller.signal.aborted) showAppNotice("队列完成操作失败：" + String(error), "error"); }
+        }
       }
     } finally { task.current = undefined; setBusy(false); setStatus(current.controller.signal.aborted ? "已停止" : "队列处理完成"); }
   }
@@ -359,17 +378,14 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const detail = items.find(item => item.id === selected);
   const visibleOutputDirectory = options.sameAsInput ? detail?.input.replace(/[/\\][^/\\]+$/, "") : config.outputDirectory;
   function selectItem(id: string) { setSelected(id); setResultIndex(0); setResultsOpen(true); }
-  const defaultDescription = (value: string | number | boolean | null) => value === null || value === "" ? "官方自动" : typeof value === "boolean" ? (value ? "开启" : "关闭") : String(value);
-  const choiceLabel = (value: string | number) => ({ none: "关闭", auto: "自动", low: "低", medium: "中", high: "高", ultra: "最高", full: "完整", half: "一半", max: "最快", default: "默认", natural: "自然", cinematic: "电影", shutdown: "关机", command: "执行命令", off: "关闭", sbs: "左右", "sbs-fisheye": "左右鱼眼", tb: "上下" }[value] ?? String(value));
+  const choiceLabel = (value: string | number) => ({ none: "关闭", auto: "自动", low: "低", medium: "中", high: "高", ultra: "最高", full: "完整", half: "半量", max: "极速", default: "自动选择", hevc: "HEVC (H.265)", h264: "H.264 (AVC)", av1: "AV1", natural: "自然", cinematic: "电影", shutdown: "关机", command: "执行命令", off: "关闭", debug: "调试", info: "信息", warning: "警告", error: "错误", sbs: "左右", "sbs-fisheye": "左右鱼眼", tb: "上下" }[value] ?? String(value));
   function renderHelp(field: JasnaCliField, label = field.label) {
     const bounds = jasnaFieldBounds(field, options);
     const scope = field.scope === "image" ? "图片" : field.scope === "video" ? "视频" : field.scope === "stream" ? "视频流媒体" : field.scope === "folder" ? "文件夹批处理" : field.scope === "benchmark" ? "独立性能测试" : "图片与视频";
     const range = field.choices ? "可选项：" + field.choices.map(choiceLabel).join("、") : field.type === "boolean" ? "可选项：开启、关闭" :
       bounds.min !== undefined ? `范围：${bounds.min}–${bounds.max ?? "未设固定上限"}${field.type === "integer" ? "，整数" : ""}` : "范围：文本或路径参数，不适用数值上下限，由官方校验格式";
-    const effect = field.flag === "--output-pattern" ? "控制单文件和文件夹队列的输出名称，{original} 替换为输入文件名。冲突按所选策略处理；图片保存为 PNG，模板不能包含目录或保留字符。" : field.flag === "--post-export-command" ? "整个本地队列完成后执行一次的命令；停止、取消或没有成功导出文件时不执行。每个视频完成后的命令是独立选项。" : field.description;
+    const effect = jasnaParameterHint(field, options, label);
     const description = [label, effect, "适用：" + (field.flag === "--output-pattern" ? "图片与视频导出" : scope), range,
-      `${field.flag.startsWith("--") ? "官方默认" : "默认"}：${!field.flag.startsWith("--") && field.default === null ? "按已保存配置或安装清单" : defaultDescription(field.default)}`,
-      ...(field.flag === "--log-level" ? ["本地处理默认使用信息日志，以显示阶段和检测结果。"] : []),
       ...(advanced && field.flag.startsWith("--") ? [field.flag] : []),
     ].join("\n");
     return <span className="jasna-help-wrap">
@@ -383,7 +399,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   }
   function renderSelect(label: string, description: string, value: string, choices: string[][], change: (value: string) => void) {
     return <label className="jasna-field"><span className="jasna-label-row">{label}{renderHelp({ flag: label, label, type: "string", default: choices[0][1], group: "本地选项", scope: label === "视频解码器" ? "video" : "common", description, choices: choices.map(choice => choice[1]) })}</span>
-      <select aria-label={label} value={value} disabled={busy} onChange={event => change(event.target.value)}>{choices.map(([key,text]) => <option key={key} value={key}>{text}</option>)}</select>
+      <select aria-label={label} value={value} disabled={busy && label !== "队列完成后"} onChange={event => change(event.target.value)}>{choices.map(([key,text]) => <option key={key} value={key}>{text}</option>)}</select>
     </label>;
   }
   function modelStatus(name: string) {
@@ -412,21 +428,26 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     } catch (error) { showAppNotice(String(error), "error"); }
   }
   function renderCli(field: JasnaCliField) {
-    const value = options.cli?.[field.flag] ?? "", bounds = jasnaFieldBounds(field, options);
-    const help = `${field.flag} · 默认：${defaultDescription(field.default)}` +
-      (bounds.min !== undefined ? ` · 范围：${bounds.min}–${bounds.max ?? "不限"}` : "");
-    const disabled = busy || (jasnaFieldPlacement(field).tab !== "设置" && !jasnaFieldEnabled(field, effectiveOptions));
+    if (field.flag === "--detection-model") field = { ...field, choices: [...new Set([...(models?.detectionModels ?? ["rfdetr-v6","rfdetr-vr-v1","lada-yolo-v4"]), String(jasnaFieldValue(field,options))])] };
+    if (field.flag === "--tvai-model") field = { ...field, choices: [...new Set(["iris-2","prob-4","iris-3","nyx-1", String(jasnaFieldValue(field,options))])] };
+    const value = field.flag === "--codec" && options.operation === "stream" ? "h264" : jasnaFieldValue(field, options), bounds = jasnaFieldBounds(field, options);
+    const help = `${field.flag}` + (bounds.min !== undefined ? ` · 范围：${bounds.min}–${bounds.max ?? "不限"}` : "");
+    const disabled = busy && field.flag !== "--post-export-command" || !jasnaFieldEnabled(field, effectiveOptions);
     const full = field.type === "lines" || /(?:path|directory|settings|command|args|segments|pattern)$/.test(field.flag);
     return <label className={"jasna-field" + (full ? " jasna-field-full" : "")} key={field.flag} title={help} data-cli={field.flag}>
-      <span className="jasna-label-row">{field.flag === "--sd15-variants" ? "候选数量" : field.flag === "--sd15-freeu" ? "FreeU" : field.flag === "--ltx-seed" ? "LTX 种子" : field.label}{renderHelp(field)}</span>
-      {field.type === "boolean" ? <select aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value === "" ? "" : event.target.value === "true")}>
-        <option value="">默认：{defaultDescription(field.default)}</option><option value="true">开启</option><option value="false">关闭</option>
-      </select> : field.choices ? <select aria-label={field.label} disabled={disabled} value={String(value)} aria-invalid={!!cliErrors[field.flag]} onChange={event => changeCli(field.flag, event.target.value)}>
-        {value !== "" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)}>无效选项：{String(value)}</option>}
-        <option value="">默认：{defaultDescription(field.default)}</option>{field.choices.map(choice => <option key={choice} value={String(choice)}>{choiceLabel(choice)}</option>)}
+      <span className="jasna-label-row">{field.label}{renderHelp(field)}</span>
+      {field.type === "boolean" ? <select aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value === "true")}>
+        <option value="true">开启</option><option value="false">关闭</option>
+      </select> : field.choices ? <select aria-label={field.label} disabled={disabled} value={String(value)} aria-invalid={!!cliErrors[field.flag]} onChange={event => {
+          if (field.flag === "--codec" && event.target.value === "source") setOptions(previous => { const cli = { ...previous.cli };delete cli[field.flag];return { ...previous, cli }; });
+          else changeCli(field.flag, event.target.value);
+        }}>
+        {value !== "source" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)}>无效选项：{String(value)}</option>}
+        {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source">保持原视频编码</option>}
+        {field.choices.map(choice => <option key={choice} value={String(choice)}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
       </select> : field.type === "lines" ? <textarea aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value)} />
         : <input aria-label={field.label} disabled={disabled} value={String(value)} inputMode={field.type === "integer" || field.type === "number" ? "decimal" : "text"}
-          placeholder={defaultDescription(field.default)} title={help} aria-invalid={!!cliErrors[field.flag]}
+          placeholder={field.flag === "--batch-size" ? "按设备自动选择" : field.flag === "--cq" ? "按编码与显卡计算" : "留空自动选择"} title={help} aria-invalid={!!cliErrors[field.flag]}
           aria-describedby={cliErrors[field.flag] ? numericId + field.flag + "-error" : undefined}
           onChange={event => {
             const text = event.target.value;
@@ -434,92 +455,87 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
             changeCli(field.flag, text);
           }} onBlur={() => { if (field.type === "integer" || field.type === "number") finishCliNumber(field); }} />}
       {cliErrors[field.flag] && <small id={numericId + field.flag + "-error"} className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
-      {Object.hasOwn(options.cli ?? {}, field.flag) && <button type="button" className="jasna-default-button" disabled={busy} onClick={() => {
-        setOptions(previous => { const cli = { ...previous.cli }; delete cli[field.flag]; return { ...previous, cli }; });
-        setCliErrors(previous => ({ ...previous, [field.flag]: "" }));
-      }}>使用默认</button>}
-
     </label>;
   }
-  function renderBlock(scope: "common" | "image" | "video") {
-    if (options.operation === "stream" && scope === "image") return null;
-    const repairImage = tab === "图片" && scope === "image", repairVideo = tab === "模型" && scope === "video";
-    const fields = extraFields.filter(field => {
-      const place = jasnaFieldPlacement(field);
-      if (place.tab !== tab || place.scope !== scope || (["simple", "advanced", "expert"].indexOf(jasnaFieldLevel(field)) > ["simple", "advanced", "expert"].indexOf(view))) return false;
-      if (["--post-export-action", "--post-export-command"].includes(field.flag)) return false;
-      if (field.flag === "--image-restoration-model-name" || repairVideo && field.flag === "--ltx-seed") return false;
-      if (options.operation === "stream" && field.group === "整幅放大") return false;
-      if (field.scope === "stream") return options.operation === "stream";
-      if (options.operation === "stream" && tab === "输出") return false;
-      return jasnaFieldEnabled(field, effectiveOptions) || field.flag === "--upscale";
-    });
-    const enhanceVideo = tab === "放大" && scope === "video";
-    const outputCommon = tab === "输出" && scope === "common" && options.operation !== "stream";
-    if (!fields.length && !repairImage && !repairVideo && !enhanceVideo && !outputCommon) return null;
-    const sections = [...new Set(fields.map(field => jasnaFieldPlacement(field).section ?? ""))];
-    return <section className={"jasna-block jasna-block-" + scope} key={scope} aria-label={scope === "image" ? "图片参数" : scope === "video" ? "视频参数" : "通用参数"}>
-      {scope !== "common" && <h3>{scope === "image" ? "图片" : "视频"}</h3>}
-      {repairImage && <>
-        <div className="jasna-model-status-row"><span>{modelStatus("SD 1.5")}</span><button type="button" className="unity-btn" disabled={busy || checking || !loaded} onClick={() => void refreshModels()}>检查模型</button><button type="button" className="unity-btn" disabled={busy} data-tooltip="打开官方程序，在对应图片或视频模型页下载和管理模型；授权与下载由官方程序负责。" onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div>
-        <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>
-        <p className="jasna-model-note jasna-label-row">SD 1.5 · 需支持者授权{renderHelp(jasnaCliFields.find(field => field.flag === "--image-restoration-model-name")!)}</p>
-        <div className="jasna-fields jasna-param-grid">{numericFields.filter(field => view === "expert" || view === "advanced" && field === "strength").map(field => <label className="jasna-field" key={field} title={numericSettings[field].help} data-cli={field === "steps" ? "--sd15-steps" : field === "strength" ? "--sd15-strength" : "--sd15-seed"}>
-          <span className="jasna-label-row">{numericSettings[field].label}{renderHelp(jasnaCliFields.find(entry => entry.flag === (field === "steps" ? "--sd15-steps" : field === "strength" ? "--sd15-strength" : "--sd15-seed"))!, numericSettings[field].label)}</span>
-          <input id={numericId + "-" + field} aria-label={numericSettings[field].label} type="text" inputMode={field === "strength" ? "decimal" : "numeric"}
-            value={drafts[field]} disabled={busy} title={numericSettings[field].help} aria-invalid={!!errors[field]}
-            aria-describedby={errors[field] ? numericId + "-" + field + "-error" : undefined}
-            onChange={event => editNumber(field, event.target.value)} onBlur={() => finishNumber(field)} />
-          {errors[field] && <small id={numericId + "-" + field + "-error"} className="jasna-field-error" role="alert">{errors[field]}</small>}
-        </label>)}</div>
-      </>}
-      {repairVideo && <>
-        {view === "expert" && renderSelect("视频解码器", "自动由官方选择解码后端；VALI、PyAV 硬件和软件解码用于兼容性排查。软件解码可能降低性能，可用于排查硬件解码兼容问题。", options.decoder ?? "auto", [["auto","自动"],["vali","VALI"],["pyav-hw","PyAV 硬件"],["pyav-sw","PyAV 软件"]], value => setOptions(previous => ({ ...previous, decoder: value as JasnaOptions["decoder"] })))}
-        <div className="jasna-label-row jasna-model-label">修复模型{renderHelp(jasnaCliFields.find(field => field.flag === "--restoration-model-name")!)}</div>
-        <div className="jasna-model-status-row"><span>{modelStatus(options.model.startsWith("ltx") ? "LTX" : "BasicVSR++")}</span><button type="button" className="unity-btn" disabled={busy || !loaded} onClick={() => void refreshModels()}>检查模型</button><button type="button" className="unity-btn" disabled={busy} data-tooltip="打开官方程序，在对应图片或视频模型页下载和管理模型；授权与下载由官方程序负责。" onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div>
-        <div className="jasna-model-choices" role="radiogroup" aria-label="修复模型">
-          <button type="button" className="jasna-model-choice" role="radio" aria-checked={options.model === "basicvsrpp"} disabled={busy} onClick={() => setOptions(previous => ({ ...previous, ltxModel: previous.model.startsWith("ltx") ? previous.model : previous.ltxModel, model: "basicvsrpp" }))}>
-            <strong>BasicVSR++</strong><small>较快 · 免费</small>
-          </button>
-          <button type="button" className="jasna-model-choice" role="radio" aria-checked={options.model.startsWith("ltx")} disabled={busy || options.operation === "stream"}
-            onClick={() => setOptions(previous => ({ ...previous, model: previous.ltxModel ?? (previous.model.startsWith("ltx") ? previous.model : "ltx") }))}>
-            <strong>LTX</strong><small>更多细节 · 需支持者授权</small>
-          </button>
-        </div>
-        {options.operation === "stream" && <p className="hint">流媒体仅支持 BasicVSR++。</p>}
-        {options.model.startsWith("ltx") && options.operation !== "stream" && <div className="jasna-fields">
-          <label className="jasna-field"><span className="jasna-label-row">LTX 质量{renderHelp({ ...jasnaCliFields.find(field => field.flag === "--restoration-model-name")!, choices: jasnaModelLabels.slice(1), default: "标准（ltx）", description: "仅用于 LTX 视频。基础、标准、良好、高、最高分别对应 ltx-basic、ltx、ltx-4step、ltx-8step、ltx-undistilled，档位提高通常增加细节和耗时；标准为 LTX 的默认质量。" }, "LTX 质量")}</span><select aria-label="LTX 质量" value={options.model} disabled={busy}
-            onChange={event => setOptions(previous => ({ ...previous, model: event.target.value, ltxModel: event.target.value }))}>
-            {jasnaVideoModels.slice(1).map((model, index) => <option key={model} value={model}>{jasnaModelLabels[index + 1].replace("LTX · ", "")}</option>)}
-          </select></label>
-          {view === "expert" && renderCli(jasnaCliFields.find(field => field.flag === "--ltx-seed")!)}
-        </div>}
-      </>}
-      {outputCommon && <>
-        <div className="jasna-fields">
-          {renderSelect("文件冲突", "输出文件已存在时，自动重命名会另取名称；覆盖会替换目标结果，跳过会保留已有文件。始终禁止覆盖输入文件。", options.fileConflict ?? "auto_rename", [["auto_rename","自动重命名"],["overwrite","覆盖"],["skip","跳过"]], value => setOptions(previous => ({ ...previous, fileConflict: value as JasnaOptions["fileConflict"] })))}
-          {view !== "simple" && renderSelect("过时的进度", "中断任务的输入、修复参数或程序变化时，选择询问、重新开始或跳过。重新开始保留旧检查点，并使用新的工作目录。", options.outdatedProgress ?? "ask", [["ask","询问"],["start_over","重新开始"],["skip","跳过"]], value => setOptions(previous => ({ ...previous, outdatedProgress: value as JasnaOptions["outdatedProgress"] })))}
-          {renderSelect("输出位置", "与输入相同会将结果保存在原文件旁；指定目录沿用 Jasna 设置中保存的结果目录。不会移动已有文件。", options.sameAsInput ? "input" : "directory", [["directory","指定目录"],["input","与输入相同"]], value => setOptions(previous => ({ ...previous, sameAsInput: value === "input" })))}
-        </div>
-        <div className="jasna-output-location"><span>结果目录</span><span className="jasna-path" title={config.outputDirectory}>{options.sameAsInput ? "原文件所在目录" : config.outputDirectory}</span></div>
-        {renderSelect("队列完成后", "至少一个文件成功且整个本地队列完成后只执行一次；停止、取消或全部跳过时不执行。执行命令由当前用户权限运行，关机会关闭电脑。", String(options.cli?.["--post-export-action"] || "none"), [["none","无操作"],["command","执行命令"],["shutdown","关机"]], value => changeCli("--post-export-action", value))}
-        {options.cli?.["--post-export-action"] === "command" && renderCli(jasnaCliFields.find(field => field.flag === "--post-export-command")!)}
-      </>}
-      {enhanceVideo && <>
-        <h4>局部增强</h4><div className="jasna-fields"><label className="jasna-field"><span className="jasna-label-row">局部增强{renderHelp(jasnaCliFields.find(field => field.flag === "--secondary-restoration")!)}</span><select aria-label="局部增强" value={options.secondary} disabled={busy}
-          onChange={event => setOptions(previous => ({ ...previous, secondary: event.target.value }))}>
-          <option value="none">关闭</option><option value="unet-4x" disabled={options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"]}>UNet 4x · 支持者授权</option>
-          <option value="tvai" disabled={options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"]}>Topaz Video · 需另行安装</option><option value="rtx-super-res">RTX Super Resolution · NVIDIA</option>
-        </select></label></div>
-        {options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"] && <p className="hint">LTX 局部增强仅支持 RTX；放大倍数固定为 2。</p>}
-      </>}
-      {sections.map(section => <div className="jasna-field-section" key={section}>
-        {section && <h4>{section}</h4>}
-        <div className="jasna-fields">{fields.filter(field => (jasnaFieldPlacement(field).section ?? "") === section).map(renderCli)}</div>
-      </div>)}
-      {enhanceVideo && (options.operation === "stream" || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"] || !!options.cli?.["--segments"]) &&
-        <p className="hint">当前播放、自动分流或时间范围模式不支持整幅放大。</p>}
-
+  const cliField = (flag: string) => jasnaCliFields.find(field => field.flag === flag)!;
+  const offered = (field: JasnaCliField) => ["simple", "advanced", "expert"].indexOf(jasnaFieldLevel(field)) <= ["simple", "advanced", "expert"].indexOf(view);
+  function renderFields(flags: string[]) {
+    return <div className="jasna-fields">{flags.map(cliField).filter(field => offered(field) && jasnaFieldEnabled(field, effectiveOptions)).map(renderCli)}</div>;
+  }
+  function imageNumber(field: JasnaNumericField) {
+    const flag = field === "steps" ? "--sd15-steps" : field === "strength" ? "--sd15-strength" : "--sd15-seed";
+    if (!offered(cliField(flag))) return null;
+    return <label className="jasna-field" key={field} data-cli={flag}><span className="jasna-label-row">{numericSettings[field].label}{renderHelp(cliField(flag), numericSettings[field].label)}</span>
+      <input aria-label={numericSettings[field].label} type="text" inputMode={field === "strength" ? "decimal" : "numeric"} value={drafts[field]} disabled={busy}
+        aria-invalid={!!errors[field]} aria-describedby={errors[field] ? numericId + field + "-error" : undefined}
+        onChange={event => editNumber(field, event.target.value)} onBlur={() => finishNumber(field)} />
+      {errors[field] && <small className="jasna-field-error" id={numericId + field + "-error"} role="alert">{errors[field]}</small>}
+    </label>;
+  }
+  function renderSplit() {
+    const field = cliField("--ltx-auto-split"), enabled = Object.hasOwn(options.cli ?? {}, field.flag);
+    const value = enabled ? String(options.cli![field.flag]) : options.ltxSplitThreshold ?? "12";
+    return <label className="jasna-field jasna-field-full"><span className="jasna-label-row">{field.label}{renderHelp(field)}</span>
+      <span className="jasna-split-control"><input type="checkbox" aria-label={field.label} checked={enabled} disabled={busy} onChange={event => {
+        const next = event.target.checked;
+        setOptions(previous => { const cli = { ...previous.cli }; if (next) cli[field.flag] = value;else delete cli[field.flag];return { ...previous, cli, ltxSplitThreshold: value }; });
+        setCliErrors(previous => ({ ...previous, [field.flag]: "" }));
+      }} />
+      <input type="text" aria-label="仅大马赛克用 LTX 比例" inputMode="decimal" value={value} disabled={busy || !enabled} aria-invalid={!!cliErrors[field.flag]}
+        onChange={event => { if (/^\d*(?:\.\d*)?$/.test(event.target.value)) changeCli(field.flag,event.target.value); }} onBlur={() => finishCliNumber(field)} /><span>%</span></span>
+      {cliErrors[field.flag] && <small className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
+    </label>;
+  }
+  function renderParameters() {
+    if (tab === "模型") return <section className="jasna-official-section">
+      <div className="jasna-model-choices" role="radiogroup" aria-label="模型类型">
+        <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model === "basicvsrpp"} disabled={busy} data-tooltip={jasnaOfficialHint("model_basicvsrpp")}
+          onClick={() => setOptions(previous => ({ ...previous,ltxModel:previous.model.startsWith("ltx") ? previous.model : previous.ltxModel,model:"basicvsrpp" }))}><strong>BasicVSR++</strong><small>速度快</small></button>
+        <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model.startsWith("ltx")} disabled={busy || options.operation === "stream"} data-tooltip={jasnaOfficialHint("model_ltx")}
+          onClick={() => setOptions(previous => ({ ...previous,model:previous.ltxModel ?? (previous.model.startsWith("ltx") ? previous.model : "ltx") }))}><strong>LTX</strong><small>画质最好，速度慢</small></button>
+      </div>
+      {options.model.startsWith("ltx") && options.operation !== "stream" ? <>
+        {renderSelect("模型", jasnaOfficialHint("ltx_model")!, options.model, [["ltx-basic","基础画质"],["ltx","标准画质（推荐）"],["ltx-4step","良好画质"],["ltx-8step","高画质"],["ltx-undistilled","顶级画质"]], value => setOptions(previous => ({ ...previous,model:value,ltxModel:value })))}
+        {renderFields(["--ltx-seed","--ltx-large-canvas"])}
+        {renderSplit()}
+        {renderFields(["--ltx-overlap","--ltx-vae-encoder","--ltx-vae-decoder","--ltx-trial"])}
+        {models?.models.find(model => model.name === "LTX" && !model.installed) && <p className="hint">LTX 模型需要下载或更新。可在“其他”页进入官方模型管理。</p>}
+      </> : renderFields(["--temporal-overlap","--denoise","--max-clip-size"])}
+      {view === "expert" && renderSelect("视频解码器", jasnaOfficialHint("decode_backend")!, options.decoder ?? "auto", [["auto","自动"],["vali","VALI"],["pyav-hw","PyAV 硬件"],["pyav-sw","CPU"]], value => setOptions(previous => ({ ...previous,decoder:value as JasnaOptions["decoder"] })))}
+      {renderFields(options.model === "basicvsrpp" ? ["--fp16","--compile-basicvsrpp"] : ["--fp16"])}
+    </section>;
+    if (tab === "检测") return <section className="jasna-official-section">{renderFields(jasnaDetectionFields)}</section>;
+    if (tab === "放大") return <section className="jasna-official-section">
+      <section aria-label="整个视频"><h3>整个视频</h3><div className="jasna-fields">{renderCli(cliField("--upscale"))}</div>{renderFields(["--upscale-height","--upscale-strength","--upscale-rtx-quality","--upscale-rtx-denoise","--upscale-rtx-deblur","--upscale-dlss5-preset","--upscale-dlss5-style","--upscale-dlss5-intensity"])}</section>
+      <section aria-label="修复区域"><h3 className="jasna-label-row">修复区域{renderHelp(cliField("--secondary-restoration"))}</h3>
+      <div className="jasna-secondary-choices" role="radiogroup" aria-label="修复区域">{[
+        ["none","无","secondary_restoration"],["unet-4x","UNet 4x (高质量，快速)","secondary_unet_4x"],["tvai","Topaz TVAI (高质量，慢)","secondary_tvai"],["rtx-super-res","RTX Super Res (质量尚可，非常快)","secondary_rtx"],
+      ].map(([key,label,hint]) => <button type="button" role="radio" key={key} className="unity-btn" aria-checked={options.secondary === key} data-tooltip={jasnaOfficialHint(hint)}
+        disabled={busy || options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"] && !["none","rtx-super-res"].includes(key)} onClick={() => setOptions(previous => ({ ...previous,secondary:key }))}>{label}</button>)}</div>
+      {renderFields(["--rtx-scale","--rtx-quality","--rtx-denoise","--rtx-deblur","--tvai-ffmpeg-path","--tvai-model","--tvai-scale","--tvai-workers","--tvai-denoise"])}</section>
+    </section>;
+    if (tab === "输出") return <section className="jasna-official-section">
+      <div className="jasna-fields">
+        {renderSelect("文件冲突", jasnaOfficialHint("file_conflict")!, options.fileConflict ?? "auto_rename", [["auto_rename","自动重命名"],["overwrite","覆盖"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,fileConflict:value as JasnaOptions["fileConflict"] })))}
+        {renderCli(cliField("--codec"))}{renderCli(cliField("--cq"))}
+        {view !== "simple" && renderSelect("过时的进度", jasnaOfficialHint("saved_progress_conflict")! + "\n旧检查点保留在原工作目录，重新开始使用新的工作子目录。", options.outdatedProgress ?? "ask", [["ask","询问"],["start_over","重新开始"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,outdatedProgress:value as JasnaOptions["outdatedProgress"] })))}
+      </div>
+      {renderFields(["--sharpen","--retarget-high-fps","--frame-generation","--fmp4","--lut","--encoder-settings","--working-directory"])}
+      {renderSelect("队列完成后", jasnaOfficialHint("post_export_action")! + "\n没有成功导出文件、停止或取消队列时不执行。", String(options.cli?.["--post-export-action"] || "none"), [["none","无"],["shutdown","关闭电脑"],["command","自定义命令"]], value => changeCli("--post-export-action", value))}
+      {options.cli?.["--post-export-action"] === "command" && renderCli(cliField("--post-export-command"))}
+      {renderFields(["--post-export-video-command"])}
+    </section>;
+    if (tab === "图片") return <section className="jasna-official-section">
+      <p className="jasna-model-note">静态图片会自动使用：Jasna 找到马赛克，并用 SD 1.5 模型重绘。视频会忽略这些设置。</p>
+      <div className="jasna-model-status-row"><span>模型{renderHelp(cliField("--image-restoration-model-name"))}</span><span>{models?.models.find(model => model.name === "SD 1.5")?.installed ? "已安装 ✓" : "尚未安装或未检查"}</span></div>
+      <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>
+      <div className="jasna-fields jasna-param-grid">{imageNumber("steps")}{imageNumber("strength")}{offered(cliField("--sd15-variants")) && renderCli(cliField("--sd15-variants"))}</div>
+      <div className="jasna-fields">{imageNumber("seed")}{offered(cliField("--sd15-freeu")) && renderCli(cliField("--sd15-freeu"))}</div>
+    </section>;
+    return <section className="jasna-official-section">
+      <div className="jasna-fields">{jasnaCliFields.filter(field => jasnaFieldPlacement(field).tab === "其他").map(renderCli)}</div>
+      {renderSelect("输出位置", jasnaOfficialHint("output_location")! + "\n指定目录在 Jasna 设置中长期保存。", options.sameAsInput ? "input" : "directory", [["directory","指定目录"],["input","与输入相同"]], value => setOptions(previous => ({ ...previous,sameAsInput:value === "input" })))}
+      <h3>模型管理</h3><div className="jasna-model-status-row"><span>{modelStatus("SD 1.5")}<br/>{modelStatus("BasicVSR++")}<br/>{modelStatus("LTX")}</span><button type="button" className="unity-btn" disabled={busy || !loaded} onClick={() => void refreshModels()}>检查模型</button><button type="button" className="unity-btn" disabled={busy} onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div>
     </section>;
   }
   return <section className="jasna-page" aria-label="Jasna">
@@ -602,21 +618,20 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         <details className="jasna-settings-card" open>
           <summary className="jasna-card-head"><h3>输出位置</h3></summary>
           <div className="jasna-card-body">
-            <label><span className="jasna-label-row">结果目录{renderInfo("结果目录", "长期保存最终结果的目录，默认从软件目录开始。修改后保留用户指定位置，不移动已有结果；工作检查点目录另行配置。")}</span><input aria-label="结果目录" value={config.outputDirectory} title={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
+            <label><span className="jasna-label-row">结果目录{renderInfo("结果目录", "长期保存最终结果的目录，初始位置从软件目录开始。修改后保留用户指定位置，不移动已有结果；工作检查点目录另行配置。")}</span><input aria-label="结果目录" value={config.outputDirectory} title={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
             <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy} onClick={() => void browse("outputDirectory")}>选择目录</button>
               <button type="button" className="unity-btn" disabled={!config.outputDirectory} onClick={() => void api.openPath(config.outputDirectory).catch(error => showAppNotice(String(error), "error"))}>打开目录</button></div>
           </div>
         </details>
 
-            <section className="jasna-settings-card"><h3>外部程序</h3><div className="jasna-fields">{jasnaCliFields.filter(field => jasnaFieldPlacement(field).tab === "设置").map(renderCli)}</div></section>
             {officialInfo && <section className="jasna-detail" aria-label="官方查询结果"><pre>{officialInfo}</pre></section>}
           </div> : benchmarkPage ? <section className="jasna-test-panel"><h3>性能测试</h3><div className="jasna-fields">{jasnaCliFields.filter(field => jasnaFieldPlacement(field).tab === "测试").map(renderCli)}</div></section> : <>
             <div className="jasna-preset-bar">
-              <label>预设<select data-tooltip="按名称切换整组图片、视频和输出参数。Default 为只读默认预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。" aria-label="预设" value={presetStore.selected} disabled={busy} onChange={event => applyPreset(event.target.value)}><option value="default">Default</option>{presetStore.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select></label>
+              <label>预设<select data-tooltip="按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。" aria-label="预设" value={presetStore.selected} disabled={busy} onChange={event => applyPreset(event.target.value)}><option value="default">Default</option>{presetStore.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select></label>
               {(isJasnaPresetModified(presetStore, options) || numericFields.some(field => drafts[field] !== String(options[field]))) && <span className="hint">已修改</span>}
               <button type="button" className="unity-btn" disabled={busy || presetStore.selected === "default"} onClick={() => savePreset(true)}>保存预设</button>
               <button type="button" className="unity-btn" disabled={busy} onClick={() => applyPreset(presetStore.selected)}>恢复预设</button>
-              <input data-tooltip="输入新的预设名称后另存。名称不能与现有预设重复，Default 默认预设不能覆盖。" aria-label="新预设名称" placeholder="新预设名称" value={presetName} disabled={busy} onChange={event => setPresetName(event.target.value)} />
+              <input data-tooltip="输入新的预设名称后另存。名称不能与现有预设重复，Default 出厂预设不能覆盖。" aria-label="新预设名称" placeholder="新预设名称" value={presetName} disabled={busy} onChange={event => setPresetName(event.target.value)} />
               <button type="button" className="unity-btn" disabled={busy || !presetName.trim()} onClick={() => savePreset(false)}>另存预设</button>
               <button type="button" className="unity-btn" disabled={busy || presetStore.selected === "default"} onClick={() => {
                 const store = { selected: "default", presets: presetStore.presets.filter(preset => preset.id !== presetStore.selected) };writeJasnaPresets(store);setPresetStore(store);showAppNotice("预设已删除，当前参数保留");
@@ -626,7 +641,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
             <div className="jasna-tabs" role="tablist" aria-label="参数分类">{jasnaTabs.filter(name => view !== "simple" || name !== "检测").map(name => <button key={name} type="button" role="tab" id={numericId + "-tab-" + name} aria-controls={numericId + "-panel"} aria-selected={tab === name}
               onClick={() => setTab(name)}>{name}</button>)}</div>
             <div role="tabpanel" id={numericId + "-panel"} aria-labelledby={numericId + "-tab-" + tab}>
-              {(["common", "image", "video"] as const).map(renderBlock)}
+              {renderParameters()}
             </div>
           </>}
         </main>

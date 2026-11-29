@@ -159,7 +159,7 @@ class JasnaContracts(unittest.TestCase):
         args = worker.jasna_arguments({"steps":"", "strength":"broken", "seed":"", "cli":{}})
         self.assertNotIn("--sd15-steps",args)
         self.assertNotIn("--ltx-seed",args)
-        with self.assertRaisesRegex(ValueError,"图片采样步数"):
+        with self.assertRaisesRegex(ValueError,"步数"):
             worker.jasna_arguments({"steps":"", "cli":{}},image=True)
 
     def test_parameter_scope_and_negative_boolean(self):
@@ -247,7 +247,7 @@ class JasnaContracts(unittest.TestCase):
             operation="stream" if field["scope"]=="stream" else "benchmark" if field["scope"]=="benchmark" else "process"
             with self.subTest(flag=flag):
                 args=worker.jasna_arguments(profile,image=field["scope"]=="image",folder=field["scope"]=="folder",operation=operation)
-                if flag in ("--post-export-action","--post-export-command"): self.assertNotIn(flag,args)
+                if flag in ("--post-export-action","--post-export-command","--post-export-video-command"): self.assertNotIn(flag,args)
                 else: self.assertIn(flag,args)
 
     def test_output_conflict_policies_and_input_protection(self):
@@ -291,6 +291,24 @@ class JasnaContracts(unittest.TestCase):
             worker.process_jasna({"executable":sys.executable,"operation":"queue-complete","action":"command","command":"test-command"})
             self.assertEqual(run.call_count,1);self.assertIn("test-command",run.call_args.args[0])
 
+    def test_video_command_receives_a_real_log_and_quoted_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"video source.mp4";source.write_bytes(b"video")
+            calls=[]
+            def official(command,cwd):
+                calls.append(command)
+                if "--output" in command:
+                    self.assertNotIn("--post-export-video-command",command)
+                    output=Path(command[command.index("--output")+1]);output.write_bytes(b"result");return 0,"model log"
+                expanded=command[-1]
+                self.assertNotIn("{input}",expanded);self.assertNotIn("{log}",expanded)
+                self.assertIn("video source.mp4",expanded)
+                self.assertTrue(list(Path(directory).glob("*.log")))
+                return 0,"command log"
+            with patch.object(worker,"run_jasna_command",side_effect=official):
+                result=worker.process_jasna({"input":str(source),"outputDirectory":directory,"executable":sys.executable,"promptId":"video-command","cli":{"--post-export-video-command":"echo {input} {output} {log}"}})
+            self.assertEqual(len(calls),2);self.assertIn("command log",result["log"])
+
     def test_model_presence_requires_the_actual_bundle_files(self):
         with tempfile.TemporaryDirectory() as directory:
             executable=Path(directory)/"jasna.exe";executable.write_bytes(b"fixture")
@@ -301,6 +319,9 @@ class JasnaContracts(unittest.TestCase):
             (sd/"unet").mkdir();(sd/"unet/config.json").write_text("{}")
             self.assertTrue(worker.process_jasna(profile)["models"][0]["installed"])
             self.assertFalse(worker.process_jasna(profile)["models"][1]["installed"])
+            (sd.parent/"rfdetr-v6.onnx").write_bytes(b"detector")
+            (sd.parent/"lada_mosaic_detection_model_v4_fast.pt").write_bytes(b"detector")
+            self.assertEqual(worker.process_jasna(profile)["detectionModels"],["lada-yolo-v4","rfdetr-v6"])
             custom=Path(directory)/"custom.pth";custom.write_bytes(b"custom model")
             self.assertTrue(worker.process_jasna({**profile,"model":"basicvsrpp","cli":{"--restoration-model-path":str(custom)}})["models"][1]["installed"])
 

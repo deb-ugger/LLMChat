@@ -12,6 +12,8 @@ import time
 import hashlib
 import shutil
 import uuid
+import re
+import shlex
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -151,7 +153,7 @@ def jasna_arguments(profile, *, image=False, folder=False, operation="process"):
     command = []
     for field in JASNA_SCHEMA:
         key, scope = field["flag"], field["scope"]
-        if key not in values or key in ("--post-export-action", "--post-export-command"): continue
+        if key not in values or key in ("--post-export-action", "--post-export-command", "--post-export-video-command"): continue
         if scope == "image" and not (image or folder): continue
         if scope == "video" and not video: continue
         if scope == "folder" and not folder: continue
@@ -312,7 +314,14 @@ def jasna_models(profile):
     ltx_directory = custom_path if custom_path is not None and str(selected).startswith("ltx") else root / "ltx-restore"
     missing = [name for name in names if not (ltx_directory/name).is_file()]
     models.append({"name":"LTX","installed":not missing,"missing":missing})
-    return {"models":models,"directory":str(root)}
+    detector_names = set()
+    known = {"lada_mosaic_detection_model_v4_fast":"lada-yolo-v4", "lada_mosaic_detection_model_v4":"lada-yolo-v4"}
+    if root.is_dir():
+        for path in root.iterdir():
+            if path.is_file() and path.suffix.lower() in (".onnx",".pt"):
+                if path.stem in known: detector_names.add(known[path.stem])
+                elif "rfdetr" in path.stem.lower() or "yolo" in path.stem.lower(): detector_names.add(path.stem)
+    return {"models":models,"directory":str(root),"detectionModels":sorted(detector_names)}
 
 
 def jasna_queue_complete(profile):
@@ -363,6 +372,24 @@ def jasna_save_preview(profile):
         finally:
             if temporary.exists(): temporary.unlink()
     return {"path":str(output),"paths":[str(output)],"skipped":skipped,"log":"已跳过已有文件" if skipped else "已保存所选候选"}
+
+
+def jasna_video_command(profile, source, output, logs):
+    command = str(profile.get("cli",{}).get("--post-export-video-command") or "").strip()
+    if not command: return logs
+    log_path = output.with_name(output.name + ".log")
+    if "{log}" in command: log_path.write_text(logs,encoding="utf-8")
+    values = {"input":str(source.resolve()),"output":str(output.resolve()),"output_dir":str(output.parent.resolve()),
+              "output_stem":output.stem,"output_suffix":output.suffix,"log":str(log_path.resolve())}
+    def quote(value):
+        if os.name != "nt": return shlex.quote(value)
+        trailing = len(value)-len(value.rstrip("\\"))
+        return '"' + value + "\\" * trailing + '"'
+    expanded = re.sub(r"\{(input|output|output_dir|output_stem|output_suffix|log)\}",lambda match:quote(values[match.group(1)]),command)
+    invocation = ["cmd.exe","/d","/s","/c",expanded] if os.name=="nt" else ["/bin/sh","-c",expanded]
+    code,command_logs = run_jasna_command(invocation,output.parent)
+    if code: raise RuntimeError("每个视频完成后的命令执行失败。"+command_logs[-3000:])
+    return (logs + "\n" + command_logs)[-65536:]
 
 
 def process_jasna(profile):
@@ -432,6 +459,7 @@ def process_jasna(profile):
             expected=jasna_variant_paths(output,plan["variants"])
             paths=[str(path) for path in expected if path.is_file()]
             if len(paths)!=len(expected): raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
+            if not plan["image"]: logs = jasna_video_command(profile,source,output,logs)
             jasna_write_manifest(plan,"done")
         return {"path":paths[0] if paths else "","paths":paths,"log":logs,"unchanged":"No mosaics detected" in logs}
     except Exception:

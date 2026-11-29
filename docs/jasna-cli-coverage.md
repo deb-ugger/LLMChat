@@ -4,11 +4,25 @@
 
 ## 分类与交互
 
-- 参数分类与官方一致：模型、检测、放大、输出、图片。视频修复和资源选项在模型页，工作目录在输出页，图片参数独立，不再使用性能 Tab。
-- 简洁／高级／专家为三级显示。隐藏选项保留已保存的值，仍按任务适用条件生效；错误会定位到相应 Tab 并展开专家参数。
-- 保留 `useDatasetListSplit`：默认 280px、最小 220px，右侧预留 360px，支持拖动、双击复位、方向键和 Home/End。宽度只保存到 `llmchat-jasna-queue-width`，窄窗口上下排列。
-- 每个参数的问号复用全局 AppTooltip，悬停或键盘聚焦即可查看作用、适用范围、官方默认和限制，无需点击。通用区域无标题和背景。
-- 数字允许删空或暂时超限；空值失焦保留并标红，有效数值失焦按上下限截取。图片种子与 LTX 种子独立，图片默认 0；FreeU 默认开启。目标高度是 1080／1440／2160 的离散选择。
+核心五页的名称、参数及顺序以用户提供的官方截图为准，包含后补的 LTX 状态；第六页“其他”集中原截图以外的 CLI 扩展参数与管理入口。
+
+- 模型（BasicVSR++）：BasicVSR++／LTX、时间重叠、降噪强度、最大片段大小、视频解码器、FP16 模式、编译 BasicVSR++。
+- 模型（LTX）：BasicVSR++／LTX、模型、种子、大马赛克更清晰、仅大马赛克用 LTX（开关与比例）、LTX 重叠（帧）、LTX 编码器、LTX 解码器、试用模式（速度测试）、视频解码器、FP16 模式。
+- 检测：检测模型、检测阈值、VR180 模式、最大检测间隙、最短检测持续帧数、镜头切换检测。
+- 放大：整个视频 → 放大视频及所选模型的条件参数；修复区域 → 无、UNet 4x、Topaz TVAI、RTX Super Res 及其条件参数。显示名称使用官方中文标签，参数仍分别保存到原 CLI 字段。
+- 输出：文件冲突、编解码器、质量 (CQ)、过时的进度、锐化、将 60 FPS 降至 30 FPS、补帧、处理过程中即可播放（fMP4）、色彩 LUT (.cube)、自定义参数、工作目录、队列完成后、每个视频完成后的命令。自定义命令在选中相应操作时出现。
+- 图片：模型状态、交互式处理图片、步数、强度、变体数量、种子、FreeU。
+- 其他：检测批量、GPU、日志和进度显示、自定义模型路径、仅 CLI 提供的选项、输出位置及命名模板、模型管理。性能测试仍有独立入口。
+- 保留简洁／高级／专家显示等级，不改变参数值；字段错误会定位到相应页面并展开专家级。
+- 保留可拖分栏：宽度单独记忆，支持双击复位、方向键和 Home/End，窄窗口上下排列。
+- 数字允许删空或暂时超限，失焦后空值保留并报错，有效数字截取到范围内。边界对齐官方控件：片段 10–720、时间重叠 0–30 且小于片段一半、图片步数 5–60、强度 0.1–0.7、变体 1–8、分流比例 2–50%，检测时序过滤最高 10 且小于片段大小。
+- 参数下拉框直接显示开启、关闭或具体选项，没有继承空项、“默认：…”或“使用默认”入口。合法的自动模式（如解码器／VAE 自动）继续保留；旧记录中的继承空值按实际有效值显示，不清除用户已有设置。
+
+## 提示来源
+
+`jasnaOfficialHints.json` 从 Kruk2/jasna 的 `jasna/gui/locales/zh.py` 提取中文提示，来源按 AGPL-3.0 标注。保留官方关于作用、显存估算、推荐范围、硬件限制、副作用和组合条件的说明，移除默认值声明。`jasnaHints.ts` 明确映射各参数与对应提示；例如最大片段大小包含 1080p 下 90 约需 4 GB、180 约需 5 GB、4K 约需 1.5 倍及显存不足先降低片段大小的建议。
+
+问号复用全局 AppTooltip，悬停／键盘聚焦直接显示完整内容。提示不再附加“官方默认”或“默认值”行。官方独有的区间编辑器与原生预览在说明中明确指向官方界面；本地进度目录管理的差异也如实注明。
 
 ## 预设
 
@@ -23,7 +37,7 @@
 - 工作与检查点元数据保存在软件目录 `jasna-state`（或指定工作目录内独立的任务子目录）。部署更新必须保留该目录，不能作为程序资源替换。
 - 本地记录输入大小与修改时间、程序变化、实际修复参数和输出位置，以判断中断任务的进度是否过时；图片种子不会影响视频进度。LTX／时间范围任务可以复用相同工作目录；编码、CQ、LUT、锐化变化保留修复进度。
 - 过时进度支持询问、重新开始、跳过。询问时先等待用户选择再启动官方处理；重新开始保留原检查点，使用新工作子目录，不递归删除旧数据。
-- 队列完成操作由本地队列统一执行一次，绝不传给逐文件官方调用。至少一个文件成功且队列正常结束才执行；停止、取消、全部跳过、性能测试和图片候选预览不会触发。每视频完成命令仍由官方处理。
+- 队列完成操作由本地队列统一执行一次，绝不传给逐文件官方调用。至少一个文件成功且队列正常结束才执行；停止、取消、全部跳过、性能测试和图片候选预览不会触发。关机先进行 60 秒可取消倒计时，队列完成操作可在运行时修改。每视频完成命令由本地在官方视频处理成功后执行，提供自动加引号的路径占位符及实际的 {log} 日志文件。
 - 视频解码器支持自动、VALI、PyAV 硬件和软件，通过官方 `JASNA_DECODE_BACKEND` 环境变量传递；没有伪造额外 CLI 参数。
 
 ## 模型与交互式图片
@@ -36,83 +50,81 @@
 - 官方 GUI： https://github.com/Kruk2/jasna/blob/main/docs/en/gui.md
 - 官方 CLI： https://github.com/Kruk2/jasna/blob/main/docs/en/cli.md
 
-## 配置映射
+## CLI 字段映射
 
-| 分组 | 参数 | 类型 | 默认 | 范围／选项 |
-|---|---|---|---|---|
-| 运行环境 | `--output-pattern` · 输出命名模板 | string | 自动 | 由官方校验 |
-| 运行环境 | `--working-directory` · 工作与续跑目录 | string | 自动 | 由官方校验 |
-| 运行环境 | `--batch-size` · 检测批量大小 | integer | 自动 | 1–不限 |
-| 运行环境 | `--device` · GPU 设备 | string | cuda:0 | 由官方校验 |
-| 运行环境 | `--fp16` · 半精度 | boolean | True | 由官方校验 |
-| 运行环境 | `--log-level` · 日志级别 | string | error | debug / info / warning / error |
-| 运行环境 | `--no-progress` · 隐藏官方进度条 | boolean | False | 由官方校验 |
-| 视频修复 | `--restoration-model-name` · 视频修复模型 | string | basicvsrpp | basicvsrpp / ltx-basic / ltx / ltx-4step / ltx-8step / ltx-undistilled |
-| 视频修复 | `--restoration-model-path` · 视频模型路径 | string | 自动 | 由官方校验 |
-| 视频修复 | `--ltx-large-canvas` · 大面积马赛克精修 | boolean | False | 由官方校验 |
-| 视频修复 | `--ltx-overlap` · LTX 重叠帧数 | integer | 17 | 17 / 25 / 33 / 41 / 49 |
-| 视频修复 | `--ltx-seed` · LTX 随机种子 | integer | 20260923 | 0–4294967295 |
-| 视频修复 | `--ltx-fast` · LTX 加速（RTX 50 系列） | boolean | False | 由官方校验 |
-| 视频修复 | `--ltx-trial` · LTX 试运行（仅测速） | boolean | False | 由官方校验 |
-| 视频修复 | `--ltx-auto-split` · LTX 自动分流阈值（画面高度百分比） | number | 自动 | 0.01–100 |
-| 视频修复 | `--compile-basicvsrpp` · 编译 BasicVSR++ | boolean | True | 由官方校验 |
-| 视频修复 | `--max-clip-size` · 最大处理帧数 | integer | 90 | 1–不限 |
-| 视频修复 | `--temporal-overlap` · 时间重叠帧数 | integer | 8 | 0–不限 |
-| 视频修复 | `--denoise` · 视频局部去噪 | string | none | none / low / medium / high |
-| 局部增强 | `--secondary-restoration` · 局部增强 | string | none | none / unet-4x / tvai / rtx-super-res |
-| 图片处理 | `--image-restoration-model-name` · 图片修复模型 | string | sd-15-jav | sd-15-jav |
-| 图片处理 | `--sd15-steps` · 图片采样步数 | integer | 25 | 1–100 |
-| 图片处理 | `--sd15-strength` · 图片去噪强度 | number | 0.6 | 0.05–0.7 |
-| 图片处理 | `--sd15-freeu` · FreeU 细节增强 | boolean | True | 由官方校验 |
-| 图片处理 | `--sd15-seed` · 图片随机种子 | integer | 0 | 0–4294967295 |
-| 图片处理 | `--sd15-variants` · 图片候选数量 | integer | 1 | 1–不限 |
-| RTX 增强 | `--rtx-scale` · RTX 放大倍数 | integer | 4 | 2 / 4 |
-| RTX 增强 | `--rtx-quality` · RTX 增强质量 | string | high | low / medium / high / ultra |
-| RTX 增强 | `--rtx-denoise` · RTX 去噪 | string | medium | none / low / medium / high / ultra |
-| RTX 增强 | `--rtx-deblur` · RTX 去模糊 | string | none | none / low / medium / high / ultra |
-| 整幅放大 | `--upscale` · 整幅视频放大模型 | string | none | none / span / realplksr / rtx-super-res / dlss5 |
-| 整幅放大 | `--upscale-height` · 整幅视频目标高度 | integer | 2160 | 1080 / 1440 / 2160 |
-| 整幅放大 | `--upscale-strength` · 整幅视频放大强度 | number | 1.0 | 0–1 |
-| 整幅放大 | `--upscale-rtx-quality` · 整幅 RTX 质量 | string | high | low / medium / high / ultra |
-| 整幅放大 | `--upscale-rtx-denoise` · 整幅 RTX 去噪 | string | none | none / low / medium / high / ultra |
-| 整幅放大 | `--upscale-rtx-deblur` · 整幅 RTX 去模糊 | string | none | none / low / medium / high / ultra |
-| 整幅放大 | `--upscale-dlss5-preset` · DLSS 5 预设 | string | m | default / j / k / l / m |
-| 整幅放大 | `--upscale-dlss5-style` · DLSS 5 风格 | string | default | default / natural / cinematic |
-| 整幅放大 | `--upscale-dlss5-intensity` · DLSS 5 强度 | number | 1.0 | 0–2 |
-| Topaz 增强 | `--tvai-ffmpeg-path` · Topaz FFmpeg 路径 | string | C:\Program Files\Topaz Labs LLC\Topaz Video\ffmpeg.exe | 由官方校验 |
-| Topaz 增强 | `--tvai-model` · Topaz 模型 | string | iris-2 | 由官方校验 |
-| Topaz 增强 | `--tvai-scale` · Topaz 放大倍数 | integer | 4 | 1 / 2 / 4 |
-| Topaz 增强 | `--tvai-args` · Topaz 增强参数 | string | preblur=0:noise=0:details=0:halo=0:blur=0:compression=0:estimate=8:blend=0.2:device=-2:vram=1:instances=1 | 由官方校验 |
-| Topaz 增强 | `--tvai-workers` · Topaz 并行数 | integer | 2 | 1–不限 |
-| Topaz 增强 | `--tvai-denoise` · Topaz 前置去噪 | boolean | False | 由官方校验 |
-| 检测与跟踪 | `--detection-model` · 检测模型 | string | rfdetr-v6 | 由官方校验 |
-| 检测与跟踪 | `--detection-model-path` · 检测模型路径 | string | 自动 | 由官方校验 |
-| 检测与跟踪 | `--detection-score-threshold` · 检测置信度阈值 | number | 自动 | 0–1 |
-| 检测与跟踪 | `--max-detection-gap` · 允许检测缺失帧数 | integer | 2 | 0–不限 |
-| 检测与跟踪 | `--min-detection-duration` · 最短检测持续帧数 | integer | 2 | 0–不限 |
-| 检测与跟踪 | `--scene-detection` · 场景切换检测 | boolean | True | 由官方校验 |
-| VR 视频 | `--vr-mode` · VR 布局 | string | auto | auto / off / sbs / sbs-fisheye / tb |
-| 流媒体 | `--stream-port` · 流媒体端口 | integer | 8765 | 1–65535 |
-| 流媒体 | `--stream-segment-duration` · 流媒体分段秒数 | number | 4.0 | 0.01–不限 |
-| 流媒体 | `--no-browser` · 不自动打开浏览器 | boolean | False | 由官方校验 |
-| 编码与时间范围 | `--codec` · 视频编码 | string | 自动 | hevc / h264 / av1 |
-| 编码与时间范围 | `--cq` · 编码质量 CQ | integer | 自动 | 0–63 |
-| 编码与时间范围 | `--encoder-settings` · 编码器参数 | string | 自动 | 由官方校验 |
-| 编码与时间范围 | `--lut` · 颜色 LUT 路径 | string | 自动 | 由官方校验 |
-| 编码与时间范围 | `--sharpen` · 锐化强度 | number | 0.0 | 0–1 |
-| 编码与时间范围 | `--retarget-high-fps` · 60 帧转 30 帧 | boolean | False | 由官方校验 |
-| 编码与时间范围 | `--frame-generation` · 视频补帧 | string | none | none / 2x |
-| 编码与时间范围 | `--fmp4` · 可中断播放的 MP4 | boolean | False | 由官方校验 |
-| 编码与时间范围 | `--segments` · 仅处理时间范围 | string | 自动 | 由官方校验 |
-| 导出后操作 | `--post-export-action` · 全部导出后的操作 | string | none | none / shutdown / command |
-| 导出后操作 | `--post-export-command` · 全部导出后的命令 | string | 自动 | 由官方校验 |
-| 导出后操作 | `--post-export-video-command` · 每个视频导出后的命令 | string | 自动 | 由官方校验 |
-| 性能测试 | `--benchmark-filter` · 性能测试筛选 | string | 自动 | 由官方校验 |
-| 性能测试 | `--benchmark-video` · 性能测试视频（每行一个） | lines | 自动 | 由官方校验 |
-| 视频修复 | `--ltx-vae-encoder` · LTX 编码器 | string | auto | auto / full / half / max |
-| 视频修复 | `--ltx-vae-decoder` · LTX 解码器 | string | auto | auto / full / half / max |
-
-CQ 的可用范围取决于编码与显卡：界面对 H.264／HEVC 限制最高 51，AV1 最高 63；NVIDIA 不接受 0，AMD AV1 最高 51，最终由官方校验。时间重叠帧数最高为 `(最大帧数 - 1) // 2`，检测缺失／持续帧数最高为 `最大帧数 - 1`。
+| 参数 | 显示名称 | 范围／选项 |
+|---|---|---|
+| `--output-pattern` | 输出命名模板 | 文本、路径或开关 |
+| `--working-directory` | 工作目录 | 文本、路径或开关 |
+| `--batch-size` | 检测批量大小 | 1–未设固定上限 |
+| `--device` | GPU 设备 | 文本、路径或开关 |
+| `--fp16` | FP16 模式 | 文本、路径或开关 |
+| `--log-level` | 日志级别 | debug / info / warning / error |
+| `--no-progress` | 隐藏官方进度条 | 文本、路径或开关 |
+| `--restoration-model-name` | 视频修复模型 | basicvsrpp / ltx-basic / ltx / ltx-4step / ltx-8step / ltx-undistilled |
+| `--restoration-model-path` | 视频模型路径 | 文本、路径或开关 |
+| `--ltx-large-canvas` | 大马赛克更清晰 | 文本、路径或开关 |
+| `--ltx-overlap` | LTX 重叠（帧） | 17 / 25 / 33 / 41 / 49 |
+| `--ltx-seed` | 种子 | 0–4294967295 |
+| `--ltx-fast` | LTX 加速（RTX 50 系列） | 文本、路径或开关 |
+| `--ltx-trial` | 试用模式（速度测试） | 文本、路径或开关 |
+| `--ltx-auto-split` | 仅大马赛克用 LTX | 2–50 |
+| `--compile-basicvsrpp` | 编译 BasicVSR++ | 文本、路径或开关 |
+| `--max-clip-size` | 最大片段大小 | 10–720 |
+| `--temporal-overlap` | 时间重叠 | 0–30 |
+| `--denoise` | 降噪强度 | none / low / medium / high |
+| `--secondary-restoration` | 局部增强 | none / unet-4x / tvai / rtx-super-res |
+| `--image-restoration-model-name` | 图片修复模型 | sd-15-jav |
+| `--sd15-steps` | 步数 | 5–60 |
+| `--sd15-strength` | 强度 | 0.1–0.7 |
+| `--sd15-freeu` | FreeU | 文本、路径或开关 |
+| `--sd15-seed` | 种子 | 0–4294967295 |
+| `--sd15-variants` | 变体数量 | 1–8 |
+| `--rtx-scale` | 缩放 | 2 / 4 |
+| `--rtx-quality` | 质量 | low / medium / high / ultra |
+| `--rtx-denoise` | 降噪 | none / low / medium / high / ultra |
+| `--rtx-deblur` | 去模糊 | none / low / medium / high / ultra |
+| `--upscale` | 放大视频 | none / span / realplksr / rtx-super-res / dlss5 |
+| `--upscale-height` | 输出高度 | 1080 / 1440 / 2160 |
+| `--upscale-strength` | 强度 | 0–1 |
+| `--upscale-rtx-quality` | 质量 | low / medium / high / ultra |
+| `--upscale-rtx-denoise` | 降噪 | none / low / medium / high / ultra |
+| `--upscale-rtx-deblur` | 去模糊 | none / low / medium / high / ultra |
+| `--upscale-dlss5-preset` | DLSS 模型 | default / j / k / l / m |
+| `--upscale-dlss5-style` | 风格 | default / natural / cinematic |
+| `--upscale-dlss5-intensity` | 强度 | 0–2 |
+| `--tvai-ffmpeg-path` | FFmpeg 路径 | 文本、路径或开关 |
+| `--tvai-model` | 模型 | 文本、路径或开关 |
+| `--tvai-scale` | 缩放 | 1 / 2 / 4 |
+| `--tvai-args` | Topaz 增强参数 | 文本、路径或开关 |
+| `--tvai-workers` | 工作线程数 | 1–8 |
+| `--tvai-denoise` | 降噪 | 文本、路径或开关 |
+| `--detection-model` | 检测模型 | 文本、路径或开关 |
+| `--detection-model-path` | 检测模型路径 | 文本、路径或开关 |
+| `--detection-score-threshold` | 检测阈值 | 0–1 |
+| `--max-detection-gap` | 最大检测间隙 | 0–10 |
+| `--min-detection-duration` | 最短检测持续帧数 | 0–10 |
+| `--scene-detection` | 镜头切换检测 | 文本、路径或开关 |
+| `--vr-mode` | VR180 模式 | auto / off / sbs / sbs-fisheye / tb |
+| `--stream-port` | 流媒体端口 | 1–65535 |
+| `--stream-segment-duration` | 流媒体分段秒数 | 0.01–未设固定上限 |
+| `--no-browser` | 不自动打开浏览器 | 文本、路径或开关 |
+| `--codec` | 编解码器 | hevc / h264 / av1 |
+| `--cq` | 质量 (CQ) | 0–63 |
+| `--encoder-settings` | 自定义参数 | 文本、路径或开关 |
+| `--lut` | 色彩 LUT (.cube) | 文本、路径或开关 |
+| `--sharpen` | 锐化 | 0–1 |
+| `--retarget-high-fps` | 将 60 FPS 降至 30 FPS | 文本、路径或开关 |
+| `--frame-generation` | 补帧 | none / 2x |
+| `--fmp4` | 处理过程中即可播放（fMP4） | 文本、路径或开关 |
+| `--segments` | 仅处理时间范围 | 文本、路径或开关 |
+| `--post-export-action` | 全部导出后的操作 | none / shutdown / command |
+| `--post-export-command` | 自定义命令 | 文本、路径或开关 |
+| `--post-export-video-command` | 每个视频导出后的命令 | 文本、路径或开关 |
+| `--benchmark-filter` | 性能测试筛选 | 文本、路径或开关 |
+| `--benchmark-video` | 性能测试视频（每行一个） | 文本、路径或开关 |
+| `--ltx-vae-encoder` | LTX 编码器 | auto / full / half / max |
+| `--ltx-vae-decoder` | LTX 解码器 | auto / full / half / max |
 
 ## 定向验证
 

@@ -10,7 +10,7 @@
   },
   {
     "flag": "--working-directory",
-    "label": "工作与续跑目录",
+    "label": "工作目录",
     "type": "string",
     "default": null,
     "group": "运行环境",
@@ -38,7 +38,7 @@
   },
   {
     "flag": "--fp16",
-    "label": "半精度",
+    "label": "FP16 模式",
     "type": "boolean",
     "default": true,
     "negatable": true,
@@ -98,7 +98,7 @@
   },
   {
     "flag": "--ltx-large-canvas",
-    "label": "大面积马赛克精修",
+    "label": "大马赛克更清晰",
     "type": "boolean",
     "default": false,
     "negatable": true,
@@ -108,7 +108,7 @@
   },
   {
     "flag": "--ltx-overlap",
-    "label": "LTX 重叠帧数",
+    "label": "LTX 重叠（帧）",
     "type": "integer",
     "default": 17,
     "choices": [
@@ -124,7 +124,7 @@
   },
   {
     "flag": "--ltx-seed",
-    "label": "LTX 随机种子",
+    "label": "种子",
     "type": "integer",
     "default": 20260923,
     "group": "视频修复",
@@ -145,7 +145,7 @@
   },
   {
     "flag": "--ltx-trial",
-    "label": "LTX 试运行（仅测速）",
+    "label": "试用模式（速度测试）",
     "type": "boolean",
     "default": false,
     "negatable": true,
@@ -155,13 +155,13 @@
   },
   {
     "flag": "--ltx-auto-split",
-    "label": "LTX 自动分流阈值（画面高度百分比）",
+    "label": "仅大马赛克用 LTX",
     "type": "number",
     "default": null,
     "group": "视频修复",
     "scope": "video",
-    "min": 0.01,
-    "max": 100,
+    "min": 2,
+    "max": 50,
     "description": "按马赛克占画面高度的百分比分流，达到阈值的区域用 LTX，其余用 BasicVSR++。与指定时间范围、补帧、可中断 MP4 和整幅放大互斥。"
   },
   {
@@ -176,27 +176,29 @@
   },
   {
     "flag": "--max-clip-size",
-    "label": "最大处理帧数",
+    "label": "最大片段大小",
     "type": "integer",
     "default": 90,
     "group": "视频修复",
     "scope": "video",
-    "min": 1,
-    "description": "BasicVSR++ 每次共同修复的最大帧数，增加通常有利于吞吐量和连续性，但需要更多显存。LTX 不使用这组片段大小。"
+    "min": 10,
+    "description": "BasicVSR++ 每次共同修复的最大帧数，增加通常有利于吞吐量和连续性，但需要更多显存。LTX 不使用这组片段大小。",
+    "max": 720
   },
   {
     "flag": "--temporal-overlap",
-    "label": "时间重叠帧数",
+    "label": "时间重叠",
     "type": "integer",
     "default": 8,
     "group": "视频修复",
     "scope": "video",
     "min": 0,
-    "description": "BasicVSR++ 相邻片段共享的帧数，减少交界跳变。其两倍必须严格小于最大处理帧数；LTX 使用独立重叠参数。"
+    "description": "BasicVSR++ 相邻片段共享的帧数，减少交界跳变。其两倍必须严格小于最大处理帧数；LTX 使用独立重叠参数。",
+    "max": 30
   },
   {
     "flag": "--denoise",
-    "label": "视频局部去噪",
+    "label": "降噪强度",
     "type": "string",
     "default": "none",
     "choices": [
@@ -238,29 +240,29 @@
   },
   {
     "flag": "--sd15-steps",
-    "label": "图片采样步数",
+    "label": "步数",
     "type": "integer",
     "default": 25,
     "group": "图片处理",
     "scope": "image",
-    "min": 1,
-    "max": 100,
+    "min": 5,
+    "max": 60,
     "description": "图片重绘的采样迭代次数，增加通常增加耗时，效果不一定持续改善；与视频帧数和 LTX 质量档位无关。"
   },
   {
     "flag": "--sd15-strength",
-    "label": "图片去噪强度",
+    "label": "强度",
     "type": "number",
     "default": 0.6,
     "group": "图片处理",
     "scope": "image",
-    "min": 0.05,
+    "min": 0.1,
     "max": 0.7,
     "description": "图片马赛克区域的重绘幅度。较低更贴近原图，较高允许重新生成更多细节；提高不保证更接近原始内容。"
   },
   {
     "flag": "--sd15-freeu",
-    "label": "FreeU 细节增强",
+    "label": "FreeU",
     "type": "boolean",
     "default": true,
     "negatable": true,
@@ -270,7 +272,7 @@
   },
   {
     "flag": "--sd15-seed",
-    "label": "图片随机种子",
+    "label": "种子",
     "type": "integer",
     "default": 0,
     "group": "图片处理",
@@ -281,17 +283,18 @@
   },
   {
     "flag": "--sd15-variants",
-    "label": "图片候选数量",
+    "label": "变体数量",
     "type": "integer",
     "default": 1,
     "group": "图片处理",
     "scope": "image",
     "min": 1,
-    "description": "为一张图片生成多个候选，依次使用 seed、seed+1 等种子并分别保存。增加数量会增加耗时与磁盘使用量。"
+    "description": "为一张图片生成多个候选，依次使用 seed、seed+1 等种子并分别保存。增加数量会增加耗时与磁盘使用量。",
+    "max": 8
   },
   {
     "flag": "--rtx-scale",
-    "label": "RTX 放大倍数",
+    "label": "缩放",
     "type": "integer",
     "default": 4,
     "choices": [
@@ -304,7 +307,7 @@
   },
   {
     "flag": "--rtx-quality",
-    "label": "RTX 增强质量",
+    "label": "质量",
     "type": "string",
     "default": "high",
     "choices": [
@@ -319,7 +322,7 @@
   },
   {
     "flag": "--rtx-denoise",
-    "label": "RTX 去噪",
+    "label": "降噪",
     "type": "string",
     "default": "medium",
     "choices": [
@@ -335,7 +338,7 @@
   },
   {
     "flag": "--rtx-deblur",
-    "label": "RTX 去模糊",
+    "label": "去模糊",
     "type": "string",
     "default": "none",
     "choices": [
@@ -351,7 +354,7 @@
   },
   {
     "flag": "--upscale",
-    "label": "整幅视频放大模型",
+    "label": "放大视频",
     "type": "string",
     "default": "none",
     "choices": [
@@ -367,7 +370,7 @@
   },
   {
     "flag": "--upscale-height",
-    "label": "整幅视频目标高度",
+    "label": "输出高度",
     "type": "integer",
     "default": 2160,
     "group": "整幅放大",
@@ -381,7 +384,7 @@
   },
   {
     "flag": "--upscale-strength",
-    "label": "整幅视频放大强度",
+    "label": "强度",
     "type": "number",
     "default": 1.0,
     "group": "整幅放大",
@@ -392,7 +395,7 @@
   },
   {
     "flag": "--upscale-rtx-quality",
-    "label": "整幅 RTX 质量",
+    "label": "质量",
     "type": "string",
     "default": "high",
     "choices": [
@@ -407,7 +410,7 @@
   },
   {
     "flag": "--upscale-rtx-denoise",
-    "label": "整幅 RTX 去噪",
+    "label": "降噪",
     "type": "string",
     "default": "none",
     "choices": [
@@ -423,7 +426,7 @@
   },
   {
     "flag": "--upscale-rtx-deblur",
-    "label": "整幅 RTX 去模糊",
+    "label": "去模糊",
     "type": "string",
     "default": "none",
     "choices": [
@@ -439,7 +442,7 @@
   },
   {
     "flag": "--upscale-dlss5-preset",
-    "label": "DLSS 5 预设",
+    "label": "DLSS 模型",
     "type": "string",
     "default": "m",
     "choices": [
@@ -455,7 +458,7 @@
   },
   {
     "flag": "--upscale-dlss5-style",
-    "label": "DLSS 5 风格",
+    "label": "风格",
     "type": "string",
     "default": "default",
     "choices": [
@@ -469,7 +472,7 @@
   },
   {
     "flag": "--upscale-dlss5-intensity",
-    "label": "DLSS 5 强度",
+    "label": "强度",
     "type": "number",
     "default": 1.0,
     "group": "整幅放大",
@@ -480,7 +483,7 @@
   },
   {
     "flag": "--tvai-ffmpeg-path",
-    "label": "Topaz FFmpeg 路径",
+    "label": "FFmpeg 路径",
     "type": "string",
     "default": "C:\\Program Files\\Topaz Labs LLC\\Topaz Video\\ffmpeg.exe",
     "group": "Topaz 增强",
@@ -489,7 +492,7 @@
   },
   {
     "flag": "--tvai-model",
-    "label": "Topaz 模型",
+    "label": "模型",
     "type": "string",
     "default": "iris-2",
     "group": "Topaz 增强",
@@ -498,7 +501,7 @@
   },
   {
     "flag": "--tvai-scale",
-    "label": "Topaz 放大倍数",
+    "label": "缩放",
     "type": "integer",
     "default": 4,
     "choices": [
@@ -521,17 +524,18 @@
   },
   {
     "flag": "--tvai-workers",
-    "label": "Topaz 并行数",
+    "label": "工作线程数",
     "type": "integer",
     "default": 2,
     "group": "Topaz 增强",
     "scope": "video",
     "min": 1,
-    "description": "并行运行的 Topaz 工作进程数，增加可能提高吞吐量，也会增加显存和内存占用。"
+    "description": "并行运行的 Topaz 工作进程数，增加可能提高吞吐量，也会增加显存和内存占用。",
+    "max": 8
   },
   {
     "flag": "--tvai-denoise",
-    "label": "Topaz 前置去噪",
+    "label": "降噪",
     "type": "boolean",
     "default": false,
     "group": "Topaz 增强",
@@ -558,7 +562,7 @@
   },
   {
     "flag": "--detection-score-threshold",
-    "label": "检测置信度阈值",
+    "label": "检测阈值",
     "type": "number",
     "default": null,
     "group": "检测与跟踪",
@@ -569,13 +573,14 @@
   },
   {
     "flag": "--max-detection-gap",
-    "label": "允许检测缺失帧数",
+    "label": "最大检测间隙",
     "type": "integer",
     "default": 2,
     "group": "检测与跟踪",
     "scope": "video",
     "min": 0,
-    "description": "当马赛克在相近位置再次出现时补齐短暂检测缺失。0 关闭通用补齐，LTX 自带的短缺失补齐仍由官方处理。"
+    "description": "当马赛克在相近位置再次出现时补齐短暂检测缺失。0 关闭通用补齐，LTX 自带的短缺失补齐仍由官方处理。",
+    "max": 10
   },
   {
     "flag": "--min-detection-duration",
@@ -585,11 +590,12 @@
     "group": "检测与跟踪",
     "scope": "video",
     "min": 0,
-    "description": "丢弃持续时间短于指定帧数的检测以减少瞬时误检。0 关闭过滤，过高可能漏掉短暂出现的马赛克。"
+    "description": "丢弃持续时间短于指定帧数的检测以减少瞬时误检。0 关闭过滤，过高可能漏掉短暂出现的马赛克。",
+    "max": 10
   },
   {
     "flag": "--scene-detection",
-    "label": "场景切换检测",
+    "label": "镜头切换检测",
     "type": "boolean",
     "default": true,
     "negatable": true,
@@ -599,7 +605,7 @@
   },
   {
     "flag": "--vr-mode",
-    "label": "VR 布局",
+    "label": "VR180 模式",
     "type": "string",
     "default": "auto",
     "choices": [
@@ -645,7 +651,7 @@
   },
   {
     "flag": "--codec",
-    "label": "视频编码",
+    "label": "编解码器",
     "type": "string",
     "default": null,
     "choices": [
@@ -659,7 +665,7 @@
   },
   {
     "flag": "--cq",
-    "label": "编码质量 CQ",
+    "label": "质量 (CQ)",
     "type": "integer",
     "default": null,
     "group": "编码与时间范围",
@@ -670,7 +676,7 @@
   },
   {
     "flag": "--encoder-settings",
-    "label": "编码器参数",
+    "label": "自定义参数",
     "type": "string",
     "default": "",
     "group": "编码与时间范围",
@@ -679,7 +685,7 @@
   },
   {
     "flag": "--lut",
-    "label": "颜色 LUT 路径",
+    "label": "色彩 LUT (.cube)",
     "type": "string",
     "default": "",
     "group": "编码与时间范围",
@@ -688,7 +694,7 @@
   },
   {
     "flag": "--sharpen",
-    "label": "锐化强度",
+    "label": "锐化",
     "type": "number",
     "default": 0.0,
     "group": "编码与时间范围",
@@ -699,7 +705,7 @@
   },
   {
     "flag": "--retarget-high-fps",
-    "label": "60 帧转 30 帧",
+    "label": "将 60 FPS 降至 30 FPS",
     "type": "boolean",
     "default": false,
     "group": "编码与时间范围",
@@ -708,7 +714,7 @@
   },
   {
     "flag": "--frame-generation",
-    "label": "视频补帧",
+    "label": "补帧",
     "type": "string",
     "default": "none",
     "choices": [
@@ -721,7 +727,7 @@
   },
   {
     "flag": "--fmp4",
-    "label": "可中断播放的 MP4",
+    "label": "处理过程中即可播放（fMP4）",
     "type": "boolean",
     "default": false,
     "group": "编码与时间范围",
@@ -753,7 +759,7 @@
   },
   {
     "flag": "--post-export-command",
-    "label": "全部导出后的命令",
+    "label": "自定义命令",
     "type": "string",
     "default": "",
     "group": "导出后操作",
