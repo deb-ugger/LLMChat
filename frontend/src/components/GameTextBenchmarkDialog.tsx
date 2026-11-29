@@ -568,17 +568,26 @@ function BenchmarkQueueContents({ snapshot, onControl, onShow, showingTaskId, ta
 }) {
   const { jobs, running, stopping, formalBusy, formalJobs } = snapshot;
   const queue = jobs.filter(job => job.status !== "完成");
+  const tests = queue.map((job, index) => ({ kind: "test" as const, job, index }));
+  const formal = formalJobs.map(job => ({ kind: "formal" as const, job }));
+  const ready = (entry: typeof tests[number]) => entry.job.status !== "已暂停" && entry.job.status !== "失败";
+  const ordered = [...formal.filter(entry => entry.job.state === "running"), ...tests.filter(ready),
+    ...formal.filter(entry => entry.job.state !== "running"), ...tests.filter(entry => !ready(entry))];
   const control = (kind: BenchmarkQueueCommand, id: string) =>
     void onControl?.(kind, id).catch(error => showAppNotice(String(error), "error"));
   return <div className="game-benchmark-results">
       {!queue.length && !formalJobs.length && <p className="hint">暂无正在运行或排队的任务。</p>}
-      {formalJobs.map(job => <div key={job.id} className="game-benchmark-queue-item" data-status={job.state === "running" ? "运行中" : "等待"} role="status">
-        <div><strong>{job.state === "unfinished" ? "正式任务未完成" : "正式任务"} · {job.label}</strong>
-          <div className="hint">{job.game}{job.total ? " · " + (job.completed ?? 0) + "/" + job.total : ""}</div>
-          {job.detail && job.detail !== job.label && <div className="hint" title={job.detail}>{job.detail}</div>}
-        </div>
-      </div>)}
-      {queue.map((job, index) => {
+      {ordered.map(entry => {
+        if (entry.kind === "formal") {
+          const { job } = entry;
+          return <div key={job.id} className="game-benchmark-queue-item" data-status={job.state === "running" ? "运行中" : "已暂停"} role="status">
+            <div><strong>{job.state === "unfinished" ? "正式任务已暂停" : "正式任务"} · {job.label}</strong>
+              <div className="hint">{job.game}{job.total ? " · " + (job.completed ?? 0) + "/" + job.total : ""}</div>
+              {job.detail && job.detail !== job.label && <div className="hint" title={job.detail}>{job.detail}</div>}
+            </div>
+          </div>;
+        }
+        const { job, index } = entry;
         const progress = job.progress;
         const statusLabel = job.status === "已暂停" ? "已中止" : job.status;
         const detailProgress = job.status === "运行中" || job.status === "已暂停" ? progress : undefined;

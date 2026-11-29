@@ -496,11 +496,12 @@ let showingTaskId: string | undefined;
 let blockedTaskId: string | undefined;
 let shownTaskDirty = false;
 const formalWorkflows = new Map<string, FormalActivity>();
+const hasRunningFormalWorkflow = () => [...formalWorkflows.values()].some(job => job.state === "running");
 export const benchmarkBlockingReason = "测试进行中，完成后可操作";
 export const formalBlockingReason = "等待正式任务结束";
 
 export function isBenchmarkRunning() {
-  return !!controller || (running && !blockedTaskId && !formalWorkflows.size);
+  return !!controller || (running && !blockedTaskId && !hasRunningFormalWorkflow());
 }
 
 export function useBenchmarkRunning() {
@@ -515,22 +516,14 @@ export function useFormalWorkflowActivity(active: boolean, game: string, label: 
     if (active || unfinished) formalWorkflows.set(key,{ id:key,game,label,completed,total,detail, state: active ? "running" : "unfinished" });
     else formalWorkflows.delete(key);
     publish();
-    if (!formalWorkflows.size && running) queueMicrotask(pumpQueue);
+    if (!hasRunningFormalWorkflow() && running) queueMicrotask(pumpQueue);
   }, [active, game, label, completed, total, unfinished, detail]);
   useLayoutEffect(() => () => {
     const job = id.current && formalWorkflows.get(id.current);
     if (!job) return;
     formalWorkflows.delete(job.id);
-    // Leaving an unfinished workspace does not release queued tests automatically.
-    if (job.state === "unfinished") {
-      for (const waiting of jobs) if (waiting.status === "等待") {
-        waiting.status = waiting.progress?.state === "paused" ? "已暂停" : "待开始";
-      }
-      requestQueuePause("已暂停测试队列");
-      return;
-    }
     publish();
-    if (!formalWorkflows.size && running) queueMicrotask(pumpQueue);
+    if (!hasRunningFormalWorkflow() && running) queueMicrotask(pumpQueue);
   }, []);
 }
 
@@ -557,7 +550,7 @@ function publish() {
     jobs: jobs.map(({ prepared, prepare, onMessage, request, recovery, ...job }) => ({
       ...job, progress: job.status === "运行中" ? visibleProgress ?? undefined : job.progress,
     })),
-    running, stopping: !!controller?.signal.aborted, formalBusy: formalWorkflows.size > 0, formalJobs: [...formalWorkflows.values()], historyRevision, blockedTaskId,
+    running, stopping: !!controller?.signal.aborted, formalBusy: hasRunningFormalWorkflow(), formalJobs: [...formalWorkflows.values()], historyRevision, blockedTaskId,
   };
   for (const listener of listeners) listener();
 }
@@ -597,7 +590,7 @@ function nextJob() {
 }
 
 async function runJobs() {
-  while (running && !blockedTaskId && !formalWorkflows.size) {
+  while (running && !blockedTaskId && !hasRunningFormalWorkflow()) {
     const job = nextJob();
     if (!job) break;
     if (showingTaskId === job.id && shownTaskDirty) {
@@ -624,7 +617,7 @@ async function runJobs() {
       job.prepared ??= await job.prepare?.();
       abort.signal.throwIfAborted();
       if (!job.prepared) throw new Error("未能准备测试样本");
-      if (formalWorkflows.size) { waitForFormal = true; continue; }
+      if (hasRunningFormalWorkflow()) { waitForFormal = true; continue; }
       job.scope = job.prepared.scope;
       progress = { ...progress, scope: job.scope, total: job.prepared.count };
       publish();
@@ -691,7 +684,7 @@ async function runJobs() {
 }
 
 function pumpQueue() {
-  if (!running || executing || blockedTaskId || formalWorkflows.size) return;
+  if (!running || executing || blockedTaskId || hasRunningFormalWorkflow()) return;
   if (!nextJob()) {
     running = false;
     publish();
@@ -759,7 +752,7 @@ async function prepareArchivedJob(input: BenchmarkInput, step: MosaicBenchmarkSt
 
 async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest): Promise<QueuedJob> {
     if (request.scope !== input.scope) throw new Error("游戏工程已切换，请重新打开该工程的测试队列");
-    const occupied = formalWorkflows.size > 0;
+    const occupied = hasRunningFormalWorkflow();
     const frozen = structuredClone(request);
     if (frozen.step === "jasna") {
       let installed: Awaited<ReturnType<typeof loadJasnaConfig>> | undefined;
