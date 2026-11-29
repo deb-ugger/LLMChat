@@ -862,6 +862,7 @@ class JasnaBatchContracts(unittest.TestCase):
             self.assertTrue(Path(result["items"][0]["path"]).is_file())
             self.assertIn("error",result["items"][1])
             self.assertTrue(Path(result["items"][2]["path"]).is_file())
+            self.assertEqual(list((root/"state/batches").iterdir()),[],"failed image runs do not keep staged copies of originals")
             failed=profile["jobs"][1]
             retry={**profile,**failed,"jobId":failed["id"],"operation":"process"}
             commands=[]
@@ -869,6 +870,23 @@ class JasnaBatchContracts(unittest.TestCase):
                 value=worker.process_jasna(retry)
             self.assertTrue(Path(value["path"]).is_file())
             self.assertEqual(list((root/"state/batches").iterdir()),[])
+
+    def test_interrupted_images_discard_staging_and_retry_as_one_batch(self):
+        for failure in [(1,"interrupted before first image"),RuntimeError("process interrupted")]:
+            with self.subTest(failure=str(failure)),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);profile=self.profile(root,["one.png","two.png"])
+                originals={job["input"]:Path(job["input"]).read_bytes() for job in profile["jobs"]}
+                with patch.object(worker,"run_jasna_command",**({"side_effect":failure} if isinstance(failure,Exception) else {"return_value":failure})):
+                    if isinstance(failure,Exception):
+                        with self.assertRaisesRegex(RuntimeError,"process interrupted"):worker.jasna_batch(profile)
+                    else:worker.jasna_batch(profile)
+                self.assertEqual(list((root/"state/batches").iterdir()),[])
+                commands=[]
+                with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                    result=worker.jasna_batch(profile)
+                self.assertEqual(len(commands),1)
+                self.assertTrue(all("error" not in item for item in result["items"]))
+                self.assertEqual(originals,{name:Path(name).read_bytes() for name in originals})
 
     def test_ltx_retry_uses_original_batch_paths_and_checkpoint_directory(self):
         with tempfile.TemporaryDirectory() as directory:

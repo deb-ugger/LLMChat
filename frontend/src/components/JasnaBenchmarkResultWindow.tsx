@@ -7,6 +7,7 @@ import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { ImageBrowser } from "./ImageBrowser";
 import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
 import { showAppNotice } from "./AppNotice";
+import { JasnaMaskOverlay } from "./JasnaMaskOverlay";
 import "./jasnaBenchmarkFields.css";
 
 const nameOf = (path: string) => path.split(/[/\\]/).at(-1) || path;
@@ -14,6 +15,7 @@ const nameOf = (path: string) => path.split(/[/\\]/).at(-1) || path;
 export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkReviewSetup;onClose:()=>void}) {
   const [details,setDetails]=useState<ImageBenchmarkDetails>(),[loadError,setLoadError]=useState("");
   const [index,setIndex]=useState(0),[original,setOriginal]=useState(false);
+  const [showMasks,setShowMasks]=useState(true);
   const [picture,setPicture]=useState<{url:string;width:number;height:number}>(),[pictureError,setPictureError]=useState("");
   useEffect(()=>{
     let live=true;
@@ -73,6 +75,7 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
           <button type="button" className="unity-btn" aria-label="下一张" disabled={index===entries.length-1} onClick={()=>select(index+1)}>›</button>
           <button type="button" className="unity-btn" aria-pressed={original} disabled={!active?.source} onClick={()=>setOriginal(true)}>原图</button>
           <button type="button" className="unity-btn" aria-pressed={!original} disabled={!active?.output} onClick={()=>setOriginal(false)}>生成结果</button>
+          {!!active?.sample.boxes?.length&&<label className="jasna-mask-toggle" data-tooltip="当次运行记录的输入蒙版，不代表 Jasna 自身的检测范围"><input type="checkbox" aria-label="显示输入蒙版" checked={showMasks} onChange={event=>setShowMasks(event.target.checked)}/>输入蒙版 {active.sample.boxes.length}</label>}
         </div><div>
           <button type="button" className="unity-btn" aria-label="缩小图片" onClick={()=>canvas.changeZoom(canvas.zoom/1.2)}>−</button>
           <button type="button" className="unity-btn" aria-label="恢复原始比例" onClick={()=>canvas.changeZoom(1)}>{Math.round(canvas.zoom*100)}%</button>
@@ -87,6 +90,7 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
             {picture?<div className="image-canvas-scroll-track" style={{paddingInline:canvas.canvasPadding.padX,paddingBlock:canvas.canvasPadding.padY}}>
               <div ref={canvas.bitmap} className="image-canvas-stage" style={{width:picture.width*canvas.zoom,height:picture.height*canvas.zoom}}>
                 <img src={picture.url} alt={title+(original?" 原图":" 生成结果")} draggable={false}/>
+                {showMasks&&active?.sample.boxes&&<JasnaMaskOverlay boxes={active.sample.boxes} width={active.sample.width} height={active.sample.height}/>}
               </div></div>:<p role={pictureError||active?.error?"alert":"status"}>{pictureError||(!path?active?.error||"没有原图路径":"正在读取图片…")}</p>}
           </ImageCanvasViewport>
           {canvas.minimap&&<ImageCanvasMinimap map={canvas.minimap} onNavigate={canvas.panToImagePoint}/>}

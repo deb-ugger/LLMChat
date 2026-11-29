@@ -213,7 +213,7 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
     if (configs.some(config => !config.jasna)) throw new Error("缺少 Jasna 任务配置");
     const inputs = await prepareJasnaBenchmarkInputs(annotated, request.imagePaths ?? [], limit);
     count = inputs.images.length;
-    imageSamples = inputs.images.map(image => benchmarkImageInput(image));
+    imageSamples = inputs.images.map(image => benchmarkImageInput(image,undefined,image.selected,inputs.regions.get(image.id)));
     createStepRunner = (context, report) => runJasnaBenchmark(inputs, context.id, context.signal, report);
   } else if (mosaic) {
     if (!imageSource || configs.some(config => !config.mosaic)) throw new Error("当前工程没有去码测试样本或配置");

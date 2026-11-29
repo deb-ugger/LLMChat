@@ -11,16 +11,20 @@ import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from ".
 import { useImageContextMenu } from "./ImageContextMenu";
 import { SamplePicture, useSamplePicture } from "./TrainingDatasetImage";
 import { showAppNotice } from "./AppNotice";
+import { JasnaMaskOverlay } from "./JasnaMaskOverlay";
+import { jasnaImageDatasetPaths } from "../jasnaImageSources";
 
 const fileName = (path: string) => path.split(/[/\\]/).at(-1) || path;
 const pathKey = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 
 function TaskPicture({ sample }: { sample: DatasetBrowseSample }) {
   const picture = useSamplePicture(sample.image, sample.read);
+  const boxes=sample.image.annotation.mosaic?.boxes??[],[showMasks,setShowMasks]=useState(true);
   const { viewport, bitmap, zoom, changeZoom, canvasPadding, minimap, panToImagePoint, syncCanvasScroll, onWheelZoom,
     panning, startPan, movePan, endPan } = useImageCanvasScroll({ width: sample.image.width, height: sample.image.height, src: picture.url });
   return <section className="jasna-task-picture" aria-label="大图展示">
     <header><strong>{sample.image.name}</strong><span>{sample.image.width} × {sample.image.height}</span>
+      {boxes.length?<label className="jasna-mask-toggle"><input type="checkbox" aria-label="显示蒙版" checked={showMasks} onChange={event=>setShowMasks(event.target.checked)}/>蒙版 {boxes.length}</label>:<span>无蒙版</span>}
       <button type="button" className="unity-btn" data-tooltip="滚轮缩放；双击恢复 100%" onDoubleClick={() => changeZoom(1)}>{Math.round(zoom * 100)}%</button></header>
     <div className="training-dataset-canvas-frame">
       <ImageCanvasViewport ref={viewport} tabIndex={0} data-game-image-preview-pane="" data-image-name={sample.image.name}
@@ -30,6 +34,7 @@ function TaskPicture({ sample }: { sample: DatasetBrowseSample }) {
         <div className="image-canvas-scroll-track" style={{ paddingInline: canvasPadding.padX, paddingBlock: canvasPadding.padY }}>
           <div ref={bitmap} className="training-dataset-canvas-image image-canvas-stage" style={{ width: sample.image.width * zoom, height: sample.image.height * zoom }}>
             {picture.url ? <img src={picture.url} alt={sample.image.name} draggable={false} /> : <span>{picture.failed ? "图片读取失败" : "正在读取图片…"}</span>}
+            {picture.url&&showMasks&&<JasnaMaskOverlay boxes={boxes} width={sample.image.width} height={sample.image.height}/>}
           </div>
         </div>
       </ImageCanvasViewport>
@@ -43,9 +48,11 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
 }) {
   const [catalog, setCatalog] = useState(readDatasetCatalog);
   const [samples, setSamples] = useState<DatasetBrowseSample[]>([]);
-  const queuePaths = !onImages && path ? [...new Map([...samples.map(sample => sample.sourcePath!), ...imagePaths].map(path => [pathKey(path), path])).values()] : imagePaths;
+  const queuePaths = !onImages && path && !imagePaths.length ? [...new Map(samples.map(sample=>[pathKey(sample.sourcePath!),sample.sourcePath!])).values()] : imagePaths;
+  const pathsKey = JSON.stringify(queuePaths);
   const cache = useRef(new Map<string, DatasetBrowseSample>());
   const [revision, setRevision] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState("");
+  const [sourceRevision,setSourceRevision]=useState(0);
   const [activePath, setActivePath] = useState("");
   const [selected, setSelected] = useState(new Set<string>()), [queueSelected, setQueueSelected] = useState(new Set<string>());
   const [search, setSearch] = useState(""), [filter, setFilter] = useState("all"), [page, setPage] = useState(0);
@@ -64,22 +71,25 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
     <button type="button" role="menuitem" disabled={disabled} onClick={() => { close(); onImages?.(queuePaths.filter(path => pathKey(path) !== pathKey(queuePath.current))); }}>移除</button>
   </> });
   useEffect(() => {
-    const refresh = () => setCatalog(readDatasetCatalog());
-    window.addEventListener("llmchat-training-datasets-changed", refresh); window.addEventListener("storage", refresh);
-    return () => { window.removeEventListener("llmchat-training-datasets-changed", refresh); window.removeEventListener("storage", refresh); };
+    const refresh = () => {setCatalog(readDatasetCatalog());cache.current.clear();setSourceRevision(value=>value+1);};
+    const storage=(event:StorageEvent)=>{if(!event.key||event.key==="llmchat-training-datasets")refresh();};
+    window.addEventListener("llmchat-training-datasets-changed", refresh); window.addEventListener("storage", storage);window.addEventListener("focus",refresh);
+    return () => { window.removeEventListener("llmchat-training-datasets-changed", refresh); window.removeEventListener("storage", storage);window.removeEventListener("focus",refresh); };
   }, []);
   useEffect(() => {
     let live = true;
-    setSamples([]); setSelected(new Set()); setPage(0); setError(""); setLoading(!!path);
-    if (path) { setBrowserOpen(true); void openTrainingDataset(path).then(dataset => {
+    setError("");
+    const sources=[...new Set([path,...jasnaImageDatasetPaths(imagePaths,readDatasetCatalog())].filter(Boolean))];
+    setLoading(!!sources.length);
+    void Promise.all(sources.map(async source=>({source,dataset:await openTrainingDataset(source)}))).then(datasets=>{
       if (!live) return;
-      const values = datasetBrowseSamples(dataset);
-      for (const sample of values) cache.current.set(pathKey(sample.sourcePath!), sample);
-      setSamples(values); setRevision(value => value + 1);
-    }).catch(reason => { if (live) setError("读取测试集失败：" + String(reason)); }).finally(() => { if (live) setLoading(false); }); }
+      for(const {dataset} of datasets)for(const sample of datasetBrowseSamples(dataset))cache.current.set(pathKey(sample.sourcePath!),sample);
+      const browsing=datasets.find(value=>value.source===path);
+      setSamples(browsing?datasetBrowseSamples(browsing.dataset):[]);setRevision(value=>value+1);
+    }).catch(reason=>{if(live)setError("读取测试集失败："+String(reason));}).finally(()=>{if(live)setLoading(false);});
     return () => { live = false; };
-  }, [path]);
-  const pathsKey = JSON.stringify(queuePaths);
+  }, [path,sourceRevision,pathsKey]);
+  useEffect(()=>{setSamples([]);setSelected(new Set());setPage(0);if(path)setBrowserOpen(true);},[path]);
   useEffect(() => {
     let live = true;
     const missing = queuePaths.filter(path => !cache.current.has(pathKey(path)));
@@ -102,7 +112,7 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
     })();
     setQueueSelected(previous => new Set([...previous].filter(path => queuePaths.includes(path))));
     return () => { live = false; };
-  }, [pathsKey]);
+  }, [pathsKey,sourceRevision]);
   const queueSamples = useMemo(() => queuePaths.flatMap(path => { const sample = samples.find(sample => pathKey(sample.sourcePath!) === pathKey(path)) ?? cache.current.get(pathKey(path)); return sample ? [sample] : []; }), [pathsKey, revision, samples]);
   const browseSamples = path ? samples : queueSamples;
   const queued = new Set(queuePaths.map(pathKey));
@@ -163,6 +173,7 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
               <input type="checkbox" aria-label={"选择队列图片 " + name} checked={queueSelected.has(path)} onChange={event => { const checked = event.target.checked; setQueueSelected(previous => { const next = new Set(previous); if (checked) next.add(path); else next.delete(path); return next; }); }} />
               <button className="jasna-task-queue-image" type="button" aria-label={"查看 " + name} onClick={() => setActivePath(path)}>
                 {queueLayout === "thumbnails" && sample && <SamplePicture image={sample.image} read={sample.read} />}<strong title={path}>{name}</strong>
+                <span className="jasna-task-mask-status">{sample?sample.image.annotation.mosaic?.boxes?.length?`蒙版 ${sample.image.annotation.mosaic.boxes.length}`:"无蒙版":"读取中…"}</span>
               </button>
             </li>;
           })}</ul>{!queuePaths.length && <p className="hint">从右侧选中图片加入队列，或直接添加图片。</p>}</>} />
@@ -179,7 +190,7 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
           filter={filter} onFilter={value => { setFilter(value); setPage(0); }} page={currentPage} pages={pages} onPage={setPage}
           busy={loading} adding={false} canAdd={!disabled && browseSamples.some(sample => selected.has(sample.image.id) && !queued.has(pathKey(sample.sourcePath!)))}
           onAdd={addSelected} onClose={() => { setBrowserOpen(false); onDataset?.(""); }} /> : null}>
-        {active ? <TaskPicture key={active.sourcePath} sample={active} /> : <p className="hint jasna-task-picture-empty">选择图片查看原图。</p>}
+        {active ? <TaskPicture key={active.sourcePath+":"+sourceRevision} sample={active} /> : <p className="hint jasna-task-picture-empty">选择图片查看原图。</p>}
       </ImageBrowser>
     </div>{menu.element}
   </section>;

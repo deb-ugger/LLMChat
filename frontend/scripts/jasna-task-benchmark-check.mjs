@@ -26,6 +26,8 @@ try{
     b.onResolve({filter:/^@techstark\/opencv-js$/},()=>({path:"opencv",namespace:"opencv-fixture"}));
     b.onLoad({filter:/.*/,namespace:"opencv-fixture"},()=>({loader:"js",contents:"export default {};"}));
     b.onLoad({filter:/[\\/]localDocFile\.ts$/},()=>({loader:'ts',contents:'export async function readFileBytes(path){const bytes=window.files.get(path);if(!bytes)throw Error("missing "+path);return bytes;}' }));
+    b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:'export const readDatasetCatalog=()=>window.sourceCatalog??[];'}));
+    b.onLoad({filter:/[\\/]benchmark[\\/]imageSampleSet\.ts$/},()=>({loader:'ts',contents:'export async function loadAnnotatedSampleSet(path){window.datasetReads.push(path);return window.sourceDatasets.get(path);}'}));
     b.onLoad({filter:/[\\/]gameModelPerformance\.ts$/},()=>({loader:'ts',contents:'export const measureGameAsync=async(scope,kind,run)=>run();'}));
     b.onLoad({filter:/[\\/]jasna\.ts$/},()=>({loader:'ts',contents:`export const loadJasnaConfig=async()=>window.nativeConfig;export const cancelJasna=async id=>window.cancelled.push(id);
       export async function processJasnaBatch(config,options,jobs,promptId,onItem,progress){window.calls.push({config,options,jobs,promptId});if(window.failNative)throw Error('native failed');const items=[];
@@ -41,6 +43,9 @@ try{
     const input=await window.tasks.prepareJasnaBenchmarkInputs(dataset,['E:/set/images/'+hash+'.png','E:/extra.png'],0);
     const limited=await window.tasks.prepareJasnaBenchmarkInputs(dataset,['E:/extra.png'],1);
     const subset=await window.tasks.prepareJasnaBenchmarkInputs({...dataset,images:[image,{...image,id:'not-selected',sourceHash:'f'.repeat(64)}]},['E:/set/images/'+hash+'.png'],0);
+    window.sourceCatalog=[{path:'E:/set/manifest.json'}];window.sourceDatasets=new Map([['E:/set/manifest.json',dataset]]);window.datasetReads=[];
+    const recovered=await window.tasks.prepareJasnaBenchmarkInputs(undefined,['E:/set/images/'+hash+'.png'],0);
+    const recoveredRegions=[...recovered.regions.values()];window.sourceCatalog=[];
     let changed=false;window.files.set('E:/extra.png',new Uint8Array([1,2]).buffer);try{await input.read(input.images[1],new AbortController().signal);}catch(error){changed=error.message.includes('内容已更换');}window.files.set('E:/extra.png',bytes);
     window.nativeConfig={executable:'E:/Jasna/jasna.exe',python:'D:/python.exe',stateDirectory:'E:/state',outputDirectory:'E:/user-output'};
     const config={id:'one',label:'A',jasna:{options:{steps:30,strength:.5,seed:111,model:'basicvsrpp',secondary:'none',sameAsInput:true,cli:{'--sd15-variants':'2','--sd15-seed':'7','--working-directory':'D:/shared'}}}};
@@ -50,13 +55,15 @@ try{
     window.failSecond=true;const failures=await run(config,{},'scope',()=>{},'run-three');window.failSecond=false;
     window.abortNative=true;window.controller=new AbortController();const partial=[];let aborted=false;try{await window.tasks.runJasnaBenchmark(input,'queue-one',window.controller.signal,()=>{})(config,{},'scope',(id,row)=>partial.push(row),'run-four');}catch(error){aborted=error.name==='AbortError';}
     const standalone=window.tasks.createStandaloneJasnaBenchmark(()=>{});
-    return {count:input.images.length,limited:limited.images.length,subset:subset.images.length,writes:window.fileWrites,changed,first,failures,outcomes,calls:window.calls,unchanged:config.jasna.options,aborted,partial:partial.length,cancelled:window.cancelled.length,standalone:{scope:standalone.scope,part:standalone.initialPart,selected:standalone.getWorkload().selected.length},pixels:Array.from(new Uint8Array(bytes))};
+    return {count:input.images.length,limited:limited.images.length,subset:subset.images.length,recoveredRegions,datasetReads:window.datasetReads,writes:window.fileWrites,changed,first,failures,outcomes,calls:window.calls,unchanged:config.jasna.options,aborted,partial:partial.length,cancelled:window.cancelled.length,standalone:{scope:standalone.scope,part:standalone.initialPart,selected:standalone.getWorkload().selected.length},pixels:Array.from(new Uint8Array(bytes))};
   });
   assert.equal(core.count,2);assert.equal(core.limited,1);assert.ok(core.changed);assert.equal(core.first.translated,2);assert.equal(core.first.failed,0);
   assert.equal(core.subset,1,'dataset loading must preserve the selected subset');assert.deepEqual(core.calls[0].jobs[0].imageRegions,[[1,1,6,5]]);
+  assert.deepEqual(core.recoveredRegions,[[[1,1,6,5]]],'queued dataset files retain masks when the source picker is closed');assert.deepEqual(core.datasetReads,['E:/set/manifest.json']);
   assert.equal(core.outcomes[0].log,'done');assert.equal(core.calls[0].jobs.length,2,'all images in a configuration use one batch call');
   const savedRuns=core.writes.filter(write=>write.path.endsWith('/run.json')).map(write=>JSON.parse(new TextDecoder().decode(new Uint8Array(write.contents))));
   const completedRun=savedRuns.find(run=>run.status==='done');assert.equal(completedRun.images.length,2);assert.equal(completedRun.configuration.seed,111);assert.ok(completedRun.elapsedMs>=0);assert.ok(savedRuns.some(run=>run.status==='stopped'));
+  assert.deepEqual(completedRun.images[0].regions,[[1,1,6,5]]);assert.ok(completedRun.images.every(image=>typeof image.path==='string'&&typeof image.sha256==='string'&&!('bytes' in image)&&!('blob' in image)),'configuration archives contain references and masks, not copied pixels');
   assert.ok(core.writes.some(write=>write.path.endsWith('/official.log')));
   assert.equal(core.outcomes[0].outputs.length,2);assert.equal(core.calls[0].options.sameAsInput,false);assert.equal(core.calls[0].options.cli['--working-directory'],undefined);
   assert.equal(core.calls[0].options.cli['--sd15-seed'],undefined);assert.equal(core.calls[0].options.seed,111,'the edited task seed overrides stale CLI seed values');
@@ -86,7 +93,7 @@ try{
     for(const [file,name]of [['JasnaPage','JasnaPage'],['SchemeTestPage','SchemeTestPage'],['TrainingDatasetsPage','TrainingDatasetsPage'],['BuildSpeedTest','BuildSpeedTest']])b.onLoad({filter:new RegExp('[\\\\/]'+file+'\\.tsx$')},()=>({loader:'tsx',contents:'export function '+name+'(){return null;}'}));
     b.onLoad({filter:/[\\/]WindowControls\.tsx$/},()=>({loader:'tsx',contents:'export function AuxiliaryWindowChrome({title,children}){return <div style={{height:"100vh",display:"flex",flexDirection:"column"}}><header>{title}</header><div style={{flex:1,minHeight:0}}>{children}</div></div>;}export const positionWindowPopover=()=>{};'}));
     b.onLoad({filter:/[\\/]appClose\.ts$/},()=>({loader:'ts',contents:'export const registerAppCloseGuard=async()=>()=>{};'}));
-    b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:"export const datasetParts={other:'其他'};export const readDatasetCatalog=()=>[{path:'fixture-dataset',title:'测试集',count:2}];export const writeTrainingDatasetFile=async()=>{};export const openTrainingDataset=async()=>({reference:{path:'E:/fixture/manifest.json'},data:{images:[1,2].map(i=>({id:'dataset-'+i,name:'dataset-'+i+'.png',file:'dataset-'+i+'.png',sourceHash:String(i).repeat(64),width:960,height:640,annotation:{},selected:true,regions:[]})),read:async()=>new Blob([new Uint8Array(window.fixtureSettings.pixels)],{type:'image/png'})}});"}));
+    b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:"export const datasetParts={other:'其他'};export const readDatasetCatalog=()=>[{path:'fixture-dataset',title:'测试集',count:2}];export const writeTrainingDatasetFile=async()=>{};export const openTrainingDataset=async()=>({reference:{path:'E:/fixture/manifest.json'},data:{images:[1,2].map(i=>({id:'dataset-'+i,name:'dataset-'+i+'.png',file:'dataset-'+i+'.png',sourceHash:String(i).repeat(64),width:960,height:640,annotation:{mosaic:{boxes:i===1?(window.fixtureMasks??[[100,110,280,300]]):[]}},selected:true,regions:[]})),read:async()=>new Blob([new Uint8Array(window.fixtureSettings.pixels)],{type:'image/png'})}});"}));
     b.onLoad({filter:/[\\/]gameTextBenchmark\.ts$/},()=>realQueue?undefined:({loader:'ts',contents:"export const benchmarkRoles=['text','dialogue','names'];export const groupBenchmarkTasks=()=>[];export const readGameBenchmarkHistory=async()=>[];export const readGameFormalHistory=async()=>[];export const inspectBenchmarkSample=async()=>({selected:0,text:0,dialogue:0,retained:0});"}));
     b.onLoad({filter:/[\\/]benchmark[\\/]benchmarkRunner\.ts$/},()=>realQueue?undefined:({loader:'ts',contents:`export const emptyBenchmarkSnapshot={version:0,jobs:[],running:false,stopping:false,formalBusy:false,formalJobs:[],historyRevision:0};export const benchmarkRunner={subscribe:()=>()=>{},snapshot:()=>emptyBenchmarkSnapshot,bindProject:()=>{},releaseTask:()=>{},enqueue:async(input,request)=>{window.enqueued.push(request);return 'job';}};export const useFormalWorkflowActivity=()=>{};export const benchmarkSampleCounts=()=>({});export const isMosaicBenchmarkStep=step=>['mosaicScreen','mosaicRefine','mosaicRedraw'].includes(step);export const benchmarkTargetLabel=step=>step==='jasna'?'Jasna':step;export const formalBlockingReason=()=>'';export const canEditBenchmarkTask=()=>true;export const benchmarkBlockingReason=()=>undefined,isBenchmarkRunning=()=>false,resumeBenchmarkJob=async()=>{},useBenchmarkProgress=()=>undefined,useBenchmarkRunning=()=>false,usePausedBenchmarkProgress=()=>undefined;` }));
   }}]};
@@ -122,6 +129,19 @@ try{
   await page.keyboard.press('Escape');
   const browse=workspace.getByLabel('图片查看列表',{exact:true});
   await browse.locator('[data-image-id="dataset-1"] .training-dataset-sample').click();
+  const maskPreview=workspace.getByRole('region',{name:'大图展示'});
+  await maskPreview.getByRole('img',{name:'输入蒙版',exact:true}).waitFor();
+  assert.equal(await maskPreview.locator('.jasna-input-mask-overlay rect').count(),1);
+  assert.equal(await maskPreview.getByRole('img',{name:'输入蒙版',exact:true}).evaluate(element=>getComputedStyle(element).pointerEvents),'none','masks in the test page are read-only');
+  assert.equal(await workspace.getByRole('button',{name:'绘制蒙版',exact:true}).count(),0);
+  await maskPreview.getByRole('checkbox',{name:'显示蒙版',exact:true}).uncheck();assert.equal(await maskPreview.locator('.jasna-input-mask-overlay').count(),0);await maskPreview.getByRole('checkbox',{name:'显示蒙版',exact:true}).check();
+  await page.evaluate(()=>{window.fixtureMasks=[[30,40,100,120],[180,190,260,280]];window.dispatchEvent(new Event('llmchat-training-datasets-changed'));});
+  await page.waitForFunction(()=>document.querySelectorAll('[aria-label="大图展示"] .jasna-input-mask-overlay rect').length===2);
+  if(process.env.JASNA_MASK_VISUAL)console.log('IMAGE:'+(await maskPreview.screenshot({type:'jpeg',quality:45})).toString('base64'));
+  const previousPicture=await maskPreview.locator('.image-canvas-stage > img').getAttribute('src');
+  await page.evaluate(async()=>{const canvas=document.createElement('canvas');canvas.width=960;canvas.height=640;const ctx=canvas.getContext('2d');ctx.fillStyle='rgb(11,22,33)';ctx.fillRect(0,0,960,640);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));window.fixtureSettings.pixels=Array.from(new Uint8Array(await blob.arrayBuffer()));window.dispatchEvent(new Event('focus'));});
+  await page.waitForFunction(previous=>{const img=document.querySelector('[aria-label="大图展示"] .image-canvas-stage > img');return img?.src!==previous&&img?.complete&&img.naturalWidth>0;},previousPicture);
+  assert.deepEqual(await maskPreview.locator('.image-canvas-stage > img').evaluate(img=>{const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);return Array.from(ctx.getImageData(0,0,1,1).data);}),[11,22,33,255],'source image edits appear without saving a private image copy');
   await browse.locator('[data-image-id="dataset-1"] .training-dataset-sample').press('PageDown');
   await workspace.getByRole('region',{name:'大图展示'}).getByText('dataset-2.png',{exact:true}).waitFor();
   const canvas=workspace.getByLabel('测试图片画布',{exact:true});
@@ -296,12 +316,14 @@ try{
   await page.evaluate(run=>window.openResultWindow({kind:'benchmark-review',queueId:run.performance.benchmark.queueId,runId:run.performance.taskId,step:'jasna',label:'另一次运行',itemUnit:'张'}),replacementRun);
   await resultPage.getByText('另一次运行',{exact:true}).waitFor();assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'different runs reuse the window while refreshing its contents');
   await page.evaluate(()=>{
-    localStorage.setItem('llmchat-benchmark-images:failed-result',JSON.stringify([{id:'failed',file:'failed.png',width:960,height:640,sourceHash:'failed',category:'测试',checked:true}]));
+    localStorage.setItem('llmchat-benchmark-images:failed-result',JSON.stringify([{id:'failed',file:'failed.png',width:960,height:640,sourceHash:'failed',category:'测试',checked:true,boxes:[[50,60,170,200]]}]));
     localStorage.setItem('llmchat-benchmark-images:failed-result:run',JSON.stringify({0:{status:'失败',category:'Jasna 失败',reason:'模型处理失败',inputPath:'E:/original.png',seed:111}}));
     return window.openResultWindow({kind:'benchmark-review',queueId:'failed-result',runId:'run',step:'jasna',label:'失败记录',itemUnit:'张'});
   });
   await resultPage.getByRole('region',{name:'结果图片',exact:true}).getByRole('alert').filter({hasText:'模型处理失败'}).waitFor();
   await resultPage.getByRole('button',{name:'原图',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  assert.equal(await resultPage.locator('.jasna-input-mask-overlay rect').count(),1,'history shows the masks recorded for that run');
+  await resultPage.getByRole('checkbox',{name:'显示输入蒙版',exact:true}).uncheck();assert.equal(await resultPage.locator('.jasna-input-mask-overlay').count(),0);
   await resultPage.close();
   assert.deepEqual(errors,[]);await context.close();
   ({page,context}=await openFixture(queuedUi,{standalone:true,pixels:core.pixels}));

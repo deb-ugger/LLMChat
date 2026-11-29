@@ -298,7 +298,7 @@ def jasna_plan(profile):
         raise ValueError("fMP4 输出模板必须使用 .mp4 或 .mov 扩展名")
     skipped = False
     if not resume: output, skipped = jasna_resolve_conflict(output, source, variants, profile.get("fileConflict","auto_rename"))
-    batch = previous.get("batch") if previous and previous.get("state") != "done" and previous["signature"] == signature else None
+    batch = previous.get("batch") if not image and previous and previous.get("state") != "done" and previous["signature"] == signature else None
     generation = previous["generation"] if resume or batch else uuid.uuid4().hex
     work_root = Path(profile.get("cli",{}).get("--working-directory") or root / "work")
     if not work_root.is_absolute(): raise ValueError("工作目录必须为绝对路径")
@@ -960,7 +960,7 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
                     single(entry)
                 else: finish(entry)
         finally:
-            if all(results.get(entry["id"], {}).get("error") is None for entry in pending):
+            if image or all(results.get(entry["id"], {}).get("error") is None for entry in pending):
                 if root.exists(): shutil.rmtree(root)
     return {"items":[{"id":job["id"], **results[job["id"]]} for job in profile.get("jobs", [])]}
 

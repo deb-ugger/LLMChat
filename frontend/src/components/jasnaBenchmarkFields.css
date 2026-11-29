@@ -59,6 +59,12 @@
 .jasna-task-picture > header button { margin-inline-start:auto; }
 .jasna-task-picture > .training-dataset-canvas-frame { flex:1; min-block-size:0; }
 .jasna-task-picture-empty { padding:16px; }
+.jasna-task-picture .image-canvas-stage, .jasna-result-canvas .image-canvas-stage { position:relative; }
+.jasna-input-mask-overlay { position:absolute; inset:0; inline-size:100%; block-size:100%; pointer-events:none; }
+.jasna-input-mask-overlay rect { fill:color-mix(in srgb,var(--danger) 18%,transparent); stroke:var(--danger); stroke-width:2px; }
+.jasna-mask-toggle { display:inline-flex; align-items:center; gap:4px; font-size:var(--fs-caption); white-space:nowrap; }
+.jasna-mask-toggle input { margin:0; }
+.jasna-task-mask-status { color:var(--text-muted); font-size:var(--fs-caption); }
 
 .jasna-result-window { display:flex; flex-direction:column; min-block-size:0; min-inline-size:0; block-size:100%; padding:12px; gap:12px; background:var(--bg-panel); }
 .jasna-result-header { display:flex; align-items:start; gap:12px; flex:none; }

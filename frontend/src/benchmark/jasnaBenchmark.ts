@@ -3,7 +3,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readFileBytes } from "../localDocFile";
 import { sha256Hex } from "../fileFingerprint";
 import { measureGameAsync } from "../gameModelPerformance";
-import type { AnnotatedSampleSet } from "./imageSampleSet";
+import { loadAnnotatedSampleSet, type AnnotatedSampleSet } from "./imageSampleSet";
+import { readDatasetCatalog } from "./trainingDatasets";
+import { jasnaImageDatasetPaths } from "../jasnaImageSources";
+import type { MosaicBox } from "../gameMosaic";
 import type { BenchmarkInput } from "./benchmarkRunner";
 import type { BenchmarkConfig, BenchmarkStepRunner } from "../gameTextBenchmark";
 import type { UnityImage, UnityProgress } from "../unityOffline";
@@ -14,21 +17,29 @@ export function createStandaloneJasnaBenchmark(onMessage: BenchmarkInput["onMess
     getWorkload: () => ({ entries: [], selected: [] }) };
 }
 
-export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, number[][]>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
+export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, MosaicBox[]>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
 const normalizedPath = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | undefined, imagePaths: readonly string[], limit: number): Promise<JasnaBenchmarkInputs> {
-  const images: UnityImage[] = [], paths = new Map<string, string>(), regions = new Map<string, number[][]>(), readers = new Map<string, JasnaBenchmarkInputs["read"]>(), included = new Set<string>();
+  const images: UnityImage[] = [], paths = new Map<string, string>(), regions = new Map<string, MosaicBox[]>(), readers = new Map<string, JasnaBenchmarkInputs["read"]>(), included = new Set<string>();
   const add = (image: UnityImage, path: string, read: JasnaBenchmarkInputs["read"]) => {
     const key = normalizedPath(path);
     if (included.has(key) || limit > 0 && images.length >= limit) return;
-    included.add(key); images.push(image); paths.set(image.id, path); readers.set(image.id, read);
+    const item=paths.has(image.id)?{...image,id:image.id+"-"+images.length}:image;
+    included.add(key); images.push(item); paths.set(item.id, path); readers.set(item.id, read);
+    return item.id;
   };
   const selectedPaths = new Set(imagePaths.map(normalizedPath));
-  for (const image of dataset?.images ?? []) {
-    const path = dataset!.project.root.replace(/[/\\]$/, "") + "/images/" + image.sourceHash + ".png";
+  const datasets=dataset?[dataset]:[];
+  for(const manifest of jasnaImageDatasetPaths(imagePaths,readDatasetCatalog())) {
+    const root=manifest.replaceAll("\\","/").replace(/[^/]+$/, "").replace(/\/$/,"");
+    if(!datasets.some(value=>normalizedPath(value.project.root).replace(/\/$/,"")===normalizedPath(root)))
+      datasets.push(await loadAnnotatedSampleSet(manifest,{includeUnannotated:true}));
+  }
+  for (const source of datasets) for (const image of source.images) {
+    const path = source.project.root.replace(/[/\\]$/, "") + "/images/" + image.sourceHash + ".png";
     if (selectedPaths.size && !selectedPaths.has(normalizedPath(path))) continue;
-    add(image, path, dataset!.read);
-    if (image.annotation?.mosaic?.boxes?.length) regions.set(image.id, structuredClone(image.annotation.mosaic.boxes));
+    const id=add(image, path, source.read);
+    if (id&&image.annotation?.mosaic?.boxes?.length) regions.set(id, structuredClone(image.annotation.mosaic.boxes));
   }
   for (const path of imagePaths) {
     if (included.has(normalizedPath(path)) || limit > 0 && images.length >= limit) continue;
