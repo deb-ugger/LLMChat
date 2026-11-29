@@ -708,7 +708,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                 const value = Number(event.target.value);
                 if (Number.isSafeInteger(value) && value > 0) { setMaxPerRow(value); localStorage.setItem("llmchat-scheme-test-max-columns", String(value)); }
               }} />张</label>
-            {(status || packing) && <p className="scheme-test-actions-status" role="status">{packing ? "正在打包下载…" : status}</p>}
+            <p className="scheme-test-actions-status" role="status" data-tooltip={packing ? "正在打包下载…" : status}>{packing ? "正在打包下载…" : status}</p>
           </div>
           {active ? <>
             <div className="scheme-test-stage scheme-test-results-tray" data-game-image-preview-pane="">

@@ -82,7 +82,7 @@
 .scheme-test-actions-group { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); }
 .scheme-test-column-limit { display:flex; align-items:center; gap:5px; flex:none; font-size:12px; }
 .scheme-test-column-limit input { inline-size:54px; min-block-size:28px; }
-.scheme-test-actions-status { margin:0; font-size:12px; color:var(--text-muted); flex:1; min-width:12rem; }
+.scheme-test-actions-status { margin:0; font-size:12px; color:var(--text-muted); flex:1 1 12rem; min-width:0; block-size:18px; line-height:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .scheme-test-stage { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .scheme-test-tile { position:relative; }
 .scheme-test-browser .training-dataset-list-batch { flex-wrap:wrap; }

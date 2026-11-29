@@ -14,7 +14,7 @@ const schemeMock = [
   "export const discoverSchemeEnvironments=async()=>({});export const mergeSchemeEnvironments=saved=>saved;export const saveSchemeEnvironments=value=>localStorage.setItem('fixture-environments',JSON.stringify(value));",
   "export const inspectScheme=id=>{window.inspections.push(id);if(window.activeInspections)return Promise.reject(Error('已有 AI 风格重绘任务正在运行'));window.activeInspections++;window.peakInspections=Math.max(window.peakInspections,window.activeInspections);return new Promise((resolve,reject)=>window.inspectResolvers[id]={resolve,reject}).finally(()=>window.activeInspections--);};",
   "export const cancelScheme=async()=>{};",
-  "export async function runScheme(input){window.runs.push({engine:input.engine,seed:input.seed,boxes:input.boxes,promptId:input.promptId,jasna:input.jasna});if(input.engine==='codeformer'||input.engine==='hentai')throw Error('模拟失败');return {blob:await window.imageBlob()};}",
+  "export async function runScheme(input){window.runs.push({engine:input.engine,seed:input.seed,boxes:input.boxes,promptId:input.promptId,jasna:input.jasna});if(window.holdScheme){window.schemeProgress=input.progress;await new Promise(resolve=>window.finishScheme=resolve);}if(input.engine==='codeformer'||input.engine==='hentai')throw Error('模拟失败');return {blob:await window.imageBlob()};}",
 ].join("\n");
 const datasetMock = [
   "export const datasetParts={male_external:'男',female_external:'女',other:'其他'};",
@@ -272,7 +272,28 @@ try {
   await jasnaRow.getByRole('checkbox').check();await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture');await page.waitForFunction(()=>document.querySelectorAll('.scheme-test-browser .scheme-test-tile').length===48);await rows().first().locator('.training-dataset-sample').click();await page.waitForFunction(()=>document.querySelector('.training-dataset-editor-identity strong')?.textContent==='same.png');await stage().locator('rect[data-mosaic-box]').first().waitFor();
   await page.getByRole('button',{name:'环境检测',exact:true}).click();await page.getByRole('status').filter({hasText:'环境检测完成：1 个通过，0 个待处理'}).waitFor();
   assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').innerText(),'就绪');assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').getAttribute('data-tone'),'ok');assert.equal(await jasnaRow.locator('.scheme-test-scheme-badge').getAttribute('title'),'官方程序与授权就绪');
-  await page.getByRole('button',{name:'测试当前图',exact:true}).click();await page.waitForFunction(()=>window.runs.some(run=>run.engine==='jasna'));await page.getByRole('status').filter({hasText:'测试完成'}).waitFor();
+  await page.evaluate(()=>window.holdScheme=true);
+  await page.getByRole("button",{name:"测试当前图",exact:true}).click();
+  await page.waitForFunction(()=>!!window.schemeProgress);
+  await page.evaluate(()=>window.schemeProgress('测试中'));
+  const settleStatus=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await settleStatus();
+  await stage().evaluate(element=>{element.scrollLeft+=35;element.scrollTop+=25;});await settleStatus();
+  const statusLayout=()=>page.evaluate(()=>{
+    const toolbar=document.querySelector('.scheme-test-actions'),canvas=document.querySelector('.training-dataset-canvas');
+    const picture=canvas.querySelector('img').getBoundingClientRect();
+    return [toolbar.getBoundingClientRect().height,canvas.clientWidth,canvas.clientHeight,canvas.scrollLeft,canvas.scrollTop,picture.x,picture.y,picture.width];
+  });
+  const beforeStatus=await statusLayout();
+  await page.evaluate(()=>window.schemeProgress('当前正在运行图片修复模型，保留图像细节与颜色。'.repeat(100)));await settleStatus();
+  assert.deepEqual(await statusLayout(),beforeStatus,'long progress messages keep toolbar size, image zoom and panning unchanged');
+  const statusText=page.locator('.scheme-test-actions-status');
+  assert.equal(await statusText.getAttribute('data-tooltip'),await statusText.innerText());
+  assert.ok(await statusText.evaluate(element=>element.clientWidth>0&&element.scrollWidth>element.clientWidth),'long status is truncated visually');
+  await page.evaluate(()=>window.schemeProgress(''));await settleStatus();
+  assert.deepEqual(await statusLayout(),beforeStatus,'clearing status keeps the image position');
+  await page.evaluate(()=>{window.holdScheme=false;window.finishScheme();});
+  await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
   const jasnaRun=(await page.evaluate(()=>window.runs)).at(-1);assert.ok(jasnaRun,JSON.stringify(await page.locator('.scheme-result.is-error').allTextContents()));assert.equal(jasnaRun.engine,'jasna');assert.equal(jasnaRun.seed,111);assert.equal(jasnaRun.jasna.options.steps,33);assert.equal(jasnaRun.jasna.options.strength,.5);assert.equal(jasnaRun.jasna.options.cli['--sd15-freeu'],false);
   if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,'-jasna-scheme.png')});
 
