@@ -9,11 +9,12 @@ import JSZip from "jszip";
 const schemeMock = [
   "export const schemeChoices=[{id:'illustrious-line-refine',label:'Illustrious · 轮廓重绘'},{id:'illustrious',label:'Illustrious · 动漫局部修复'},{id:'aletheia',label:'Aletheia',description:'ONNX 马赛克修复，使用手动蒙版。需要项目源码和 mosaic.onnx。'},{id:'codeformer',label:'CodeFormer',description:'人脸补全实验，需要对齐的人脸及模型权重。'},{id:'hentai',label:'hent-AI · ONNX 检测',description:'检测框可用于其他修复方案。'}];",
   "export const isExternalScheme=id=>id!=='illustrious-line-refine'&&id!=='illustrious';",
+  "schemeChoices.push({id:'jasna',label:'Jasna',description:'SD 1.5 自动检测修复，按测试蒙版回贴。'});",
   "export const readSchemeEnvironments=()=>JSON.parse(localStorage.getItem('fixture-environments')||'null')??({aletheia:{project:'a',python:'python'},codeformer:{project:'c',python:'python'},hentai:{project:'h',python:'python'}});",
   "export const discoverSchemeEnvironments=async()=>({});export const mergeSchemeEnvironments=saved=>saved;export const saveSchemeEnvironments=value=>localStorage.setItem('fixture-environments',JSON.stringify(value));",
   "export const inspectScheme=id=>{window.inspections.push(id);if(window.activeInspections)return Promise.reject(Error('已有 AI 风格重绘任务正在运行'));window.activeInspections++;window.peakInspections=Math.max(window.peakInspections,window.activeInspections);return new Promise((resolve,reject)=>window.inspectResolvers[id]={resolve,reject}).finally(()=>window.activeInspections--);};",
   "export const cancelScheme=async()=>{};",
-  "export async function runScheme(input){window.runs.push({engine:input.engine,seed:input.seed,boxes:input.boxes,promptId:input.promptId});if(input.engine==='codeformer'||input.engine==='hentai')throw Error('模拟失败');return {blob:await window.imageBlob()};}",
+  "export async function runScheme(input){window.runs.push({engine:input.engine,seed:input.seed,boxes:input.boxes,promptId:input.promptId,jasna:input.jasna});if(input.engine==='codeformer'||input.engine==='hentai')throw Error('模拟失败');return {blob:await window.imageBlob()};}",
 ].join("\n");
 const datasetMock = [
   "export const datasetParts={male_external:'男',female_external:'女',other:'其他'};",
@@ -21,21 +22,23 @@ const datasetMock = [
   "export async function openTrainingDataset(){return {reference:{path:'fixture',title:'测试集'},data:{images:Array.from({length:54},(_,i)=>({id:'image-'+i,name:i<2?'same.png':'sample-'+i+'.png',file:'image-'+i+'.png',width:800,height:600,sourceHash:'hash-'+i,annotation:{mosaic:{boxes:[[40,50,120,130]]}}})),read:()=>window.imageBlob()}};}",
 ].join("\n");
 const entry = [
+  "import{JasnaSchemeConfigurationWindow}from'./components/JasnaSchemeConfigurationWindow';import{isJasnaSchemeWindow}from'./jasnaSchemeConfiguration';",
   "import React,{StrictMode} from 'react';import{createRoot}from'react-dom/client';",
   "import{SchemeTestPage}from'./components/SchemeTestPage';import{getAppDownloads}from'./appDownloads';",
   "import'./styles.css';import'./unityOffline.css';",
   "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];",
   "window.appGuards=new Set();window.closeSafely=async()=>{for(const guard of window.appGuards)await guard();};",
   "window.chosenProject='E:/chosen/project';window.chosenPython='D:/manual/python.exe';window.fileDialogs=[];",
-  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw')return {environments:{aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
+  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw'&&args.profile?.engine==='jasna'&&args.profile.inspect)return {ready:true,missing:[],authorization:'Active offline'};if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/conda/envs/detected/python.exe'},aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
   "window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));",
   "window.downloads=[];HTMLAnchorElement.prototype.click=function(){window.downloads.push(fetch(this.href).then(r=>r.arrayBuffer()));};",
-  "window.fixtureRoot=createRoot(document.getElementById('root'));window.fixtureRoot.render(<StrictMode><SchemeTestPage/></StrictMode>);",
+  "window.fixtureRoot=createRoot(document.getElementById('root'));window.fixtureRoot.render(<StrictMode>{isJasnaSchemeWindow?<JasnaSchemeConfigurationWindow/>:<SchemeTestPage/>}</StrictMode>);",
 ].join("\n");
 const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL("../src",import.meta.url)),loader:"tsx",contents:entry},
   bundle:true,write:false,platform:"browser",format:"iife",outfile:"fixture.js",
   plugins:[{name:"offline-scheme-fixture",setup(builder){
+    builder.onLoad({filter:/[\\/]WindowControls\.tsx$/},()=>({contents:"export function AuxiliaryWindowChrome({title,children}){return <div className='game-aux-shell'><header className='window-bar'>{title}</header><div className='game-aux-content'>{children}</div></div>;}",loader:"tsx"}));
     builder.onLoad({filter:/[\\/]benchmark[\\/]schemeTests\.ts$/},()=>({contents:schemeMock,loader:"ts"}));
     builder.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({contents:datasetMock,loader:"ts"}));
     builder.onLoad({filter:/[\\/]appClose\.ts$/},()=>({contents:"export async function registerAppCloseGuard(guard){window.appGuards.add(guard);return()=>window.appGuards.delete(guard);}",loader:"ts"}));
@@ -109,6 +112,7 @@ try {
   assert.equal(await page.getByRole("button",{name:"环境检测",exact:true}).isDisabled(),true);
   await controls.getByRole("button",{name:"全选",exact:true}).click();
   assert.equal(await internal.locator(".scheme-test-scheme-section-head .scheme-test-scheme-badge").count(),1);
+  await external.locator("[data-scheme-id='jasna'] input[type=checkbox]").uncheck();
   assert.equal(await external.locator(".scheme-test-scheme-row .scheme-test-scheme-badge").count(),3);
   await page.getByRole("button",{name:"接口检测",exact:true}).click();
   await page.waitForFunction(()=>window.comfyChecks===1);
@@ -243,6 +247,27 @@ try {
   await page.waitForFunction(()=>document.querySelector(".training-dataset-canvas img")?.naturalWidth===800);
   assert.equal(await rows().count(),1,"uploaded file bytes survive a new window");
 
+  const jasnaRow=page.locator("[data-scheme-id='jasna']");
+  assert.equal(await jasnaRow.locator('.scheme-test-scheme-env').count(),0);
+  assert.equal(await jasnaRow.getByRole('button',{name:'配置 Jasna',exact:true}).getAttribute('aria-expanded'),null);
+  await page.evaluate(()=>window.isTauri=false);const jasnaPopupReady=page.waitForEvent('popup');await jasnaRow.getByRole('button',{name:'配置 Jasna',exact:true}).click();
+  const jasnaPopup=await jasnaPopupReady;await page.evaluate(()=>window.isTauri=true);jasnaPopup.on('pageerror',error=>errors.push(error.message));await jasnaPopup.waitForLoadState();await jasnaPopup.addScriptTag({content:javascript});
+  await jasnaPopup.getByRole('region',{name:'Jasna 测试参数',exact:true}).getByRole('textbox',{name:'种子',exact:true}).waitFor();
+  assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/测试种子.*同步更新/);
+  assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
+  await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).evaluate(input=>{input.value='33';input.dispatchEvent(new Event('input',{bubbles:true}));});await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).press('Tab');
+  for(const [label,value]of [['强度','0.5'],['种子','111']]){const input=jasnaPopup.getByRole('textbox',{name:label,exact:true});await input.fill(value);await input.press('Tab');}
+  await jasnaPopup.getByRole('combobox',{name:'FreeU',exact:true}).selectOption('false');
+  if(process.env.SCHEME_TEST_SCREENSHOT)await jasnaPopup.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,'-jasna-configuration.png')});
+  await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="测试种子"]')?.value==='111');assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
+  await jasnaPopup.close();
+  for(const checkbox of await page.locator('.scheme-test-scheme-select input[type=checkbox]').all())await checkbox.uncheck();
+  await jasnaRow.getByRole('checkbox').check();await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture');await page.waitForFunction(()=>document.querySelectorAll('.scheme-test-tile').length===48);await rows().first().locator('.training-dataset-sample').click();await page.waitForFunction(()=>document.querySelector('.training-dataset-editor-identity strong')?.textContent==='same.png');await stage().locator('rect[data-mosaic-box]').first().waitFor();
+  await page.getByRole('button',{name:'环境检测',exact:true}).click();await page.getByRole('status').filter({hasText:'环境检测完成：1 个通过，0 个待处理'}).waitFor();
+  await page.getByRole('button',{name:'测试当前图',exact:true}).click();await page.waitForFunction(()=>window.runs.some(run=>run.engine==='jasna'));await page.getByRole('status').filter({hasText:'测试完成'}).waitFor();
+  const jasnaRun=(await page.evaluate(()=>window.runs)).at(-1);assert.ok(jasnaRun,JSON.stringify(await page.locator('.scheme-result.is-error').allTextContents()));assert.equal(jasnaRun.engine,'jasna');assert.equal(jasnaRun.seed,111);assert.equal(jasnaRun.jasna.options.steps,33);assert.equal(jasnaRun.jasna.options.strength,.5);assert.equal(jasnaRun.jasna.options.cli['--sd15-freeu'],false);
+  if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,'-jasna-scheme.png')});
+
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);
   await page.evaluate(()=>window.closeSafely());await page.close();
   const migration=await context.newPage();await migration.goto("http://localhost:14277/");
@@ -254,6 +279,7 @@ try {
   }));await migration.close();page=await openPage();
   await page.locator("[data-scheme-id='aletheia'] .scheme-test-scheme-env").waitFor();
   assert.equal(await page.locator("[data-scheme-id='codeformer'] .scheme-test-scheme-env").isVisible(),false,"legacy sessions retain their original visible configurations");
+  assert.equal(await page.getByRole("textbox",{name:"测试种子",exact:true}).inputValue(),"111");
   assert.deepEqual(errors,[]);
-  console.log("Scheme page checks passed: configuration viewing/editing independent of selection, folder picker and detected/manual Python with cancellation, independent view-state persistence and legacy restore; sequential probes, seed validation, ZIP and image/result persistence retained.");
+  console.log("Scheme page checks passed: Jasna settings icon and independent editable shared form, saved parameters and synchronized test seed, official inspection and image execution; configuration viewing/editing independent of selection, folder picker and detected/manual Python with cancellation, independent view-state persistence and legacy restore; sequential probes, seed validation, ZIP and image/result persistence retained.");
 } finally {await browser.close();}

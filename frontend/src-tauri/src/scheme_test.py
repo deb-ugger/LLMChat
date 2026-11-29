@@ -726,6 +726,25 @@ def restore(image, mask, regions, profile):
     return paste_selected(image, result, mask), None
 
 
+def jasna_scheme_image(data):
+    profile=data["profile"]
+    original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
+    mask=selected_mask(original,data["regions"])
+    if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
+        raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
+    root=jasna_state_directory(profile)/"scheme-inputs";root.mkdir(parents=True,exist_ok=True)
+    encoded=io.BytesIO();original.save(encoded,"PNG")
+    content=encoded.getvalue();source=root/(hashlib.sha256(content).hexdigest()+".png")
+    if not source.is_file():
+        temporary=source.with_suffix("."+uuid.uuid4().hex+".tmp")
+        try: temporary.write_bytes(content);temporary.replace(source)
+        finally: temporary.unlink(missing_ok=True)
+    preview=jasna_preview({**profile,"input":str(source)})
+    with Image.open(preview["path"]) as generated:
+        result=paste_selected(original,generated,mask)
+    output=io.BytesIO();result.save(output,"PNG")
+    return {"image":base64.b64encode(output.getvalue()).decode("ascii"),"log":preview["log"]}
+
 def run(data):
     profile = data["profile"]
     global JASNA_SCHEMA
@@ -757,7 +776,7 @@ def run(data):
     if missing:
         raise ValueError("缺少文件：" + "、".join(missing))
     if profile["engine"] == "jasna":
-        emit("result", process_jasna(profile))
+        emit("result", jasna_scheme_image(data) if profile.get("operation")=="scheme-image" else process_jasna(profile))
         return
     image = Image.open(io.BytesIO(base64.b64decode(data["image"], validate=True))).convert("RGBA")
     mask = selected_mask(image, data["regions"]) if profile["engine"] != "hentai" else None

@@ -22,6 +22,8 @@ import { useImageContextMenu } from "./ImageContextMenu";
 import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
 import "../styles/trainingDatasets.css";
 import "../styles/schemeTests.css";
+import { defaultJasnaOptions, loadJasnaConfig, saveJasnaConfig, inspectJasna, type JasnaOptions, type JasnaConfig } from "../jasna";
+import { useJasnaSchemeHost, openJasnaSchemeConfiguration } from "../jasnaSchemeConfiguration";
 
 type Sample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"] };
 type UploadSample = Sample & { blob: Blob };
@@ -174,6 +176,8 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const [checking, setChecking] = useState(false);
   const [history, setHistory] = useState<Record<string, MaskHistory>>(initial?.history ?? {});
   const [seed, setSeed] = useState(initial?.seed ?? 1);
+  const [jasnaOptions,setJasnaOptions]=useState<JasnaOptions>(()=>structuredClone(initial?.jasnaOptions ?? defaultJasnaOptions));
+  const [jasnaConfig,setJasnaConfig]=useState<JasnaConfig>();
   const [results, setResults] = useState<Result[]>(initial?.results ?? []);
   const [viewer, setViewer] = useState<Result>();
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.status ?? ""), [packing, setPacking] = useState(false);
@@ -207,8 +211,16 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   const persistedStatus = busy ? "上次测试未完成" : status;
   const snapshot = useMemo<SchemeTestSession>(() => ({ path, activeId, selected: [...selected], engines: [...engines], seed, search, page,
     controlsHidden, maxPerRow, status: persistedStatus, history, results, expandedEnvironments: [...expandedEnvironments],
-    uploads: uploads.map(({ image, blob }) => ({ image, blob })),
-  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, expandedEnvironments]);
+    uploads: uploads.map(({ image, blob }) => ({ image, blob })), jasnaOptions,
+  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, expandedEnvironments,jasnaOptions]);
+  useJasnaSchemeHost({load:async()=>{
+    const config=jasnaConfig ?? await loadJasnaConfig();setJasnaConfig(config);
+    return {options:{...jasnaOptions,seed},config};
+  },save:value=>{
+    if(busy || checking)throw new Error("请等待当前测试或检查结束后再保存配置");
+    setJasnaOptions(structuredClone(value.options));setSeed(value.options.seed);setJasnaConfig(value.config);saveJasnaConfig(value.config);
+    setInspection(previous=>({...previous,jasna:"待检查"}));
+  }});
   const latestSession = useRef(snapshot); latestSession.current = snapshot;
   useEffect(() => {
     void saveSchemeTestSession(snapshot).catch(error => showAppNotice("保存方案测试状态失败：" + String(error), "error"));
@@ -347,7 +359,10 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         try {
           if (!isTauri()) throw new Error("接口检查需要桌面端");
           let detail: string, ready: boolean;
-          if (isExternalScheme(choice.id)) {
+          if(choice.id === "jasna") {
+            const config=jasnaConfig ?? await loadJasnaConfig();setJasnaConfig(config);
+            const value=await inspectJasna(config);ready=value.ready;detail=ready?"官方程序与授权就绪":"缺少 "+value.missing.join("、");
+          } else if (isExternalScheme(choice.id)) {
             const environment = environments[choice.id];
             if (!environment?.project || !environment.python) throw new Error("请配置源码目录和 Python 程序");
             const value = await inspectScheme(choice.id, environment);
@@ -419,12 +434,14 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
           controller.signal.throwIfAborted();
           const job = { id: crypto.randomUUID(), engine }; current.job = job;
           const started = performance.now();
-          const base = { id: job.id, image: sample.image, engine, seed, boxes, source };
+          const base = { id: job.id, image: sample.image, engine, seed, boxes, source,
+            ...(engine==="jasna"?{jasnaOptions:structuredClone({...jasnaOptions,seed})}:{}) };
           setStatus(sample.image.name + " · " + schemeChoices.find(item => item.id === engine)!.label);
           try {
             if (!boxes.length && engine !== "hentai") throw new Error("请先在原图上添加蒙版，或先运行 hent-AI 检测");
             const value = await runScheme({ engine, source, boxes, seed,
               environment: isExternalScheme(engine) ? environments[engine] : undefined,
+              jasna:engine === "jasna"?{options:{...jasnaOptions,seed},config:jasnaConfig ?? await loadJasnaConfig()}:undefined,
               promptId: job.id, signal: controller.signal, progress: setStatus });
             setResults(previous => [...previous, { ...base, blob: value.blob,
               detected: "boxes" in value ? value.boxes : undefined, seconds: (performance.now()-started)/1000 }]);
@@ -553,17 +570,17 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
                         </span>
                       </label>
                       {external && <div className="scheme-test-scheme-row-actions">
-                        {checked && <SchemeInspectionBadge value={inspection[choice.id] || (environment?.project && environment.python ? "待检查" : "未配置")} />}
-                        <button type="button" className="scheme-test-env-toggle" aria-expanded={expanded} aria-controls={id + "-env-" + choice.id}
+                        {checked && <SchemeInspectionBadge value={inspection[choice.id] || (choice.id==="jasna" ? jasnaConfig?.executable && jasnaConfig.python ? "待检查" : "未配置" : environment?.project && environment.python ? "待检查" : "未配置")} />}
+                        {choice.id==="jasna" ? <button type="button" className="scheme-test-env-toggle" aria-label="配置 Jasna" data-tooltip="打开 Jasna 独立配置窗口" disabled={busy || checking} onClick={()=>void openJasnaSchemeConfiguration().catch(error=>showAppNotice(String(error),"error"))}><FeatureIcon feature="settings" size={17}/></button> : <button type="button" className="scheme-test-env-toggle" aria-expanded={expanded} aria-controls={id + "-env-" + choice.id}
                           aria-label={(expanded ? "收起 " : "展开 ") + choice.label + " 配置"} data-tooltip={expanded ? "收起配置" : "展开配置"}
                           onClick={() => setExpandedEnvironments(previous => {
                             const next = new Set(previous); if (expanded) next.delete(choice.id); else next.add(choice.id); return next;
                           })}>
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-                        </button>
+                        </button>}
                       </div>}
                     </div>
-                    {external && <div id={id + "-env-" + choice.id} className="scheme-test-scheme-env" hidden={!expanded} role="group" aria-label={choice.label + "环境"}>
+                    {external && choice.id!=="jasna" && <div id={id + "-env-" + choice.id} className="scheme-test-scheme-env" hidden={!expanded} role="group" aria-label={choice.label + "环境"}>
                       {([['project','源码目录'],['python','Python 程序'],['weights','权重路径（Lada）']] as const)
                         .filter(([field]) => field !== "weights" || choice.id === "lada").map(([field,label]) => {
                           const controlId = id + "-env-" + choice.id + "-" + field;

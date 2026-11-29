@@ -59,6 +59,35 @@ class SchemeContracts(unittest.TestCase):
             self.assertIn("模型权重路径", value["missing"])
 
 class JasnaContracts(unittest.TestCase):
+    def test_scheme_image_uses_official_preview_and_only_changes_selected_pixels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);image=Image.new("RGBA",(30,20),(40,50,60,123));encoded=io.BytesIO();image.save(encoded,"PNG")
+            generated=root/"generated.png";Image.new("RGB",image.size,"red").save(generated)
+            data={"image":worker.base64.b64encode(encoded.getvalue()).decode(),"regions":[{"box":[2,3,9,11]}],
+                  "profile":{"engine":"jasna","operation":"scheme-image","executable":sys.executable,"stateDirectory":str(root/"state"),
+                             "seed":111,"steps":30,"strength":.5,"cli":{"--sd15-freeu":False,"--detection-score-threshold":"0.2"}}}
+            with patch.object(worker,"jasna_preview",return_value={"path":str(generated),"log":"official"}) as preview:
+                output=io.StringIO()
+                with contextlib.redirect_stdout(output):worker.run(data)
+                value=json.loads(output.getvalue())["value"]
+                result=np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(value["image"]))))
+                mask=worker.selected_mask(image,data["regions"]);original=np.asarray(image)
+                np.testing.assert_array_equal(result[~mask],original[~mask]);np.testing.assert_array_equal(result[:,:,3],original[:,:,3])
+                np.testing.assert_array_equal(result[mask,:3],np.broadcast_to([255,0,0],result[mask,:3].shape))
+                profile=preview.call_args.args[0];self.assertEqual(profile["seed"],111);self.assertEqual(profile["steps"],30)
+                self.assertEqual(profile["strength"],.5);self.assertFalse(profile["cli"]["--sd15-freeu"])
+                source=Path(profile["input"]);stamp=source.stat().st_mtime_ns
+                worker.jasna_scheme_image(data);self.assertEqual(source.stat().st_mtime_ns,stamp)
+
+    def test_scheme_image_rejects_missing_masks_and_multiple_candidates_before_starting(self):
+        encoded=io.BytesIO();Image.new("RGBA",(12,10),"white").save(encoded,"PNG")
+        data={"image":worker.base64.b64encode(encoded.getvalue()).decode(),"regions":[],"profile":{}}
+        with patch.object(worker,"jasna_preview") as preview:
+            with self.assertRaisesRegex(ValueError,"蒙版"):worker.jasna_scheme_image(data)
+            data.update(regions=[{"box":[1,1,5,5]}],profile={"cli":{"--sd15-variants":"2"}})
+            with self.assertRaisesRegex(ValueError,"变体数量"):worker.jasna_scheme_image(data)
+            preview.assert_not_called()
+
     def test_official_online_and_offline_activation(self):
         for message in ("Active offline", "Active online; offline devices: 1"):
             output = io.StringIO()

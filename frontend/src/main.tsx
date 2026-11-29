@@ -2,6 +2,8 @@ import { isGameBenchmarkWindow } from "./gameBenchmarkWindow";
 import { currentGameAuxWindow } from "./gameAuxWindows";
 import { jasnaHistoryWindowId } from "./jasnaHistoryWindow";
 import { JasnaHistoryWindow } from "./components/JasnaOutputHistory";
+import { isJasnaSchemeWindow } from "./jasnaSchemeConfiguration";
+import { JasnaSchemeConfigurationWindow } from "./components/JasnaSchemeConfigurationWindow";
 import { GameAuxiliaryHost, GameAuxiliaryWindow } from "./components/GameAuxWindows";
 import { GameTextBenchmarkHost, GameTextBenchmarkWindow } from "./components/GameTextBenchmarkDialog";
 import { recoverGamePerformanceArchives } from "./gameModelPerformance";
@@ -30,9 +32,10 @@ document.addEventListener("contextmenu", (e) => {
 installRuntimeLogging();
 initTheme();
 const auxiliary = currentGameAuxWindow();
-initAppDownloads(!auxiliary && !isGameBenchmarkWindow && !jasnaHistoryWindowId);
-if (!auxiliary && !jasnaHistoryWindowId) recoverGamePerformanceArchives();
-if (!auxiliary && !isGameBenchmarkWindow && !jasnaHistoryWindowId) {
+const jasnaWindow=!!jasnaHistoryWindowId || isJasnaSchemeWindow;
+initAppDownloads(!auxiliary && !isGameBenchmarkWindow && !jasnaWindow);
+if (!auxiliary && !jasnaWindow) recoverGamePerformanceArchives();
+if (!auxiliary && !isGameBenchmarkWindow && !jasnaWindow) {
   try { refreshSavedGameTestConfigurations(); }
   catch (error) { logRuntimeError("game-test-config-refresh", error); }
   void initializeAppClose().catch(error=>logRuntimeError("app-close-init-error",error));
@@ -40,7 +43,7 @@ if (!auxiliary && !isGameBenchmarkWindow && !jasnaHistoryWindowId) {
 installControlLabelBehavior();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {jasnaHistoryWindowId ? <JasnaHistoryWindow /> : auxiliary ? <GameAuxiliaryWindow kind={auxiliary} /> : isGameBenchmarkWindow ? <GameTextBenchmarkWindow />
+    {isJasnaSchemeWindow ? <JasnaSchemeConfigurationWindow /> : jasnaHistoryWindowId ? <JasnaHistoryWindow /> : auxiliary ? <GameAuxiliaryWindow kind={auxiliary} /> : isGameBenchmarkWindow ? <GameTextBenchmarkWindow />
       : <><App /><GameTextBenchmarkHost /><GameAuxiliaryHost /></>}
     <AppTooltip />
     <AppNotice />

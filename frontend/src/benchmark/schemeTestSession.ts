@@ -2,13 +2,15 @@ import type { AnnotatedImage } from "./imageSampleSet";
 import type { SchemeId } from "./schemeTests";
 import type { DatasetPart } from "./trainingDatasets";
 import type { MosaicBox } from "../gameMosaic";
+import type { JasnaOptions } from "../jasna";
 
 type Mask = { box: MosaicBox; part: DatasetPart | "" };
 export type SchemeMaskHistory = { masks: Mask[]; past: Mask[][]; future: Mask[][] };
 export type SchemeTestResult = { id: string; image: AnnotatedImage; engine: SchemeId; seed: number; seconds: number;
-  boxes: MosaicBox[]; source: Blob; blob?: Blob; detected?: MosaicBox[]; error?: string };
+  boxes: MosaicBox[]; source: Blob; blob?: Blob; detected?: MosaicBox[]; error?: string; jasnaOptions?:JasnaOptions };
 export type SchemeTestSession = {
   path: string; activeId: string; selected: string[]; engines: SchemeId[]; seed: number;
+  jasnaOptions?:JasnaOptions;
   search: string; page: number; controlsHidden: boolean; maxPerRow: number; status: string;
   collapsedEnvironments?: SchemeId[];
   expandedEnvironments?: SchemeId[];

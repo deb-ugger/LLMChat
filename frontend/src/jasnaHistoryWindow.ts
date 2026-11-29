@@ -45,6 +45,10 @@ export async function requestJasnaHistory(recordId: string, action: HistoryReque
 export async function openJasnaHistoryWindow(record: JasnaOutputRecord) {
   const label = "jasna-history-" + record.id;
   const url = "index.html?jasna-history=" + encodeURIComponent(record.id);
+  return openJasnaAuxiliaryWindow(label,url,"Jasna 详细配置");
+}
+
+export async function openJasnaAuxiliaryWindow(label:string,url:string,title:string) {
   if (!isTauri()) {
     const child = window.open(new URL(url,window.location.href),label,"popup,width=940,height=760");
     if (!child) throw new Error("浏览器阻止了配置窗口");
@@ -53,7 +57,7 @@ export async function openJasnaHistoryWindow(record: JasnaOutputRecord) {
   const existing = await WebviewWindow.getByLabel(label);
   if (existing) { await existing.setFocus(); return; }
   await new Promise<void>((resolve,reject) => {
-    const child = new WebviewWindow(label,{url,title:"Jasna 详细配置",width:940,height:760,minWidth:520,minHeight:400,decorations:false});
+    const child = new WebviewWindow(label,{url,title,width:940,height:760,minWidth:520,minHeight:400,decorations:false});
     void child.once("tauri://created",()=>resolve()).catch(reject);
     void child.once("tauri://error",event=>reject(new Error(String(event.payload)))).catch(reject);
   });
