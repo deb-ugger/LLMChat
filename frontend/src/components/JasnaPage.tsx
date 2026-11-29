@@ -211,8 +211,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     const saved=saveJasnaPreset(presetStore,name,record.configuration);
     const next={...saved,selected:presetStore.selected};writeJasnaPresets(next);setPresetStore(next);
   }});
-  function rememberOutputs(input:string,paths:string[],configuration:JasnaOptions) {
-    const records=createJasnaOutputRecords(input,paths,configuration);
+  function rememberOutputs(input:string,paths:string[],configuration:JasnaOptions,seconds?:number) {
+    const records=createJasnaOutputRecords(input,paths,configuration,"queue",undefined,false,seconds);
     if(records.length)setHistory(previous=>[...records,...previous]);
   }
   useEffect(() => { void saveJasnaSession(snapshot).catch(error => showAppNotice("保存 Jasna 处理记录失败：" + String(error), "error")); }, [snapshot]);
@@ -444,12 +444,13 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
               if (event.result) {
                 completed.add(job.id);
                 const value = event.result;
+                const seconds = started.has(job.id) ? (performance.now()-started.get(job.id)!)/1000 : undefined;
                 if (!value.error && !value.skipped) successful++;
-                if(!value.error && !value.skipped) rememberOutputs(job.input,value.paths?.length?value.paths:value.path?[value.path]:[],settings);
+                if(!value.error && !value.skipped) rememberOutputs(job.input,value.paths?.length?value.paths:value.path?[value.path]:[],settings,seconds);
                 if (value.error) setResultsOpen(true);
                 update(job.id,{state:value.error ? "failed" : value.skipped ? "skipped" : "done",
                   error:value.error, output:value.path || undefined, outputs:value.paths, log:value.log,
-                  unchanged:value.unchanged, seconds:started.has(job.id) ? (performance.now()-started.get(job.id)!)/1000 : undefined});
+                  unchanged:value.unchanged, seconds});
               }
             };
             const result = await processJasnaBatch(environment, settings, jobs, current.promptId, apply, message => {
@@ -499,8 +500,9 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
             }, { jobId: item.id, staleDecision });
             current.controller.signal.throwIfAborted();
             if (!value.skipped) successful++;
-            if(operation==="process" && !value.skipped) rememberOutputs(item.input,value.paths?.length?value.paths:value.path?[value.path]:[],settings);
-            update(item.id, { state: value.skipped ? "skipped" : "done", output: value.path || undefined, outputs: value.paths, unchanged: value.unchanged, log: value.log, seconds: (performance.now()-started)/1000 });
+            const seconds = (performance.now()-started)/1000;
+            if(operation==="process" && !value.skipped) rememberOutputs(item.input,value.paths?.length?value.paths:value.path?[value.path]:[],settings,seconds);
+            update(item.id, { state: value.skipped ? "skipped" : "done", output: value.path || undefined, outputs: value.paths, unchanged: value.unchanged, log: value.log, seconds });
           } catch (error) {
             setResultsOpen(true);
             update(item.id, { state: current.controller.signal.aborted ? "stopped" : "failed", error: String(error), seconds: (performance.now()-started)/1000 });

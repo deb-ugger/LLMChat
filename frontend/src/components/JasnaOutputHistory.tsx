@@ -16,6 +16,8 @@ import "../styles/jasna.css";
 const name = (path:string) => path.split(/[/\\]/).at(-1) || path;
 const recordName=(record:JasnaOutputRecord)=>record.previewPath===record.path ? name(record.input)+" · 种子 "+record.seed : name(record.path);
 const report = (error:unknown) => showAppNotice(String(error),"error");
+const duration = (record:JasnaOutputRecord) => record.seconds === undefined ? "耗时未记录" :
+  (record.batchSize && record.batchSize > 1 ? "本批耗时 " : "耗时 ") + record.seconds.toFixed(1) + " 秒";
 
 export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputRecord[];onRemove:(id:string)=>void;busy:boolean}) {
   const menu = useRef<HTMLDivElement>(null), confirmation = useRef<HTMLDialogElement>(null);
@@ -56,6 +58,7 @@ export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputR
         <button type="button" className="jasna-file" title={record.path} onClick={()=>void api.openPath(record.path).catch(report)}>{recordName(record)}</button>
         <div className="jasna-file-meta"><span className={"jasna-type jasna-type-"+(isJasnaImage(record.input)?"image":"video")}>{isJasnaImage(record.input)?"图片":"视频"}</span>
           {record.seed !== undefined && <span>种子 {record.seed}</span>}
+          <span title={record.batchSize && record.batchSize > 1 ? "整批 " + record.batchSize + " 个结果的运行耗时" : undefined}>{duration(record)}</span>
           <button type="button" className="jasna-history-more" aria-label={recordName(record)+"的操作"} onClick={event=>openMenu(event,record)}>⋯</button></div>
         {record.createdAt && <time dateTime={new Date(record.createdAt).toISOString()}>{new Date(record.createdAt).toLocaleString()}</time>}
       </article>)}
@@ -107,6 +110,7 @@ export function JasnaHistoryWindow() {
         <header className="jasna-history-metadata"><strong>{recordName(record)}</strong>
           <p>输入：{record.input}</p><p>输出：{record.path}</p>
           {record.createdAt && <p>生成时间：{new Date(record.createdAt).toLocaleString()}</p>}
+          <p>{duration(record)}</p>
           {record.seed !== undefined && <p>本文件种子：{record.seed}</p>}
           {record.generationSeed !== undefined && record.generationSeed !== record.seed && <p>批量基础种子：{record.generationSeed}</p>}
           {record.legacy && <p>此历史仅包含当时已保存的参数。</p>}

@@ -44,7 +44,7 @@ function ImagePane({ path, label, controls, onDelete, busy }: {
 const seedMax=jasnaCliFields.find(field=>field.flag==="--sd15-seed")!.max!;
 const variantBounds=jasnaCliFields.find(field=>field.flag==="--sd15-variants")!;
 function Arrow({next=false}:{next?:boolean}) { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={next?"m9 6 6 6-6 6":"m15 6-6 6 6 6"}/></svg>; }
-type Candidate = { input: string; seed: number; path: string; cacheKey: string; configuration:JasnaOptions; generationSeed:number; signature:string };
+type Candidate = { input: string; seed: number; path: string; cacheKey: string; configuration:JasnaOptions; generationSeed:number; signature:string; seconds?:number; batchSize:number };
 type PreviewBatch = { candidates:{seed:number;path:string;cacheKey:string}[]; log:string; generated:number };
 export function JasnaImageWorkbench({ config, options, files, onClose, onRunningChange, onGenerated, onSaved, onDeleted }: {
   config: JasnaConfig; options: JasnaOptions; files: string[]; onClose: () => void; onRunningChange?: (running: boolean) => void;
@@ -127,11 +127,13 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
         }
       }
       setStatus("正在生成候选…");
+      const started = performance.now();
       const result = await jasnaOperation<PreviewBatch>(config, "image-preview-batch", { ...options, input, seed: number,
         cli:{...options.cli,"--sd15-seed":String(number),"--sd15-variants":String(count)},promptId: current.id }, setStatus);
       if (!current.cancelled) {
         if(!result.candidates.length)throw new Error("官方程序没有返回候选结果");
-        const items=result.candidates.map(item=>({...item,input,generationSeed:number,...plans[item.seed-number]}));
+        const seconds = result.generated > 0 ? (performance.now() - started) / 1000 : undefined;
+        const items=result.candidates.map(item=>({...item,input,generationSeed:number,...plans[item.seed-number],seconds,batchSize:result.candidates.length}));
         for(const item of items)onGenerated?.(item);
         const keys=new Set(items.map(item=>item.cacheKey));
         setCandidates(previous => [...previous.filter(candidate => !keys.has(candidate.cacheKey)), ...items]);setSelected(items[0].cacheKey);
