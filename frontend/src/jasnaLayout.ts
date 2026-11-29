@@ -40,7 +40,7 @@ export function jasnaOptionsForInput(options: JasnaOptions, fields: JasnaCliFiel
 }
 
 export function jasnaFieldLevel(field: JasnaCliField): "simple" | "advanced" | "expert" {
-  if (["--codec", "--cq", "--upscale", "--upscale-height", "--upscale-strength", "--secondary-restoration", "--post-export-action", "--post-export-command"].includes(field.flag)) return "simple";
-  if (["--batch-size", "--fp16", "--device", "--log-level", "--no-progress", "--restoration-model-path", "--detection-model-path", "--temporal-overlap", "--ltx-overlap", "--ltx-seed", "--ltx-vae-encoder", "--ltx-vae-decoder", "--sd15-steps", "--sd15-seed", "--sd15-freeu", "--encoder-settings", "--tvai-args", "--tvai-workers"].includes(field.flag)) return "expert";
+  if (["--sd15-steps", "--sd15-strength", "--sd15-variants", "--sd15-seed", "--codec", "--cq", "--upscale", "--upscale-height", "--upscale-strength", "--secondary-restoration", "--post-export-action", "--post-export-command"].includes(field.flag)) return "simple";
+  if (["--batch-size", "--fp16", "--device", "--log-level", "--no-progress", "--restoration-model-path", "--detection-model-path", "--temporal-overlap", "--ltx-overlap", "--ltx-seed", "--ltx-vae-encoder", "--ltx-vae-decoder", "--sd15-freeu", "--encoder-settings", "--tvai-args", "--tvai-workers"].includes(field.flag)) return "expert";
   return "advanced";
 }

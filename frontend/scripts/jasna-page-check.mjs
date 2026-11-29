@@ -54,7 +54,18 @@ try{
   assert.deepEqual(await page.getByRole('tab').allTextContents(),['模型','检测','放大','输出','图片','其他']);
   assert.equal((await page.evaluate(()=>window.fieldPlacements)).length,71);
   await page.getByRole('button',{name:'简洁',exact:true}).click();assert.equal(await page.getByRole('tab',{name:'检测',exact:true}).count(),0);
+  await tab('图片');
+  assert.deepEqual(await page.locator('.jasna-image-list [data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli)),['--sd15-steps','--sd15-variants','--sd15-strength','--sd15-seed']);
+  await field('种子').fill('123');await field('种子').press('Tab');
+  await page.getByRole('button',{name:'高级',exact:true}).click();
+  assert.equal(await field('种子').inputValue(),'123');
+  assert.equal(await page.getByRole('combobox',{name:'FreeU',exact:true}).count(),0);
   await page.getByRole('button',{name:'专家',exact:true}).click();
+  assert.equal(await page.getByRole('combobox',{name:'FreeU',exact:true}).isVisible(),true);
+  await page.getByRole('button',{name:'简洁',exact:true}).click();
+  assert.equal(await field('种子').inputValue(),'123');
+  await field('种子').fill('0');await field('种子').press('Tab');
+  await page.getByRole('button',{name:'专家',exact:true}).click();await tab('模型');
   const divider=page.getByRole('separator',{name:'调整文件队列宽度'});await page.waitForFunction(()=>document.querySelector('.jasna-queue-divider').getAttribute('aria-valuenow')==='280');
   await divider.focus();await divider.press('ArrowRight');assert.equal(await divider.getAttribute('aria-valuenow'),'296');await divider.press('End');assert.ok(await page.locator('.jasna-params').evaluate(el=>el.getBoundingClientRect().width>=360));await divider.dblclick();
   await divider.press('ArrowRight');assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-queue-width')),'296');
