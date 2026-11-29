@@ -1,4 +1,4 @@
-import { loadJasnaConfig, processJasnaBatch, cancelJasna, type JasnaConfig, type JasnaBatchOutcome } from "../jasna";
+import { loadJasnaConfig, processJasnaBatch, cancelJasna, jasnaRepairSummary, type JasnaConfig, type JasnaBatchOutcome } from "../jasna";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readFileBytes } from "../localDocFile";
 import { sha256Hex } from "../fileFingerprint";
@@ -106,20 +106,23 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       }
     } catch (error) { batchFailure = error; }
     finally { signal.removeEventListener("abort", cancel); }
-    let translated = 0, failed = 0;
+    let translated = 0, failed = 0, unchangedRegions = 0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);
       if (!result && signal.aborted) continue;
       const outputs = result?.paths?.length ? result.paths : result?.path ? [result.path] : [];
       const error = result?.error || (outputs.length ? undefined : String(batchFailure || "Jasna 未返回生成结果"));
       if (error) failed++; else translated++;
-      record?.(image.id, { category: error ? "Jasna 失败" : "Jasna 已完成", status: error ? "失败" : "完成", reason: error || (result?.unchanged ? "未检测到打码，保留原图" : undefined),
-        outputs, inputPath: inputs.paths.get(image.id), seed: options.seed, log: result?.log });
+      const repair=result?.repair;
+      if (!error && repair) unchangedRegions += repair.total - repair.changed;
+      const reason=repair ? jasnaRepairSummary(repair) : result?.unchanged ? "结果未改动，待复核" : undefined;
+      record?.(image.id, { category: error ? "Jasna 失败" : repair || result?.unchanged ? "Jasna 待复核" : "Jasna 运行完成", status: error ? "失败" : "完成", reason: error || reason,
+        outputs, inputPath: inputs.paths.get(image.id), seed: options.seed, log: result?.log, repair });
     }
     await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
     await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs: performance.now() - started,
       status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
-    return { translated, failed, summary: "Jasna · SD 1.5 · 输入 " + inputs.images.length + " 张" };
+    return { translated, failed, summary: "Jasna · SD 1.5 · 输入 " + inputs.images.length + " 张" + (unchangedRegions ? " · 未改动框 " + unchangedRegions + " 个待复核" : "") };
   };
 }

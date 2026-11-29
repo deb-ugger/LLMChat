@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { MosaicBox } from "../gameMosaic";
 import type { UnityImage } from "../unityOffline";
 import type { MosaicTruth } from "./mosaicScoreInputs";
+import type { JasnaRepairReport } from "../jasna";
 
 export type ImageBenchmarkInput = {
   id: string; file: string; width: number; height: number; sourceHash: string;
@@ -9,7 +10,7 @@ export type ImageBenchmarkInput = {
   mosaicTruth?: MosaicTruth | null;
 };
 export type ImageBenchmarkOutcome = {
-  outputs?: string[]; inputPath?: string; seed?: number; log?: string;
+  outputs?: string[]; inputPath?: string; seed?: number; log?: string; repair?: JasnaRepairReport;
   category: string; boxes?: MosaicBox[]; checked?: boolean; reason?: string;
   status?: "完成" | "失败" | "跳过";
   mosaicReviewPolicy?: string;

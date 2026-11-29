@@ -1107,7 +1107,69 @@ Path(sys.argv[4]).write_text('done')
             rect=worker.jasna_preprocess_rectangles((400,300),worker.jasna_preprocess_settings(profile),profile["imageRegions"])[0]
             self.assertEqual(tuple(pixels[150,200]),(111,90,120,120));self.assertEqual(tuple(pixels[0,0]),(22,44,66,120))
             self.assertEqual(tuple(pixels[rect[1],rect[0]]),(22,44,66,120))
-            self.assertTrue(22<int(pixels[rect[1]+8,rect[0]+8,0])<111)
+            self.assertEqual(tuple(pixels[rect[1]+8,rect[0]+8]),(22,44,66,120))
+            self.assertTrue(22<int(pixels[150,182,0])<111)
+            self.assertEqual(result["repair"]["changed"],1)
+    def test_nearby_regions_keep_independent_even_identical_contexts(self):
+        settings=worker.jasna_preprocess_settings({"preprocess":{"mode":"regions","padding":32,"minimumSize":256}})
+        rectangles=worker.jasna_preprocess_rectangles((400,300),settings,[[1,1,20,20],[25,25,45,45]])
+        self.assertEqual(len(rectangles),2)
+        self.assertEqual(rectangles[0],rectangles[1])
+    def test_missed_region_is_not_changed_by_neighbor_feather_or_batch_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"regions")
+            profile["cli"]["--sd15-variants"]="1"
+            profile["imageRegions"]=[[100,100,120,120],[130,100,150,120]]
+            cropped=[]
+            def official(command,cwd,**kwargs):
+                inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                for index,path in enumerate(sorted(inputs.iterdir())):
+                    with Image.open(path) as image:
+                        cropped.append(image.size)
+                        result=Image.new("RGB",image.size,(180,90,100)) if index==0 else image.copy()
+                        result.save(outputs/path.name)
+                return 0,"one crop: No mosaics detected; another crop restored"
+            with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.process_jasna(profile)
+            self.assertEqual(len(cropped),2)
+            self.assertEqual(result["repair"]["state"],"partial")
+            rows=result["repair"]["variants"][0]["regions"]
+            self.assertEqual([row["state"] for row in rows],["changed","unchanged"])
+            self.assertEqual(rows[1]["meanAbsoluteDifference"],0)
+            self.assertFalse(result["unchanged"])
+            pixels=np.asarray(Image.open(result["path"]))
+            np.testing.assert_array_equal(pixels[100:120,130:150],np.broadcast_to([22,44,66,120],(20,20,4)))
+            self.assertEqual(tuple(pixels[0,0]),(22,44,66,120))
+            self.assertTrue(np.all(pixels[:,:,3]==120))
+    def test_pixel_report_retains_each_variant_and_does_not_call_a_pixel_a_repair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"none")
+            profile["imageRegions"]=[[10,10,20,20],[30,30,40,40]]
+            with Image.open(profile["input"]) as image:
+                first=root/"first.png";second=root/"second.png"
+                image.save(first);changed=image.copy();changed.putpixel((10,10),(12,44,66,120));changed.save(second)
+            report=worker.jasna_output_report(profile,[first,second])["repair"]
+            self.assertEqual((report["state"],report["changed"],report["total"]),("partial",1,4))
+            row=report["variants"][1]["regions"][0]
+            self.assertEqual(row["changedPixels"],1);self.assertEqual(row["pixels"],100)
+            self.assertAlmostEqual(row["changedRatio"],.01)
+            self.assertAlmostEqual(row["meanAbsoluteDifference"],10/300)
+            self.assertEqual(report["variants"][0]["regions"][0]["state"],"unchanged")
+    def test_batched_images_report_pixel_changes_independently_of_shared_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"none");profile["cli"]["--sd15-variants"]="1"
+            other=root/"other.png";Image.new("RGB",(400,300),(3,4,5)).save(other)
+            profile.update(operation="batch",jobs=[{"id":"one","input":profile["input"],"imageRegions":[[10,10,20,20]]},
+                                                   {"id":"two","input":str(other),"imageRegions":[[10,10,20,20]]}])
+            def official(command,cwd,**kwargs):
+                inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                for index,path in enumerate(sorted(inputs.iterdir())):
+                    with Image.open(path) as image:
+                        result=image.copy() if index==0 else Image.new("RGB",image.size,(90,100,110))
+                        result.save(outputs/path.name)
+                return 0,"No mosaics detected in one image"
+            with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.process_jasna(profile)
+            self.assertEqual([item["unchanged"] for item in result["items"]],[True,False])
+            self.assertEqual([item["repair"]["state"] for item in result["items"]],["unchanged","changed"])
     def test_region_mode_without_boxes_uses_full_image(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.profile(root,"regions")
@@ -1152,7 +1214,8 @@ Path(sys.argv[4]).write_text('done')
             self.assertNotEqual(result["items"][0]["cacheKey"],result["items"][1]["cacheKey"])
             events=[json.loads(call.args[1].removeprefix("JASNA_SCHEME_ITEM ")) for call in self.events.call_args_list if str(call.args[1]).startswith("JASNA_SCHEME_ITEM ")]
             images={event["id"]:np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(event["result"]["image"])))) for event in events if "result" in event}
-            self.assertEqual(int(images["0"][100,100,0]),111);self.assertEqual(int(images["1"][100,100,0]),22)
+            self.assertEqual(int(images["0"][30,30,0]),111);self.assertEqual(int(images["1"][30,30,0]),22)
+            self.assertEqual(int(images["0"][260,360,0]),22);self.assertEqual(int(images["1"][260,360,0]),111)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
-const bundled=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',contents:'export * from "./benchmark/jasnaImageComparisons";export * from "./components/jasnaComparisonLayout";'},bundle:true,write:false,platform:'node',format:'esm'});
-const {buildJasnaImageComparisons,jasnaComparisonLayout}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const bundled=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',contents:'export * from "./benchmark/jasnaImageComparisons";export {jasnaRepairSummary} from "./jasna";export * from "./components/jasnaComparisonLayout";'},bundle:true,write:false,platform:'node',format:'esm'});
+const {buildJasnaImageComparisons,jasnaComparisonLayout,jasnaRepairSummary}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const image=id=>({id,file:id+'.png',sourceHash:'hash-'+id,width:800,height:600,category:'测试',checked:true});
 const run=(id,slot,round=1)=>({round,label:id,status:'完成',performance:{taskId:id,benchmark:{batchIndex:slot}}});
 const a={run:run('A',0),details:{samples:[image('one'),image('two')],results:{0:{inputPath:'E:/one.png',outputs:['A-one.png'],seed:111},1:{inputPath:'E:/two.png',outputs:['A-two.png'],seed:111}}}};
@@ -25,3 +26,14 @@ assert.equal(expanded.columns,4);assert.ok(expanded.height>500);assert.ok(Math.a
 const compact=jasnaComparisonLayout(850,600,8,4/3);assert.ok(compact.height>=300);assert.ok(compact.columns<=3);
 assert.equal(jasnaComparisonLayout(300,600,8,1).columns,1);
 console.log('Jasna image comparison checks passed: image identity, reordered archives, rounds/configuration order, variants/seeds, failure placeholders and immutable metadata.');
+
+assert.match(jasnaRepairSummary({state:'unchanged',changed:0,total:2,variants:[]}),/未改动 2\/2.*待复核/);
+assert.match(jasnaRepairSummary({state:'partial',changed:1,total:2,variants:[]}),/部分改动 1\/2.*待复核/);
+assert.match(jasnaRepairSummary({state:'changed',changed:2,total:2,variants:[]}),/有改动 2\/2.*待复核/);
+
+const variants={state:'partial',changed:1,total:2,variants:[{index:0,regions:[{changedPixels:0}]},{index:1,regions:[{changedPixels:1}]}]};
+assert.match(jasnaRepairSummary(variants,0),/未改动 1\/1/);assert.match(jasnaRepairSummary(variants,1),/有改动 1\/1/);
+const nextPresets=JSON.parse(readFileSync(new URL('../../docs/presets/jasna-image-tests-v2.json',import.meta.url),'utf8')).presets;
+assert.deepEqual(nextPresets.map(item=>item.options.preprocess.mode),['none','regions']);
+for(const {options}of nextPresets){assert.equal(options.steps,35);assert.equal(options.strength,.6);assert.equal(options.seed,111);assert.equal(options.cli['--sd15-variants'],'1');assert.equal(options.cli['--sd15-freeu'],true);assert.equal(options.cli['--detection-model'],'rfdetr-v6-large');assert.equal(options.cli['--detection-score-threshold'],'0.25');}
+assert.equal(nextPresets[1].options.preprocess.minimumSize,512);

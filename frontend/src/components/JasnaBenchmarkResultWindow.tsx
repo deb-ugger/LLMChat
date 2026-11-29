@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { GameBenchmarkReviewSetup } from "../gameAuxWindows";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
 import { gameDuration } from "../gameModelPerformance";
+import { jasnaRepairSummary } from "../jasna";
 import { readImageBenchmarkDetails, type ImageBenchmarkInput } from "../benchmark/imageBenchmarkHistory";
 import { buildJasnaImageComparisons, type JasnaComparisonArchive, type JasnaComparisonResult } from "../benchmark/jasnaImageComparisons";
 import { readFileBytes } from "../localDocFile";
@@ -87,6 +88,8 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   const pages=Math.max(1,Math.ceil(filtered.length/48)),currentPage=Math.min(page,pages-1),shown=filtered.slice(currentPage*48,(currentPage+1)*48);
   const split=useDatasetListSplit(!!images.length,{storageKey:"llmchat-jasna-result-list-width",defaultWidth:260,minWidth:180,reserveDetail:360,dividerLabel:"调整结果列表宽度",resetTooltip:"拖动调整结果列表宽度；双击恢复260px"});
   const config=configuration?.run.performance.benchmark?.config as BenchmarkConfig|undefined;
+  const repair=configuration?.outcome?.repair;
+  const variant=repair?.variants.find(item=>item.index===(configuration?.outcome?.outputs?.indexOf(configuration.path??"")??0));
   function select(index:number){const image=filtered[Math.max(0,Math.min(filtered.length-1,index))];if(image){setSelected(image.id);setPage(Math.floor(filtered.indexOf(image)/48));setConfiguration(undefined);}}
   function navigate(event:KeyboardEvent<HTMLDivElement>){
     if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.nativeEvent.isComposing||(event.target as Element).closest("input,textarea,select"))return;
@@ -111,12 +114,18 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
       </div></header>
       {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="unity-btn" onClick={()=>setConfiguration(undefined)}>返回对照</button></header>
         <p>状态 {configuration.run.status} · 整轮耗时 {gameDuration(configuration.run.performance.elapsedMs)} · 完成 {configuration.run.translated}/{configuration.run.selected}</p>
+        {repair&&<section aria-label="逐框变化记录"><p>{jasnaRepairSummary(repair,variant?.index)}。像素变化不代表修复完成；统计原图非透明像素的 RGB 差异。</p>
+          {variant&&<><table style={{width:"100%",borderSpacing:"12px 6px",textAlign:"left",fontVariantNumeric:"tabular-nums"}}><caption style={{textAlign:"left"}}>当前结果的已有红框</caption><thead><tr><th>框</th><th>改动像素</th><th>改动比例</th><th>平均绝对差</th><th>状态</th></tr></thead>
+            <tbody>{variant.regions.map(region=><tr key={region.index}><td title={"原框："+region.box.join(", ")+(region.crop?"；裁块："+region.crop.join(", "):"")}>{region.index+1}</td><td>{region.changedPixels}/{region.pixels}</td>
+              <td>{region.changedRatio?(region.changedRatio*100).toPrecision(4):"0"}%</td><td>{region.meanAbsoluteDifference?region.meanAbsoluteDifference.toPrecision(6):"0"}</td><td>{region.state==="unchanged"?"未改动 · 待复核":"有改动 · 待复核"}</td></tr>)}</tbody></table>
+            <p className="hint">框外改动 {variant.outsideChangedPixels} 像素（包含融合过渡带）。</p></>}
+        </section>}
         {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
         {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
       </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
         <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks}/>
         {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks}
-          subtitle={`${result.outcome?.status??result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
+          subtitle={`${result.outcome?.repair?jasnaRepairSummary(result.outcome.repair,result.outcome.outputs?.indexOf(result.path??"")):result.outcome?.reason||result.outcome?.status||result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
       </div>}
       </section>
     </ImageBrowser>}

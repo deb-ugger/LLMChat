@@ -1,0 +1,59 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "presets": [
+    {
+      "name": "01-整图-Large025-基线",
+      "options": {
+        "steps": 35,
+        "strength": 0.6,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "none"
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-逐框512-Large025",
+      "options": {
+        "steps": 35,
+        "strength": 0.6,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

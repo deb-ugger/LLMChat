@@ -15,7 +15,16 @@ export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX �
 export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none", cli: { "--output-pattern": "{original}_restored.mp4" },
   fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process" };
 export type JasnaView = "simple" | "advanced" | "expert";
-export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean; skipped?: boolean; cacheKey?: string };
+export type JasnaRegionChange = { index: number; box: number[]; crop?: number[]; pixels: number; changedPixels: number; changedRatio: number; meanAbsoluteDifference: number; state: "changed" | "unchanged" };
+export type JasnaRepairReport = { state: "changed" | "unchanged" | "partial"; changed: number; total: number;
+  variants: { index: number; outsideChangedPixels: number; regions: JasnaRegionChange[] }[] };
+export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: number) {
+  const variant=variantIndex===undefined?undefined:report.variants.find(item=>item.index===variantIndex);
+  const total=variant?.regions.length??report.total,changed=variant?variant.regions.filter(region=>region.changedPixels>0).length:report.changed;
+  const detail=variantIndex===undefined&&report.variants.length>1?`（${report.variants.length} 个变体合计）`:"";
+  return (!changed ? `已有框未改动 ${total}/${total}` : changed<total ? `已有框部分改动 ${changed}/${total}` : `已有框有改动 ${changed}/${total}`) + detail + " · 待复核";
+}
+export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
 export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
   size: number | null; downloadUrl: string | null; downloadPage: string };
