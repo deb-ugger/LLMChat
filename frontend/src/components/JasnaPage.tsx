@@ -776,7 +776,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
 
             {officialInfo && <section className="jasna-detail" aria-label="官方查询结果"><pre>{officialInfo}</pre></section>}
           </div> : benchmarkPage ? <section className="jasna-test-panel"><h3>性能测试</h3><div className="jasna-fields">{jasnaCliFields.filter(field => jasnaFieldPlacement(field).tab === "测试").map(renderCli)}</div></section> : <>
-            <JasnaConfigurationPanel {...configurationProps} preset={{store:presetStore,name:presetName,onName:setPresetName,onSelect:applyPreset,onSave:savePreset,onDelete:deletePreset}} />
+            <JasnaConfigurationPanel {...configurationProps} preset={{store:presetStore,name:presetName,onName:setPresetName,onSelect:applyPreset,onSave:savePreset,onDelete:deletePreset,onImport:setPresetStore}} />
           </>}
         </main>
         </div>

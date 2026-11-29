@@ -1,10 +1,10 @@
 
-import { type Dispatch, type SetStateAction, type ReactNode } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction, type ReactNode } from "react";
 import { api } from "../api";
 import { jasnaCliFields, jasnaFieldBounds, jasnaFieldEnabled, jasnaFieldValue, type JasnaOptions, type JasnaCliField, type JasnaConfig, type JasnaModelStatus, type JasnaView } from "../jasna";
 import { jasnaTabs, jasnaDetectionFields, jasnaFieldLevel, type JasnaTab } from "../jasnaLayout";
 import { jasnaOfficialHint, jasnaOptionHint, jasnaParameterHint } from "../jasnaHints";
-import { isJasnaPresetModified, type JasnaPresetStore } from "../jasnaPresets";
+import { importJasnaPresets, isJasnaPresetModified, type JasnaPresetStore } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
 import { showAppNotice } from "./AppNotice";
 import { getJasnaPreprocess, jasnaPreprocessKeys, jasnaPreprocessFields, jasnaPreprocessBounds } from "../jasnaPreprocess";
@@ -21,7 +21,7 @@ export type JasnaConfigurationProps = {
   refreshModels?:(notify?:boolean)=>Promise<void>; setImageWorkbench?:(value:boolean)=>void;
   downloadingDetector?:string; downloadDetector?:(name:string)=>Promise<void>;
   preset?:{store:JasnaPresetStore; name:string; onName:(name:string)=>void; onSelect:(id:string)=>void;
-    onSave:(update:boolean)=>void; onDelete:()=>void};
+    onSave:(update:boolean)=>void; onDelete:()=>void; onImport:(store:JasnaPresetStore)=>void};
 };
 
 export const numericFields = ["steps", "strength", "seed"] as const;
@@ -382,7 +382,19 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
 
 export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
   const {options,view,tab,setView,setTab,readOnly=false,preset}=props;
-  const busy=readOnly || !!props.busy;
+  const importInput=useRef<HTMLInputElement>(null);
+  const [importing,setImporting]=useState(false);
+  const busy=readOnly || !!props.busy || importing;
+  async function importFile(file:File) {
+    if(!preset)return;
+    setImporting(true);
+    try {
+      const result=importJasnaPresets(JSON.parse(await file.text()),preset.store);
+      preset.onImport(result.store);
+      showAppNotice(`已导入 ${result.added} 个预设${result.skipped ? `，跳过 ${result.skipped} 个重复预设` : ""}。从预设列表选择后应用。`);
+    } catch(error) {showAppNotice("导入预设失败："+(error instanceof Error?error.message:String(error)),"error");}
+    finally {setImporting(false);}
+  }
   const numericId=props.numericId ?? "jasna-configuration";
   const drafts=props.drafts ?? {steps:String(options.steps),strength:String(options.strength),seed:String(options.seed)};
   const {renderInfo,renderParameters}=createJasnaParameterControls(props);
@@ -392,6 +404,8 @@ export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
               <label>{renderInfo("预设", "按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。", "Default、自定义预设")}<select data-tooltip="" aria-label="预设" value={preset.store.selected} disabled={busy} onChange={event => preset.onSelect(event.target.value)}><option value="default" data-tooltip="" data-description="使用出厂参数。" aria-description="使用出厂参数。">Default</option>{preset.store.presets.map(preset => <option key={preset.id} value={preset.id} data-tooltip="" data-description="应用此预设保存的图片、视频和输出参数。" aria-description="应用此预设保存的图片、视频和输出参数。">{preset.name}</option>)}</select></label>
               {(isJasnaPresetModified(preset.store, options) || numericFields.some(field => drafts[field] !== String(options[field]))) && <span className="hint">已修改</span>}
               <div className="jasna-preset-icons" role="group" aria-label="预设操作">
+                <input ref={importInput} hidden type="file" accept=".json,application/json" aria-label="选择预设文件" disabled={busy} onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value="";if(file)void importFile(file);}}/>
+                <button type="button" className="jasna-preset-icon" aria-label="导入预设" data-tooltip="导入 LLMChat Jasna JSON 预设文件，保留现有预设与当前参数" disabled={busy} onClick={()=>importInput.current?.click()}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></button>
                 <button type="button" className="jasna-preset-icon" aria-label="保存预设" data-tooltip="保存当前参数到所选预设" disabled={busy || preset.store.selected === "default"} onClick={()=>preset.onSave(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3Zm3 0v6h10V3M7 21v-8h10v8"/></svg></button>
                 <button type="button" className="jasna-preset-icon" aria-label="删除预设" data-tooltip="删除所选预设，保留当前参数" disabled={busy || preset.store.selected === "default"} onClick={preset.onDelete}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg></button>
               </div>

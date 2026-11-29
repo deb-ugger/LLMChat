@@ -236,6 +236,22 @@ try{
   await page.setViewportSize({width:1440,height:1080});const noticesBeforeReopen=await page.evaluate(()=>window.notices.length);await page.getByRole('button',{name:'交互式处理图片',exact:true}).click();
   const reopened=page.getByRole('dialog',{name:'交互式处理图片',exact:true});await reopened.getByRole('textbox',{name:'交互变体数量',exact:true}).fill('3');await reopened.getByRole('textbox',{name:'交互图片种子',exact:true}).fill('111');await reopened.getByRole('textbox',{name:'交互图片种子',exact:true}).press('Enter');
   await page.waitForFunction(before=>window.notices.slice(before).some(notice=>notice.message.includes('未重复生成')),noticesBeforeReopen);assert.equal(await reopened.getByRole('combobox',{name:'候选结果',exact:true}).locator('option').count(),3);assert.equal(await historyRows().count(),historyBeforeBulk+3);await reopened.getByRole('button',{name:'关闭工作台',exact:true}).click();
+  const beforeImport=await page.getByRole('combobox',{name:'预设',exact:true}).inputValue();
+  const seedBeforeImport=await field('种子').inputValue();
+  const importFile=readFileSync(new URL('../../docs/presets/jasna-image-tests-v1.json',import.meta.url));
+  assert.equal(await page.getByRole('button',{name:'导入预设',exact:true}).isEnabled(),true);
+  await page.locator('input[aria-label="选择预设文件"]').setInputFiles({name:'jasna-image-tests-v1.json',mimeType:'application/json',buffer:importFile});
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('llmchat-jasna-presets')).presets.some(preset=>preset.name==='07-分块1024-Large025'));
+  assert.equal(await page.getByRole('combobox',{name:'预设',exact:true}).inputValue(),beforeImport);assert.equal(await field('种子').inputValue(),seedBeforeImport);
+  const presetCount=await page.getByRole('combobox',{name:'预设',exact:true}).locator('option').count();
+  await page.getByRole('button',{name:'导入预设',exact:true}).waitFor({state:'visible'});
+  await page.locator('input[aria-label="选择预设文件"]').setInputFiles({name:'jasna-image-tests-v1.json',mimeType:'application/json',buffer:importFile});
+  await page.waitForFunction(()=>window.notices.some(notice=>notice.message.includes('跳过 7 个重复预设')));
+  assert.equal(await page.getByRole('combobox',{name:'预设',exact:true}).locator('option').count(),presetCount);
+  await page.getByRole('combobox',{name:'预设',exact:true}).selectOption({label:'07-分块1024-Large025'});
+  await tab('预处理');assert.equal(await page.getByRole('combobox',{name:'预处理方式',exact:true}).inputValue(),'tiles');
+  assert.equal(await field('分块尺寸').inputValue(),'1024');assert.equal(await field('重叠宽度').inputValue(),'128');
+  await tab('图片');assert.equal(await field('种子').inputValue(),'111');
   assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);
   console.log('Jasna checks passed: shared editable/read-only parameter forms; independent configuration windows and cross-window apply/preset actions; persistent output history with per-variant seeds and file menus; official tabs and detail levels; presets; hover hints and numeric limits; splitter; typed batch dispatch; candidates; stale decisions; cancellation; themes and narrow layouts.');
 }finally{await browser.close();}
