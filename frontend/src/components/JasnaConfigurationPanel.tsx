@@ -3,7 +3,7 @@ import { type Dispatch, type SetStateAction, type ReactNode } from "react";
 import { api } from "../api";
 import { jasnaCliFields, jasnaFieldBounds, jasnaFieldEnabled, jasnaFieldValue, type JasnaOptions, type JasnaCliField, type JasnaConfig, type JasnaModelStatus, type JasnaView } from "../jasna";
 import { jasnaTabs, jasnaDetectionFields, jasnaFieldLevel, jasnaFieldPlacement, type JasnaTab } from "../jasnaLayout";
-import { jasnaOfficialHint, jasnaParameterHint } from "../jasnaHints";
+import { jasnaOfficialHint, jasnaOptionHint, jasnaParameterHint } from "../jasnaHints";
 import { isJasnaPresetModified, type JasnaPresetStore } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
 import { showAppNotice } from "./AppNotice";
@@ -49,26 +49,34 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   const refreshModels=props.refreshModels ?? (async()=>{}), setImageWorkbench=props.setImageWorkbench ?? (()=>{});
   const effectiveOptions=options;
   const choiceLabel = (value: string | number) => ({ none: "关闭", auto: "自动", low: "低", medium: "中", high: "高", ultra: "最高", full: "完整", half: "半量", max: "极速", default: "自动选择", hevc: "HEVC (H.265)", h264: "H.264 (AVC)", av1: "AV1", natural: "自然", cinematic: "电影", shutdown: "关机", command: "执行命令", off: "关闭", debug: "调试", info: "信息", warning: "警告", error: "错误", sbs: "左右", "sbs-fisheye": "左右鱼眼", tb: "上下" }[value] ?? String(value));
-  function renderHelp(field: JasnaCliField, label = field.label) {
+  function helpDescription(field: JasnaCliField, label = field.label) {
     const bounds = jasnaFieldBounds(field, options);
     const range = field.choices ? "可选项：" + field.choices.map(choiceLabel).join("、") : field.type === "boolean" ? "可选项：开启、关闭" :
       bounds.min !== undefined ? `范围：${bounds.min}–${bounds.max ?? "未设固定上限"}${field.type === "integer" ? "，整数" : ""}` : "范围：文本或路径参数，不适用数值上下限，由官方校验格式";
     const effect = jasnaParameterHint(field, options, label);
-    const description = [label, effect, range,
+    return [label, effect, range,
       ...(advanced && field.flag.startsWith("--") ? [field.flag] : []),
     ].join("\n");
+  }
+  function renderHelp(field: JasnaCliField, label = field.label) {
+    const description = helpDescription(field, label);
     return <span className="jasna-help-wrap">
       <button type="button" className="jasna-help-button" aria-label={label + "说明"} title="" data-tooltip={description}
         onClick={event => event.stopPropagation()}>?</button>
     </span>;
   }
 
-  function renderInfo(label: string, description: string, range = "按所选官方程序与本地路径校验", defaultValue: string | boolean | null = null) {
-    return renderHelp({ flag: label, label, type: typeof defaultValue === "boolean" ? "boolean" : "string", default: defaultValue, group: "设置", scope: "common", description: description + " 可用值：" + range, choices: range.includes("、") ? range.split("、") : undefined }, label);
+  function renderLabel(field: JasnaCliField, label = field.label) {
+    return <span className="jasna-label-row" data-tooltip={helpDescription(field, label)}>{label}{renderHelp(field, label)}</span>;
+  }
+  function renderInfo(label: string, description: string, range = "按所选官方程序与本地路径校验", defaultValue: string | boolean | null = null, caption = true) {
+    const field: JasnaCliField = { flag: label, label, type: typeof defaultValue === "boolean" ? "boolean" : "string", default: defaultValue, group: "设置", scope: "common", description: description + " 可用值：" + range, choices: range.includes("、") ? range.split("、") : undefined };
+    return caption ? renderLabel(field, label) : renderHelp(field, label);
   }
   function renderSelect(label: string, description: string, value: string, choices: string[][], change: (value: string) => void) {
-    return <label className="jasna-field"><span className="jasna-label-row">{label}{renderHelp({ flag: label, label, type: "string", default: choices[0][1], group: "本地选项", scope: label === "视频解码器" ? "video" : "common", description, choices: choices.map(choice => choice[1]) })}</span>
-      <select aria-label={label} value={value} disabled={readOnly || busy && label !== "队列完成后"} onChange={event => change(event.target.value)}>{choices.map(([key,text]) => <option key={key} value={key}>{text}</option>)}</select>
+    const field: JasnaCliField = { flag: label, label, type: "string", default: choices[0][1], group: "本地选项", scope: label === "视频解码器" ? "video" : "common", description, choices: choices.map(choice => choice[1]) };
+    return <label className="jasna-field">{renderLabel(field)}
+      <select aria-label={label} data-tooltip={jasnaOptionHint(field, value, options)} value={value} disabled={readOnly || busy && label !== "队列完成后"} onChange={event => change(event.target.value)}>{choices.map(([key,text]) => <option key={key} value={key} data-tooltip={jasnaOptionHint(field, key, options)}>{text}</option>)}</select>
     </label>;
   }
   function modelStatus(name: string) {
@@ -90,29 +98,28 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   function renderCli(field: JasnaCliField) {
     if (field.flag === "--detection-model") field = { ...field, choices: [...new Set([...(models?.detectionModels ?? ["rfdetr-v6","rfdetr-vr-v1","lada-yolo-v4"]), String(jasnaFieldValue(field,options))])] };
     if (field.flag === "--tvai-model") field = { ...field, choices: [...new Set(["iris-2","prob-4","iris-3","nyx-1", String(jasnaFieldValue(field,options))])] };
-    const value = field.flag === "--codec" && options.operation === "stream" ? "h264" : jasnaFieldValue(field, options), bounds = jasnaFieldBounds(field, options);
-    const help = `${field.flag}` + (bounds.min !== undefined ? ` · 范围：${bounds.min}–${bounds.max ?? "不限"}` : "");
+    const value = field.flag === "--codec" && options.operation === "stream" ? "h264" : jasnaFieldValue(field, options);
     const disabled = readOnly || busy && field.flag !== "--post-export-command" || !jasnaFieldEnabled(field, effectiveOptions);
     const full = field.type === "lines" || /(?:path|directory|settings|command|args|segments|pattern)$/.test(field.flag);
     const input = (<input aria-label={field.label} disabled={disabled} value={String(value)} inputMode={field.type === "integer" || field.type === "number" ? "decimal" : "text"}
-          placeholder={field.flag === "--batch-size" ? "按设备自动选择" : field.flag === "--cq" ? "按编码与显卡计算" : "留空自动选择"} title={help} aria-invalid={!!cliErrors[field.flag]}
+          placeholder={field.flag === "--batch-size" ? "按设备自动选择" : field.flag === "--cq" ? "按编码与显卡计算" : "留空自动选择"} aria-invalid={!!cliErrors[field.flag]}
           aria-describedby={cliErrors[field.flag] ? numericId + field.flag + "-error" : undefined}
           onChange={event => {
             const text = event.target.value;
             if (field.type === "integer" && !/^\d*$/.test(text) || field.type === "number" && !/^\d*(?:\.\d*)?$/.test(text)) return;
             changeCli(field.flag, text);
           }} onBlur={() => { if (field.type === "integer" || field.type === "number") finishCliNumber(field); }} />);
-    return <label className={"jasna-field" + (full ? " jasna-field-full" : "")} key={field.flag} title={help} data-cli={field.flag}>
-      <span className="jasna-label-row">{field.label}{renderHelp(field)}</span>
-      {field.type === "boolean" ? <select aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value === "true")}>
-        <option value="true">开启</option><option value="false">关闭</option>
-      </select> : field.choices ? <select aria-label={field.label} disabled={disabled} value={String(value)} aria-invalid={!!cliErrors[field.flag]} onChange={event => {
+    return <label className={"jasna-field" + (full ? " jasna-field-full" : "")} key={field.flag} data-cli={field.flag}>
+      {renderLabel(field)}
+      {field.type === "boolean" ? <select aria-label={field.label} data-tooltip="" disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value === "true")}>
+        <option value="true" data-tooltip="">开启</option><option value="false" data-tooltip="">关闭</option>
+      </select> : field.choices ? <select aria-label={field.label} data-tooltip={jasnaOptionHint(field, String(value), options)} disabled={disabled} value={String(value)} aria-invalid={!!cliErrors[field.flag]} onChange={event => {
           if (field.flag === "--codec" && event.target.value === "source") setOptions(previous => { const cli = { ...previous.cli };delete cli[field.flag];return { ...previous, cli }; });
           else changeCli(field.flag, event.target.value);
         }}>
         {value !== "source" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)}>无效选项：{String(value)}</option>}
-        {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source">保持原视频编码</option>}
-        {field.choices.map(choice => <option key={choice} value={String(choice)}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
+        {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source" data-tooltip={jasnaOptionHint(field, "source", options)}>保持原视频编码</option>}
+        {field.choices.map(choice => <option key={choice} value={String(choice)} data-tooltip={jasnaOptionHint(field, String(choice), options)}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
       </select> : field.type === "lines" ? <textarea aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value)} />
         : field.flag === "--ltx-seed" ? renderSeedControl(input, "video", disabled) : input}
       {cliErrors[field.flag] && <small id={numericId + field.flag + "-error"} className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
@@ -136,7 +143,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     </span> : <input aria-label={numericSettings[field].label} type="text" inputMode={field === "strength" ? "decimal" : "numeric"} value={drafts[field]} disabled={busy}
         aria-invalid={!!errors[field]} aria-describedby={errors[field] ? numericId + field + "-error" : undefined}
         onChange={event => editNumber(field, event.target.value)} onBlur={() => finishNumber(field)} />;
-    return <label className="jasna-field" key={field} data-cli={flag}><span className="jasna-label-row">{numericSettings[field].label}{renderHelp(cliField(flag), numericSettings[field].label)}</span>
+    return <label className="jasna-field" key={field} data-cli={flag}>{renderLabel(cliField(flag), numericSettings[field].label)}
       {field === "seed" ? renderSeedControl(input, "image", busy) : input}
       {errors[field] && <small className="jasna-field-error" id={numericId + field + "-error"} role="alert">{errors[field]}</small>}
     </label>;
@@ -145,7 +152,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     const field = cliField("--sd15-variants"), bounds = jasnaFieldBounds(field, options);
     const value = String(jasnaFieldValue(field, options));
     return <label className="jasna-field" data-cli={field.flag}>
-      <span className="jasna-label-row">{field.label}{renderHelp(field)}</span>
+      {renderLabel(field)}
       <span className="jasna-field-range">
         <input type="range" aria-label={field.label} min={bounds.min} max={bounds.max} step={1} value={value} aria-valuetext={value}
           disabled={busy || !jasnaFieldEnabled(field, effectiveOptions)} aria-invalid={!!cliErrors[field.flag]}
@@ -159,7 +166,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   function renderSplit() {
     const field = cliField("--ltx-auto-split"), enabled = Object.hasOwn(options.cli ?? {}, field.flag);
     const value = enabled ? String(options.cli![field.flag]) : options.ltxSplitThreshold ?? "12";
-    return <label className="jasna-field jasna-field-full"><span className="jasna-label-row">{field.label}{renderHelp(field)}</span>
+    return <label className="jasna-field jasna-field-full">{renderLabel(field)}
       <span className="jasna-split-control"><input type="checkbox" aria-label={field.label} checked={enabled} disabled={busy} onChange={event => {
         const next = event.target.checked;
         setOptions(previous => { const cli = { ...previous.cli }; if (next) cli[field.flag] = value;else delete cli[field.flag];return { ...previous, cli, ltxSplitThreshold: value }; });
@@ -204,7 +211,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     if (tab === "放大") return <section className="jasna-official-section">
       {renderTypeBlock("video", <>
       <section aria-label="整个视频"><h3>整个视频</h3><div className="jasna-fields">{renderCli(cliField("--upscale"))}</div>{renderFields(["--upscale-height","--upscale-strength","--upscale-rtx-quality","--upscale-rtx-denoise","--upscale-rtx-deblur","--upscale-dlss5-preset","--upscale-dlss5-style","--upscale-dlss5-intensity"])}</section>
-      <section aria-label="修复区域"><h3 className="jasna-label-row">修复区域{renderHelp(cliField("--secondary-restoration"))}</h3>
+      <section aria-label="修复区域"><h3>{renderLabel(cliField("--secondary-restoration"), "修复区域")}</h3>
       <div className="jasna-secondary-choices" role="radiogroup" aria-label="修复区域">{[
         ["none","无","secondary_restoration"],["unet-4x","UNet 4x (高质量，快速)","secondary_unet_4x"],["tvai","Topaz TVAI (高质量，慢)","secondary_tvai"],["rtx-super-res","RTX Super Res (质量尚可，非常快)","secondary_rtx"],
       ].map(([key,label,hint]) => <button type="button" role="radio" key={key} className="unity-btn" aria-checked={options.secondary === key} data-tooltip={jasnaOfficialHint(hint)}
@@ -269,7 +276,7 @@ export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
   return <div className="jasna-configuration" data-readonly={readOnly}>
     {preset ? <>
             <div className="jasna-preset-bar">
-              <label>预设<select data-tooltip="按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。" aria-label="预设" value={preset.store.selected} disabled={busy} onChange={event => preset.onSelect(event.target.value)}><option value="default">Default</option>{preset.store.presets.map(preset => <option key={preset.id} value={preset.id}>{preset.name}</option>)}</select></label>
+              <label>预设<select data-tooltip="按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。" aria-label="预设" value={preset.store.selected} disabled={busy} onChange={event => preset.onSelect(event.target.value)}><option value="default" data-tooltip="使用出厂参数。">Default</option>{preset.store.presets.map(preset => <option key={preset.id} value={preset.id} data-tooltip="应用此预设保存的图片、视频和输出参数。">{preset.name}</option>)}</select></label>
               {(isJasnaPresetModified(preset.store, options) || numericFields.some(field => drafts[field] !== String(options[field]))) && <span className="hint">已修改</span>}
               <button type="button" className="unity-btn" disabled={busy || preset.store.selected === "default"} onClick={() => preset.onSave(true)}>保存预设</button>
               <button type="button" className="unity-btn" disabled={busy} onClick={() => preset.onSelect(preset.store.selected)}>恢复预设</button>
@@ -278,7 +285,7 @@ export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
               <button type="button" className="unity-btn" disabled={busy || preset.store.selected === "default"} onClick={preset.onDelete}>删除预设</button>
             </div>
     </> : <div className="jasna-preset-bar"><strong>历史配置</strong><span>只读</span></div>}
-            <div className="jasna-view-bar" role="group" aria-label="参数显示级别">{([["simple","简洁"],["advanced","高级"],["expert","专家"]] as const).map(([level,label]) => <button type="button" className="unity-btn" key={level} aria-pressed={view === level} onClick={() => { setView(level);if (!readOnly) localStorage.setItem("llmchat-jasna-view",level);if(level === "simple" && tab === "检测")setTab("模型"); }}>{label}</button>)}{renderInfo("参数显示级别", "简洁显示主要选择，高级显示更多功能，专家包含速度与排障配置。隐藏参数仍保留并按任务适用条件生效。", "简洁、高级、专家", "专家")}</div>
+            <div className="jasna-view-bar" role="group" aria-label="参数显示级别">{([["simple","简洁"],["advanced","高级"],["expert","专家"]] as const).map(([level,label]) => <button type="button" className="unity-btn" key={level} aria-pressed={view === level} onClick={() => { setView(level);if (!readOnly) localStorage.setItem("llmchat-jasna-view",level);if(level === "simple" && tab === "检测")setTab("模型"); }}>{label}</button>)}{renderInfo("参数显示级别", "简洁显示主要选择，高级显示更多功能，专家包含速度与排障配置。隐藏参数仍保留并按任务适用条件生效。", "简洁、高级、专家", "专家", false)}</div>
             <div className="jasna-tabs" role="tablist" aria-label="参数分类">{jasnaTabs.filter(name => view !== "simple" || name !== "检测").map(name => <button key={name} type="button" role="tab" id={numericId + "-tab-" + name} aria-controls={numericId + "-panel"} aria-selected={tab === name}
               onClick={() => setTab(name)}>{name}</button>)}</div>
             <div role="tabpanel" id={numericId + "-panel"} aria-labelledby={numericId + "-tab-" + tab}>

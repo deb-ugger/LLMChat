@@ -493,9 +493,9 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   return <section className="jasna-page" aria-label="Jasna">
     <header className="jasna-toolbar">
       <strong>Jasna</strong>
-      <label className="jasna-mode">任务方式{renderInfo("任务方式", "文件导出保存图片或视频结果；流媒体只播放视频，不输出处理后的文件，并且不支持 LTX。性能测试从独立入口运行。", "文件导出、流媒体播放", "文件导出")}<select aria-label="处理方式" value={options.operation ?? "process"} disabled={busy}
+      <label className="jasna-mode">{renderInfo("任务方式", "文件导出保存图片或视频结果；流媒体只播放视频，不输出处理后的文件，并且不支持 LTX。性能测试从独立入口运行。", "文件导出、流媒体播放", "文件导出")}<select aria-label="处理方式" value={options.operation ?? "process"} disabled={busy}
         onChange={event => setOptions(previous => ({ ...previous, operation: event.target.value as JasnaOptions["operation"] }))}>
-        <option value="process">文件导出</option><option value="stream">流媒体播放</option>
+        <option value="process" data-tooltip="处理图片或视频，并将结果保存为文件。">文件导出</option><option value="stream" data-tooltip="实时播放处理后的视频，支持 BasicVSR++。">流媒体播放</option>
       </select></label>
       <div className="jasna-toolbar-tools">
         <button type="button" className="unity-btn" aria-pressed={benchmarkPage} disabled={busy} onClick={() => { setBenchmarkPage(value => !value); setSettingsPage(false); }}>性能测试</button>
@@ -529,14 +529,14 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
           {settingsPage ? <div className="jasna-settings">        <details className="jasna-settings-card" open>
           <summary className="jasna-card-head"><h3>官方程序与授权</h3></summary>
           <div className="jasna-card-body">
-            <label><span className="jasna-label-row">选择程序{renderInfo("选择程序", "选择官方 Jasna Release 所在目录，目录内必须包含 jasna.exe 及配套资源。模型运行和授权由该程序负责。")}</span><select aria-label="选择 Jasna 程序" value={config.executable || ""} title={config.executable}
+            <label>{renderInfo("选择程序", "选择官方 Jasna Release 所在目录，目录内必须包含 jasna.exe 及配套资源。模型运行和授权由该程序负责。")}<select aria-label="选择 Jasna 程序" value={config.executable || ""} title={config.executable}
               disabled={busy || checking || selectingProgram || !loaded} onFocus={() => void refreshInstallations()} onPointerDown={() => void refreshInstallations()}
               onChange={event => void chooseRuntime("executable", event.target.value)}>
               {!config.executable && <option value="" disabled>尚未选择程序</option>}
               {[...new Set([...programs, config.executable].filter(Boolean))].map(program => <option key={program} value={program}>{program}</option>)}
               <option value="__manual__">自己选目录…</option>
             </select></label>
-            <label><span className="jasna-label-row">Jasna 程序路径{renderInfo("Jasna 程序路径", "官方 Jasna 可执行文件的绝对路径。修改此项会覆盖自动发现的程序选择，不会移动程序或资源。")}</span><input aria-label="Jasna 程序路径" value={config.executable} title={config.executable} disabled={busy || checking || selectingProgram}
+            <label>{renderInfo("Jasna 程序路径", "官方 Jasna 可执行文件的绝对路径。修改此项会覆盖自动发现的程序选择，不会移动程序或资源。")}<input aria-label="Jasna 程序路径" value={config.executable} title={config.executable} disabled={busy || checking || selectingProgram}
               onChange={event => changeConfig({ executable: event.target.value })} /></label>
             <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || !config.executable}
               onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方界面</button></div>
@@ -549,12 +549,12 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
               <button type="button" className="unity-btn" disabled={busy || checking || !loaded} onClick={() => void officialQuery("help")}>官方 CLI 帮助</button>
               <button type="button" className="unity-btn" disabled={busy || checking || !loaded} onClick={() => void officialQuery("activation-status")}>授权与设备详情</button>
             </div>
-            <label><span className="jasna-label-row">许可证码{renderInfo("许可证码", "提交到官方程序进行激活，不写入本地处理历史和保存配置。不同支持者模型的可用性由官方授权判定。", "官方颁发的许可证码", "不保存，需手动输入")}</span><input aria-label="许可证码" type="password" autoComplete="off" value={licenseCode} disabled={busy || checking} onChange={event => setLicenseCode(event.target.value)} /></label>
-            <label><span className="jasna-label-row">激活方式{renderInfo("激活方式", "个人电脑由官方判断离线授权能力；租用或共享电脑选择在线验证。该选择随许可证码一起提交官方。", "个人电脑、租用或共享电脑", "个人电脑")}</span><select aria-label="激活方式" value={online ? "online" : "personal"} disabled={busy || checking} onChange={event => setOnline(event.target.value === "online")}>
-              <option value="personal">个人电脑（由官方判断离线能力）</option><option value="online">租用或共享电脑（在线验证）</option></select></label>
+            <label>{renderInfo("许可证码", "提交到官方程序进行激活，不写入本地处理历史和保存配置。不同支持者模型的可用性由官方授权判定。", "官方颁发的许可证码", "不保存，需手动输入")}<input aria-label="许可证码" type="password" autoComplete="off" value={licenseCode} disabled={busy || checking} onChange={event => setLicenseCode(event.target.value)} /></label>
+            <label>{renderInfo("激活方式", "个人电脑由官方判断离线授权能力；租用或共享电脑选择在线验证。该选择随许可证码一起提交官方。", "个人电脑、租用或共享电脑", "个人电脑")}<select aria-label="激活方式" value={online ? "online" : "personal"} disabled={busy || checking} onChange={event => setOnline(event.target.value === "online")}>
+              <option value="personal" data-tooltip="由官方程序判断个人电脑的离线授权能力。">个人电脑（由官方判断离线能力）</option><option value="online" data-tooltip="通过在线验证使用租用或共享电脑的授权。">租用或共享电脑（在线验证）</option></select></label>
             <button type="button" className="unity-btn" disabled={busy || checking || !licenseCode.trim()} onClick={() => void officialQuery("activate")}>提交官方激活</button>
             <details className="jasna-dispatch" open><summary>调度环境</summary>
-              <label><span className="jasna-label-row">Python{renderInfo("Python", "运行本地调度脚本的 Python，需要 NumPy 与 Pillow 等脚本依赖。实际 GPU 推理由官方 Jasna 负责，与此处的 Python 环境分开。")}</span>
+              <label>{renderInfo("Python", "运行本地调度脚本的 Python，需要 NumPy 与 Pillow 等脚本依赖。实际 GPU 推理由官方 Jasna 负责，与此处的 Python 环境分开。")}
                 <PythonEnvironmentSelect className="jasna-python-select" aria-label="Python" value={config.python} paths={pythons} globalPython={globalPython}
                   disabled={busy || checking || selectingProgram || !loaded} onRefresh={() => void refreshInstallations()}
                   onChange={python => changeConfig({ python })} onBrowse={() => void chooseRuntime("python", "__manual__")} />
@@ -567,7 +567,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         <details className="jasna-settings-card" open>
           <summary className="jasna-card-head"><h3>输出位置</h3></summary>
           <div className="jasna-card-body">
-            <label><span className="jasna-label-row">结果目录{renderInfo("结果目录", "长期保存最终结果的目录，初始位置从软件目录开始。修改后保留用户指定位置，不移动已有结果；工作检查点目录另行配置。")}</span><input aria-label="结果目录" value={config.outputDirectory} title={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
+            <label>{renderInfo("结果目录", "长期保存最终结果的目录，初始位置从软件目录开始。修改后保留用户指定位置，不移动已有结果；工作检查点目录另行配置。")}<input aria-label="结果目录" value={config.outputDirectory} title={config.outputDirectory} disabled={busy} onChange={event => changeConfig({ outputDirectory: event.target.value })} /></label>
             <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy} onClick={() => void browse("outputDirectory")}>选择目录</button>
               <button type="button" className="unity-btn" disabled={!config.outputDirectory} onClick={() => void api.openPath(config.outputDirectory).catch(error => showAppNotice(String(error), "error"))}>打开目录</button></div>
           </div>

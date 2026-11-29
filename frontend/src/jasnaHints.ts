@@ -31,3 +31,24 @@ export function jasnaParameterHint(field: JasnaCliField, options: JasnaOptions, 
   if (parts.some(part => part.includes("区间编辑器") || part.includes("预览中"))) parts.push("区间编辑器和原生修复预览在官方界面中提供。");
   return parts.filter(Boolean).join("\n\n");
 }
+
+export function jasnaOptionHint(field: JasnaCliField, value: string, options: JasnaOptions): string {
+  if (field.type === "boolean") return "";
+  if (field.flag === "模型" || field.flag === "--restoration-model-name") {
+    const key = { basicvsrpp: "model_basicvsrpp", "ltx-basic": "model_ltx_distilled1", ltx: "model_ltx_distilled2",
+      "ltx-4step": "model_ltx_distilled4", "ltx-8step": "model_ltx_distilled", "ltx-undistilled": "model_ltx_undistilled" }[value];
+    if (key) return jasnaOfficialHint(key);
+  }
+  const descriptions: Record<string, Record<string, string>> = {
+    "文件冲突": { auto_rename: "自动更换输出文件名后保存结果。", overwrite: "用新结果覆盖已有输出文件。", skip: "已有输出文件时跳过当前文件。" },
+    "过时的进度": { ask: "由你选择如何处理与当前文件或参数不匹配的旧进度。", start_over: "保留旧工作目录，使用新的工作子目录从头处理。", skip: "保留旧进度并跳过当前文件。" },
+    "输出位置": { directory: "保存到 Jasna 设置中的结果目录。", input: "保存在输入文件所在的文件夹。" },
+    "队列完成后": { none: "队列完成后结束处理。", shutdown: "成功导出后倒计时 60 秒关闭电脑，倒计时期间可取消。", command: "成功导出后执行下方填写的自定义命令。" },
+    "视频解码器": { auto: "自动选择读取视频的方式。", vali: "使用 VALI 读取视频。", "pyav-hw": "使用 PyAV 硬件解码读取视频。", "pyav-sw": "使用 CPU 读取视频，适合排查硬件解码导致的打不开或画面损坏，速度较慢。" },
+    "--codec": { h264: "兼容性最好，文件较大。", hevc: "较小文件体积下提供优秀画质。", av1: "压缩率最高，需要较新的播放器；编码需要 NVIDIA RTX 40 或 AMD RX 7000 及更新的显卡。", source: "保留源视频的编解码器。" },
+    "--denoise": { none: "关闭修复区域降噪。", low: "轻度降低噪点和颗粒感，适合起步尝试。", medium: "中等程度降低噪点和颗粒感，适合起步尝试。", high: "强力平滑修复区域，可能丢失细节。" },
+    "--vr-mode": { auto: "遇到 VR 视频时自动开启 VR180 处理。", off: "将所有视频按普通视频处理。", sbs: "将所有视频按左右并排 VR180 分眼处理。", "sbs-fisheye": "按左右并排 VR180 分眼处理，并对马赛克使用鱼眼修复。", tb: "将所有视频按左眼在上的上下排列 VR180 处理。" },
+    "--log-level": { debug: "记录详细的调试信息，便于排查问题。", info: "记录常规处理进度和运行信息。", warning: "记录警告和错误信息。", error: "记录错误信息。" },
+  };
+  return descriptions[field.flag]?.[value] || jasnaParameterHint(field, options, field.label);
+}
