@@ -1,21 +1,43 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { cancelJasna, jasnaOperation, type JasnaConfig, type JasnaOptions, type JasnaResult } from "../jasna";
 import { readFileBytes } from "../localDocFile";
-import { useImageBlobUrl } from "./GameImageViewer";
+import { GameImageViewer, useImageBlobUrl } from "./GameImageViewer";
+import { useImageContextMenu } from "./ImageContextMenu";
 import { showAppNotice } from "./AppNotice";
+import "./JasnaImageWorkbench.css";
 
-function ImagePane({ path, label }: { path?: string; label: string }) {
+function ImagePane({ path, label, controls, onDelete, busy }: {
+  path?: string; label: string; controls?: ReactNode; onDelete?: () => void; busy: boolean;
+}) {
   const [blob, setBlob] = useState<Blob>(), [error, setError] = useState("");
+  const [view, setView] = useState<{ width: number; height: number }>();
+  const image = useRef<HTMLImageElement>(null);
   const url = useImageBlobUrl(blob);
+  const menu = useImageContextMenu({ extraItems: onDelete ? close => <button type="button" role="menuitem" disabled={busy}
+    onClick={() => { close();onDelete(); }}>删除候选</button> : undefined });
   useEffect(() => {
     let live = true; setBlob(undefined);setError("");
     if (path) void readFileBytes(path).then(bytes => { if (live) setBlob(new Blob([bytes])); })
       .catch(error => { if (live) setError(String(error)); });
     return () => { live = false; };
   }, [path]);
-  return <section className="jasna-image-pane"><h4>{label}</h4>{url ? <img src={url} alt={label} /> : <p className="hint">{error || (path ? "正在读取图片…" : "生成后查看候选结果")}</p>}</section>;
+  function enlarge() {
+    if (image.current?.naturalWidth) setView({ width: image.current.naturalWidth, height: image.current.naturalHeight });
+  }
+  return <section className="jasna-image-pane" aria-label={label}>
+    <header className="jasna-image-pane-header"><h4>{label}</h4>{controls}</header>
+    {url ? <button type="button" className="jasna-image-preview" aria-label={"放大" + label}
+      onDoubleClick={enlarge} onKeyDown={event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault();enlarge(); }
+      }} onContextMenu={event => menu.open(event, async () => blob!, path)}>
+      <img ref={image} src={url} alt={label} draggable={false} />
+    </button> : <p className="hint">{error || (path ? "正在读取图片…" : "生成后查看候选结果")}</p>}
+    {menu.element}
+    {view && blob && <GameImageViewer title={path?.split(/[\\/]/).at(-1) || label}
+      views={[{ ...view, label, src: blob }]} onClose={() => setView(undefined)} />}
+  </section>;
 }
 
 type Candidate = { input: string; seed: number; path: string; cacheKey: string };
@@ -26,8 +48,10 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
   const [seed, setSeed] = useState(String(options.seed)), [error, setError] = useState("");
   const [candidates, setCandidates] = useState<Candidate[]>([]), [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false), [status, setStatus] = useState("");
+  const [savedPaths, setSavedPaths] = useState<Record<string, string>>({});
   const task = useRef<{ id: string; cancelled: boolean } | undefined>(undefined);
-  const input = images[index], candidate = candidates.find(item => item.input === input && item.cacheKey === selected);
+  const input = images[index], currentCandidates = candidates.filter(item => item.input === input);
+  const candidate = currentCandidates.find(item => item.cacheKey === selected) || currentCandidates.at(-1);
   useEffect(() => { onRunningChange?.(busy);return () => onRunningChange?.(false); }, [busy, onRunningChange]);
   useEffect(() => () => { if (task.current) void cancelJasna(task.current.id).catch(console.error); }, []);
   function validateSeed() {
@@ -64,7 +88,22 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
     if (!candidate || busy) return;setBusy(true);
     try {
       const result = await jasnaOperation<JasnaResult>(config, "save-preview", { ...options, input: candidate.input, seed: candidate.seed, cacheKey: candidate.cacheKey });
+      setSavedPaths(previous => ({ ...previous, [candidate.cacheKey]: result.path }));
       setStatus(result.path);showAppNotice(result.skipped ? "已有文件，按策略跳过" : "所选候选已保存");
+    } catch (error) { showAppNotice(String(error), "error"); }
+    finally { setBusy(false); }
+  }
+  async function deleteCandidate() {
+    if (!candidate || busy) return;
+    setBusy(true);
+    try {
+      await jasnaOperation<JasnaResult>(config, "delete-preview", { cacheKey: candidate.cacheKey });
+      const remaining = currentCandidates.filter(item => item.cacheKey !== candidate.cacheKey);
+      const next = remaining.at(-1);
+      setCandidates(previous => previous.filter(item => item.cacheKey !== candidate.cacheKey));
+      setSelected(next?.cacheKey || "");
+      if (next) setSeed(String(next.seed));
+      setStatus("已删除候选");showAppNotice("已删除候选");
     } catch (error) { showAppNotice(String(error), "error"); }
     finally { setBusy(false); }
   }
@@ -86,10 +125,23 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
       <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !input} data-tooltip="新种子需完成一次官方图片处理；已生成的相同候选可直接复用缓存。候选先存入预览缓存，只有点击保存才导出到结果目录。" onClick={() => void generate()}>生成候选</button>
       {busy && task.current && <button type="button" className="unity-btn" onClick={() => void stop()}>停止生成</button>}
     </div>
-    <div className="jasna-image-comparison"><ImagePane path={input} label="原图" /><ImagePane path={candidate?.path} label="所选候选" /></div>
-    <div className="jasna-buttons jasna-candidates">{candidates.filter(item => item.input === input).map(item => <button type="button" className="unity-btn" key={item.cacheKey} disabled={busy}
-      aria-pressed={selected === item.cacheKey} onClick={() => { setSelected(item.cacheKey);setSeed(String(item.seed)); }}>种子 {item.seed}</button>)}</div>
+    <div className="jasna-image-comparison">
+      <ImagePane key={input} path={input} label="原图" busy={busy} />
+      <ImagePane key={candidate?.path || "empty"} path={candidate?.path} label="所选候选" busy={busy}
+        onDelete={candidate ? () => void deleteCandidate() : undefined}
+        controls={<select aria-label="候选结果" value={candidate?.cacheKey || ""} disabled={busy || !currentCandidates.length}
+          onChange={event => {
+            const item = currentCandidates.find(item => item.cacheKey === event.target.value)!;
+            setSelected(item.cacheKey);setSeed(String(item.seed));
+          }}>
+          {!currentCandidates.length && <option value="">暂无候选</option>}
+          {currentCandidates.map(item => <option key={item.cacheKey} value={item.cacheKey}>{item.seed}</option>)}
+        </select>} />
+    </div>
     <footer className="jasna-image-footer"><button type="button" className="unity-btn unity-btn-primary" disabled={busy || !candidate} onClick={() => void save()}>保存所选候选</button>
+      <button type="button" className="unity-btn" disabled={busy || !candidate}
+        onClick={() => candidate && void api.revealPath(savedPaths[candidate.cacheKey] || candidate.path)
+          .catch(error => showAppNotice(String(error), "error"))}>打开文件夹</button>
       <button type="button" className="unity-btn" disabled={busy} data-tooltip="官方 CLI 不提供蒙版视图。此入口打开官方程序，在其图片页进入原生交互界面，可查看官方检测蒙版。"
         onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>打开官方交互界面</button>
       <span role="status">{status}</span></footer>

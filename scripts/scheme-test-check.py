@@ -357,6 +357,18 @@ class JasnaContracts(unittest.TestCase):
             self.assertFalse(list(destination.parent.glob("*.tmp")))
             with self.assertRaisesRegex(ValueError,"编号"):
                 worker.process_jasna({**profile,"operation":"save-preview","cacheKey":"../../input"})
+            with self.assertRaisesRegex(ValueError,"编号"):
+                worker.process_jasna({**profile,"operation":"delete-preview","cacheKey":"../../input"})
+            remove = {**profile,"operation":"delete-preview","cacheKey":first["cacheKey"]}
+            worker.process_jasna(remove)
+            worker.process_jasna(remove)
+            self.assertFalse(Path(first["path"]).exists())
+            self.assertTrue(Path(other["path"]).is_file())
+            self.assertTrue(source.is_file())
+            self.assertEqual(destination.read_bytes(),b"old export")
+            with patch.object(worker,"run_jasna_command",side_effect=official) as run:
+                worker.process_jasna(profile)
+                self.assertEqual(run.call_count,1,"deleted candidates must be regenerated")
 
     def test_failed_preview_is_never_reused_as_a_completed_candidate(self):
         with tempfile.TemporaryDirectory() as directory:

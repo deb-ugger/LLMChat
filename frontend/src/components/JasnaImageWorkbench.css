@@ -1,0 +1,31 @@
+.jasna-image-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.jasna-image-pane-header > h4 { margin: 0; }
+.jasna-image-pane-header > select {
+  min-width: 0;
+  max-width: 60%;
+  min-height: var(--control-size);
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text);
+  font: inherit;
+}
+.jasna-image-preview {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.jasna-image-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body:has(.jasna-image-backdrop) .unity-original-viewer { z-index: 11001; }

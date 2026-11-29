@@ -358,10 +358,20 @@ def jasna_preview(profile):
     return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":logs}
 
 
-def jasna_save_preview(profile):
+def jasna_preview_path(profile):
     key = str(profile.get("cacheKey",""))
     if len(key)!=64 or any(char not in "0123456789abcdef" for char in key): raise ValueError("候选编号无效")
-    cached = jasna_state_directory(profile)/"image-previews"/(key+".png")
+    return jasna_state_directory(profile)/"image-previews"/(key+".png")
+
+
+def jasna_delete_preview(profile):
+    cached = jasna_preview_path(profile)
+    cached.unlink(missing_ok=True)
+    return {"path":str(cached),"paths":[],"log":"已删除候选"}
+
+
+def jasna_save_preview(profile):
+    cached = jasna_preview_path(profile)
     if not cached.is_file(): raise ValueError("候选文件不存在，请重新生成")
     source = Path(profile["input"])
     output, skipped = jasna_resolve_conflict(jasna_output_path(profile,source,True),source,1,profile.get("fileConflict","auto_rename"))
@@ -413,6 +423,7 @@ def process_jasna(profile):
     if operation == "queue-complete": return jasna_queue_complete(profile)
     if operation == "image-preview": return jasna_preview(profile)
     if operation == "save-preview": return jasna_save_preview(profile)
+    if operation == "delete-preview": return jasna_delete_preview(profile)
     if operation == "list-folder":
         source=Path(profile.get("input",""))
         if not source.is_absolute() or not source.is_dir(): raise ValueError("请选择存在的文件夹")
