@@ -11,6 +11,7 @@ mod clipboard;
 mod game_image_zip;
 mod download_files;
 mod local_file_actions;
+mod jasna_pixels;
 mod style_redraw;
 mod speech;
 mod unity_offline;
@@ -947,6 +948,7 @@ pub fn run() {
             read_game_performance,
             write_game_benchmark_image_details,
             read_game_benchmark_image_details,
+            jasna_pixels::compare_jasna_regions,
             read_jasna_session,
             write_jasna_session,
             open_game_benchmark_window,

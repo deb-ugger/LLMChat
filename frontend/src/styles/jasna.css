@@ -277,3 +277,5 @@ body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:
   :is(.jasna-page, .jasna-configuration) select.jasna-detector-select option[data-install]::checkmark { grid-column:3; }
 }
 @media(max-width:420px) { .jasna-resolved-value { grid-column:1; } }
+.jasna-comparison-card .jasna-region-warning { color:var(--warning); }
+.jasna-comparison-card .jasna-region-error { color:var(--danger); }

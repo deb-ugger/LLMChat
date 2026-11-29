@@ -6,6 +6,7 @@ import { gameDuration } from "../gameModelPerformance";
 import { jasnaRepairSummary } from "../jasna";
 import { readImageBenchmarkDetails, type ImageBenchmarkInput } from "../benchmark/imageBenchmarkHistory";
 import { buildJasnaImageComparisons, type JasnaComparisonArchive, type JasnaComparisonResult } from "../benchmark/jasnaImageComparisons";
+import { createJasnaRegionComparator, type JasnaPixelOutcome } from "../benchmark/jasnaRegionPixels";
 import { readFileBytes } from "../localDocFile";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { ImageBrowser } from "./ImageBrowser";
@@ -21,8 +22,8 @@ import "../styles/jasna.css";
 
 const nameOf=(path:string)=>path.split(/[/\\]/).at(-1)||path;
 
-function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=false,onParameters}:{
-  title:string;path?:string;sample:ImageBenchmarkInput;error?:string;subtitle?:string;showMasks:boolean;original?:boolean;onParameters?:()=>void;
+function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=false,pixels,onParameters}:{
+  title:string;path?:string;sample:ImageBenchmarkInput;error?:string;subtitle?:string;showMasks:boolean;original?:boolean;pixels?:JasnaPixelOutcome;onParameters?:()=>void;
 }) {
   const [picture,setPicture]=useState<{url:string;width:number;height:number}>(),[loadError,setLoadError]=useState("");
   useEffect(()=>{
@@ -37,8 +38,14 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
     return()=>{live=false;if(url)URL.revokeObjectURL(url);};
   },[path]);
   const canvas=useImageCanvasScroll({width:picture?.width??sample.width,height:picture?.height??sample.height,src:picture?.url,fitMax:8,maxZoom:8,fitInsetX:16,fitInsetY:16,resetKey:path});
+  const unchanged=pixels?.comparison?.regions.flatMap((region,index)=>region.changed?[]:[index+1]);
   return <article className="jasna-comparison-card" aria-label={title} data-kind={original?"original":"generated"}>
-    <header><div><strong>{title}</strong>{subtitle&&<span className="hint">{subtitle}</span>}</div>
+    <header><div><strong>{title}</strong>{subtitle&&<span className="hint">{subtitle}</span>}
+      {!original&&path&&!!sample.boxes?.length&&<span className={"hint"+(pixels?.error?" jasna-region-error":unchanged?.length?" jasna-region-warning":"")} role={pixels?.error?"alert":"status"}
+        data-tooltip="按原图与结果的 RGB 像素逐框对照；有改动只表示像素被写过，不代表已修复。">
+        {pixels?.error?"蒙版对照失败："+pixels.error:!pixels?"正在逐框比较…":unchanged?.length?"存在未检测到的蒙版区域：第 "+unchanged.join("、")+" 框（区域像素未变化）":"蒙版区域均有像素改动"}
+      </span>}
+    </div>
       {onParameters&&<button type="button" className="unity-btn" onClick={onParameters}>配置</button>}
     </header>
     <div className="image-canvas-viewer-frame">
@@ -49,7 +56,7 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
         {picture?<div className="image-canvas-scroll-track" style={{paddingInline:canvas.canvasPadding.padX,paddingBlock:canvas.canvasPadding.padY}}>
           <div ref={canvas.bitmap} className="image-canvas-stage" style={{width:picture.width*canvas.zoom,height:picture.height*canvas.zoom}}>
             <img src={picture.url} alt={title} draggable={false}/>
-            {showMasks&&sample.boxes&&<JasnaMaskOverlay boxes={sample.boxes} width={sample.width} height={sample.height}/>}
+            {showMasks&&sample.boxes&&<JasnaMaskOverlay boxes={sample.boxes} width={sample.width} height={sample.height} changed={original?undefined:pixels?.comparison?.regions.map(region=>region.changed)}/>}
           </div></div>:<p role={loadError||error?"alert":"status"}>{loadError||error||(path?"正在读取图片…":"没有原图路径")}</p>}
       </ImageCanvasViewport>
       {canvas.minimap&&(canvas.minimap.view.width+.5<canvas.minimap.mapW||canvas.minimap.view.height+.5<canvas.minimap.mapH)&&<ImageCanvasMinimap map={canvas.minimap} onNavigate={canvas.panToImagePoint}/>}
@@ -78,6 +85,15 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   const images=useMemo(()=>buildJasnaImageComparisons(archives??[]),[archives]);
   const filtered=useMemo(()=>images.filter(image=>nameOf(image.sample.file).toLowerCase().includes(search.toLowerCase())),[images,search]);
   const active=filtered.find(image=>image.id===selected)??filtered[0],activeIndex=filtered.findIndex(image=>image.id===active?.id);
+  const compareRegions=useMemo(()=>createJasnaRegionComparator(),[setup.queueId]);
+  const [pixelResults,setPixelResults]=useState<{image:typeof active;outcomes:JasnaPixelOutcome[]}>();
+  useEffect(()=>{
+    if(!active)return;
+    let live=true;
+    void compareRegions(active).then(outcomes=>{if(live)setPixelResults({image:active,outcomes});});
+    return()=>{live=false;};
+  },[active,compareRegions]);
+  const activePixels=pixelResults&&pixelResults.image===active?pixelResults.outcomes:undefined;
   const grid=useRef<HTMLDivElement>(null),[gridSize,setGridSize]=useState({width:0,height:0});
   useLayoutEffect(()=>{
     const element=grid.current;if(!element)return;
@@ -124,8 +140,8 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
         {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
       </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
         <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks}/>
-        {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks}
-          subtitle={`${result.outcome?.repair?jasnaRepairSummary(result.outcome.repair,result.outcome.outputs?.indexOf(result.path??"")):result.outcome?.reason||result.outcome?.status||result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
+        {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)}
+          subtitle={`${result.outcome?.status??result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
       </div>}
       </section>
     </ImageBrowser>}
