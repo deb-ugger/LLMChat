@@ -11,7 +11,7 @@
 .jasna-task-results-open { justify-self:start; margin-block:8px; }
 .game-benchmark-browser-fallback:has(.is-editing-images) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
 .game-benchmark-config-layout.is-editing-images { flex:1; grid-template-rows:auto minmax(260px, 1fr); min-block-size:min(600px, calc(100cqh - 140px)); }
-.is-jasna-config > .game-benchmark-config-list { max-block-size:150px; }
+.is-jasna-config.is-editing-images > .game-benchmark-config-list { max-block-size:150px; }
 .is-jasna-config > .game-benchmark-editor { min-block-size:0; overflow:visible; container-type:inline-size; }
 .is-jasna-config .game-benchmark-editor-head { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px 16px; margin:0; padding-block:12px; }
 .is-jasna-config .game-benchmark-editor-head > .game-benchmark-switch { grid-column:2; grid-row:1; }
