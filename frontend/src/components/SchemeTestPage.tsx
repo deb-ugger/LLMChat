@@ -51,7 +51,7 @@ function uniqueArchiveName(name: string, used: Set<string>) {
 
 function SchemeInspectionBadge({ value }: { value?: string }) {
   const detail = value || "待检查";
-  const ready = detail === "ComfyUI 接口就绪" || detail === "文件就绪";
+  const ready = detail === "ComfyUI 接口就绪" || detail === "文件就绪" || detail === "官方程序与授权就绪";
   const pending = detail === "检查中…";
   const label = ready ? "就绪" : pending || detail === "待检查" ? detail : "未就绪";
   return <span className="scheme-test-scheme-badge" data-tone={ready ? "ok" : pending ? "muted" : "warn"}
