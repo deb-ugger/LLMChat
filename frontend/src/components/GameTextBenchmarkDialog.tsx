@@ -954,11 +954,12 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
     const scroller = list.current;
     const selected = scroller?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!scroller || !selected) return;
+    if (editingImages) { scroller.scrollTop = 0; return; }
     const row = selected.getBoundingClientRect();
     const bounds = scroller.getBoundingClientRect();
     if (row.top < bounds.top) scroller.scrollTop -= bounds.top - row.top;
     else if (row.bottom > bounds.bottom) scroller.scrollTop += row.bottom - bounds.bottom;
-  }, [config?.id, index]);
+  }, [config?.id, index, editingImages]);
   const runStateOf = (id: string): "running" | "done" | "failed" | "stopped" | "idle" => {
     if (currentProgress?.configId === id && !completed?.has(id)) return "running";
     const run = latestRunByConfig?.get(id)?.run;
@@ -980,7 +981,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
     {step === "jasna" && <JasnaBenchmarkConfigHosts configs={configs} context={resultQueueId ? "task-" + resultQueueId : "draft"} locked={readOnly} started={started} onChange={(id, jasna) => update(id, config => ({ ...config, jasna }))} />}
     <ul ref={list} className="game-benchmark-config-list" aria-label="测试配置列表">
       {configs.map((item, itemIndex) => {
-        if (step === "jasna" && config && item.id !== config.id) return null;
+        if (editingImages && item.id !== config?.id) return null;
         const name = item.label || "配置 " + (itemIndex + 1);
         const state = runStateOf(item.id);
         return <li key={item.id} data-run={state}><button type="button" aria-pressed={item.id === config?.id}
@@ -1188,7 +1189,6 @@ function BenchmarkTaskView({ job, number, parameters, configs, changes, setConfi
       {editing && !started.size && !parameters.fixedSlots && <button type="button" className="unity-btn" disabled={saving || !template} onClick={() => {
         const config = { ...structuredClone(template), id: crypto.randomUUID(), label: "配置 " + (configs.length + 1), enabled: true };
         setConfigs(previous => [...previous, config]);
-        setExpanded(new Set([config.id]));
       }}>添加配置</button>}
     </div>
     <BenchmarkConfigCards step={job.step} configs={configs} setConfigs={setConfigs} readOnly={!editing || saving}
@@ -1706,7 +1706,6 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
               const config = capture(configs.length + 1);
               if (config.mosaic && sampleSettings) config.mosaic.selection = sampleSettings.selection;
               setConfigs(previous => [...previous, config]);
-              toggleConfig(config.id, true);
             }}>添加任务配置</button>
             <button type="button" className="unity-btn" disabled={!validRounds || serialized === savedQueue}
               onClick={() => {
