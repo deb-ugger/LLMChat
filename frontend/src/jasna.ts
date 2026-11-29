@@ -92,6 +92,21 @@ export async function processJasna(config: JasnaConfig, input: string, options: 
   return invoke<JasnaResult>("run_style_redraw", { ...argumentsFor(config), progress,
     profile: { ...config, ...options, ...task, input, promptId, engine: "jasna", operation: options.operation ?? "process" } });
 }
+export type JasnaBatchOutcome = Partial<JasnaResult> & { error?: string };
+export type JasnaBatchEvent = { id: string; running?: boolean; result?: JasnaBatchOutcome };
+export function processJasnaBatch(config: JasnaConfig, options: JasnaOptions,
+  jobs: { id: string; input: string; staleDecision?: "start_over" | "skip" }[], promptId: string,
+  onItem: (event: JasnaBatchEvent) => void, onProgress: (message: string) => void) {
+  const progress = new Channel<string>();
+  progress.onmessage = message => {
+    if (message.startsWith("JASNA_ITEM ")) onItem(JSON.parse(message.slice("JASNA_ITEM ".length)) as JasnaBatchEvent);
+    else onProgress(message);
+  };
+  return invoke<{ items: (JasnaBatchOutcome & { id: string })[] }>("run_style_redraw", {
+    ...argumentsFor(config), progress,
+    profile: { ...config, ...options, jobs, promptId, engine:"jasna", operation:"batch" },
+  });
+}
 export function cancelJasna(promptId: string) {
   return invoke<void>("cancel_mosaic_redraw", { promptId, comfyJobId: promptId, markerOnly: true });
 }

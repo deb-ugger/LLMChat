@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, saveJasnaConfig, queryJasna, jasnaCliFields, jasnaFieldEnabled, jasnaFieldBounds, jasnaFieldValue, type JasnaCliField, type JasnaConfig, type JasnaOptions, defaultJasnaOptions, planJasna, inspectJasnaModels, finishJasnaQueue, jasnaOperation, type JasnaModelStatus, type JasnaView } from "../jasna";
+import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, processJasnaBatch, type JasnaBatchEvent, saveJasnaConfig, queryJasna, jasnaCliFields, jasnaFieldEnabled, jasnaFieldBounds, jasnaFieldValue, type JasnaCliField, type JasnaConfig, type JasnaOptions, defaultJasnaOptions, planJasna, inspectJasnaModels, finishJasnaQueue, jasnaOperation, type JasnaModelStatus, type JasnaView } from "../jasna";
 import { fileStat, readFileBytes } from "../localDocFile";
 import { readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem as Item, type JasnaNumericField } from "../jasnaSession";
 import { registerAppCloseGuard } from "../appClose";
@@ -298,40 +298,103 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     const update = (id: string, patch: Partial<Item>) => setItems(previous => previous.map(item => item.id === id ? { ...item, ...patch } : item));
     let successful = 0;
     try {
-      for (const item of targets) {
-        if (current.controller.signal.aborted) break;
-        const promptId = crypto.randomUUID(); current.promptId = promptId;
-        const itemSettings = jasnaOptionsForInput(settings, jasnaCliFields, item.input, item.kind);
-        const started = performance.now(); setSelected(item.id);
-        const parameters = isJasnaImage(item.input) ? `SD 1.5 · ${settings.steps} 步 · 去噪 ${settings.strength} · 种子 ${settings.seed}`
-          : `${settings.model} · ${settings.secondary}`;
-        update(item.id, { state: "running", configuration: settings, outputDirectory: environment.outputDirectory, unchanged: undefined, error: undefined, output: undefined, outputs: undefined, log: undefined, parameters: (settings.operation ?? "process") + " · " + parameters });
-        setStatus("正在处理 · " + filename(item.input));
-        try {
-          let staleDecision: "start_over" | "skip" | undefined;
-          if (operation === "process" && item.kind !== "folder") {
-            const plan = await planJasna(environment, item.input, itemSettings, item.id);
+      if (operation === "process" && targets.length > 1 && targets.every(item => !item.kind)) {
+        const jobs: { id: string; input: string; staleDecision?: "start_over" | "skip" }[] = [];
+        for (const item of targets) {
+          if (current.controller.signal.aborted) break;
+          update(item.id, { state:"queued", configuration:settings, outputDirectory:environment.outputDirectory,
+            unchanged:undefined, error:undefined, output:undefined, outputs:undefined, log:undefined,
+            parameters:isJasnaImage(item.input) ? `process · SD 1.5 · ${settings.steps} 步 · 去噪 ${settings.strength} · 种子 ${settings.seed}` : `process · ${settings.model} · ${settings.secondary}` });
+          try {
+            const plan = await planJasna(environment, item.input, jasnaOptionsForInput(settings, jasnaCliFields, item.input), item.id);
             current.controller.signal.throwIfAborted();
-            if (plan.skipped) { update(item.id, { state: "skipped", log: "按文件冲突或进度策略跳过", output: undefined }); continue; }
+            if (plan.skipped) { update(item.id,{state:"skipped",log:"按文件冲突或进度策略跳过"}); continue; }
+            let staleDecision: "start_over" | "skip" | undefined;
             if (plan.stale && (settings.outdatedProgress ?? "ask") === "ask") {
-              const answer = await new Promise<"start_over" | "skip" | "cancel"> (resolve => setDecision({ text: filename(item.input) + "：" + (plan.reason ?? "旧进度已过时"), resolve }));
-              if (answer === "cancel") { current.controller.abort();update(item.id,{state:"stopped"});break; }
-              if (answer === "skip") { update(item.id,{state:"skipped",log:"保留旧进度并跳过"});continue; }
+              const answer = await new Promise<"start_over" | "skip" | "cancel">(resolve =>
+                setDecision({text:filename(item.input) + "：" + (plan.reason ?? "旧进度已过时"),resolve}));
+              if (answer === "cancel") { current.controller.abort(); break; }
+              if (answer === "skip") { update(item.id,{state:"skipped",log:"保留旧进度并跳过"}); continue; }
               staleDecision = answer;
             }
+            jobs.push({ id:item.id, input:item.input, staleDecision });
+          } catch (error) {
+            update(item.id,{state:current.controller.signal.aborted ? "stopped" : "failed",error:String(error)});
           }
-          const value = await processJasna(environment, item.input, itemSettings, promptId, message => {
-            if (!current.controller.signal.aborted) {
-              setStatus(filename(item.input) + " · " + message);
-              setItems(previous => previous.map(entry => entry.id === item.id ? { ...entry, log: ((entry.log ?? "") + message + "\n").slice(-65536) } : entry));
+        }
+        const completed = new Set<string>(), started = new Map<string, number>();
+        if (jobs.length && !current.controller.signal.aborted) {
+          current.promptId = crypto.randomUUID();
+          try {
+            const apply = (event: JasnaBatchEvent) => {
+              if (current.controller.signal.aborted || completed.has(event.id)) return;
+              const job = jobs.find(job => job.id === event.id); if (!job) return;
+              if (event.running) {
+                started.set(job.id, performance.now()); setSelected(job.id);
+                update(job.id,{state:"running"}); setStatus("正在处理 · " + filename(job.input));
+              }
+              if (event.result) {
+                completed.add(job.id);
+                const value = event.result;
+                if (!value.error && !value.skipped) successful++;
+                if (value.error) setResultsOpen(true);
+                update(job.id,{state:value.error ? "failed" : value.skipped ? "skipped" : "done",
+                  error:value.error, output:value.path || undefined, outputs:value.paths, log:value.log,
+                  unchanged:value.unchanged, seconds:started.has(job.id) ? (performance.now()-started.get(job.id)!)/1000 : undefined});
+              }
+            };
+            const result = await processJasnaBatch(environment, settings, jobs, current.promptId, apply, message => {
+              if (current.controller.signal.aborted) return;
+              setStatus(message);
+              setItems(previous => previous.map(entry => started.has(entry.id) && !completed.has(entry.id)
+                ? {...entry,log:((entry.log ?? "") + message + "\n").slice(-65536)} : entry));
+            });
+            current.controller.signal.throwIfAborted();
+            for (const item of result.items) apply({id:item.id,result:item});
+          } catch (error) {
+            for (const job of jobs) if (!completed.has(job.id))
+              update(job.id,{state:current.controller.signal.aborted ? "stopped" : "failed",error:String(error)});
+            if (!current.controller.signal.aborted) setResultsOpen(true);
+          }
+        } else if (current.controller.signal.aborted) {
+          for (const job of jobs) update(job.id,{state:"stopped"});
+        }
+      } else {
+        for (const item of targets) {
+          if (current.controller.signal.aborted) break;
+          const promptId = crypto.randomUUID(); current.promptId = promptId;
+          const itemSettings = jasnaOptionsForInput(settings, jasnaCliFields, item.input, item.kind);
+          const started = performance.now(); setSelected(item.id);
+          const parameters = isJasnaImage(item.input) ? `SD 1.5 · ${settings.steps} 步 · 去噪 ${settings.strength} · 种子 ${settings.seed}`
+            : `${settings.model} · ${settings.secondary}`;
+          update(item.id, { state: "running", configuration: settings, outputDirectory: environment.outputDirectory, unchanged: undefined, error: undefined, output: undefined, outputs: undefined, log: undefined, parameters: (settings.operation ?? "process") + " · " + parameters });
+          setStatus("正在处理 · " + filename(item.input));
+          try {
+            let staleDecision: "start_over" | "skip" | undefined;
+            if (operation === "process" && item.kind !== "folder") {
+              const plan = await planJasna(environment, item.input, itemSettings, item.id);
+              current.controller.signal.throwIfAborted();
+              if (plan.skipped) { update(item.id, { state: "skipped", log: "按文件冲突或进度策略跳过", output: undefined }); continue; }
+              if (plan.stale && (settings.outdatedProgress ?? "ask") === "ask") {
+                const answer = await new Promise<"start_over" | "skip" | "cancel"> (resolve => setDecision({ text: filename(item.input) + "：" + (plan.reason ?? "旧进度已过时"), resolve }));
+                if (answer === "cancel") { current.controller.abort();update(item.id,{state:"stopped"});break; }
+                if (answer === "skip") { update(item.id,{state:"skipped",log:"保留旧进度并跳过"});continue; }
+                staleDecision = answer;
+              }
             }
-          }, { jobId: item.id, staleDecision });
-          current.controller.signal.throwIfAborted();
-          if (!value.skipped) successful++;
-          update(item.id, { state: value.skipped ? "skipped" : "done", output: value.path || undefined, outputs: value.paths, unchanged: value.unchanged, log: value.log, seconds: (performance.now()-started)/1000 });
-        } catch (error) {
-          setResultsOpen(true);
-          update(item.id, { state: current.controller.signal.aborted ? "stopped" : "failed", error: String(error), seconds: (performance.now()-started)/1000 });
+            const value = await processJasna(environment, item.input, itemSettings, promptId, message => {
+              if (!current.controller.signal.aborted) {
+                setStatus(filename(item.input) + " · " + message);
+                setItems(previous => previous.map(entry => entry.id === item.id ? { ...entry, log: ((entry.log ?? "") + message + "\n").slice(-65536) } : entry));
+              }
+            }, { jobId: item.id, staleDecision });
+            current.controller.signal.throwIfAborted();
+            if (!value.skipped) successful++;
+            update(item.id, { state: value.skipped ? "skipped" : "done", output: value.path || undefined, outputs: value.paths, unchanged: value.unchanged, log: value.log, seconds: (performance.now()-started)/1000 });
+          } catch (error) {
+            setResultsOpen(true);
+            update(item.id, { state: current.controller.signal.aborted ? "stopped" : "failed", error: String(error), seconds: (performance.now()-started)/1000 });
+          }
         }
       }
       let action = String(latestSession.current.options.cli?.["--post-export-action"] || "none");

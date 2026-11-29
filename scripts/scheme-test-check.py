@@ -437,6 +437,186 @@ def model_checks(engine_filter=None):
         print(json.dumps(report,ensure_ascii=True),flush=True)
     if failures: raise RuntimeError("Model checks failed: " + ", ".join(failures))
 
+class JasnaBatchContracts(unittest.TestCase):
+    def setUp(self):
+        quiet=patch.object(worker,"emit");self.events=quiet.start();self.addCleanup(quiet.stop)
+
+    def profile(self, root, names, **extra):
+        jobs = []
+        for index, name in enumerate(names):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.suffix in worker.IMAGE_SUFFIXES: Image.new("RGB",(12,8),(22,44,66)).save(path)
+            else: path.write_bytes(b"original-video-" + str(index).encode())
+            jobs.append({"id":f"job-{index}","input":str(path)})
+        return {"executable":sys.executable,"stateDirectory":str(root/"state"),"outputDirectory":str(root/"out"),
+                "operation":"batch","model":"ltx","cli":{"--output-pattern":"{original}_restored.mp4"},"jobs":jobs,**extra}
+
+    def fake(self, commands, fail=None):
+        def run(command, directory, environment=None, on_line=None):
+            commands.append(command)
+            source=Path(command[command.index("--input")+1]);output=Path(command[command.index("--output")+1])
+            inputs=sorted(source.iterdir()) if source.is_dir() else [source]
+            for index, path in enumerate(inputs):
+                suffix=Path(command[command.index("--output-pattern")+1]).suffix if "--output-pattern" in command else ".mp4"
+                target=output/(path.stem+suffix) if source.is_dir() else output
+                if on_line: on_line(f"[{index+1}/{len(inputs)}] Processing {path.name} -> {target.name}")
+                if fail is not None and source.is_dir() and index == fail: return 1,"simulated item failure"
+                variants=int(command[command.index("--sd15-variants")+1]) if "--sd15-variants" in command else 1
+                for result in worker.jasna_variant_paths(target,variants):
+                    result.parent.mkdir(parents=True,exist_ok=True)
+                    if path.suffix==".png": Image.new("RGB",(12,8),(77,88,99)).save(result)
+                    else: result.write_bytes(b"restored-video")
+            return 0,"done"
+        return run
+
+    def test_mixed_batch_reuses_two_processes_and_maps_collisions_and_variants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            profile=self.profile(root,["a/same.jpg","b/same.png","one.mp4","two.mp4"],
+                cli={"--output-pattern":"{original}_restored.mp4","--sd15-variants":"2","--ltx-seed":"99"})
+            originals={job["input"]:Path(job["input"]).read_bytes() for job in profile["jobs"]}
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)), contextlib.redirect_stdout(io.StringIO()):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(commands),2)
+            self.assertTrue(all(Path(command[command.index("--input")+1]).name=="input" for command in commands))
+            image_args=commands[0];video_args=commands[1]
+            self.assertIn("--sd15-variants",image_args);self.assertNotIn("--ltx-seed",image_args)
+            self.assertIn("--ltx-seed",video_args);self.assertNotIn("--sd15-variants",video_args)
+            self.assertEqual(len(result["items"]),4)
+            self.assertEqual([Path(item["path"]).name for item in result["items"][:2]],["same_restored_v1.png","same_restored_1_v1.png"])
+            self.assertTrue(all(Path(path).is_file() for item in result["items"] for path in item["paths"]))
+            self.assertEqual(originals,{name:Path(name).read_bytes() for name in originals})
+            self.assertEqual(list((root/"state/batches").iterdir()),[])
+
+    def test_failed_image_keeps_completed_items_and_continues_untouched_items(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,["one.png","bad.png","three.png"])
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands,fail=1)), contextlib.redirect_stdout(io.StringIO()):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(commands),2)
+            self.assertTrue(Path(result["items"][0]["path"]).is_file())
+            self.assertIn("error",result["items"][1])
+            self.assertTrue(Path(result["items"][2]["path"]).is_file())
+            failed=profile["jobs"][1]
+            retry={**profile,**failed,"jobId":failed["id"],"operation":"process"}
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)), contextlib.redirect_stdout(io.StringIO()):
+                value=worker.process_jasna(retry)
+            self.assertTrue(Path(value["path"]).is_file())
+            self.assertEqual(list((root/"state/batches").iterdir()),[])
+
+    def test_ltx_retry_uses_original_batch_paths_and_checkpoint_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,["one.mp4","two.mp4"])
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands,fail=0)), contextlib.redirect_stdout(io.StringIO()):
+                result=worker.jasna_batch(profile)
+            self.assertIn("error",result["items"][0])
+            retry={**profile,**profile["jobs"][0],"jobId":"job-0","operation":"process"}
+            plan=worker.jasna_plan(retry)
+            self.assertTrue(plan["resume"])
+            batch=plan["batch"]
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)), contextlib.redirect_stdout(io.StringIO()):
+                value=worker.process_jasna(retry)
+            command=commands[0]
+            self.assertEqual(command[command.index("--input")+1],batch["input"])
+            self.assertEqual(command[command.index("--output")+1],batch["output"])
+            self.assertEqual(command[command.index("--working-directory")+1],plan["work"])
+            self.assertTrue(Path(value["path"]).is_file())
+            self.assertEqual(list((root/"state/batches").iterdir()),[])
+
+    def test_startup_failure_does_not_restart_for_each_item(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile=self.profile(Path(directory),["a.png","b.png","c.png"])
+            with patch.object(worker,"run_jasna_command",return_value=(1,"installation failed")) as run, contextlib.redirect_stdout(io.StringIO()):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(run.call_count,1)
+            self.assertTrue(all("启动失败" in item["error"] for item in result["items"]))
+
+
+    def test_cross_volume_copy_and_custom_work_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            profile=self.profile(root,["one.mp4","two.mp4"],cli={"--working-directory":str(root/"custom")})
+            commands=[]
+            with patch.object(worker.os,"link",side_effect=OSError("cross volume")), patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(commands),1)
+            self.assertTrue(all("error" not in item for item in result["items"]))
+            command=commands[0]
+            self.assertTrue(Path(command[command.index("--working-directory")+1]).is_relative_to(root/"custom"))
+
+    def test_segment_jobs_keep_individual_resume_behavior(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,["one.mp4","two.mp4"],cli={"--segments":"1-2"})
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(commands),2)
+            self.assertTrue(all("--segments" in command for command in commands))
+            self.assertTrue(all("error" not in item for item in result["items"]))
+
+    def test_process_reader_delivers_complete_utf8_lines(self):
+        received=[]
+        code,logs=worker.run_jasna_command([sys.executable,"-u","-c",
+            "import sys,time; data='[1/2] Processing 测试.png -> x.png\\nnext\\rfinal'.encode('utf-8'); "
+            "[(sys.stdout.buffer.write(bytes([byte])),sys.stdout.flush(),time.sleep(.001)) for byte in data]"],
+            Path(sys.executable).parent,on_line=received.append)
+        self.assertEqual(code,0)
+        self.assertEqual(received,["[1/2] Processing 测试.png -> x.png","next","final"])
+        self.assertIn("测试.png",logs)
+
+    def test_interrupted_batch_retries_in_one_process_with_same_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,["one.mp4","two.mp4"])
+            with patch.object(worker,"run_jasna_command",return_value=(1,"interrupted before first item")):
+                worker.jasna_batch(profile)
+            first=worker.jasna_plan({**profile,**profile["jobs"][0],"jobId":"job-0"})
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(commands),1)
+            command=commands[0]
+            self.assertEqual(command[command.index("--input")+1],str(Path(first["batch"]["input"]).parent))
+            self.assertEqual(command[command.index("--working-directory")+1],first["work"])
+            self.assertTrue(all("error" not in item for item in result["items"]))
+
+    def test_preexisting_single_file_checkpoints_are_not_relocated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,["one.mp4","two.mp4"])
+            plans=[]
+            for job in profile["jobs"]:
+                plan=worker.jasna_plan({**profile,**job,"jobId":job["id"]})
+                worker.jasna_write_manifest(plan,"running");plans.append(plan)
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                result=worker.jasna_batch(profile)
+            self.assertEqual(len(commands),2)
+            for command,plan,job in zip(commands,plans,profile["jobs"]):
+                self.assertEqual(command[command.index("--input")+1],job["input"])
+                self.assertEqual(command[command.index("--working-directory")+1],plan["work"])
+            self.assertTrue(all("error" not in item for item in result["items"]))
+
+    def test_folder_entry_batches_recursively_and_keeps_relative_output_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            profile=self.profile(root,["inputs/a.png","inputs/nested/b.png","inputs/movie.mp4"])
+            profile.update(input=str(root/"inputs"),operation="process",promptId="folder-job")
+            commands=[]
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake(commands)):
+                result=worker.process_jasna(profile)
+            self.assertEqual(len(commands),2)
+            self.assertEqual(len(result["paths"]),3)
+            output=root/"out/inputs_restored"
+            self.assertEqual(Path(result["path"]),output)
+            self.assertTrue((output/"a_restored.png").is_file())
+            self.assertTrue((output/"nested/b_restored.png").is_file())
+            self.assertFalse(any(call.args[1].startswith("JASNA_ITEM ") for call in self.events.call_args_list))
+
 if __name__ == "__main__":
     if "--models" in sys.argv:
         import argparse

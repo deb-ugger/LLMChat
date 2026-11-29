@@ -14,6 +14,7 @@ import shutil
 import uuid
 import re
 import shlex
+import codecs
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -74,22 +75,33 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm")
 
 
-def run_jasna_command(command, directory, secrets=(), environment=None):
+def run_jasna_command(command, directory, secrets=(), environment=None, on_line=None):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     tail = bytearray()
     started = time.monotonic()
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags, env=environment) as process:
+        callback_errors = []
         def drain():
+            decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            buffered = ""
+            def deliver(line):
+                for secret in secrets: line = line.replace(secret, "[许可证码]")
+                if line.strip() and not secrets: emit("status", line[-1200:], sys.__stdout__)
+                if on_line and not callback_errors:
+                    try: on_line(line)
+                    except Exception as error: callback_errors.append(error)
             while True:
                 chunk = os.read(process.stdout.fileno(), 4096)
                 if not chunk: break
                 tail.extend(chunk)
                 del tail[:-65536]
-                text = chunk.decode("utf-8", errors="replace")
-                for secret in secrets: text = text.replace(secret, "[许可证码]")
-                for line in text.replace("\r", "\n").splitlines()[-12:]:
-                    if line.strip() and not secrets: emit("status", line[-1200:], sys.__stdout__)
+                buffered += decoder.decode(chunk)
+                lines = buffered.replace("\r", "\n").split("\n")
+                buffered = lines.pop()[-65536:]
+                for line in lines: deliver(line)
+            buffered += decoder.decode(b"", final=True)
+            if buffered: deliver(buffered)
         reader = threading.Thread(target=drain)
         reader.start()
         while True:
@@ -99,6 +111,7 @@ def run_jasna_command(command, directory, secrets=(), environment=None):
             except subprocess.TimeoutExpired:
                 emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
         reader.join()
+        if callback_errors: raise callback_errors[0]
     logs = tail.decode("utf-8", errors="replace")
     for secret in secrets: logs = logs.replace(secret, "[许可证码]")
     return code, logs
@@ -275,17 +288,19 @@ def jasna_plan(profile):
         raise ValueError("fMP4 输出模板必须使用 .mp4 或 .mov 扩展名")
     skipped = False
     if not resume: output, skipped = jasna_resolve_conflict(output, source, variants, profile.get("fileConflict","auto_rename"))
-    generation = previous["generation"] if resume else uuid.uuid4().hex
+    batch = previous.get("batch") if previous and previous.get("state") != "done" and previous["signature"] == signature else None
+    generation = previous["generation"] if resume or batch else uuid.uuid4().hex
     work_root = Path(profile.get("cli",{}).get("--working-directory") or root / "work")
     if not work_root.is_absolute(): raise ValueError("工作目录必须为绝对路径")
-    work = Path(previous["work"]) if resume else work_root / generation
+    work = Path(previous["work"]) if resume or batch else work_root / generation
     return {"path":str(output),"stale":stale,"skipped":skipped,"resume":resume,"signature":signature,"generation":generation,
-            "work":str(work),"manifest":str(manifest),"variants":variants,"image":image,"resumable":resumable,"arguments":args}
+            "work":str(work),"manifest":str(manifest),"variants":variants,"image":image,"resumable":resumable,"arguments":args, **({"batch":batch} if batch else {})}
 
 
 def jasna_write_manifest(plan, state):
     path = Path(plan["manifest"]); path.parent.mkdir(parents=True,exist_ok=True)
     value = {key:plan[key] for key in ("path","signature","generation","work","resumable")}; value["state"]=state
+    if plan.get("batch"): value["batch"] = plan["batch"]
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value,ensure_ascii=True),encoding="utf-8");temporary.replace(path)
 
@@ -403,6 +418,174 @@ def jasna_video_command(profile, source, output, logs):
     return (logs + "\n" + command_logs)[-65536:]
 
 
+def jasna_publish_batch(plan):
+    batch = plan["batch"]
+    sources = jasna_variant_paths(Path(batch["output"]), plan["variants"])
+    if not all(path.is_file() for path in sources):
+        raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
+    targets = jasna_variant_paths(Path(plan["path"]), plan["variants"])
+    for source, target in zip(sources, targets):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name("." + target.name + ".jasna-batch-" + uuid.uuid4().hex + ".tmp")
+        try:
+            shutil.move(str(source), str(temporary)); temporary.replace(target)
+        finally: temporary.unlink(missing_ok=True)
+    return targets
+
+
+def jasna_release_batch_input(plan):
+    batch = plan.get("batch")
+    if not batch: return
+    Path(batch["input"]).unlink(missing_ok=True)
+    root = Path(batch["root"])
+    if not any((root / "input").iterdir()): shutil.rmtree(root)
+
+
+def jasna_batch(profile, *, report_items=True):
+    """Use the official folder CLI for compatible queue items, retaining per-item records."""
+    entries, results, reserved = [], {}, set()
+    def event(entry, **data):
+        if not report_items:
+            if data.get("running"): emit("status", "正在处理 · " + Path(entry["profile"]["input"]).name, sys.__stdout__)
+            return
+        emit("status", "JASNA_ITEM " + json.dumps({"id":entry["id"], **data}, ensure_ascii=True), sys.__stdout__)
+    for job in profile.get("jobs", []):
+        entry = {"id":job["id"], "profile":{**profile, **job, "operation":"process", "jobId":job["id"]}}
+        try:
+            plan = jasna_plan(entry["profile"])
+            entry["plan"] = plan
+            if plan.get("skipped"):
+                result = {"path":"", "paths":[], "log":"按文件冲突或进度策略跳过", "skipped":True}
+                results[entry["id"]] = result; event(entry, result=result); continue
+            if "manifest" not in plan: raise ValueError("旧进度与当前任务不一致，请先选择处理方式")
+            output = Path(plan["path"])
+            expected = lambda path: jasna_variant_paths(path, plan["variants"])
+            policy = profile.get("fileConflict", "auto_rename")
+            if not plan["resume"] and any(str(path).casefold() in reserved for path in expected(output)):
+                if policy == "skip":
+                    result = {"path":"", "paths":[], "log":"按文件冲突策略跳过", "skipped":True}
+                    results[entry["id"]] = result; event(entry, result=result); continue
+                if policy == "auto_rename":
+                    index = 1
+                    while any(path.exists() or str(path).casefold() in reserved for path in expected(output.with_stem(output.stem + f"_{index}"))): index += 1
+                    plan["path"] = str(output.with_stem(output.stem + f"_{index}"))
+            reserved.update(str(path).casefold() for path in expected(Path(plan["path"])))
+            entries.append(entry)
+        except Exception as error:
+            result = {"error":str(error)}
+            results[entry["id"]] = result; event(entry, result=result)
+
+    def single(entry):
+        event(entry, running=True)
+        try:
+            # Keep the reserved destination when previous batch items share a filename.
+            result = process_jasna({**entry["profile"], "_queuePlan":entry["plan"]})
+        except Exception as error: result = {"error":str(error)}
+        results[entry["id"]] = result; event(entry, result=result)
+
+    groups = {}
+    for entry in entries:
+        plan = entry["plan"]
+        if (plan["resume"] and not plan.get("batch")) or entry["profile"].get("cli", {}).get("--segments"):
+            single(entry); continue
+        args = list(plan["arguments"])
+        for flag in ("--output-pattern", "--working-directory"):
+            if flag in args:
+                index = args.index(flag); del args[index:index+2]
+        key = (plan["image"], Path(plan["path"]).suffix.lower(), tuple(args), plan.get("batch", {}).get("root"))
+        groups.setdefault(key, []).append(entry)
+    for (image, suffix, args, saved_root), group in groups.items():
+        if len(group) == 1:
+            single(group[0]); continue
+        root = Path(saved_root) if saved_root else jasna_state_directory(profile) / "batches" / uuid.uuid4().hex
+        inputs, outputs = root / "input", root / "output"
+        if saved_root and {path.name for path in inputs.iterdir()} != {Path(entry["plan"]["batch"]["input"]).name for entry in group}:
+            for entry in group: single(entry)
+            continue
+        requested_work = profile.get("cli", {}).get("--working-directory")
+        work = Path(group[0]["plan"]["work"]) if saved_root else Path(requested_work) / "jasna-batches" / root.name if requested_work else root / "work"
+        if not saved_root:
+            inputs.mkdir(parents=True); outputs.mkdir()
+        for index, entry in enumerate(group):
+            if saved_root:
+                jasna_write_manifest(entry["plan"], "running")
+                continue
+            source = Path(entry["profile"]["input"])
+            staged = inputs / (f"{index:08d}" + (".png" if image else source.suffix.lower()))
+            try:
+                if image and source.suffix.lower() != ".png":
+                    with Image.open(source) as original:
+                        pixels = original if original.mode in ("RGB","RGBA","L","LA","P","I","I;16") else original.convert("RGB")
+                        pixels.save(staged, "PNG", **{key:original.info[key] for key in ("exif","icc_profile") if key in original.info})
+                else:
+                    try: os.link(source, staged)
+                    except OSError:
+                        emit("status", "输入文件不能硬链接，正在准备批次副本：" + source.name, sys.__stdout__)
+                        shutil.copy2(source, staged)
+                plan = entry["plan"]
+                plan["work"] = str(work)
+                plan["batch"] = {"root":str(root), "input":str(staged), "output":str(outputs / (staged.stem + suffix))}
+                jasna_write_manifest(plan, "running")
+            except Exception as error:
+                staged.unlink(missing_ok=True)
+                result = {"error":"准备批次输入失败：" + str(error)}
+                results[entry["id"]] = result; event(entry, result=result)
+        pending = [entry for entry in group if entry["id"] not in results]
+        if not pending:
+            shutil.rmtree(root); continue
+        by_name = {Path(entry["plan"]["batch"]["input"]).name:entry for entry in pending}
+        active, item_log = None, []
+        def finish(entry, error=None):
+            if entry["id"] in results: return
+            plan = entry["plan"]
+            logs = "\n".join(item_log)[-65536:]
+            try:
+                if error: raise RuntimeError(error)
+                final_outputs = jasna_publish_batch(plan)
+                if not image:
+                    logs = jasna_video_command(entry["profile"], Path(entry["profile"]["input"]), final_outputs[0], logs)
+                jasna_write_manifest(plan, "done")
+                jasna_release_batch_input(plan)
+                result = {"path":str(final_outputs[0]), "paths":[str(path) for path in final_outputs],
+                          "log":logs, "unchanged":"No mosaics detected" in logs}
+            except Exception as failure:
+                jasna_write_manifest(plan, "failed")
+                result = {"error":str(failure), "log":logs}
+            results[entry["id"]] = result; event(entry, result=result)
+        def line_received(line):
+            nonlocal active, item_log
+            match = re.match(r"\[\d+/\d+\] Processing (.+?) -> ", line)
+            if match and match.group(1) in by_name:
+                if active is not None: finish(active)
+                active = by_name[match.group(1)]; item_log = []
+                event(active, running=True)
+            item_log.append(line)
+            if len(item_log) > 1200: del item_log[:600]
+        executable = Path(profile["executable"])
+        command = [str(executable), "--input",str(inputs), "--output",str(outputs), *args,
+                   "--output-pattern","{original}" + suffix]
+        if not image: command += ["--working-directory",str(work)]
+        if "--log-level" not in command: command += ["--log-level","info"]
+        decoder = profile.get("decoder", "auto")
+        if decoder not in ("auto","vali","pyav-hw","pyav-sw"): raise ValueError("无效的视频解码器")
+        try:
+            code, logs = run_jasna_command(command, executable.parent,
+                environment={**os.environ, "JASNA_DECODE_BACKEND":decoder, "PYTHONUNBUFFERED":"1"}, on_line=line_received)
+            if active is not None: finish(active, ("官方 Jasna 执行失败。" + logs[-6000:]) if code else None)
+            for entry in pending:
+                if entry["id"] in results: continue
+                if code and active is None:
+                    finish(entry, "官方 Jasna 启动失败。" + logs[-6000:])
+                elif code:
+                    # A bad image can stop the official folder loop; continue untouched queue items.
+                    single(entry)
+                else: finish(entry)
+        finally:
+            if all(results.get(entry["id"], {}).get("error") is None for entry in pending):
+                if root.exists(): shutil.rmtree(root)
+    return {"items":[{"id":job["id"], **results[job["id"]]} for job in profile.get("jobs", [])]}
+
+
 def process_jasna(profile):
     operation = profile.get("operation", "process")
     executable = Path(profile.get("executable", ""))
@@ -419,6 +602,7 @@ def process_jasna(profile):
         if code_value: logs = logs.replace(code_value, "[许可证码]")
         if code: raise RuntimeError("官方 Jasna 执行失败。" + logs[-6000:])
         return {"path": "", "paths": [], "log": logs}
+    if operation == "batch": return jasna_batch(profile)
     if operation == "models": return jasna_models(profile)
     if operation == "queue-complete": return jasna_queue_complete(profile)
     if operation == "image-preview": return jasna_preview(profile)
@@ -436,14 +620,15 @@ def process_jasna(profile):
         destination=Path(profile.get("outputDirectory",""))/(source.name+"_restored")
         if not destination.is_absolute() or destination.resolve().is_relative_to(source.resolve()): raise ValueError("输出目录不能位于输入文件夹内")
         files=[path for path in sorted(source.rglob("*")) if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES+VIDEO_SUFFIXES]
-        paths=[]
-        for path in files:
-            result=process_jasna({**profile,"input":str(path),"sameAsInput":False,"outputDirectory":str(destination/path.relative_to(source).parent),
-                "jobId":str(profile.get("jobId",profile.get("promptId","")))+":"+str(path.relative_to(source))})
-            paths.extend(result.get("paths",[]))
+        result=jasna_batch({**profile,"sameAsInput":False,"jobs":[{
+            "id":str(profile.get("jobId",profile.get("promptId","")))+":"+str(path.relative_to(source)),
+            "input":str(path),"outputDirectory":str(destination/path.relative_to(source).parent)} for path in files]},report_items=False)
+        paths=[path for item in result["items"] for path in item.get("paths",[])]
+        errors=[item["error"] for item in result["items"] if item.get("error")]
+        if errors: raise RuntimeError("文件夹中部分文件处理失败："+"\n".join(errors)[-6000:])
         return {"path":str(destination),"paths":paths,"skipped":not paths,"log":f"文件夹处理完成：{len(files)} 个文件"}
     if operation == "process":
-        plan=jasna_plan(profile)
+        plan=profile.get("_queuePlan") or jasna_plan(profile)
         if plan.get("skipped"): return {"path":plan["path"],"paths":[],"skipped":True,"log":"按策略跳过"}
         if plan.get("stale") and "manifest" not in plan: raise ValueError("旧进度与当前任务不一致，请选择重新开始或跳过")
         output=Path(plan["path"]);output.parent.mkdir(parents=True,exist_ok=True)
@@ -451,7 +636,8 @@ def process_jasna(profile):
         if "--working-directory" in args:
             index=args.index("--working-directory");del args[index:index+2]
         if not plan["image"]: args += ["--working-directory",plan["work"]]
-        command=[str(executable),"--input",str(source),"--output",str(output),*args]
+        batch = plan.get("batch")
+        command=[str(executable),"--input",batch["input"] if batch else str(source),"--output",batch["output"] if batch else str(output),*args]
         jasna_write_manifest(plan,"running")
     else:
         if operation == "stream" and (source.is_dir() or source.suffix.lower() in IMAGE_SUFFIXES): raise ValueError("流媒体仅支持单个视频")
@@ -468,11 +654,12 @@ def process_jasna(profile):
         if code: raise RuntimeError("官方 Jasna 执行失败。"+logs[-6000:])
         paths=[]
         if operation=="process":
-            expected=jasna_variant_paths(output,plan["variants"])
+            expected=jasna_publish_batch(plan) if plan.get("batch") else jasna_variant_paths(output,plan["variants"])
             paths=[str(path) for path in expected if path.is_file()]
             if len(paths)!=len(expected): raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
             if not plan["image"]: logs = jasna_video_command(profile,source,output,logs)
             jasna_write_manifest(plan,"done")
+            jasna_release_batch_input(plan)
         return {"path":paths[0] if paths else "","paths":paths,"log":logs,"unchanged":"No mosaics detected" in logs}
     except Exception:
         if operation=="process": jasna_write_manifest(plan,"failed")
