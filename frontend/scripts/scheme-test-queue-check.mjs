@@ -8,6 +8,25 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   const browse=()=>page.locator(".scheme-test-browser>.image-browser-list");
   const rows=()=>browse().locator(".scheme-test-tile");
   const queued=()=>queue().locator(".scheme-test-queue-item");
+  async function checkActiveHighlight(browser) {
+    const tiles=()=>browser().locator(".dataset-picker-images .scheme-test-tile");
+    const checkedBefore=await browser().getByRole("checkbox").evaluateAll(inputs=>inputs.filter(input=>input.checked).length);
+    for(const theme of ["paper","ink"]){
+      await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);await page.waitForTimeout(180);
+      for(const mode of ["列表","缩略图"]){
+        await browser().getByRole("button",{name:mode,exact:true}).click();
+        await tiles().first().locator(".training-dataset-sample").click();
+        await browser().getByRole("searchbox").focus();await page.mouse.move(0,0);
+        const active=await tiles().first().evaluate(tile=>({outline:getComputedStyle(tile).outlineStyle,width:getComputedStyle(tile).outlineWidth,background:getComputedStyle(tile.querySelector(".training-dataset-sample")).backgroundColor}));
+        assert.equal(active.outline,"solid");assert.equal(active.width,"2px");
+        assert.notEqual(active.background,await tiles().nth(1).locator(".training-dataset-sample").evaluate(button=>getComputedStyle(button).backgroundColor),theme+" "+mode+" highlights the active image even after focus moves away");
+        await tiles().nth(1).locator(".training-dataset-sample").click();assert.equal(await tiles().first().getAttribute("data-active"),"false");assert.equal(await tiles().nth(1).getAttribute("data-active"),"true");
+        assert.equal(await browser().locator('[data-active="true"]').count(),1);
+      }
+    }
+    assert.equal(await browser().getByRole("checkbox").evaluateAll(inputs=>inputs.filter(input=>input.checked).length),checkedBefore,"viewing an image does not change checked items");
+    await page.evaluate(()=>document.documentElement.dataset.theme="paper");await browser().getByRole("button",{name:"列表",exact:true}).click();
+  }
   async function cachedResults() {
     await page.evaluate(()=>window.closeSafely());
     return page.evaluate(()=>new Promise((resolve,reject)=>{
@@ -22,6 +41,7 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   }
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");
   await rows().first().waitFor();assert.equal(await rows().count(),48);assert.equal(await queued().count(),0);
+  await checkActiveHighlight(browse);
   await rows().first().locator(".training-dataset-sample").click();
   assert.equal(await page.getByRole("button",{name:"测试当前图",exact:true}).isDisabled(),true,"browsing alone never schedules a task");
   await rows().first().getByRole("checkbox").check();await rows().nth(1).getByRole("checkbox").check();
@@ -76,7 +96,7 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   await page.getByRole("button",{name:"Jasna 设置",exact:true}).waitFor();
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");
   const jasnaBrowse=()=>page.locator(".jasna-dataset-browser");
-  await jasnaBrowse().getByRole("checkbox").first().waitFor();await jasnaBrowse().getByRole("checkbox").first().check();
+  await jasnaBrowse().getByRole("checkbox").first().waitFor();await checkActiveHighlight(jasnaBrowse);await jasnaBrowse().getByRole("checkbox").first().check();
   await jasnaBrowse().getByRole("button",{name:"加入任务队列",exact:true}).click();assert.equal(await page.locator(".jasna-queue-item").count(),1);
   assert.match(await page.locator(".jasna-file").getAttribute("title"),/E:\/datasets\/set\/images\/hash-0.png/);
   assert.equal(await jasnaBrowse().getByRole("button",{name:"加入任务队列",exact:true}).isDisabled(),true);

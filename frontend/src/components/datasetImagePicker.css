@@ -8,6 +8,8 @@
 .dataset-picker-filter select { flex:1; min-width:0; max-width:180px; min-height:28px; padding:3px 6px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; }
 .dataset-picker-filter>span { color:var(--text-muted); }
 .dataset-picker-images .training-dataset-tile { position:relative; }
+.dataset-picker-images .training-dataset-tile[data-active=true] { outline:2px solid var(--signal); outline-offset:-2px; z-index:1; }
+.dataset-picker-images[data-layout] .training-dataset-tile[data-active=true] .training-dataset-sample { background:color-mix(in srgb,var(--signal) 12%,var(--bg-panel)); }
 .dataset-picker-images[data-layout=list] .training-dataset-sample { padding-inline-end:30px; }
 .dataset-picker-images[data-layout=thumbnails] .training-dataset-thumbnail img { object-fit:contain; }
 .dataset-picker-check { position:absolute; inset-block:0; inset-inline-end:6px; display:flex; align-items:center; margin:0; cursor:pointer; }
