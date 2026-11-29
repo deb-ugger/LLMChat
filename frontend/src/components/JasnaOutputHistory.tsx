@@ -14,6 +14,7 @@ import { showAppNotice } from "./AppNotice";
 import "../styles/jasna.css";
 
 const name = (path:string) => path.split(/[/\\]/).at(-1) || path;
+const recordName=(record:JasnaOutputRecord)=>record.previewPath===record.path ? name(record.input)+" · 种子 "+record.seed : name(record.path);
 const report = (error:unknown) => showAppNotice(String(error),"error");
 
 export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputRecord[];onRemove:(id:string)=>void;busy:boolean}) {
@@ -52,10 +53,10 @@ export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputR
     <div className="jasna-history-list">
       {!records.length && <p className="hint">生成的结果将保存在这里。</p>}
       {records.map(record=><article className="jasna-history-item" key={record.id} onContextMenu={event=>openMenu(event,record)}>
-        <button type="button" className="jasna-file" title={record.path} onClick={()=>void api.openPath(record.path).catch(report)}>{name(record.path)}</button>
+        <button type="button" className="jasna-file" title={record.path} onClick={()=>void api.openPath(record.path).catch(report)}>{recordName(record)}</button>
         <div className="jasna-file-meta"><span className={"jasna-type jasna-type-"+(isJasnaImage(record.input)?"image":"video")}>{isJasnaImage(record.input)?"图片":"视频"}</span>
           {record.seed !== undefined && <span>种子 {record.seed}</span>}
-          <button type="button" className="jasna-history-more" aria-label={name(record.path)+"的操作"} onClick={event=>openMenu(event,record)}>⋯</button></div>
+          <button type="button" className="jasna-history-more" aria-label={recordName(record)+"的操作"} onClick={event=>openMenu(event,record)}>⋯</button></div>
         {record.createdAt && <time dateTime={new Date(record.createdAt).toISOString()}>{new Date(record.createdAt).toLocaleString()}</time>}
       </article>)}
     </div>
@@ -103,7 +104,7 @@ export function JasnaHistoryWindow() {
   return <AuxiliaryWindowChrome title="Jasna 详细配置">
     <main className="jasna-history-window">
       {!record ? <p role={error?"alert":"status"}>{error || "正在读取配置…"}</p> : <>
-        <header className="jasna-history-metadata"><strong>{name(record.path)}</strong>
+        <header className="jasna-history-metadata"><strong>{recordName(record)}</strong>
           <p>输入：{record.input}</p><p>输出：{record.path}</p>
           {record.createdAt && <p>生成时间：{new Date(record.createdAt).toLocaleString()}</p>}
           {record.seed !== undefined && <p>本文件种子：{record.seed}</p>}

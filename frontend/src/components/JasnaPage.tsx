@@ -16,7 +16,8 @@ import { jasnaFieldPlacement, jasnaOptionsForInput, type JasnaTab } from "../jas
 import { readJasnaPresets, writeJasnaPresets, jasnaPresetOptions, saveJasnaPreset } from "../jasnaPresets";
 import { JasnaImageWorkbench } from "./JasnaImageWorkbench";
 import { JasnaOutputHistory } from "./JasnaOutputHistory";
-import { createJasnaOutputRecords, restoreJasnaHistory, type JasnaOutputRecord } from "../jasnaHistory";
+import { createJasnaOutputRecords, restoreJasnaHistory, rememberJasnaPreview, forgetJasnaPreview, type JasnaOutputRecord } from "../jasnaHistory";
+import { getFixedMenuPoint } from "../viewportLayout";
 import { useJasnaHistoryHost } from "../jasnaHistoryWindow";
 import { JasnaConfigurationPanel, createJasnaParameterControls, numericFields, numericSettings, numericError, type JasnaConfigurationProps } from "./JasnaConfigurationPanel";
 import "../styles/jasna.css";
@@ -137,6 +138,13 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     { ...item, state: "stopped", error: "上次处理未完成，可重新开始" } : item));
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.items.some(item => item.state === "running") ? "已恢复处理记录，未完成项可重新开始" : initial?.status ?? "");
   const [selected, setSelected] = useState(initial?.selected ?? "");
+  const queueMenu=useRef<HTMLDivElement>(null);
+  const [queueContext,setQueueContext]=useState<{id:string;x:number;y:number}>();
+  useEffect(()=>{
+    const menu=queueMenu.current;if(!queueContext || !menu)return;
+    menu.showPopover();const point=getFixedMenuPoint(queueContext.x,queueContext.y,menu.offsetWidth,menu.offsetHeight);
+    menu.style.left=point.x+"px";menu.style.top=point.y+"px";menu.querySelector<HTMLButtonElement>('button')?.focus();
+  },[queueContext]);
   const [history,setHistory] = useState<JasnaOutputRecord[]>(()=>restoreJasnaHistory(initial));
   const [viewer, setViewer] = useState<{ name: string; views: GameImageViews }>();
   const task = useRef<{ controller: AbortController; promptId?: string } | undefined>(undefined);
@@ -154,8 +162,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     const saved=saveJasnaPreset(presetStore,name,record.configuration);
     const next={...saved,selected:presetStore.selected};writeJasnaPresets(next);setPresetStore(next);
   }});
-  function rememberOutputs(input:string,paths:string[],configuration:JasnaOptions,source:"queue"|"interactive"="queue") {
-    const records=createJasnaOutputRecords(input,paths,configuration,source);
+  function rememberOutputs(input:string,paths:string[],configuration:JasnaOptions) {
+    const records=createJasnaOutputRecords(input,paths,configuration);
     if(records.length)setHistory(previous=>[...records,...previous]);
   }
   useEffect(() => { void saveJasnaSession(snapshot).catch(error => showAppNotice("保存 Jasna 处理记录失败：" + String(error), "error")); }, [snapshot]);
@@ -537,12 +545,15 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
           </div>
           <div className="jasna-queue-list">
             {!items.length && <p className="hint">添加图片、视频或文件夹。</p>}
-            {items.map(item => <article key={item.id} className="jasna-queue-item" data-selected={item.id === selected}>
+            {items.map(item => <article key={item.id} className="jasna-queue-item" data-selected={item.id === selected} onContextMenu={event=>{
+              event.preventDefault();event.stopPropagation();const rect=event.currentTarget.getBoundingClientRect();
+              setQueueContext({id:item.id,x:event.clientX || rect.left,y:event.clientY || rect.bottom});
+            }}>
               <button type="button" className="jasna-file" title={item.input} onClick={() => selectItem(item.id)}>{filename(item.input)}</button>
               <div className="jasna-file-meta"><span className={"jasna-type jasna-type-" + (item.kind ?? (isJasnaImage(item.input) ? "image" : "video"))}>{item.kind === "folder" ? "文件夹" : item.kind === "benchmark" ? "性能测试" : isJasnaImage(item.input) ? "图片" : "视频"}</span>
                 <span className="jasna-item-state">{states[item.state]}</span>{item.seconds !== undefined && <span>{item.seconds.toFixed(1)} 秒</span>}</div>
               {(isJasnaImage(item.input) || item.output) && <div className="jasna-buttons jasna-file-actions">
-                {isJasnaImage(item.input) && <button type="button" className="unity-btn" onClick={() => void preview(item, item.outputs?.[0] || item.output)}>对比</button>}
+                {isJasnaImage(item.input) && <button type="button" className="unity-btn" onClick={() => void preview(item, item.outputs?.[0] || item.output)}>查看</button>}
                 {item.output && <button type="button" className="unity-btn" onClick={() => void api.openPath(item.output!).catch(error => showAppNotice(String(error), "error"))}>打开结果</button>}
               </div>}
             </article>)}
@@ -660,7 +671,17 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       {status && <span className="jasna-run-status" role="status">{status}</span>}
     </footer>
     {decision && <div className="jasna-decision-backdrop"><section role="dialog" aria-modal="true" aria-label="过时的进度" className="jasna-decision"><h3>过时的进度</h3><p>{decision.text}</p><div className="jasna-buttons">{([["start_over","重新开始"],["skip","跳过"],["cancel","取消队列"]] as const).map(([answer,label]) => <button type="button" className="unity-btn" key={answer} onClick={() => { decision.resolve(answer);setDecision(undefined); }}>{label}</button>)}</div></section></div>}
-    {imageWorkbench && <JasnaImageWorkbench config={config} options={options} files={items.filter(item => isJasnaImage(item.input)).map(item => item.input)} onClose={() => setImageWorkbench(false)} onRunningChange={onRunningChange} onSaved={(input,path,configuration)=>rememberOutputs(input,[path],configuration,"interactive")} />}
+    <div ref={queueMenu} popover="auto" className="jasna-history-menu" role="menu" aria-label="文件队列操作">
+      <button type="button" role="menuitem" disabled={busy} onClick={()=>{
+        queueMenu.current?.hidePopover();if(!queueContext || busy)return;
+        const remaining=items.filter(item=>item.id!==queueContext.id);setItems(remaining);
+        if(selected===queueContext.id){setSelected(remaining[0]?.id ?? "");setResultIndex(0);}
+      }}>移除</button>
+    </div>
+    {imageWorkbench && <JasnaImageWorkbench config={config} options={options} files={items.filter(item => isJasnaImage(item.input)).map(item => item.input)} onClose={() => setImageWorkbench(false)} onRunningChange={onRunningChange}
+      onGenerated={candidate=>setHistory(previous=>rememberJasnaPreview(previous,candidate))}
+      onSaved={(candidate,path)=>setHistory(previous=>rememberJasnaPreview(previous,candidate,path))}
+      onDeleted={candidate=>setHistory(previous=>forgetJasnaPreview(previous,candidate.cacheKey))} />}
     {viewer && <GameImageViewer title={viewer.name} views={viewer.views} initialIndex={viewer.views.length > 1 ? 1 : 0} onClose={() => setViewer(undefined)} />}
   </section>;
 }

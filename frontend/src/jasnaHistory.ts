@@ -2,7 +2,7 @@ import { isJasnaImage, jasnaCliFields, jasnaFieldEnabled, jasnaFieldValue, type 
 import type { JasnaSession } from "./jasnaSession";
 
 export type JasnaOutputRecord = { id: string; input: string; path: string; createdAt?: number; seed?: number; generationSeed?:number;
-  configuration?: JasnaOptions; source: "queue" | "interactive"; legacy?: boolean };
+  configuration?: JasnaOptions; source: "queue" | "interactive"; legacy?: boolean; previewKey?:string; previewPath?:string };
 
 const represented = new Set(["--sd15-steps", "--sd15-strength", "--sd15-seed", "--restoration-model-name", "--secondary-restoration"]);
 export function snapshotJasnaConfiguration(options: JasnaOptions, input: string): JasnaOptions {
@@ -47,5 +47,17 @@ export function restoreJasnaHistory(session?: JasnaSession | null): JasnaOutputR
   if (session?.history) return session.history;
   return (session?.items ?? []).filter(item => item.state === "done" && item.kind !== "benchmark")
     .flatMap(item => createJasnaOutputRecords(item.input, item.outputs?.length ? item.outputs : item.output ? [item.output] : [], item.configuration, "queue", undefined, true));
+}
+
+export function rememberJasnaPreview(records:JasnaOutputRecord[],candidate:{input:string;path:string;cacheKey:string;configuration:JasnaOptions},savedPath?:string) {
+  const existing=records.find(record=>record.source==="interactive" && record.previewKey===candidate.cacheKey);
+  if(existing) return savedPath && existing.path!==savedPath
+    ? records.map(record=>record.id===existing.id?{...record,path:savedPath}:record) : records;
+  const [record]=createJasnaOutputRecords(candidate.input,[savedPath ?? candidate.path],candidate.configuration,"interactive");
+  return [{...record,previewKey:candidate.cacheKey,previewPath:candidate.path},...records];
+}
+
+export function forgetJasnaPreview(records:JasnaOutputRecord[],cacheKey:string) {
+  return records.filter(record=>!(record.source==="interactive" && record.previewKey===cacheKey && record.path===record.previewPath));
 }
 

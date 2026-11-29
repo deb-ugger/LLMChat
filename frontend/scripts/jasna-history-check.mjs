@@ -17,4 +17,15 @@ const legacy=history.restoreJasnaHistory({items:[{input:"E:/input/a.png",state:"
 assert.equal(legacy.length,1);assert.equal(legacy[0].createdAt,undefined);assert.equal(legacy[0].legacy,true);
 assert.deepEqual(history.restoreJasnaHistory({items:[],history:records}),records);
 assert.deepEqual(history.restoreJasnaHistory({items:[{state:"done",output:"E:/out/old.png"}],history:[]}),[]);
+const candidate={input:'E:/input/a.png',path:'E:/cache/one.png',cacheKey:'one',configuration:{...options,seed:7}};
+let previews=history.rememberJasnaPreview([],candidate);
+assert.equal(previews.length,1);assert.equal(previews[0].path,candidate.path);assert.equal(previews[0].configuration.seed,7);
+const recordId=previews[0].id;
+assert.equal(history.rememberJasnaPreview(previews,candidate),previews,'cache reuse does not append duplicate history');
+previews=history.rememberJasnaPreview(previews,candidate,'E:/out/export.png');
+assert.equal(previews.length,1);assert.equal(previews[0].id,recordId);assert.equal(previews[0].path,'E:/out/export.png');
+assert.equal(history.forgetJasnaPreview(previews,'one').length,1,'deleting a preview keeps its exported history');
+assert.equal(history.rememberJasnaPreview(previews,candidate)[0].path,'E:/out/export.png');
+const cached=history.rememberJasnaPreview([],candidate);
+assert.deepEqual(history.forgetJasnaPreview(cached,'one'),[],'deleting an unsaved candidate removes its stale cache entry');
 console.log("Jasna history checks passed: immutable effective parameter snapshots, per-file image and LTX seeds, legacy migration, and independent history retention.");

@@ -42,9 +42,11 @@ function ImagePane({ path, label, controls, onDelete, busy }: {
 }
 
 type Candidate = { input: string; seed: number; path: string; cacheKey: string; configuration:JasnaOptions };
-export function JasnaImageWorkbench({ config, options, files, onClose, onRunningChange, onSaved }: {
+export function JasnaImageWorkbench({ config, options, files, onClose, onRunningChange, onGenerated, onSaved, onDeleted }: {
   config: JasnaConfig; options: JasnaOptions; files: string[]; onClose: () => void; onRunningChange?: (running: boolean) => void;
-  onSaved?:(input:string,path:string,configuration:JasnaOptions)=>void;
+  onGenerated?:(candidate:Candidate)=>void;
+  onSaved?:(candidate:Candidate,path:string)=>void;
+  onDeleted?:(candidate:Candidate)=>void;
 }) {
   const [images, setImages] = useState([...new Set(files)]), [index, setIndex] = useState(0);
   const [seed, setSeed] = useState(String(options.seed)), [error, setError] = useState("");
@@ -78,6 +80,7 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
       const result = await jasnaOperation<JasnaResult>(config, "image-preview", { ...options, input, seed: number, promptId: current.id }, setStatus);
       if (!current.cancelled) {
         const item = { input, seed: number, path: result.path, cacheKey: result.cacheKey!, configuration };
+        onGenerated?.(item);
         setCandidates(previous => [...previous.filter(candidate => candidate.cacheKey !== item.cacheKey), item]);setSelected(item.cacheKey);setStatus("候选已生成，选择后保存");
       }
     } catch (error) { if (!current.cancelled) { setStatus("生成失败");showAppNotice(String(error), "error"); } }
@@ -92,7 +95,7 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
     try {
       const result = await jasnaOperation<JasnaResult>(config, "save-preview", { ...options, input: candidate.input, seed: candidate.seed, cacheKey: candidate.cacheKey });
       setSavedPaths(previous => ({ ...previous, [candidate.cacheKey]: result.path }));
-      if(!result.skipped)onSaved?.(candidate.input,result.path,candidate.configuration);
+      if(!result.skipped)onSaved?.(candidate,result.path);
       setStatus(result.path);showAppNotice(result.skipped ? "已有文件，按策略跳过" : "所选候选已保存");
     } catch (error) { showAppNotice(String(error), "error"); }
     finally { setBusy(false); }
@@ -102,6 +105,7 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
     setBusy(true);
     try {
       await jasnaOperation<JasnaResult>(config, "delete-preview", { cacheKey: candidate.cacheKey });
+      onDeleted?.(candidate);
       const remaining = currentCandidates.filter(item => item.cacheKey !== candidate.cacheKey);
       const next = remaining.at(-1);
       setCandidates(previous => previous.filter(item => item.cacheKey !== candidate.cacheKey));
