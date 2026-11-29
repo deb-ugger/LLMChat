@@ -506,6 +506,83 @@ class JasnaContracts(unittest.TestCase):
                 worker.process_jasna(profile)
                 self.assertEqual(run.call_count,1,"deleted candidates must be regenerated")
 
+    def test_interactive_variants_share_one_run_and_reuse_individual_caches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"image.png";Image.new("RGB",(8,8)).save(source)
+            profile={"executable":sys.executable,"operation":"image-preview-batch","input":str(source),"seed":111,
+                     "cli":{"--sd15-variants":"3"},"stateDirectory":str(root/"state")}
+            def official(command,cwd):
+                count=int(command[command.index("--sd15-variants")+1]);seed=int(command[command.index("--sd15-seed")+1])
+                for index,path in enumerate(worker.jasna_variant_paths(Path(command[command.index("--output")+1]),count)):
+                    Image.new("RGB",(8,8),(seed%256,index,0)).save(path)
+                return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=official) as run:
+                first=worker.process_jasna(profile);self.assertEqual(run.call_count,1);self.assertEqual(first["generated"],3)
+                self.assertEqual(run.call_args.args[0][run.call_args.args[0].index("--sd15-variants")+1],"3")
+                self.assertEqual([item["seed"] for item in first["candidates"]],[111,112,113])
+                self.assertEqual(len({item["cacheKey"] for item in first["candidates"]}),3)
+                self.assertTrue(all(Path(item["path"]).is_file() for item in first["candidates"]))
+                repeated=worker.process_jasna(profile);self.assertEqual(repeated["paths"],first["paths"]);self.assertEqual(repeated["generated"],0);self.assertEqual(run.call_count,1)
+                single=worker.process_jasna({**profile,"operation":"image-preview","seed":112})
+                self.assertEqual(single["cacheKey"],first["candidates"][1]["cacheKey"]);self.assertEqual(run.call_count,1)
+                shifted=worker.process_jasna({**profile,"seed":112});self.assertEqual(run.call_count,2);self.assertEqual(shifted["generated"],1)
+                command=run.call_args.args[0]
+                self.assertEqual(command[command.index("--sd15-seed")+1],"114")
+                self.assertEqual(command[command.index("--sd15-variants")+1],"1")
+                self.assertEqual([item["seed"] for item in shifted["candidates"]],[112,113,114])
+            saved=worker.process_jasna({**profile,"operation":"save-preview","outputDirectory":str(root/"exports"),"cacheKey":first["candidates"][1]["cacheKey"]})
+            self.assertTrue(Path(saved["path"]).is_file())
+            self.assertEqual(list((root/"state/image-previews").glob("*.partial*.png")),[])
+
+    def test_interactive_variants_check_count_and_last_seed_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source=Path(directory)/"image.png";Image.new("RGB",(8,8)).save(source)
+            profile={"executable":sys.executable,"input":str(source),"stateDirectory":str(Path(directory)/"state"),"seed":4294967293,"cli":{"--sd15-variants":"3"}}
+            def official(command,cwd):
+                for path in worker.jasna_variant_paths(Path(command[command.index("--output")+1]),3):Image.new("RGB",(8,8)).save(path)
+                return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=official):
+                value=worker.jasna_preview_batch(profile)
+            self.assertEqual([item["seed"] for item in value["candidates"]],[4294967293,4294967294,4294967295])
+            with patch.object(worker,"run_jasna_command") as run:
+                for count,seed in ((0,0),(9,0),(1.5,0),(3,4294967295),(1,-1),(1,4294967296)):
+                    with self.subTest(count=count,seed=seed),self.assertRaises(ValueError):
+                        worker.jasna_preview_batch({**profile,"seed":seed,"cli":{"--sd15-variants":str(count)}})
+                run.assert_not_called()
+
+    def test_preview_reuses_results_when_only_non_result_settings_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"image.png";Image.new("RGB",(8,8)).save(source)
+            profile={"executable":sys.executable,"input":str(source),"seed":111,"cli":{"--sd15-variants":"2"},"stateDirectory":str(root/"state")}
+            def official(command,cwd):
+                for path in worker.jasna_variant_paths(Path(command[command.index("--output")+1]),2):Image.new("RGB",(8,8)).save(path)
+                return 0,"done"
+            with patch.object(worker,"run_jasna_command",side_effect=official) as run:
+                first=worker.jasna_preview_batch(profile)
+                unrelated={**profile,"model":"ltx","decoder":"pyav-sw","fileConflict":"overwrite","outputDirectory":str(root/"different-export"),
+                           "cli":{**profile["cli"],"--device":"cuda:1","--batch-size":"8","--log-level":"debug","--no-progress":True,
+                                  "--output-pattern":"changed_{original}","--codec":"av1","--detection-score-threshold":"0.35"}}
+                reused=worker.jasna_preview_batch(unrelated)
+                self.assertEqual(reused["generated"],0);self.assertEqual(reused["paths"],first["paths"]);self.assertEqual(run.call_count,1)
+                for flag,value in (("--sd15-steps","40"),("--sd15-strength","0.5"),("--sd15-freeu",False),
+                                   ("--detection-model","lada-yolo-v4"),("--detection-score-threshold","0.5"),("--fp16",False)):
+                    with self.subTest(flag=flag):
+                        changed=worker.jasna_preview_batch({**profile,"cli":{**profile["cli"],flag:value}})
+                        self.assertEqual(changed["generated"],2)
+                self.assertEqual(run.call_count,7)
+
+    def test_incomplete_variant_batch_is_not_cached_and_partial_files_are_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"image.png";Image.new("RGB",(8,8)).save(source)
+            profile={"executable":sys.executable,"input":str(source),"seed":5,"cli":{"--sd15-variants":"3"},"stateDirectory":str(root/"state")}
+            def incomplete(command,cwd):
+                first=worker.jasna_variant_paths(Path(command[command.index("--output")+1]),3)[0]
+                Image.new("RGB",(8,8)).save(first)
+                return 0,"missing two variants"
+            with patch.object(worker,"run_jasna_command",side_effect=incomplete),self.assertRaisesRegex(RuntimeError,"失败"):
+                worker.jasna_preview_batch(profile)
+            self.assertEqual(list((root/"state/image-previews").glob("*.png")),[])
+
     def test_failed_preview_is_never_reused_as_a_completed_candidate(self):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/"input.png";Image.new("RGB",(8,8)).save(source)

@@ -449,16 +449,49 @@ def jasna_queue_complete(profile):
     return {"path":"","paths":[],"log":"队列完成操作已执行"}
 
 
-def jasna_preview(profile):
+def jasna_preview_parameters(profile):
+    values=jasna_values(profile);defaults={field["flag"]:field.get("default") for field in JASNA_SCHEMA}
+    def value(flag): return values.get(flag,defaults.get(flag))
+    detector=str(value("--detection-model"))
+    threshold=value("--detection-score-threshold")
+    if threshold is None: threshold=.25 if "yolo" in detector else .4 if detector in ("rfdetr-v6-large","rfdetr-vr-v1") else .35
+    return {"steps":int(float(value("--sd15-steps"))),"strength":float(value("--sd15-strength")),"seed":int(float(value("--sd15-seed"))),
+            "model":value("--image-restoration-model-name"),"freeu":value("--sd15-freeu"),"detector":detector,
+            "detectorPath":value("--detection-model-path"),"threshold":float(threshold),"fp16":value("--fp16")}
+
+
+def jasna_write_preview_index(plan):
+    path=plan["identity"];temporary=path.with_suffix("."+uuid.uuid4().hex+".tmp")
+    try: temporary.write_text(json.dumps({"cacheKey":plan["key"]}),encoding="utf-8");temporary.replace(path)
+    finally: temporary.unlink(missing_ok=True)
+
+
+def jasna_preview_plan(profile):
     source = Path(profile.get("input",""))
     if not source.is_file() or source.suffix.lower() not in IMAGE_SUFFIXES: raise ValueError("请选择图片")
     root = jasna_state_directory(profile) / "image-previews"
     cli = {**profile.get("cli",{}),"--sd15-variants":"1"}
     args = jasna_arguments({**profile,"cli":cli},image=True)
     executable = Path(profile["executable"])
-    key = hashlib.sha256(json.dumps({"source":str(source.resolve()),"mtime":source.stat().st_mtime_ns,"size":source.stat().st_size,
-        "program":str(executable),"programMtime":executable.stat().st_mtime_ns,"programSize":executable.stat().st_size,"args":args},sort_keys=True).encode()).hexdigest()
+    source_stat,program_stat=source.stat(),executable.stat()
+    context={"source":str(source.resolve()),"mtime":source_stat.st_mtime_ns,"size":source_stat.st_size,
+             "program":str(executable),"programMtime":program_stat.st_mtime_ns,"programSize":program_stat.st_size}
+    key = hashlib.sha256(json.dumps({**context,"args":args},sort_keys=True).encode()).hexdigest()
+    identity=root/("identity-"+hashlib.sha256(json.dumps({**context,"parameters":jasna_preview_parameters(profile)},sort_keys=True).encode()).hexdigest()+".json")
+    indexed=None
+    if identity.is_file():
+        indexed=json.loads(identity.read_text(encoding="utf-8")).get("cacheKey")
+        if not isinstance(indexed,str) or len(indexed)!=64 or any(char not in "0123456789abcdef" for char in indexed): raise ValueError("图片候选缓存索引无效")
+        if (root/(indexed+".png")).is_file(): key=indexed
     output = root / (key + ".png")
+    plan={"source":source,"root":root,"args":args,"executable":executable,"key":key,"output":output,"identity":identity}
+    if output.is_file() and indexed!=key: jasna_write_preview_index(plan)
+    return plan
+
+
+def jasna_preview(profile):
+    plan=jasna_preview_plan(profile)
+    source,root,args,executable,key,output=(plan[name] for name in ("source","root","args","executable","key","output"))
     if output.is_file(): return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":"使用已有候选"}
     root.mkdir(parents=True,exist_ok=True)
     partial = root / (key + ".partial.png")
@@ -468,7 +501,52 @@ def jasna_preview(profile):
     if code or not partial.is_file(): raise RuntimeError("官方图片候选生成失败。"+logs[-6000:])
     with Image.open(partial) as image: image.verify()
     partial.replace(output)
+    jasna_write_preview_index(plan)
     return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":logs}
+
+
+def jasna_preview_batch(profile):
+    values=jasna_values(profile)
+    try:
+        raw_count=float(values.get("--sd15-variants",1)); raw_seed=float(values["--sd15-seed"])
+        if not np.isfinite(raw_count) or not np.isfinite(raw_seed) or not raw_count.is_integer() or not raw_seed.is_integer(): raise ValueError()
+        count,seed=int(raw_count),int(raw_seed)
+    except (ValueError,TypeError): raise ValueError("变体数量和种子必须是整数") from None
+    if not 1 <= count <= 8: raise ValueError("变体数量范围为 1–8")
+    if not 0 <= seed <= 4294967295 or seed+count-1 > 4294967295:
+        raise ValueError("种子与变体数量组合超出范围，最后一个种子不能超过 4294967295")
+    plans=[]
+    for offset in range(count):
+        number=seed+offset
+        planned=jasna_preview_plan({**profile,"seed":number,"cli":{**profile.get("cli",{}),"--sd15-seed":str(number)}})
+        plans.append(planned)
+    missing=[index for index,plan in enumerate(plans) if not plan["output"].is_file()]
+    groups=[]
+    for index in missing:
+        if groups and index == groups[-1][-1]+1: groups[-1].append(index)
+        else: groups.append([index])
+    logs=[]
+    for group in groups:
+        first=group[0];plan=plans[first]
+        plan["root"].mkdir(parents=True,exist_ok=True)
+        partial=plan["root"]/(".batch-"+uuid.uuid4().hex+".partial.png")
+        group_profile={**profile,"seed":seed+first,"cli":{**profile.get("cli",{}),"--sd15-seed":str(seed+first),"--sd15-variants":str(len(group))}}
+        args=jasna_arguments(group_profile,image=True)
+        command=[str(plan["executable"]),"--input",str(plan["source"]),"--output",str(partial),*args]
+        if "--log-level" not in command: command += ["--log-level","info"]
+        expected=jasna_variant_paths(partial,len(group))
+        try:
+            code,log=run_jasna_command(command,plan["executable"].parent)
+            logs.append(log)
+            if code or not all(path.is_file() for path in expected): raise RuntimeError("官方图片候选生成失败。"+log[-6000:])
+            for path in expected:
+                with Image.open(path) as image: image.verify()
+            for index,path in zip(group,expected):
+                path.replace(plans[index]["output"]);jasna_write_preview_index(plans[index])
+        finally:
+            for path in [partial,*expected]: path.unlink(missing_ok=True)
+    candidates=[{"seed":seed+index,"path":str(plan["output"]),"cacheKey":plan["key"]} for index,plan in enumerate(plans)]
+    return {"path":candidates[0]["path"],"paths":[item["path"] for item in candidates],"candidates":candidates,"generated":len(missing),"log":"\n".join(logs)[-65536:] if logs else "使用已有候选"}
 
 
 def jasna_preview_path(profile):
@@ -705,6 +783,7 @@ def process_jasna(profile, cancel_path=None):
     if operation == "download-detector": return jasna_download_detector(profile, cancel_path)
     if operation == "queue-complete": return jasna_queue_complete(profile)
     if operation == "image-preview": return jasna_preview(profile)
+    if operation == "image-preview-batch": return jasna_preview_batch(profile)
     if operation == "save-preview": return jasna_save_preview(profile)
     if operation == "delete-preview": return jasna_delete_preview(profile)
     if operation == "list-folder":

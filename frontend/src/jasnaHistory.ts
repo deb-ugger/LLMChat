@@ -5,6 +5,12 @@ export type JasnaOutputRecord = { id: string; input: string; path: string; creat
   configuration?: JasnaOptions; source: "queue" | "interactive"; legacy?: boolean; previewKey?:string; previewPath?:string };
 
 const represented = new Set(["--sd15-steps", "--sd15-strength", "--sd15-seed", "--restoration-model-name", "--secondary-restoration"]);
+export function jasnaPreviewParameters(options:JasnaOptions) {
+  const value=(flag:string)=>jasnaFieldValue(jasnaCliFields.find(field=>field.flag===flag)!,options);
+  return {steps:Number(options.cli?.["--sd15-steps"]??options.steps),strength:Number(options.cli?.["--sd15-strength"]??options.strength),
+    seed:Number(options.cli?.["--sd15-seed"]??options.seed),model:value("--image-restoration-model-name"),freeu:value("--sd15-freeu"),
+    detector:value("--detection-model"),detectorPath:value("--detection-model-path"),threshold:Number(value("--detection-score-threshold")),fp16:value("--fp16")};
+}
 export function snapshotJasnaConfiguration(options: JasnaOptions, input: string): JasnaOptions {
   const result = structuredClone(options), image = isJasnaImage(input);
   result.fileConflict ??= "auto_rename"; result.outdatedProgress ??= "ask";
@@ -49,12 +55,12 @@ export function restoreJasnaHistory(session?: JasnaSession | null): JasnaOutputR
     .flatMap(item => createJasnaOutputRecords(item.input, item.outputs?.length ? item.outputs : item.output ? [item.output] : [], item.configuration, "queue", undefined, true));
 }
 
-export function rememberJasnaPreview(records:JasnaOutputRecord[],candidate:{input:string;path:string;cacheKey:string;configuration:JasnaOptions},savedPath?:string) {
+export function rememberJasnaPreview(records:JasnaOutputRecord[],candidate:{input:string;path:string;cacheKey:string;configuration:JasnaOptions;generationSeed?:number},savedPath?:string) {
   const existing=records.find(record=>record.source==="interactive" && record.previewKey===candidate.cacheKey);
   if(existing) return savedPath && existing.path!==savedPath
     ? records.map(record=>record.id===existing.id?{...record,path:savedPath}:record) : records;
   const [record]=createJasnaOutputRecords(candidate.input,[savedPath ?? candidate.path],candidate.configuration,"interactive");
-  return [{...record,previewKey:candidate.cacheKey,previewPath:candidate.path},...records];
+  return [{...record,generationSeed:candidate.generationSeed ?? record.generationSeed,previewKey:candidate.cacheKey,previewPath:candidate.path},...records];
 }
 
 export function forgetJasnaPreview(records:JasnaOutputRecord[],cacheKey:string) {

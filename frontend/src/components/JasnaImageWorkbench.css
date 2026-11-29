@@ -29,3 +29,15 @@
 }
 .jasna-image-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 body:has(.jasna-image-backdrop) .unity-original-viewer { z-index: 11001; }
+
+.jasna-workbench-toolbar { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px 18px; }
+.jasna-workbench-control { display:flex; flex-direction:column; gap:5px; min-width:0; font-size:var(--fs-caption); }
+.jasna-workbench-stepper { display:flex; align-items:center; gap:5px; }
+.jasna-image-workbench .jasna-workbench-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; width:var(--control-size); height:var(--control-size); padding:0; }
+.jasna-workbench-position { display:flex; align-items:center; gap:6px; white-space:nowrap; }
+.jasna-image-workbench .jasna-workbench-page input { width:54px; text-align:center; }
+.jasna-image-workbench .jasna-workbench-seed input { width:142px; text-align:center; }
+.jasna-workbench-control:has(.jasna-workbench-page)>label { width:54px; margin-inline-start:calc(var(--control-size) + 5px); text-align:center; }
+.jasna-workbench-control:has(.jasna-workbench-seed)>label { width:142px; margin-inline-start:calc(var(--control-size) + 5px); text-align:center; }
+.jasna-workbench-variants { width:86px; }
+.jasna-workbench-control .jasna-field-error { max-width:280px; }

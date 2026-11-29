@@ -28,4 +28,10 @@ assert.equal(history.forgetJasnaPreview(previews,'one').length,1,'deleting a pre
 assert.equal(history.rememberJasnaPreview(previews,candidate)[0].path,'E:/out/export.png');
 const cached=history.rememberJasnaPreview([],candidate);
 assert.deepEqual(history.forgetJasnaPreview(cached,'one'),[],'deleting an unsaved candidate removes its stale cache entry');
+const variantCandidate={...candidate,cacheKey:'variant-2',generationSeed:111,configuration:{...candidate.configuration,seed:112,cli:{...candidate.configuration.cli,'--sd15-variants':'3'}}};
+const variantRecord=history.rememberJasnaPreview([],variantCandidate)[0];assert.equal(variantRecord.seed,112);assert.equal(variantRecord.generationSeed,111);assert.equal(variantRecord.configuration.cli['--sd15-variants'],'3');
+const parameters=history.jasnaPreviewParameters(options);
+assert.deepEqual(history.jasnaPreviewParameters({...options,model:'basicvsrpp',decoder:'pyav-sw',fileConflict:'overwrite',cli:{...options.cli,'--sd15-variants':'8','--log-level':'debug','--no-progress':true,'--device':'cuda:1','--output-pattern':'new-name'}}),parameters);
+assert.notDeepEqual(history.jasnaPreviewParameters({...options,strength:.5}),parameters);
+assert.notDeepEqual(history.jasnaPreviewParameters({...options,cli:{...options.cli,'--sd15-freeu':false}}),parameters);
 console.log("Jasna history checks passed: immutable effective parameter snapshots, per-file image and LTX seeds, legacy migration, and independent history retention.");
