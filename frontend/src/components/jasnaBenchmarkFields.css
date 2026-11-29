@@ -5,8 +5,8 @@
 .jasna-task-outputs>div { display:flex; flex-wrap:wrap; gap:6px; }
 .jasna-task-outputs>.unity-btn { align-self:flex-start; }
 .jasna-task-output-error { color:var(--danger); font-size:var(--fs-caption); overflow-wrap:anywhere; }
-.game-benchmark-browser-fallback:has(.is-jasna-config) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
-.game-benchmark-config-layout.is-jasna-config { flex:1; grid-template-rows:auto minmax(260px, 1fr); min-block-size:min(600px, calc(100cqh - 140px)); }
+.game-benchmark-browser-fallback:has(.is-editing-images) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
+.game-benchmark-config-layout.is-editing-images { flex:1; grid-template-rows:auto minmax(260px, 1fr); min-block-size:min(600px, calc(100cqh - 140px)); }
 .is-jasna-config > .game-benchmark-config-list { max-block-size:150px; }
 .is-jasna-config > .game-benchmark-editor { min-block-size:0; overflow:visible; }
 .is-jasna-config .game-benchmark-editor-head { display:flex; flex-wrap:wrap; gap:8px 12px; margin:0; padding-block:8px; }
@@ -16,9 +16,9 @@
 .is-jasna-config .game-benchmark-editor-foot > span { display:none; }
 .is-jasna-config .game-benchmark-item-fields { padding-block:0; }
 .is-jasna-config .game-benchmark-run-summary { max-block-size:180px; overflow:auto; }
-.jasna-task-images { grid-column:1 / -1; grid-row:2; display:flex; flex-direction:column; min-inline-size:0; min-block-size:0; border-block-start:1px solid var(--border); }
-.jasna-task-images > .jasna-task-source-actions { flex:none; padding:8px; border-block-end:1px solid var(--border); }
-.jasna-task-image-columns { display:grid; flex:1; min-block-size:0; min-inline-size:0; }
+.jasna-task-images { display:contents; }
+.jasna-task-images > .jasna-task-source-actions { grid-column:3; grid-row:1; padding:8px; min-inline-size:0; }
+.jasna-task-image-columns { grid-column:1 / -1; grid-row:2; display:grid; min-block-size:0; min-inline-size:0; border-block-start:1px solid var(--border); }
 .jasna-task-image-queue { display:flex; flex-direction:column; }
 .jasna-task-image-queue > .image-browser-list { display:flex; flex-direction:column; flex:1; overflow:hidden; }
 .jasna-task-image-queue header { flex:none; display:grid; gap:8px; padding:10px; border-block-end:1px solid var(--border); }

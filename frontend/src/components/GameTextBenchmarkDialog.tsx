@@ -886,7 +886,7 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
 
 function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, completed, changes, fixedSlots, expanded, toggleConfig,
   images, engines, models, currentProgress, latestRunByConfig, resultQueueId, samplePreview, onEdited, refineFilter, guardFilter, imageWorkspace }: {
-  imageWorkspace?: ReactNode;
+  imageWorkspace?: (onClose: () => void) => ReactNode;
   step: Target; configs: BenchmarkConfig[]; setConfigs: Dispatch<SetStateAction<BenchmarkConfig[]>>;
   readOnly: boolean; started?: ReadonlySet<string>; completed?: ReadonlySet<string>;
   changes?: ReturnType<typeof benchmarkRoundChanges>; fixedSlots?: boolean; expanded: ReadonlySet<string>; toggleConfig: (id: string, open: boolean) => void;
@@ -919,6 +919,9 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   });
   const index = configs.findIndex(config => expanded.has(config.id));
   const config = configs[index];
+  const [imageEditConfig, setImageEditConfig] = useState<string>();
+  const editingImages = step === "jasna" && !!config && imageEditConfig === config.id;
+  useEffect(() => { setImageEditConfig(undefined); }, [config?.id]);
   const list = useRef<HTMLUListElement>(null);
   const [listWidth, setListWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem("llmchat-benchmark-config-list-w"));
@@ -973,10 +976,11 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   const modified = config && changes?.changed.has(config.id);
   const differs = config && changes?.different.has(config.id);
   const activeProgress = config && !finished && currentProgress?.configId === config.id ? currentProgress : undefined;
-  return <div className={"game-benchmark-config-layout" + (step === "jasna" && config && imageWorkspace ? " is-jasna-config" : "")} style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
+  return <div className={"game-benchmark-config-layout" + (step === "jasna" && config && imageWorkspace ? " is-jasna-config" : "") + (editingImages ? " is-editing-images" : "")} style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
     {step === "jasna" && <JasnaBenchmarkConfigHosts configs={configs} context={resultQueueId ? "task-" + resultQueueId : "draft"} locked={readOnly} started={started} onChange={(id, jasna) => update(id, config => ({ ...config, jasna }))} />}
     <ul ref={list} className="game-benchmark-config-list" aria-label="测试配置列表">
       {configs.map((item, itemIndex) => {
+        if (step === "jasna" && config && item.id !== config.id) return null;
         const name = item.label || "配置 " + (itemIndex + 1);
         const state = runStateOf(item.id);
         return <li key={item.id} data-run={state}><button type="button" aria-pressed={item.id === config?.id}
@@ -994,7 +998,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
       aria-label="拖动调整配置列表宽度" aria-valuenow={listWidth} aria-valuemin={200} aria-valuemax={460}
       onPointerDown={resizeStart} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd}
       onKeyDown={resizeKey} onDoubleClick={() => setListWidth(248)} />
-    {config ? <div className="game-benchmark-editor" data-run={runStateOf(config.id)}>
+    {config && editingImages ? imageWorkspace?.(() => setImageEditConfig(undefined)) : config ? <div className="game-benchmark-editor" data-run={runStateOf(config.id)}>
         <fieldset key={config.id + (locked ? ":read" : ":edit")} disabled={locked} className="game-benchmark-item-fields">
         <div className="game-benchmark-editor-head">
           <label className="game-benchmark-switch">
@@ -1124,6 +1128,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
         </p>}
         {resultQueueId && lastRun && <BenchmarkTaskRunSummary key={lastRun.performance.taskId} run={lastRun} queueId={resultQueueId} step={step} />}
         <footer className="game-benchmark-editor-foot">
+          {step === "jasna" && imageWorkspace && <button type="button" className="unity-btn" onClick={() => setImageEditConfig(config.id)}>编辑图片队列</button>}
           {started && <span>{finished ? "已执行" : activeProgress ? "运行中" : alreadyStarted ? "已开始" : "未开始"}</span>}
           {differs && <span className="game-benchmark-difference-label">跨轮差异</span>}
           {modified && <span className="game-benchmark-draft-label">未保存</span>}
@@ -1142,7 +1147,6 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
           </div>
         </footer>
       </div> : <p className="game-benchmark-editor-empty hint">从左侧选一条配置</p>}
-    {step === "jasna" && config && imageWorkspace}
   </div>;
 }
 
@@ -1192,7 +1196,7 @@ function BenchmarkTaskView({ job, number, parameters, configs, changes, setConfi
         if (previous.has(id) === open) return previous;
         return open ? new Set([id]) : new Set();
       })} models={models} currentProgress={running && job.progress?.round === job.round ? job.progress : undefined}
-      latestRunByConfig={latestRunByConfig} resultQueueId={job.id} imageWorkspace={job.step === "jasna" ? <JasnaTaskImages path={parameters.sampleSetPath ?? ""} imagePaths={parameters.imagePaths ?? []} disabled /> : undefined} refineFilter={refineFilter} guardFilter={guardFilter} />
+      latestRunByConfig={latestRunByConfig} resultQueueId={job.id} imageWorkspace={job.step === "jasna" ? onClose => <JasnaTaskImages onClose={onClose} path={parameters.sampleSetPath ?? ""} imagePaths={parameters.imagePaths ?? []} disabled /> : undefined} refineFilter={refineFilter} guardFilter={guardFilter} />
   </BenchmarkSection>;
 }
 
@@ -1713,7 +1717,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
           </div>
         </header>
       <BenchmarkConfigCards step={step} configs={configs} setConfigs={setConfigs} readOnly={adding} expanded={expanded}
-        imageWorkspace={step === "jasna" ? <JasnaTaskImages path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={setImagePaths} onBrowse={() => setBrowseSampleSet(true)} disabled={adding} /> : undefined}
+        imageWorkspace={step === "jasna" ? onClose => <JasnaTaskImages onClose={onClose} path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={setImagePaths} onBrowse={() => setBrowseSampleSet(true)} disabled={adding} /> : undefined}
         toggleConfig={toggleConfig} images={images} engines={current.engines} models={models} currentProgress={currentProgress}
         latestRunByConfig={latestRunByConfig} samplePreview={samplePreview} onEdited={id =>
           setSamplePreview(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)))}

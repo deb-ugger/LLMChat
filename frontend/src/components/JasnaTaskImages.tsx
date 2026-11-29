@@ -38,8 +38,8 @@ function TaskPicture({ sample }: { sample: DatasetBrowseSample }) {
   </section>;
 }
 
-export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrowse, disabled }: {
-  path: string; imagePaths: readonly string[]; onDataset?: (path: string) => void; onImages?: (paths: string[]) => void; onBrowse?: () => void; disabled: boolean;
+export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrowse, disabled, onClose }: {
+  path: string; imagePaths: readonly string[]; onDataset?: (path: string) => void; onImages?: (paths: string[]) => void; onBrowse?: () => void; disabled: boolean; onClose: () => void;
 }) {
   const [catalog, setCatalog] = useState(readDatasetCatalog);
   const [samples, setSamples] = useState<DatasetBrowseSample[]>([]);
@@ -139,6 +139,7 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
   }
   return <section className="jasna-task-images" aria-label="Jasna 图片工作区">
     <div className="jasna-task-source-actions">
+      <button type="button" className="unity-btn" onClick={onClose}>返回配置</button>
       <DatasetSourceSelect catalog={catalog} value={path} disabled={disabled} onChange={value => onDataset?.(value)} />
       {!browserOpen && <button type="button" className="unity-btn" onClick={() => setBrowserOpen(true)}>图片查看</button>}
       {onBrowse && <button type="button" className="unity-btn" disabled={disabled} onClick={onBrowse}>浏览测试集</button>}

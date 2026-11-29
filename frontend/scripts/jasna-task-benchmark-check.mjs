@@ -81,7 +81,14 @@ try{
   let opened=await openFixture(ui,{pixels:core.pixels});page=opened.page;context=opened.context;const javascript=opened.javascript;
   await page.getByRole('tab',{name:'测试任务',exact:true}).waitFor();assert.equal(await page.getByRole('tab',{name:'游戏翻译',exact:true}).count(),0);
   const steps=page.getByRole('combobox',{name:'步骤',exact:true});assert.deepEqual(await steps.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)),['mosaicScreen','mosaicRefine','mosaicRedraw','jasna']);
-  await steps.selectOption('jasna');await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture-dataset');
+  await steps.selectOption('jasna');
+  assert.equal(await page.getByRole('region',{name:'Jasna 图片工作区'}).count(),0,'viewing a configuration does not automatically open its image editor');
+  await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'配置 Jasna',exact:true}).count(),0,'image editing hides the configuration form');
+  assert.equal(await page.getByRole('button',{name:'上移',exact:true}).count(),0,'image editing hides configuration ordering controls');
+  const sourcesBox=await page.locator('.jasna-task-source-actions').boundingBox(),selectedRowBox=await page.locator('.game-benchmark-config-list').boundingBox();
+  assert.ok(Math.abs(sourcesBox.y-selectedRowBox.y)<2,'dataset controls occupy the top configuration row in image editing mode');
+  await page.getByRole('combobox',{name:'数据集',exact:true}).selectOption('fixture-dataset');
   assert.equal(await page.getByRole('combobox',{name:'原文语言',exact:true}).count(),0,'Jasna tasks hide unrelated translation settings');
   await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'查看 extra.png',exact:true}).waitFor();
   const workspace=page.getByRole('region',{name:'Jasna 图片工作区'});
@@ -130,6 +137,8 @@ try{
     assert.ok(Number(await divider.getAttribute('aria-valuenow'))>width,'both image splitters resize their corresponding pane');
     await divider.dblclick();
   }
+  await page.getByRole('button',{name:'返回配置',exact:true}).click();
+  assert.equal(await page.getByRole('region',{name:'Jasna 图片工作区'}).count(),0);
   const first=await configWindow();assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'0');
   await page.locator('.game-benchmark-page').evaluate(element=>{element.classList.remove('game-benchmark-browser-fallback');Object.assign(element.style,{position:'fixed',inset:'0',transform:'none',width:'100vw',height:'100dvh'});});
   const positions=await page.locator('.game-benchmark-columns > section').evaluateAll(elements=>elements.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y})));
@@ -140,8 +149,15 @@ try{
   assert.equal(await page.locator('.is-jasna-config').count(),0,'clearing the viewed configuration removes the expanded image layout');
   assert.ok((await page.locator('.game-benchmark-config-layout').boundingBox()).height<160,'the unselected configuration returns to its compact height');
   if(process.env.JASNA_TASK_VISUAL)console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
-  await configButton.click();await page.getByRole('region',{name:'Jasna 图片工作区'}).waitFor();
-  await page.getByRole('button',{name:'添加任务配置',exact:true}).click();const second=await configWindow();
+  await configButton.click();await page.getByRole('button',{name:'编辑图片队列',exact:true}).waitFor();
+  assert.equal(await page.getByRole('region',{name:'Jasna 图片工作区'}).count(),0,'reselecting a configuration keeps its image editor closed');
+  await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();
+  assert.equal(await page.getByLabel('图片队列',{exact:true}).getByRole('button',{name:/^查看 /}).count(),2,'returning to the editor preserves its queued images');
+  await page.getByRole('button',{name:'返回配置',exact:true}).click();
+  await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
+  assert.equal(await page.locator('.game-benchmark-config-list li').count(),1,'only the currently viewed configuration appears in the upper-left list');
+  assert.ok((await page.locator('.game-benchmark-config-list').innerText()).includes('配置 2'));
+  const second=await configWindow();
   await first.getByRole('textbox',{name:'种子',exact:true}).fill('111');await first.getByRole('textbox',{name:'种子',exact:true}).press('Tab');await first.getByRole('button',{name:'保存配置',exact:true}).click();
   await second.getByRole('textbox',{name:'种子',exact:true}).fill('222');await second.getByRole('textbox',{name:'种子',exact:true}).press('Tab');
   await second.getByRole('slider',{name:'变体数量',exact:true}).evaluate(input=>{input.value='2';input.dispatchEvent(new Event('input',{bubbles:true}));});await second.getByRole('slider',{name:'变体数量',exact:true}).press('Tab');
@@ -152,18 +168,22 @@ try{
   assert.equal(queued.configs[1].jasna.options.cli['--sd15-variants'],'2','task configuration supports multiple variants without changing scheme-test restrictions');
   if(process.env.JASNA_TASK_VISUAL){
     console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+    await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.locator('[aria-label="测试图片画布"] img').waitFor({state:'visible'});
+    console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
     await page.setViewportSize({width:1320,height:720});await page.evaluate(()=>document.documentElement.dataset.theme='ink');
     await page.evaluate(()=>new Promise(requestAnimationFrame));console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
   }
   await first.close();await second.close();await context.close();
   ({page,context}=await openFixture(ui,{standalone:true,pixels:core.pixels}));await page.getByRole('button',{name:'配置 Jasna',exact:true}).waitFor();assert.equal(await page.getByRole('combobox',{name:'步骤',exact:true}).inputValue(),'jasna');
-  await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'加入队列',exact:true}).click();
+  await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'加入队列',exact:true}).click();
   assert.equal(await page.evaluate(()=>window.enqueued[0].scope),'jasna-test-tasks');assert.deepEqual(errors,[]);await context.close();
   realQueue=true;
   const queuedUi=await build(uiOptions);
   ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels}));
-  await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
+  await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'返回配置',exact:true}).click();await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
   await page.getByRole('spinbutton',{name:'循环轮次',exact:true}).fill('2');
+  await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
+  assert.equal(await page.locator('.game-benchmark-config-list li').count(),2,'canceling a configuration view restores the complete list');
   await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
   await page.getByRole('button',{name:'加入队列',exact:true}).click();
   const draftWindow=await configWindow();await draftWindow.getByRole('textbox',{name:'种子',exact:true}).fill('111');await draftWindow.getByRole('textbox',{name:'种子',exact:true}).press('Tab');
