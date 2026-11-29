@@ -28,7 +28,7 @@
 .scheme-test-scheme-row { display:flex; align-items:flex-start; gap:6px; padding:7px 4px; border-radius:var(--radius-sm); }
 .scheme-test-scheme-select { flex:1; min-inline-size:0; display:flex; align-items:flex-start; gap:7px; cursor:pointer; }
 .scheme-test-scheme-row-actions { display:flex; flex:none; align-self:stretch; align-items:stretch; gap:4px; margin-block:-7px; margin-inline-end:-4px; padding-inline-start:5px; border-inline-start:1px solid var(--border); }
-.scheme-test-scheme-row-actions>.scheme-test-scheme-badge { align-self:flex-start; margin-block-start:7px; }
+.scheme-test-scheme-row-actions>.scheme-test-scheme-badge { align-self:center; margin:0; writing-mode:vertical-rl; text-orientation:upright; text-align:center; }
 .scheme-test-env-toggle { display:grid; place-items:center; flex:none; align-self:stretch; inline-size:30px; block-size:auto; min-block-size:28px; padding:0; border:1px solid transparent; border-radius:0 var(--radius-sm) var(--radius-sm) 0; color:var(--text-muted); background:transparent; cursor:pointer; }
 .scheme-test-env-toggle:hover { border-color:var(--border-strong); color:var(--text); background:var(--bg-panel); }
 .scheme-test-env-toggle:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
