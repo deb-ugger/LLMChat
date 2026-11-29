@@ -55,12 +55,13 @@ try{
   await divider.focus();await divider.press('ArrowRight');assert.equal(await divider.getAttribute('aria-valuenow'),'296');await divider.press('End');assert.ok(await page.locator('.jasna-params').evaluate(el=>el.getBoundingClientRect().width>=360));await divider.dblclick();
   await divider.press('ArrowRight');assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-queue-width')),'296');
   const modelFields=await page.getByRole('tabpanel').locator('[data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli));
-  assert.deepEqual(modelFields,['--temporal-overlap','--denoise','--max-clip-size','--fp16','--compile-basicvsrpp']);
-  assert.equal(await page.getByRole('combobox',{name:'降噪强度',exact:true}).inputValue(),'none');
+  assert.deepEqual(modelFields,['--fp16','--temporal-overlap','--denoise','--max-clip-size','--compile-basicvsrpp']);
+  assert.equal(await page.getByRole('combobox',{name:'FP16 模式',exact:true}).locator('xpath=ancestor::*[contains(@class,"jasna-type-block")]').count(),0);
+  assert.equal(await page.getByRole('region',{name:'视频参数',exact:true}).getByRole('combobox',{name:'降噪强度',exact:true}).inputValue(),'none');
   assert.deepEqual(await page.getByRole('combobox',{name:'降噪强度',exact:true}).locator('option').allTextContents(),['关闭','低','中','高']);
   for(const name of ['GPU 设备','日志级别','检测批量大小','隐藏官方进度条'])assert.equal(await page.getByLabel(name,{exact:true}).count(),0);
   await page.getByRole('button',{name:'最大片段大小说明',exact:true}).hover();await page.getByRole('tooltip').waitFor();
-  const clipHint=await page.getByRole('tooltip').innerText();assert.match(clipHint,/90 约需 4 GB/);assert.match(clipHint,/180 约需 5 GB/);assert.match(clipHint,/4K 约需 1.5 倍/);assert.match(clipHint,/显存不足/);assert.doesNotMatch(clipHint,/默认/);await page.mouse.move(0,0);
+  const clipHint=await page.getByRole('tooltip').innerText();assert.match(clipHint,/90 约需 4 GB/);assert.match(clipHint,/180 约需 5 GB/);assert.match(clipHint,/4K 约需 1.5 倍/);assert.match(clipHint,/显存不足/);assert.doesNotMatch(clipHint,/默认|适用：/);await page.mouse.move(0,0);
   await field('最大片段大小').fill('999');assert.equal(await field('最大片段大小').inputValue(),'999');await field('最大片段大小').press('Tab');assert.equal(await field('最大片段大小').inputValue(),'720');await field('最大片段大小').fill('90');await field('最大片段大小').press('Tab');
   if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-basic-model.png')});
   await tab('其他');for(const name of ['GPU 设备','日志级别','检测批量大小','隐藏官方进度条'])assert.equal(await page.getByLabel(name,{exact:true}).isVisible(),true);
@@ -88,10 +89,28 @@ try{
   await page.getByRole('checkbox',{name:'仅大马赛克用 LTX',exact:true}).check();await field('仅大马赛克用 LTX 比例').fill('20');await field('仅大马赛克用 LTX 比例').press('Tab');
   await page.getByRole('checkbox',{name:'仅大马赛克用 LTX',exact:true}).uncheck();assert.equal(await field('仅大马赛克用 LTX 比例').inputValue(),'20');
   if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-ltx-model.png')});
+  const imageSeedBeforeRandom='7';
+  await page.evaluate(()=>{window.originalRandom=crypto.getRandomValues;crypto.getRandomValues=array=>{array[0]=123456789;return array;};});
+  await page.getByRole('button',{name:'随机种子',exact:true}).click();assert.equal(await field('种子').inputValue(),'123456789');
+  await page.evaluate(()=>{crypto.getRandomValues=array=>{array[0]=4294967295;return array;};});
+  await page.getByRole('button',{name:'随机种子',exact:true}).click();assert.equal(await field('种子').inputValue(),'4294967295');
+  await page.evaluate(()=>{crypto.getRandomValues=array=>{array[0]=0;return array;};});
+  await page.getByRole('button',{name:'随机种子',exact:true}).click();assert.equal(await field('种子').inputValue(),'0');
+  await page.evaluate(()=>{crypto.getRandomValues=window.originalRandom;});
+  await tab('图片');assert.equal(await field('种子').inputValue(),imageSeedBeforeRandom);await tab('模型');await field('种子').fill('99');await field('种子').press('Tab');
+  await tab('图片');await page.evaluate(()=>{window.originalRandom=crypto.getRandomValues;crypto.getRandomValues=array=>{array[0]=4294967295;return array;};});
+  await page.getByRole('button',{name:'随机种子',exact:true}).click();assert.equal(await field('种子').inputValue(),'4294967295');
+  await page.evaluate(()=>{crypto.getRandomValues=array=>{array[0]=0;return array;};});await page.getByRole('button',{name:'随机种子',exact:true}).click();assert.equal(await field('种子').inputValue(),'0');
+  await page.evaluate(()=>{crypto.getRandomValues=window.originalRandom;});await field('种子').fill('7');await field('种子').press('Tab');await tab('模型');assert.equal(await field('种子').inputValue(),'99');
   await page.getByRole('combobox',{name:'视频解码器',exact:true}).selectOption('pyav-sw');
   await page.getByRole('button',{name:'保存预设',exact:true}).click();
-  await tab('检测');
+  await tab('检测');assert.equal(await page.getByRole('combobox',{name:'检测模型',exact:true}).locator('xpath=ancestor::*[contains(@class,"jasna-type-block")]').count(),0);assert.equal(await page.getByRole('region',{name:'视频参数',exact:true}).getByRole('combobox',{name:'VR180 模式',exact:true}).count(),1);
   assert.deepEqual(await page.getByRole('tabpanel').locator('[data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli)),['--detection-model','--detection-score-threshold','--vr-mode','--max-detection-gap','--min-detection-duration','--scene-detection']);
+  assert.equal(await page.getByRole('combobox',{name:'镜头切换检测',exact:true}).isDisabled(),true);
+  await tab('模型');await page.getByRole('radio',{name:/^BasicVSR/}).click();await tab('检测');
+  assert.equal(await page.getByRole('combobox',{name:'镜头切换检测',exact:true}).isEnabled(),true);
+  await page.getByRole('combobox',{name:'镜头切换检测',exact:true}).selectOption('false');
+  await tab('模型');await page.getByRole('radio',{name:/^LTX/}).click();await tab('检测');assert.equal(await page.getByRole('combobox',{name:'镜头切换检测',exact:true}).isDisabled(),true);
   await field('检测阈值').fill('0.4');await field('检测阈值').press('Tab');
   await tab('放大');await page.getByRole('combobox',{name:'放大视频',exact:true}).selectOption('span');await page.getByRole('combobox',{name:'输出高度',exact:true}).selectOption('1440');
   await tab('输出');assert.deepEqual(await page.getByRole('combobox',{name:'文件冲突',exact:true}).locator('option').evaluateAll(nodes=>nodes.map(node=>node.value)),['auto_rename','overwrite','skip']);
@@ -99,7 +118,7 @@ try{
   await page.getByRole('button',{name:'开始处理',exact:true}).click();await page.getByRole('status').filter({hasText:'队列处理完成'}).waitFor();
   const calls=await page.evaluate(()=>window.calls);assert.equal(calls.length,3);
   const image=calls.find(call=>call.input.endsWith('/image.png')),video=calls.find(call=>call.input.endsWith('/movie.mp4'));
-  assert.equal(image.options.cli['--output-pattern'],'{original}_restored.mp4');assert.equal(video.options.cli['--output-pattern'],'{original}_restored.mp4');assert.equal(image.options.seed,7);assert.equal(image.options.cli['--ltx-seed'],undefined);assert.equal(video.options.cli['--ltx-seed'],'99');assert.equal(video.options.cli['--sd15-variants'],undefined);
+  assert.equal(image.options.cli['--output-pattern'],'{original}_restored.mp4');assert.equal(video.options.cli['--output-pattern'],'{original}_restored.mp4');assert.equal(image.options.seed,7);assert.equal(image.options.cli['--ltx-seed'],undefined);assert.equal(video.options.cli['--ltx-seed'],'99');assert.equal(video.options.cli['--sd15-variants'],undefined);assert.equal(video.options.cli['--scene-detection'],undefined);
   assert.ok(calls.every(call=>!('--post-export-action' in call.options.cli)&&!('--post-export-command' in call.options.cli)));
   assert.deepEqual(await page.evaluate(()=>window.queueFinishes),[{action:'command',command:'fixture-command'}]);
   assert.deepEqual(await rows().locator('.jasna-item-state').allTextContents(),['完成','失败','完成']);
@@ -132,7 +151,9 @@ try{
   for(const name of ['模型','检测','放大','输出','图片','其他']){
     await tab(name);const options=await page.getByRole('tabpanel').locator('select option').evaluateAll(nodes=>nodes.map(node=>({value:node.value,text:node.textContent})));
     assert.ok(options.every(option=>option.value!==''&&!option.text.includes('默认')),'no inherited options in '+name);
-    const hints=await page.getByRole('tabpanel').locator('[data-tooltip]').evaluateAll(nodes=>nodes.map(node=>node.dataset.tooltip));assert.ok(hints.every(text=>!text.includes('默认')),'no default declarations in '+name);
+    const hints=await page.getByRole('tabpanel').locator('[data-tooltip]').evaluateAll(nodes=>nodes.map(node=>node.dataset.tooltip));assert.ok(hints.every(text=>!text.includes('默认')&&!/^适用[:：]/m.test(text)),'no redundant default or scope declarations in '+name);
+    assert.equal(await page.getByText('共用',{exact:true}).count(),0);
+    for(const block of await page.locator('.jasna-type-block').all())assert.notEqual(await block.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
   }
   await page.getByRole('button',{name:'删除预设',exact:true}).click();assert.equal(await page.getByRole('combobox',{name:'预设',exact:true}).inputValue(),'default');
   for(const width of [640,390]){await page.setViewportSize({width,height:1080});await page.waitForTimeout(100);assert.equal(await page.getByRole('separator',{name:'调整文件队列宽度'}).isVisible(),false);assert.ok(await page.locator('.jasna-page').evaluate(el=>el.scrollWidth<=el.clientWidth+1));}

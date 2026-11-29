@@ -159,6 +159,7 @@ def jasna_arguments(profile, *, image=False, folder=False, operation="process"):
         if scope == "folder" and not folder: continue
         if scope == "stream" and operation != "stream": continue
         if scope == "benchmark" and operation != "benchmark": continue
+        if key == "--scene-detection" and ltx: continue
         if key.startswith("--ltx-") and not ltx: continue
         if key in ("--compile-basicvsrpp", "--denoise") and ltx and not split: continue
         if key.startswith("--rtx-") and val("--secondary-restoration") != "rtx-super-res": continue

@@ -24,6 +24,7 @@ export function jasnaFieldEnabled(field: JasnaCliField, options: JasnaOptions) {
   if (field.scope === "benchmark") return options.operation === "benchmark";
   if (options.operation === "benchmark") return field.scope === "common";
   if (stream && (flag.startsWith("--ltx-") || flag.startsWith("--upscale") || ["--segments", "--codec", "--cq", "--encoder-settings", "--retarget-high-fps", "--frame-generation", "--fmp4"].includes(flag) || field.group === "导出后操作")) return false;
+  if (flag === "--scene-detection") return !ltx;
   if (flag.startsWith("--ltx-")) return ltx;
   if (["--denoise", "--compile-basicvsrpp", "--max-clip-size", "--temporal-overlap"].includes(flag)) return !ltx || split;
   if (flag.startsWith("--rtx-")) return options.secondary === "rtx-super-res" && (flag !== "--rtx-scale" || !ltx);

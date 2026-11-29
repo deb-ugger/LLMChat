@@ -23,6 +23,7 @@ export function jasnaParameterHint(field: JasnaCliField, options: JasnaOptions, 
     const child = { "unet-4x": "secondary_unet_4x", tvai: "secondary_tvai", "rtx-super-res": "secondary_rtx" }[options.secondary];
     if (child) parts.push(hints["tip_" + child]);
   }
+  if (field.flag === "--scene-detection") parts.push("此选项仅用于 BasicVSR++；选择 LTX 时不可用。");
   if (field.flag === "输出位置") parts.push("本地选择“与输入相同”可保存在原文件旁；指定结果目录在 Jasna 设置中长期保存。");
   if (field.flag === "过时的进度") parts.push("本地“询问”会等待当前任务的确认；本地重新开始保留旧工作目录，改用新工作目录。");
   if (field.flag === "--working-directory") parts.push("本地留空时由内部任务目录管理；指定工作目录后也会为任务创建独立子目录。");

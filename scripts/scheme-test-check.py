@@ -146,6 +146,16 @@ class JasnaContracts(unittest.TestCase):
         self.assertNotIn("--sd15-variants",video)
         self.assertNotIn("--no-sd15-freeu",video)
 
+    def test_scene_detection_is_only_forwarded_to_basicvsrpp(self):
+        for value,flag in ((True,"--scene-detection"),(False,"--no-scene-detection")):
+            basic=worker.jasna_arguments({"model":"basicvsrpp","cli":{"--scene-detection":value}})
+            self.assertIn(flag,basic)
+            for model in ("ltx","ltx-basic","ltx-4step","ltx-8step","ltx-undistilled"):
+                ltx=worker.jasna_arguments({"model":model,"cli":{"--scene-detection":value}})
+                self.assertNotIn("--scene-detection",ltx);self.assertNotIn("--no-scene-detection",ltx)
+        split=worker.jasna_arguments({"model":"ltx","cli":{"--scene-detection":True,"--ltx-auto-split":"12"}})
+        self.assertNotIn("--scene-detection",split)
+
     def test_streaming_rejects_ltx_and_height_uses_discrete_values(self):
         with self.assertRaisesRegex(ValueError,"LTX 不支持流媒体"):
             worker.jasna_arguments({"model":"ltx"},operation="stream")
