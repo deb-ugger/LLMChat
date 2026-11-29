@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-read-jasna-session"
+description = "Read the saved Jasna queue, parameters and output history"
+commands.allow = ["read_jasna_session"]
+
+[[permission]]
+identifier = "allow-write-jasna-session"
+description = "Save the Jasna queue, parameters and output history"
+commands.allow = ["write_jasna_session"]

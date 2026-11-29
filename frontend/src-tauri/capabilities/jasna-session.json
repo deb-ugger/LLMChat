@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "jasna-session",
+  "description": "Persist Jasna queue, parameters and output history",
+  "windows": ["main", "game-benchmark"],
+  "permissions": ["allow-read-jasna-session", "allow-write-jasna-session"]
+}

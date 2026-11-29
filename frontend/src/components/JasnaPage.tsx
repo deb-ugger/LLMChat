@@ -64,13 +64,13 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const numericId = useId();
   const [queueLayout, setQueueLayout] = useImageListLayout("llmchat-jasna-queue-layout");
   const [datasetCatalog, setDatasetCatalog] = useState(readDatasetCatalog);
-  const [datasetPath, setDatasetPath] = useState(() => localStorage.getItem("llmchat-jasna-dataset-path") || "");
-  const [datasetOpen, setDatasetOpen] = useState(() => localStorage.getItem("llmchat-jasna-dataset-open") === "true");
+  const [datasetPath, setDatasetPath] = useState(() => initial?.viewState?.dataset.path ?? localStorage.getItem("llmchat-jasna-dataset-path") ?? "");
+  const [datasetOpen, setDatasetOpen] = useState(() => initial?.viewState?.dataset.open ?? localStorage.getItem("llmchat-jasna-dataset-open") === "true");
   const [browseDataset, setBrowseDataset] = useState<TrainingDataset>();
   const [datasetLoading, setDatasetLoading] = useState(false);
-  const [datasetSelected, setDatasetSelected] = useState(new Set<string>());
-  const [datasetActive, setDatasetActive] = useState("");
-  const [datasetSearch, setDatasetSearch] = useState(""), [datasetFilter, setDatasetFilter] = useState("all"), [datasetPage, setDatasetPage] = useState(0);
+  const [datasetSelected, setDatasetSelected] = useState(() => new Set(initial?.viewState?.dataset.selected ?? []));
+  const [datasetActive, setDatasetActive] = useState(initial?.viewState?.dataset.active ?? "");
+  const [datasetSearch, setDatasetSearch] = useState(initial?.viewState?.dataset.search ?? ""), [datasetFilter, setDatasetFilter] = useState(initial?.viewState?.dataset.filter ?? "all"), [datasetPage, setDatasetPage] = useState(initial?.viewState?.dataset.page ?? 0);
   const [datasetLayout, setDatasetLayout] = useImageListLayout("llmchat-jasna-dataset-layout");
   const datasetList = useRef<HTMLUListElement>(null);
   const datasetSplit = useDatasetListSplit(datasetOpen, { storageKey: "llmchat-jasna-dataset-width", defaultWidth: 280, minWidth: 200,
@@ -111,7 +111,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       cli: saved.cli ?? (initial ? { "--ltx-seed": String(initial.options.seed) } : {}) };
   });
   const [settingsPage, setSettingsPage] = useState(false), [benchmarkPage, setBenchmarkPage] = useState(false);
-  const [tab, setTab] = useState<JasnaTab>("模型");
+  const [tab, setTab] = useState<JasnaTab>(initial?.viewState?.tab ?? "模型");
   const [view, setView] = useState<JasnaView>(() => (localStorage.getItem("llmchat-jasna-view") as JasnaView | null) ?? "expert");
   const pageRef = useRef<HTMLElement>(null);
   const [pageSize, setPageSize] = useState({ width: 0, height: 0 });
@@ -141,7 +141,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     minWidth: 220, reserveDetail: historySplit.width + 380, dividerLabel: "调整文件队列宽度",
     resetTooltip: "拖动调整队列宽度；双击恢复280px；方向键调整，Home/End到边界" });
   const [officialInfo, setOfficialInfo] = useState(""), [licenseCode, setLicenseCode] = useState(""), [online, setOnline] = useState(false);
-  const [resultIndex, setResultIndex] = useState(0);
+  const [resultIndex, setResultIndex] = useState(initial?.viewState?.resultIndex ?? 0);
   const [cliErrors, setCliErrors] = useState<Record<string, string>>({});
   const baseFlags = new Set(["--sd15-steps", "--sd15-strength", "--sd15-seed", "--restoration-model-name", "--secondary-restoration"]);
   const extraFields = jasnaCliFields.filter(field => !baseFlags.has(field.flag));
@@ -215,7 +215,9 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const [viewer, setViewer] = useState<{ name: string; views: GameImageViews }>();
   const task = useRef<{ controller: AbortController; promptId?: string } | undefined>(undefined);
   const persistedStatus = busy ? "上次处理未完成" : status;
-  const snapshot = useMemo<JasnaSession>(() => ({ items, selected, options, drafts, status: persistedStatus, history }), [items, selected, options, drafts, persistedStatus, history]);
+  const snapshot = useMemo<JasnaSession>(() => ({ items, selected, options, drafts, status: persistedStatus, history,
+    viewState: { tab, resultIndex, dataset: { path: datasetPath, open: datasetOpen, selected: [...datasetSelected], active: datasetActive, search: datasetSearch, filter: datasetFilter, page: datasetPage } },
+  }), [items, selected, options, drafts, persistedStatus, history, tab, resultIndex, datasetPath, datasetOpen, datasetSelected, datasetActive, datasetSearch, datasetFilter, datasetPage]);
   const latestSession = useRef(snapshot); latestSession.current = snapshot;
   useJasnaHistoryHost({find:id=>history.find(record=>record.id===id),apply:record=>{
     if(busy)throw new Error("请等待当前任务结束后再应用配置");

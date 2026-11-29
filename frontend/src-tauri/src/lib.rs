@@ -478,6 +478,33 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
+fn jasna_session_path() -> Result<std::path::PathBuf, String> {
+    let data = LOG_DIRECTORY.get().and_then(|path| path.parent()).ok_or("软件数据目录尚未初始化")?;
+    Ok(data.join("jasna").join("session.json"))
+}
+
+#[tauri::command]
+async fn read_jasna_session() -> Result<Option<serde_json::Value>, String> {
+    let path = jasna_session_path()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Some)
+                .map_err(|error| format!("读取 Jasna 状态失败：{}：{error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("读取 Jasna 状态失败：{}：{error}", path.display())),
+        }
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn write_jasna_session(session: serde_json::Value) -> Result<(), String> {
+    let path = jasna_session_path()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        write_atomic_export(&path, |file| serde_json::to_writer(file, &session).map_err(std::io::Error::other))
+            .map_err(|error| format!("保存 Jasna 状态失败：{}：{error}", path.display()))
+    }).await.map_err(|error| error.to_string())?
+}
+
 fn benchmark_details_path(queue_id: &str, run_id: &str) -> Result<std::path::PathBuf, String> {
     let valid = |id: &str| id.len() == 36 && id.bytes().enumerate().all(|(i, byte)| {
         if matches!(i, 8 | 13 | 18 | 23) { byte == b'-' } else { byte.is_ascii_hexdigit() }
@@ -920,6 +947,8 @@ pub fn run() {
             read_game_performance,
             write_game_benchmark_image_details,
             read_game_benchmark_image_details,
+            read_jasna_session,
+            write_jasna_session,
             open_game_benchmark_window,
             open_game_aux_window,
             finish_app_close,
