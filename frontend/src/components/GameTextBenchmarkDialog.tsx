@@ -3,6 +3,10 @@ import { allBenchmarkRecordStatuses, BenchmarkRecordStatusFilter, BenchmarkRecor
   matchesBenchmarkRecordStatus, matchesBenchmarkRecordStep, type BenchmarkRecordStep } from "./BenchmarkRecordFilters";
 import { BuildSpeedTest } from "./BuildSpeedTest";
 import { JasnaPage } from "./JasnaPage";
+import { defaultJasnaOptions } from "../jasna";
+import { createStandaloneJasnaBenchmark } from "../benchmark/jasnaBenchmark";
+import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkSources, JasnaBenchmarkResults, JasnaBenchmarkArchive } from "./JasnaBenchmarkFields";
+import { writeOutput } from "../appOutput";
 import { SchemeTestPage } from "./SchemeTestPage";
 import { TrainingDatasetsPage } from "./TrainingDatasetsPage";
 import { writeTrainingDatasetFile } from "../benchmark/trainingDatasets";
@@ -51,7 +55,7 @@ type BenchmarkPageInput = BenchmarkSetup & {
   control: (kind: BenchmarkQueueCommand, data?: BenchmarkQueueArgument) => Promise<unknown>;
   snapshot: BenchmarkSnapshot;
 };
-type QueueDraft = { configs: BenchmarkConfig[]; rounds: string; sampleLimit: number; sampleSetPath?: string; useSampleSet?: boolean };
+type QueueDraft = { configs: BenchmarkConfig[]; rounds: string; sampleLimit: number; sampleSetPath?: string; useSampleSet?: boolean; imagePaths?: string[] };
 const setupFor = (input: BenchmarkInput): BenchmarkSetup => ({
   scope: input.scope, current: input.current, models: input.models, screenModel: input.screenModel,
   initialPart: input.initialPart, selectedCount: input.getWorkload().selected.length,
@@ -132,7 +136,7 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, onJasnaRunning
     <header className="game-benchmark-page-header"><h2>记录与测试</h2>
       <div className="game-benchmark-tabs" role="tablist" aria-label="测试模块">
         <button type="button" role="tab" id={tabId + "-game"} aria-controls={tabId + "-game-panel"}
-          aria-selected={module === "game"} onClick={() => setModule("game")}>游戏翻译</button>
+          aria-selected={module === "game"} onClick={() => setModule("game")}>测试任务</button>
         <button type="button" role="tab" id={tabId + "-build"} aria-controls={tabId + "-build-panel"}
           aria-selected={module === "build"} onClick={() => setModule("build")}>构建测速</button>
         <button type="button" role="tab" id={tabId + "-datasets"} aria-controls={tabId + "-datasets-panel"}
@@ -174,19 +178,20 @@ function RecordsAndTestsPage({ gameView, onClose, onBuildRunning, onJasnaRunning
 
 function LocalGameBenchmark({ input }: { input?: BenchmarkInput }) {
   const snapshot = useSyncExternalStore(benchmarkRunner.subscribe, benchmarkRunner.snapshot);
-  const setup = useMemo(() => input && setupFor(input), [input]);
-  if (!input || !setup) return <StandaloneBenchmarkHistory snapshot={snapshot}
-    control={async (kind, data) => controlQueue(kind, data)} />;
+  const source = useMemo(() => input ?? createStandaloneJasnaBenchmark((text, level) => writeOutput(["测试任务", "Jasna"], text, level)), [input]);
+  const setup = useMemo(() => setupFor(source), [source]);
+  useEffect(() => { benchmarkRunner.bindProject(source); }, [source]);
   return <GameBenchmarkPage {...setup} snapshot={snapshot}
-    requestSelection={async () => input.getWorkload().selected}
-    enqueue={async request => benchmarkRunner.enqueue(input, request)}
-    control={async (kind, data) => controlQueue(kind, data, input)} />;
+    requestSelection={async () => source.getWorkload().selected}
+    enqueue={async request => benchmarkRunner.enqueue(source, request)}
+    control={async (kind, data) => controlQueue(kind, data, source)} />;
 }
 
 export function GameTextBenchmarkHost() {
   const [local, setLocal] = useState<{ input?: BenchmarkInput }>();
   useEffect(() => {
     let active: BenchmarkInput | undefined;
+    const standalone = createStandaloneJasnaBenchmark((text, level) => writeOutput(["测试任务", "Jasna"], text, level));
     if (!isTauri()) {
       const open = (event: Event) => {
         const input = (event as CustomEvent<BenchmarkInput | null>).detail;
@@ -202,8 +207,9 @@ export function GameTextBenchmarkHost() {
       if (opening) return;
       const previous = active;
       const requested = (event as CustomEvent<BenchmarkInput | null>).detail;
-      const input = requested ?? active;
+      const input = requested ?? active ?? standalone;
       active = input;
+      benchmarkRunner.bindProject(input);
       opening = invoke<boolean>("open_game_benchmark_window").then(created => {
         if (active !== input) return;
         if (!created) channel.postMessage({ type: "refresh-setup", setup: input && setupFor(input), snapshot: benchmarkRunner.snapshot() });
@@ -217,17 +223,17 @@ export function GameTextBenchmarkHost() {
       if (message?.type !== "request") return;
       try {
         let value: unknown = true;
-        if (message.kind === "setup") value = active && setupFor(active);
+        if (message.kind === "setup") value = setupFor(active ?? standalone);
         else if (message.kind === "benchmark-snapshot") value = benchmarkRunner.snapshot();
         else if (message.kind === "training-dataset-write") await writeTrainingDatasetFile(message.data);
         else if (typeof message.kind === "string" && message.kind.startsWith("benchmark-") &&
             message.kind !== "benchmark-enqueue" && message.kind !== "benchmark-continue-batch")
           value = await controlQueue(message.kind, message.data);
         else {
-          if (!active) throw new Error("测试队列没有关联的游戏工程");
-          if (message.kind === "benchmark-continue-batch") value = await controlQueue(message.kind, message.data, active);
-          else if (message.kind === "selection") value = active.getWorkload().selected;
-          else if (message.kind === "benchmark-enqueue") value = await benchmarkRunner.enqueue(active, message.data);
+          const source = active ?? standalone;
+          if (message.kind === "benchmark-continue-batch") value = await controlQueue(message.kind, message.data, source);
+          else if (message.kind === "selection") value = source.getWorkload().selected;
+          else if (message.kind === "benchmark-enqueue") value = await benchmarkRunner.enqueue(source, message.data);
           else throw new Error("未知的测试队列请求");
         }
         channel.postMessage({ type: "response", id: message.id, value });
@@ -308,7 +314,7 @@ export function GameTextBenchmarkWindow() {
     };
   }, [close]);
   const closeWindow = () => void close();
-  return <AuxiliaryWindowChrome title="测试队列">
+  return <AuxiliaryWindowChrome title="测试任务">
     <RecordsAndTestsPage onClose={closeWindow} benchmarkChannel={page?.channel ?? connection.current ?? undefined} onBuildRunning={value => { building.current = value; }} onJasnaRunning={value => { jasnaRunning.current = value; }}
       gameView={page?.setup ? <GameBenchmarkPage key={page.setup.scope} {...page.setup} snapshot={snapshot}
         requestSelection={() => requestBenchmarkWindow(page.channel, "selection")}
@@ -550,7 +556,7 @@ function latestBenchmarkRunsByConfig(history: readonly BenchmarkResult[]) {
 
 function archivedBenchmarkStep(step?: string): Target | undefined {
   return step && (step === "screen" || step === "translate" ||
-    Object.hasOwn(mosaicBenchmarkSteps, step) || Object.hasOwn(imageBenchmarkSteps, step)) ? step as Target : undefined;
+    step === "jasna" || Object.hasOwn(mosaicBenchmarkSteps, step) || Object.hasOwn(imageBenchmarkSteps, step)) ? step as Target : undefined;
 }
 
 const filename = (path: string) => path.split(/[\\/]/).pop() || path;
@@ -627,18 +633,18 @@ function GameBenchmarkPage(props: BenchmarkPageInput) {
   const viewKey = "llmchat-benchmark-view:" + props.scope + ":";
   const availableParts: Array<"text" | "images" | "mosaic"> = ["text"];
   if (imageSteps.length) availableParts.push("images");
-  if (props.mosaicSetup) availableParts.push("mosaic");
+  availableParts.push("mosaic");
   const initialPart = props.initialPart && availableParts.includes(props.initialPart) ? props.initialPart : "text";
   const [part, setPart] = useRememberedBenchmarkChoice(viewKey + "part", initialPart, availableParts);
   const [recordMode, setRecordMode] = useRememberedBenchmarkChoice(recordModeKey, "test", ["test", "formal"]);
   const [textStep, setTextStep] = useRememberedBenchmarkChoice(viewKey + "text", "translate", ["translate", "screen"]);
   const [imageStep, setImageStep] = useRememberedBenchmarkChoice(viewKey + "images", imageSteps[0] || "recognize", imageSteps);
   const queuedMosaic = props.snapshot.jobs.find(job => job.requestScope === props.scope &&
-    (job.status === "运行中" || job.status === "已暂停") && isMosaicStep(job.step))?.step;
-  const initialMosaicStep = queuedMosaic && isMosaicStep(queuedMosaic) ? queuedMosaic :
+    (job.status === "运行中" || job.status === "已暂停") && (isMosaicStep(job.step) || job.step === "jasna"))?.step;
+  const initialMosaicStep = queuedMosaic && (isMosaicStep(queuedMosaic) || queuedMosaic === "jasna") ? queuedMosaic : !props.mosaicSetup ? "jasna" :
     props.snapshot.formalJobs.some(job => job.label === "复筛打码图片") ? "mosaicRefine" : "mosaicScreen";
   const [mosaicStep, setMosaicStep] = useRememberedBenchmarkChoice("llmchat-game-benchmark-mosaic-step:" + props.scope,
-    initialMosaicStep, Object.keys(mosaicBenchmarkSteps) as MosaicBenchmarkStep[]);
+    initialMosaicStep, (props.mosaicSetup ? [...Object.keys(mosaicBenchmarkSteps), "jasna"] : ["jasna"]) as (MosaicBenchmarkStep | "jasna")[]);
   const drafts = useRef<Partial<Record<Target, QueueDraft>>>({});
   const step = part === "text" ? textStep : part === "mosaic" ? mosaicStep : imageStep;
   const { jobs, historyRevision } = props.snapshot;
@@ -792,13 +798,13 @@ function GameBenchmarkPage(props: BenchmarkPageInput) {
       <label>内容<select value={part} onChange={event => setPart(event.target.value as typeof part)}>
         <option value="text">翻译文本</option>
         {imageSteps.length > 0 && <option value="images">图片翻译</option>}
-        {props.mosaicSetup && <option value="mosaic">图片去码</option>}
+        <option value="mosaic">图片去码</option>
       </select></label>
       <label>步骤{part === "text" ?
         <select value={textStep} onChange={event => setTextStep(event.target.value as typeof textStep)}>
           <option value="screen">筛选文本</option><option value="translate">翻译正文</option>
-        </select> : part === "mosaic" ? <select value={mosaicStep} onChange={event => setMosaicStep(event.target.value as MosaicBenchmarkStep)}>
-          {Object.entries(mosaicBenchmarkSteps).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+        </select> : part === "mosaic" ? <select value={mosaicStep} onChange={event => setMosaicStep(event.target.value as MosaicBenchmarkStep | "jasna")}>
+          {props.mosaicSetup && Object.entries(mosaicBenchmarkSteps).map(([id, title]) => <option key={id} value={id}>{title}</option>)}<option value="jasna">Jasna</option>
         </select> : <select value={imageStep} onChange={event => setImageStep(event.target.value as ImageBenchmarkStep)}>
           {imageSteps.map(id => <option key={id} value={id}>{imageBenchmarkSteps[id].title}</option>)}
         </select>}</label>
@@ -809,6 +815,7 @@ function GameBenchmarkPage(props: BenchmarkPageInput) {
 function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult; queueId: string; step: Target }) {
   const { taskId: runId, endedAt, elapsedMs, scope, benchmark } = run.performance;
   const [metrics, setMetrics] = useState<{ review?: number; score?: string; matches?: string }>({});
+  const [jasnaDetails, setJasnaDetails] = useState<ImageBenchmarkDetails>();
   const referenceKey = runReferenceKey(queueId);
   const [reference, setReference] = useState(() => readViewPreference(referenceKey));
   useEffect(() => {
@@ -830,6 +837,7 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
     void (async () => {
       const details = await readImageBenchmarkDetails(queueId, runId);
       if (!active) return;
+      if (step === "jasna") setJasnaDetails(details);
       const outcomes = Object.values(details.results);
       const review = outcomes.length ? outcomes.filter(outcome => outcome.category === mosaicStatusLabels.review &&
         outcome.status !== "失败" && outcome.status !== "跳过").length : undefined;
@@ -850,8 +858,7 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
   const itemUnit = step === "screen" || step === "translate" ? "条" : "张";
   const stats = [
     ["样本", run.selected], ["成功", run.translated], ["失败", run.failed],
-    ["待复核", metrics.review ?? archivedReview ?? "—"], ["复筛综合分", metrics.score ?? "—"],
-    ["匹配框", metrics.matches ?? "—"],
+    ...(step === "jasna" ? [] : [["待复核", metrics.review ?? archivedReview ?? "—"], ["复筛综合分", metrics.score ?? "—"], ["匹配框", metrics.matches ?? "—"]]),
   ];
   const rowStyle: React.CSSProperties = { display: "flex", alignItems: "baseline", flexWrap: "wrap", gap: "var(--space-2) var(--space-4)" };
   return <section className="game-benchmark-run-summary" aria-label="配置运行结果"
@@ -867,11 +874,12 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
         <dd style={{ margin: 0, fontVariantNumeric: "tabular-nums" }}><strong>{value}</strong></dd>
       </div>)}
     </dl>
-    <footer className="game-benchmark-run-summary-foot">
+    {step === "jasna" && jasnaDetails && <JasnaBenchmarkResults details={jasnaDetails} />}
+    {step !== "jasna" && <footer className="game-benchmark-run-summary-foot">
       <button type="button" className="unity-btn" onClick={() => void openBenchmarkReview({
         kind: "benchmark-review", queueId, scope, step, label: benchmarkTargetLabel(step), itemUnit,
       }).catch(error => showAppNotice(String(error), "error"))}>查看对照</button>
-    </footer>
+    </footer>}
   </section>;
 }
 
@@ -886,7 +894,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   refineFilter: ReturnType<typeof usePersistedModelFilter>; guardFilter: ReturnType<typeof usePersistedModelFilter>;
 }) {
   const mosaicStep = isMosaicStep(step) ? step : undefined;
-  const imageStep = !mosaicStep && step !== "screen" && step !== "translate" ? step as ImageBenchmarkStep : undefined;
+  const imageStep = !mosaicStep && step !== "screen" && step !== "translate" && step !== "jasna" ? step as ImageBenchmarkStep : undefined;
   const mainRole = imageStep ? imageBenchmarkSteps[imageStep].role : "textScreen";
   const roles = step === "translate" ? benchmarkRoles : ["text"] as const;
   const requiresModel = step === "review";
@@ -964,6 +972,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   const differs = config && changes?.different.has(config.id);
   const activeProgress = config && !finished && currentProgress?.configId === config.id ? currentProgress : undefined;
   return <div className="game-benchmark-config-layout" style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
+    {step === "jasna" && <JasnaBenchmarkConfigHosts configs={configs} context={resultQueueId ? "task-" + resultQueueId : "draft"} locked={readOnly} started={started} onChange={(id, jasna) => update(id, config => ({ ...config, jasna }))} />}
     <ul ref={list} className="game-benchmark-config-list" aria-label="测试配置列表">
       {configs.map((item, itemIndex) => {
         const name = item.label || "配置 " + (itemIndex + 1);
@@ -997,6 +1006,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
               onChange={event => update(config.id, previous => ({ ...previous, label: event.target.value }))} />
           </label>
         </div>
+        {step === "jasna" && <JasnaBenchmarkConfigFields config={config} scope={(resultQueueId ? "task-" + resultQueueId : "draft") + "-" + config.id} locked={locked} />}
         {mosaicStep && config.mosaic && <div className="game-benchmark-toolbar">
           {mosaicStep === "mosaicScreen" && <>
             <label>筛选方式<select value={config.mosaic.detector} onChange={event => changeMosaic(config.id, { detector: event.target.value as MosaicSettings["detector"] })}>
@@ -1046,7 +1056,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
             <label>保护已识别文字<input type="checkbox" checked={config.mosaic.protect} onChange={event => changeMosaic(config.id, { protect: event.target.checked })} /></label>
           </>}
         </div>}
-        {!mosaicStep && roles.filter(role => role === "text" || !!config.models.text.id).map(role => {
+        {!mosaicStep && step !== "jasna" && roles.filter(role => role === "text" || !!config.models.text.id).map(role => {
           const promptRole: GamePromptScene = step === "translate" ? role : mainRole;
           return <div className="game-benchmark-model" key={role}>
             <label>{step === "translate" ? roleLabels[role] : "处理方式"}<select value={config.models[role].id}
@@ -1092,7 +1102,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
           <input type="number" min={0} max={100} value={config.imageConfidence ?? (step === "refine" ? images?.refineConfidence : images?.confidence) ?? 50}
             onChange={event => update(config.id, previous => ({ ...previous, imageConfidence: Math.min(100, Math.max(0, Number(event.target.value))) }))} />
         </label></div>}
-        {!mosaicStep && <div className="game-benchmark-toolbar">
+        {!mosaicStep && step !== "jasna" && <div className="game-benchmark-toolbar">
           {step !== "render" && <><label>原文语言<select value={config.source} onChange={event => update(config.id, previous => ({ ...previous, source: event.target.value }))}>
             <option value="auto">自动检测</option>{UNITY_LANGUAGES.map(language => <option key={language.value} value={language.value}>{language.label}</option>)}
           </select></label>
@@ -1166,7 +1176,8 @@ function BenchmarkTaskView({ job, number, parameters, configs, changes, setConfi
     <div className="game-benchmark-toolbar game-benchmark-show-parameters">
       <label>循环轮次 <input type="number" value={parameters.rounds} disabled /></label>
       <span className="hint">样本上限 {parameters.sampleLimit || "不限"}</span>
-      {parameters.sampleSetPath && <span className="hint" title={parameters.sampleSetPath}>已标注样本集</span>}
+      {parameters.sampleSetPath && <span className="hint" title={parameters.sampleSetPath}>{job.step === "jasna" ? "已选测试集" : "已标注样本集"}</span>}
+      {job.step === "jasna" && !!parameters.imagePaths?.length && <span className="hint" title={parameters.imagePaths.join("\n")}>手动添加 {parameters.imagePaths.length} 张</span>}
       {editing && !started.size && !parameters.fixedSlots && <button type="button" className="unity-btn" disabled={saving || !template} onClick={() => {
         const config = { ...structuredClone(template), id: crypto.randomUUID(), label: "配置 " + (configs.length + 1), enabled: true };
         setConfigs(previous => [...previous, config]);
@@ -1292,7 +1303,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
      const first = task.runs[0];
      const { scope: archivedScope, step: archivedStep, benchmark: metadata } = first.performance;
      const taskStep = archivedBenchmarkStep(formal ? formalRecordStep(first.performance) : archivedStep);
-     const mosaicTask = !!taskStep && isMosaicStep(taskStep);
+     const mosaicTask = !!taskStep && (isMosaicStep(taskStep) || taskStep === "jasna");
      const content = mosaicTask ? "图片去码" : taskStep === "screen" || taskStep === "translate" ? "文本翻译" : "图片翻译";
      const stepName = taskStep ? benchmarkTargetLabel(taskStep) :
        formal ? ({ scan: "扫描资源", scanImages: "扫描图片", mosaic: "图片去码", generate: "生成补丁",
@@ -1307,6 +1318,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
      const config = metadata?.config as BenchmarkConfig | undefined;
      const sampleUnit = taskStep === "screen" || taskStep === "translate" ? "条" : "张";
      const sampleScope = inputSet ? filename(inputSet.replace(/[\\/]manifest\.json$/i, "")) :
+       taskStep === "jasna" ? "手动添加图片" :
        taskStep === "mosaicRefine" ? "工程初筛快照" :
        mosaicTask && config?.mosaic?.selection === "all" ? "工程全部可用图片" :
        sampleUnit === "条" ? "工程已勾选文本" : "工程已勾选图片";
@@ -1324,7 +1336,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
        ? task.stopped ? stoppedLabel : "未完成" : "全部完成";
      const scoringStep = taskStep === "mosaicScreen" || taskStep === "mosaicRefine";
      const canCompareDataset = scoringStep && task.runs.some(run => run.performance.formalRun?.imageDetails);
-     const canCompare = task.runs.length > 1 || (formal ? canCompareDataset : scoringStep && typeof reference === "string");
+     const canCompare = taskStep !== "jasna" && (task.runs.length > 1 || (formal ? canCompareDataset : scoringStep && typeof reference === "string"));
      const openComparison = () => {
        void openBenchmarkReview({ kind: "benchmark-review", queueId: task.id,
          scope: archivedScope, step: archivedStep, label: taskLabel, itemUnit: sampleUnit, formal })
@@ -1406,6 +1418,8 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
            </span>
          </summary>
          <BenchmarkDetailRows rows={parameters} fixedLabels />
+         {taskStep === "jasna" && result.performance.taskId &&
+           <JasnaBenchmarkArchive queueId={task.id} runId={result.performance.taskId} />}
          {result.detail && <p>{result.detail}</p>}
          <BenchmarkRunMeasurements result={result} formal={formal} />
          <RunPerformanceDetails run={result.performance} source={formal ? "formal" : "benchmark"} />
@@ -1427,7 +1441,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     targetControls: ReactNode; queueContents: ReactNode; archive: ReturnType<typeof useBenchmarkArchive>; recordMode: RunRecordMode;
     onRecordModeChange: (mode: RunRecordMode) => void; taskView: ReactNode; taskDialogs: ReactNode }) {
   const mosaicStep = isMosaicStep(step) ? step : undefined;
-  const imageStep = !isMosaicStep(step) && step !== "screen" && step !== "translate" ? step : undefined;
+  const imageStep = !isMosaicStep(step) && step !== "screen" && step !== "translate" && step !== "jasna" ? step : undefined;
   const images = imageStep ? imageSetup : undefined;
   const scope = images?.scope || textScope;
   const mainRole = imageStep ? imageBenchmarkSteps[imageStep].role : "textScreen";
@@ -1442,15 +1456,15 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     const id = imageStep ? (images?.steps[imageStep] || "") : (screenModel || "");
     const selectedModels = {} as BenchmarkConfig["models"];
     for (const role of benchmarkRoles) {
-      const model = step === "translate" ? modelIds[role] : role === "text" ? id : "";
+      const model = step === "jasna" ? "" : step === "translate" ? modelIds[role] : role === "text" ? id : "";
       selectedModels[role] = { id: model, lanes: modelConcurrency(scope, step === "translate" ? role : mainRole, model || modelIds.text) };
     }
-    return { ...settings, ...(mosaicStep && mosaicSetup ? { mosaic: { ...mosaicSetup, sampleLimit: 0, selection: "checked" } } : {}), ...(images ? { source: images.source, target: images.target, skipTarget: images.skipTarget,
+    return { ...settings, ...(step === "jasna" ? { jasna: { options: structuredClone(defaultJasnaOptions) } } : {}), ...(mosaicStep && mosaicSetup ? { mosaic: { ...mosaicSetup, sampleLimit: 0, selection: "checked" } } : {}), ...(images ? { source: images.source, target: images.target, skipTarget: images.skipTarget,
       imageMode: imageStep === "refine" ? images.refineMode || "precise" : images.mode, imageStrategy: images.strategy, localLanes: imageStep === "refine" ? images.refineConcurrency || 2 : images.concurrency,
       imageConfidence: imageStep === "refine" ? images.refineConfidence : images.confidence, engines: images.engines } : {}),
       prompts: { ...(images?.prompts || settings.prompts) }, id: crypto.randomUUID(), label: "配置 " + number, models: selectedModels };
   };
-  const [saved] = useState<{ configs?: BenchmarkConfig[]; rounds?: number; sampleSetPath?: string; sampleLimit?: number }>(() => {
+  const [saved] = useState<{ configs?: BenchmarkConfig[]; rounds?: number; sampleSetPath?: string; sampleLimit?: number; imagePaths?: string[] }>(() => {
     try { return JSON.parse(localStorage.getItem(key) || "{}"); } catch { return {}; }
   });
   const sampleViewKey = key + ":sample-view";
@@ -1467,14 +1481,15 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const [sampleSetPath,setSampleSetPath] = useState(() => draft?.sampleSetPath ?? rememberedSamples.sampleSetPath ?? saved.sampleSetPath ?? readViewPreference(sampleSetKey) ?? "");
   const [useSampleSet,setUseSampleSet] = useState(() => draft?.useSampleSet ?? rememberedSamples.useSampleSet ?? !!saved.sampleSetPath);
   const [browseSampleSet,setBrowseSampleSet] = useState(false);
-  const sampleSetMode = !!(imageStep || mosaicStep) && useSampleSet;
+  const [imagePaths, setImagePaths] = useState<string[]>(draft?.imagePaths ?? saved.imagePaths ?? []);
+  const sampleSetMode = step === "jasna" ? !!sampleSetPath : !!(imageStep || mosaicStep) && useSampleSet;
   const chooseSampleSet = (path: string) => {
     setSampleSetPath(path);
     writeViewPreference(sampleSetKey, path);
     setUseSampleSet(true);
   };
   const [savedQueue, setSavedQueue] = useState(() =>
-    saved.configs ? JSON.stringify({ configs: saved.configs, rounds: saved.rounds || 1, sampleLimit: saved.sampleLimit, sampleSetPath: saved.sampleSetPath }) : "");
+    saved.configs ? JSON.stringify({ configs: saved.configs, rounds: saved.rounds || 1, sampleLimit: saved.sampleLimit, sampleSetPath: saved.sampleSetPath, imagePaths: saved.imagePaths }) : "");
   const [expanded, setExpanded] = useState(() => new Set(configs[0] ? [configs[0].id] : []));
   const { records: history } = archive;
   const [samplePreview, setSamplePreview] = useState<Record<string, BenchmarkSample>>({});
@@ -1501,7 +1516,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const totalRounds = Number(rounds);
   const validRounds = Number.isInteger(totalRounds) && totalRounds >= 1 && totalRounds <= 100;
   const serializeConfigs = (items: BenchmarkConfig[]) =>
-    JSON.stringify({ configs: items, rounds: totalRounds, sampleLimit, sampleSetPath: sampleSetMode ? sampleSetPath || undefined : undefined });
+    JSON.stringify({ configs: items, rounds: totalRounds, sampleLimit, sampleSetPath: sampleSetMode ? sampleSetPath || undefined : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
   const serialized = serializeConfigs(configs);
   const running = snapshot.running || snapshot.stopping;
   const queueStartIssue = snapshot.jobs.some(job => job.status === "待开始" || job.status === "等待")
@@ -1512,6 +1527,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const configIssue = (config: BenchmarkConfig) => {
     if (!validRounds) return "循环轮次必须为 1 至 100";
     if (sampleSetMode && !sampleSetPath) return "请先选择已标注样本集";
+    if (step === "jasna") return !config.jasna ? "请设置 Jasna 参数" : !sampleSetPath && !imagePaths.length ? "请选择测试集或添加图片" : "";
     if (mosaicStep) {
       const options = config.mosaic;
       if (!options) return "缺少去码测试配置";
@@ -1539,7 +1555,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const enabledConfigs = configs.filter(config => config.enabled !== false);
   const issue = !enabledConfigs.length ? "请至少启用一张配置卡" :
     enabledConfigs.map(configIssue).find(Boolean);
-  useEffect(() => { onDraft({ configs, rounds, sampleLimit, sampleSetPath, useSampleSet }); }, [configs, rounds, sampleLimit, sampleSetPath, useSampleSet]);
+  useEffect(() => { onDraft({ configs, rounds, sampleLimit, sampleSetPath, useSampleSet, imagePaths }); }, [configs, rounds, sampleLimit, sampleSetPath, useSampleSet, imagePaths]);
   const saveQueue = (items = configs) => {
     if (!validRounds) return false;
     const next = items === configs ? serialized : serializeConfigs(items);
@@ -1571,7 +1587,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     if (previous.has(id) === open) return previous;
     return open ? new Set([id]) : new Set();
   });
-  const runScope = scope + (mosaicStep ? ":benchmark:mosaic" : imageStep ? ":benchmark:images" : ":benchmark:text");
+  const runScope = scope + (step === "jasna" ? ":benchmark:jasna" : mosaicStep ? ":benchmark:mosaic" : imageStep ? ":benchmark:images" : ":benchmark:text");
   const inspect = async () => {
     setChecking(true);
     try {
@@ -1586,7 +1602,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     const configsSnapshot = structuredClone(enabledConfigs).map(config => ({ ...config, engines: config.engines || (imageStep ? images?.engines : current.engines) }));
     setAdding(true);
     try {
-      await enqueue({ scope: textScope, step, configs: configsSnapshot, rounds: totalRounds, priority, sampleLimit, sampleSetPath: sampleSetMode ? sampleSetPath : undefined });
+      await enqueue({ scope: textScope, step, configs: configsSnapshot, rounds: totalRounds, priority, sampleLimit, sampleSetPath: sampleSetMode ? sampleSetPath : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
     } catch (error) {
       showAppNotice(String(error), "error");
     } finally { setAdding(false); }
@@ -1594,7 +1610,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
 
   const latestRunByConfig = useMemo(() => latestBenchmarkRunsByConfig(history.filter(run =>
     run.performance.scope === runScope && run.performance.step === step)), [history, runScope, step]);
-  const scopeDescription = sampleSetMode ? "使用独立样本集，同一任务的所有配置使用同一批样本。"
+  const scopeDescription = step === "jasna" ? "测试集与添加的图片合并为同一批输入，结果按配置、轮次独立归档。" : sampleSetMode ? "使用独立样本集，同一任务的所有配置使用同一批样本。"
     : mosaicStep === "mosaicRefine" || imageStep === "refine" ? "复筛测试优先使用正式复筛前的初筛快照。"
     : mosaicStep ? "使用去码工作台的原图和蒙版，结果独立归档。"
     : imageStep ? "当前步骤有 " + (imageCounts?.[imageStep] ?? 0) + " 张可测试图片。测试结果独立归档。"
@@ -1628,7 +1644,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
       aria-description={testDraftVisible ? scopeDescription : undefined}>
       {targetControls}
       {testDraftVisible && <div className="game-benchmark-toolbar game-benchmark-sample-tools">
-        {(imageStep || mosaicStep) ? <label data-tooltip={sampleSetMode && sampleSetPath ? sampleSetPath : scopeDescription}>
+        {step === "jasna" ? <span className="game-benchmark-scope-static">范围 <b>自选图片</b></span> : (imageStep || mosaicStep) ? <label data-tooltip={sampleSetMode && sampleSetPath ? sampleSetPath : scopeDescription}>
           范围<select value={sampleSetMode ? "annotated" : mosaicStep === "mosaicRefine" ? "checked" : sampleSettings?.selection || "checked"}
             onChange={event => {
               const value = event.target.value;
@@ -1693,6 +1709,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
             {taskMenu}
           </div>
         </header>
+      {step === "jasna" && <JasnaBenchmarkSources path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={setImagePaths} onBrowse={() => setBrowseSampleSet(true)} disabled={adding} />}
       <BenchmarkConfigCards step={step} configs={configs} setConfigs={setConfigs} readOnly={adding} expanded={expanded}
         toggleConfig={toggleConfig} images={images} engines={current.engines} models={models} currentProgress={currentProgress}
         latestRunByConfig={latestRunByConfig} samplePreview={samplePreview} onEdited={id =>

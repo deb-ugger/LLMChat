@@ -3,7 +3,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { defaultJasnaOptions, jasnaCliFields, jasnaFieldBounds, jasnaFieldEnabled, jasnaFieldValue, inspectJasnaModels, type JasnaConfig, type JasnaOptions, type JasnaView, type JasnaModelStatus } from "../jasna";
-import { requestJasnaScheme } from "../jasnaSchemeConfiguration";
+import { requestJasnaScheme, jasnaSchemeScope, jasnaSchemeTitle } from "../jasnaSchemeConfiguration";
 import { readJasnaPresets, saveJasnaPreset, writeJasnaPresets, jasnaPresetOptions, jasnaOptionsSignature } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
 import type { JasnaTab } from "../jasnaLayout";
@@ -101,7 +101,7 @@ export function JasnaSchemeConfigurationWindow() {
         }
       }
     }
-    if(Number(next.cli?.["--sd15-variants"]??1)!==1) {setTab("图片");setError("方案测试每次比较一张结果，请将变体数量设为 1");return;}
+    if(!jasnaSchemeScope&&Number(next.cli?.["--sd15-variants"]??1)!==1) {setTab("图片");setError("方案测试每次比较一张结果，请将变体数量设为 1");return;}
     return next;
   }
   async function save() {
@@ -114,9 +114,9 @@ export function JasnaSchemeConfigurationWindow() {
     catch(error){setError(String(error));}
   }
   const close=()=>{if(isTauri())void getCurrentWindow().close();else window.close();};
-  return <AuxiliaryWindowChrome title="Jasna 方案测试配置"><main className="jasna-history-window">
-    <header className="jasna-history-metadata"><p>使用 SD 1.5 自动检测修复，无需预先添加蒙版。预处理可选重叠分块或现有区域补修；局部补修无框时使用原生整图。每次比较一张结果。</p>
-      <p>Jasna 使用方案测试页面顶部的“测试种子”；在此修改种子并保存后，会同步更新测试页的种子。</p>
+  return <AuxiliaryWindowChrome title={jasnaSchemeTitle}><main className="jasna-history-window">
+    <header className="jasna-history-metadata"><p>{jasnaSchemeScope ? "使用官方 Jasna 图片批处理，支持按当前配置生成多个变体。" : "使用 SD 1.5 自动检测修复，无需预先添加蒙版。预处理可选重叠分块或现有区域补修；局部补修无框时使用原生整图。每次比较一张结果。"}</p>
+      <p>{jasnaSchemeScope ? "参数保存到当前任务配置。任务输出和运行目录按配置、轮次独立归档。" : "Jasna 使用方案测试页面顶部的“测试种子”；在此修改种子并保存后，会同步更新测试页的种子。"}</p>
       <div className="jasna-runtime-fields">
         <label>Jasna 程序<SearchableSelect aria-label="Jasna 测试程序" value={config.executable} disabled={pending} preserveOrder placeholder="选择 Jasna 程序" onOpen={()=>void discover()}
           onChange={event=>{const path=event.target.value;if(path==="__manual__")void browse("executable");else setConfig(previous=>({...previous,executable:path}));}}>

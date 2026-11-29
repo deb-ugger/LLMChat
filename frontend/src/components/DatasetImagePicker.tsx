@@ -22,6 +22,7 @@ export function DatasetSourceSelect({ catalog, value, disabled, onChange, upload
   return <label className="dataset-picker-source"><select aria-label="数据集" value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
     <option value="">选择已有数据集</option>
     {!!uploadCount && <option value={localUploadSource}>本地上传 · {uploadCount} 张</option>}
+    {value && value !== localUploadSource && !catalog.some(item => item.path === value) && <option value={value}>{value.replace(/[/\\]manifest\.json$/i, "").split(/[/\\]/).at(-1) || value}</option>}
     {catalog.map(item => <option key={item.path} value={item.path}>{item.displayTitle || item.title} · {item.count} 张</option>)}
   </select></label>;
 }

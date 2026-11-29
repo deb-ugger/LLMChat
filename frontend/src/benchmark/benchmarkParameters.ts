@@ -36,7 +36,16 @@ export function formatBenchmarkParameters(step: BenchmarkTarget, config: Benchma
   };
 
   const textStep = step === "translate" || step === "screen";
-  if (step === "mosaicRefine" || step === "mosaicScreen" || step === "mosaicRedraw") {
+  if (step === "jasna") {
+    const options = config.jasna?.options;
+    add("config", "处理程序", "Jasna · SD 1.5");
+    if (options) {
+      add("config", "步数", options.steps); add("config", "强度", options.strength); add("config", "种子", options.seed);
+      add("config", "变体数量", String(options.cli?.["--sd15-variants"] ?? 1));
+      add("config", "FreeU", switchLabel(options.cli?.["--sd15-freeu"] !== false));
+    }
+    add("task", "样本范围", annotated ? "所选测试集与添加图片" : "手动添加图片");
+  } else if (step === "mosaicRefine" || step === "mosaicScreen" || step === "mosaicRedraw") {
     rows.push(...formatMosaicParameters(step, config.mosaic));
     add("task", "样本范围", annotated ? "已标注样本集" : mosaicSelection === "all" ? "当前项目全部可用图片" : "去码页已勾选");
   } else {

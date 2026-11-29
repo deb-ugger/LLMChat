@@ -1,0 +1,12 @@
+.jasna-task-config, .jasna-task-source-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.jasna-task-config { padding:12px 8px; border-block:1px solid var(--border); }
+.jasna-task-config>span, .jasna-task-source-actions>span { color:var(--text-muted); font-size:var(--fs-caption); }
+.jasna-task-sources { padding:10px 12px; border-bottom:1px solid var(--border); }
+.jasna-task-source-actions strong { font-size:var(--fs-body); }
+.jasna-task-file-list { display:grid; gap:4px; max-height:140px; overflow:auto; padding:0; margin:8px 0 0; list-style:none; }
+.jasna-task-file-list li { display:flex; align-items:center; gap:8px; min-width:0; }
+.jasna-task-file-list li>span { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:var(--fs-caption); }
+.jasna-task-outputs { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+.jasna-task-outputs>div { display:flex; flex-wrap:wrap; gap:6px; }
+.jasna-task-outputs>.unity-btn { align-self:flex-start; }
+.jasna-task-output-error { color:var(--danger); font-size:var(--fs-caption); overflow-wrap:anywhere; }

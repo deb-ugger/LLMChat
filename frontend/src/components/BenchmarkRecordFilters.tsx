@@ -24,7 +24,7 @@ export function matchesBenchmarkRecordStatus(task: ReturnType<typeof groupBenchm
 const stepGroups: Record<"text" | "images" | "mosaic", { label: string; steps: readonly Target[] }> = {
   text: { label: "文本翻译", steps: ["screen", "translate"] },
   images: { label: "图片翻译", steps: Object.keys(imageBenchmarkSteps) as Target[] },
-  mosaic: { label: "图片去码", steps: Object.keys(mosaicBenchmarkSteps) as Target[] },
+  mosaic: { label: "图片去码", steps: [...Object.keys(mosaicBenchmarkSteps), "jasna"] as Target[] },
 };
 type StepGroup = keyof typeof stepGroups;
 const groups = Object.keys(stepGroups) as StepGroup[];

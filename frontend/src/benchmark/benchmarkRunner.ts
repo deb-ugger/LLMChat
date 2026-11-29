@@ -15,9 +15,11 @@ import type { GameDialoguePage } from "../gameTranslationContext";
 import type { UnityEntry, UnityImage, UnityProgress } from "../unityOffline";
 
 import { formatBenchmarkParameters, type BenchmarkParameter } from "./benchmarkParameters";
+import { prepareJasnaBenchmarkInputs, runJasnaBenchmark } from "./jasnaBenchmark";
+import { loadJasnaConfig } from "../jasna";
 import type { StepPerformance } from "../gameModelPerformance";
 
-export type BenchmarkTarget = "translate" | "screen" | ImageBenchmarkStep | MosaicBenchmarkStep;
+export type BenchmarkTarget = "translate" | "screen" | "jasna" | ImageBenchmarkStep | MosaicBenchmarkStep;
 export type BenchmarkImageSource = {
   setup: ImageBenchmarkSetup;
   getWorkload: () => ImageBenchmarkWorkload;
@@ -34,7 +36,7 @@ export type BenchmarkInput = {
   models: string[];
   onMessage: (text: string, level: "info" | "success" | "error") => void;
 };
-export type BenchmarkRequest = BenchmarkRoundPlan & { scope: string; step: BenchmarkTarget; rounds: number; priority?: boolean; sampleSetPath?: string; sampleLimit?: number; referenceSampleSetPath?: string };
+export type BenchmarkRequest = BenchmarkRoundPlan & { scope: string; step: BenchmarkTarget; rounds: number; priority?: boolean; sampleSetPath?: string; imagePaths?: string[]; sampleLimit?: number; referenceSampleSetPath?: string };
 type BenchmarkProgress = {
   phase: "prepare" | "execute" | "finish";
   label: string;
@@ -99,6 +101,7 @@ export function isMosaicBenchmarkStep(step: BenchmarkTarget): step is MosaicBenc
 }
 
 export function benchmarkTargetLabel(step: BenchmarkTarget) {
+  if (step === "jasna") return "Jasna";
   if (isMosaicBenchmarkStep(step)) return mosaicBenchmarkSteps[step];
   return step === "screen" ? "筛选文本" : step === "translate" ? "翻译正文" : imageBenchmarkSteps[step].title;
 }
@@ -156,7 +159,7 @@ export function benchmarkSampleCounts(input: BenchmarkInput) {
   };
 }
 
-export type BenchmarkTaskConfig = Pick<BenchmarkRequest, "configs" | "rounds" | "sampleLimit" | "sampleSetPath"> & {
+export type BenchmarkTaskConfig = Pick<BenchmarkRequest, "configs" | "rounds" | "sampleLimit" | "sampleSetPath" | "imagePaths"> & {
   round: number; earlier: BenchmarkConfig[][]; fixedSlots: boolean;
 };
 export type BenchmarkTaskDecision = "run" | "stop" | "defer";
@@ -183,17 +186,17 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
   }
   const mosaic = isMosaicBenchmarkStep(step);
   const mosaicSelection = step !== "mosaicRefine" && configs[0].mosaic?.selection === "all" ? "all" : "checked";
-  const imageStep = !mosaic && step !== "screen" && step !== "translate" ? step : undefined;
+  const imageStep = !mosaic && step !== "jasna" && step !== "screen" && step !== "translate" ? step : undefined;
   const imageSource = input.images;
   let imageSetup: ImageBenchmarkSetup | undefined;
   const historyScope = imageStep && imageSource ? imageSource.setup.scope : input.scope;
   const displayScope = mosaic ? input.mosaicRoot : historyScope;
   if (!displayScope) throw new Error("当前工程没有去码测试设置");
 
-  if (request.sampleSetPath && !mosaic && !imageStep) throw new Error("当前测试步骤不接受图片样本集");
+  if (request.sampleSetPath && !mosaic && !imageStep && step !== "jasna") throw new Error("当前测试步骤不接受图片样本集");
   const useAllAnnotated = step === "mosaicScreen" && mosaicSelection === "all";
   const annotated = request.sampleSetPath ? await loadAnnotatedSampleSet(request.sampleSetPath,
-    { preserveDuplicates: useAllAnnotated, includeUnannotated: useAllAnnotated, verifyContent: mosaic }) : undefined;
+    { preserveDuplicates: useAllAnnotated, includeUnannotated: useAllAnnotated || step === "jasna", verifyContent: mosaic }) : undefined;
   const workload: Parameters<typeof runGameTextBenchmarks>[2] = { entries: [], selectedIds: new Set() };
   let count: number;
   let textSampleIds: readonly string[] | undefined;
@@ -206,7 +209,13 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
   let refreshScoreFreeze = false;
   let updateAnnotatedImageSamples: ((configs: BenchmarkConfig[]) => void) | undefined;
   let createStepRunner: ((context: JobContext, report: (value: UnityProgress) => void) => BenchmarkStepRunner) | undefined;
-  if (mosaic) {
+  if (step === "jasna") {
+    if (configs.some(config => !config.jasna)) throw new Error("缺少 Jasna 任务配置");
+    const inputs = await prepareJasnaBenchmarkInputs(annotated, request.imagePaths ?? [], limit);
+    count = inputs.images.length;
+    imageSamples = inputs.images.map(image => benchmarkImageInput(image));
+    createStepRunner = (context, report) => runJasnaBenchmark(inputs, context.id, context.signal, report);
+  } else if (mosaic) {
     if (!imageSource || configs.some(config => !config.mosaic)) throw new Error("当前工程没有去码测试样本或配置");
     const snapshot: MosaicBenchmarkWorkload = annotated ? {
       project: annotated.project, selected: [], embedded: false, checked: [],
@@ -310,7 +319,7 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
   }
 
   const title = benchmarkTargetLabel(step);
-  const runScope = historyScope + ":benchmark:" + (mosaic ? "mosaic" : imageStep ? "images" : "text");
+  const runScope = historyScope + ":benchmark:" + (step === "jasna" ? "jasna" : mosaic ? "mosaic" : imageStep ? "images" : "text");
   const totalScope = historyScope + ":benchmark-total";
   let runs = archive?.completed.length ?? 0;
   let archivedConfigElapsedMs = archive?.configElapsedMs ?? 0;
@@ -752,7 +761,13 @@ async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest)
     if (request.scope !== input.scope) throw new Error("游戏工程已切换，请重新打开该工程的测试队列");
     const occupied = formalWorkflows.size > 0;
     const frozen = structuredClone(request);
-    const deferred = occupied && !request.sampleSetPath;
+    if (frozen.step === "jasna") {
+      let installed: Awaited<ReturnType<typeof loadJasnaConfig>> | undefined;
+      for (const items of [frozen.configs, ...Object.values(frozen.roundConfigs ?? {})]) for (const config of items) {
+        if (config.jasna && !config.jasna.config) { installed ??= await loadJasnaConfig(); config.jasna.config = structuredClone(installed); }
+      }
+    }
+    const deferred = occupied && !request.sampleSetPath && request.step !== "jasna";
 
     const prepared = deferred ? undefined : await prepareJob(input,frozen);
     const configs = frozen.configs.filter(config => config.enabled !== false);
@@ -814,8 +829,8 @@ function shownJob(id: string) {
 }
 
 function taskConfigView(job: QueuedJob): BenchmarkTaskConfig {
-  const { rounds, sampleLimit, sampleSetPath, roundConfigs } = job.request;
-  return structuredClone({ configs: configsForRound(job.request, job.round), rounds, sampleLimit, sampleSetPath,
+  const { rounds, sampleLimit, sampleSetPath, imagePaths, roundConfigs } = job.request;
+  return structuredClone({ configs: configsForRound(job.request, job.round), rounds, sampleLimit, sampleSetPath, imagePaths,
     round: job.round, earlier: earlierRoundConfigs(job.request, job.round),
     fixedSlots: job.round > 1 || !!roundConfigs && Object.keys(roundConfigs).length > 0 });
 }
@@ -838,6 +853,7 @@ function saveTaskConfigs(job: QueuedJob, round: number, draft: BenchmarkConfig[]
   if (startedConfigs.some((config, index) => !enabled[index] || !sameBenchmarkConfig(job.step, config, enabled[index])))
     throw new Error("本轮已开始的配置及顺序不可修改");
   if (isMosaicBenchmarkStep(job.step) && enabled.some(config => !config.mosaic)) throw new Error("缺少去码测试配置");
+  if (job.step === "jasna" && enabled.some(config => !config.jasna)) throw new Error("缺少 Jasna 任务配置");
   const roundConfigs = { ...job.request.roundConfigs };
   if (round > 1) {
     if (benchmarkRoundChanges(job.step, enabled, job.request.configs).dirty) roundConfigs[round] = enabled;

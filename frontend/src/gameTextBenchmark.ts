@@ -20,6 +20,7 @@ import { loadLocalModelProfiles, resolveFeatureLlm } from "./modelPresets";
 import { buildUnityTranslateOptions, localTextRequestGroup, prepareUnityTranslationRequest } from "./unityTranslation";
 import { translateUnitySession } from "./unityTranslationSession";
 import type { UnityEntry, UnityProgress } from "./unityOffline";
+import type { JasnaConfig, JasnaOptions } from "./jasna";
 import { mergeGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { createGameScenePlan } from "./gameTextScenes";
 import { reviewGameText } from "./gameTextReview";
@@ -33,6 +34,7 @@ export type BenchmarkConfig = {
   id: string; label: string; source: string; target: string; enabled?: boolean;
   models: Record<Role, { id: string; lanes: number }>;
   mosaic?: MosaicBenchmarkSetup;
+  jasna?: { options: JasnaOptions; config?: JasnaConfig };
   imageMode?: OcrMode; imageStrategy?: "staged" | "full"; localLanes?: number; imageConfidence?: number; engines?: UnityEngineChoice[];
   prompts: GamePromptSelection; wrap: GameWrapMode; includeContext: boolean; skipTarget: boolean;
   glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string;
@@ -300,7 +302,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
           modelsReady = true;
         } catch (cause) { preparationFailure = { cause }; }
       }
-      const metadata = { queueId, round, rounds, configCount: configs.length, sampleLimit, unobservedModels, sampleSetPath, referenceSampleSetPath, batchPlan, batchIndex: mosaic ? batchIndex : undefined,
+      const metadata = { queueId, round, rounds, configCount: configs.length, sampleLimit, unobservedModels, sampleSetPath, referenceSampleSetPath, batchPlan, batchIndex: mosaic || step === "jasna" ? batchIndex : undefined,
         scoreFreeze: target?.scoreFreeze, scoreTiming, reusedImages,
         label: config.label, selected, config, translated: 0, failed: 0, status: "运行中",
         detail: undefined as string | undefined, summary: undefined as string | undefined, imageDetails: false };

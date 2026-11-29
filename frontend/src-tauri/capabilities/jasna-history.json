@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "jasna-history",
   "description": "Window controls and configuration tools for Jasna configuration windows",
-  "windows": ["jasna-history-*", "jasna-scheme-configuration"],
+  "windows": ["jasna-history-*", "jasna-scheme-configuration", "jasna-task-configuration-*"],
   "permissions": ["core:default", "core:window:allow-close", "core:window:allow-start-dragging", "core:window:allow-minimize", "core:window:allow-toggle-maximize", "allow-runtime-log", "dialog:allow-open", "allow-style-redraw", "allow-read-jasna-session", "allow-read-file-bytes"]
 }
