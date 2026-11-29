@@ -84,9 +84,31 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     const description = jasnaOptionHint(field, value, options) || undefined;
     return { "data-tooltip": "", "data-description": description, "aria-description": description };
   }
-  function modelStatus(name: string) {
-    const model = models?.models.find(item => item.name === name);
-    return model ? name + (model.installed ? " · 文件已安装" : " · 缺少：" + model.missing.join("、")) : name + " · 尚未检查";
+  function openOfficial(url: string) {
+    void api.openPath(url).catch(error => showAppNotice(String(error), "error"));
+  }
+  function installChip(status: string) {
+    return <span className="jasna-install-chip" data-tone={status === "已安装" ? "ok" : status === "未检查" ? "unknown" : "warn"}>{status}</span>;
+  }
+  function automaticPath(field: JasnaCliField) {
+    if (field.flag === "--detection-model-path") {
+      const name = String(options.cli?.["--detection-model"] || "rfdetr-v6");
+      return models?.detectionCatalog?.find(model => model.name === name)?.path;
+    }
+    if (field.flag === "--restoration-model-path") return models?.defaults?.restorationPath;
+    if (field.flag === "--working-directory" && config.outputDirectory) {
+      const root = config.stateDirectory || config.outputDirectory.replace(/[/\\]$/, "") + "/.jasna-state";
+      return root + "（内部状态根目录；工作子目录在创建任务或批次时确定）";
+    }
+  }
+  function emptyHint(field: JasnaCliField) {
+    if (field.flag === "--detection-model-path" || field.flag === "--restoration-model-path")
+      return automaticPath(field) ? "自动（路径见下方）" : "检查模型后显示默认路径";
+    if (field.flag === "--batch-size") return models?.defaults ? "自动：" + models.defaults.detectionBatchSize : "检查模型后显示默认批量";
+    return ({"--segments":"留空处理整个视频", "--working-directory":"按任务创建工作子目录",
+      "--cq":"运行时按显卡与编码确定", "--lut":"不使用色彩 LUT", "--encoder-settings":"使用官方编码参数",
+      "--post-export-command":"请输入要执行的命令", "--post-export-video-command":"不执行额外命令",
+      "--tvai-ffmpeg-path":"请输入 Topaz ffmpeg 路径", "--output-pattern":"{original}_restored.mp4"} as Record<string,string>)[field.flag];
   }
   function renderSeedControl(input: ReactNode, type: "image" | "video", disabled: boolean) {
     const bounds = type === "image" ? numericSettings.seed : jasnaCliFields.find(field => field.flag === "--ltx-seed")!;
@@ -112,11 +134,12 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       return installed ? "已安装" : "未下载";
     };
     return <label className="jasna-field" data-cli={field.flag}>{renderLabel({ ...field, choices: names })}
-      <span className="jasna-buttons" style={{ flexWrap: "nowrap", minWidth: 0 }}>
+      <span className="jasna-detector-control">
         <select aria-label={field.label} value={value} disabled={busy || readOnly} data-tooltip=""
-          style={{ flex: 1, inlineSize: "auto", minWidth: 0 }} onChange={event => changeCli(field.flag, event.target.value)}>
-          {names.map(name => <option key={name} value={name} {...optionAttributes(field, name)}>{name} · {status(name)}</option>)}
+          className="jasna-detector-select" onChange={event => changeCli(field.flag, event.target.value)}>
+          {names.map(name => <option key={name} value={name} data-install={status(name)} data-tone={status(name) === "已安装" ? "ok" : "warn"} aria-label={name + "，" + status(name)} {...optionAttributes(field, name)}>{name}</option>)}
         </select>
+        {installChip(status(value))}
         {!readOnly && selected && !selected.installed && props.downloadDetector && <button type="button" className="unity-btn"
           disabled={busy || checkingModels || !loaded} aria-label={"下载检测模型 " + value}
           onClick={() => void props.downloadDetector!(value)}>
@@ -137,7 +160,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     const slider = field.type === "integer" && !field.choices && field.default !== null &&
       bounds.min !== undefined && bounds.max !== undefined && bounds.max - bounds.min <= 60;
     const input = (<input aria-label={field.label} disabled={disabled} value={String(value)} inputMode={field.type === "integer" || field.type === "number" ? "decimal" : "text"}
-          placeholder={field.flag === "--batch-size" ? "按设备自动选择" : field.flag === "--cq" ? "按编码与显卡计算" : "留空自动选择"} aria-invalid={!!cliErrors[field.flag]}
+          placeholder={emptyHint(field)} aria-invalid={!!cliErrors[field.flag]}
           aria-describedby={cliErrors[field.flag] ? numericId + field.flag + "-error" : undefined}
           onChange={event => {
             const text = event.target.value;
@@ -154,7 +177,8 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         }}>
         {value !== "source" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)} data-tooltip="">无效选项：{String(value)}</option>}
         {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source" {...optionAttributes(field, "source")}>保持原视频编码</option>}
-        {field.choices.map(choice => <option key={choice} value={String(choice)} {...optionAttributes(field, String(choice))}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
+        {field.choices.map(choice => <option key={choice} value={String(choice)} {...optionAttributes(field, String(choice))}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choice === "auto" && ["--ltx-vae-encoder", "--ltx-vae-decoder"].includes(field.flag)
+            ? "自动（" + choiceLabel(options.model === "ltx-basic" ? field.flag === "--ltx-vae-encoder" ? "half" : "max" : "full") + "）" : choiceLabel(choice)}</option>)}
       </select> : slider ? <span className="jasna-field-range">
         <input type="range" aria-label={field.label} min={bounds.min} max={bounds.max} step={1} value={String(value)}
           aria-valuetext={String(value)} disabled={disabled} aria-invalid={!!cliErrors[field.flag]}
@@ -163,6 +187,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         <span className="jasna-range-value" aria-hidden="true">{String(value)}</span>
       </span> : field.type === "lines" ? <textarea aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value)} />
         : field.flag === "--ltx-seed" ? renderSeedControl(input, "video", disabled) : input}
+      {!String(value).trim() && automaticPath(field) && <small className="jasna-resolved-value">自动路径：{automaticPath(field)}</small>}
       {cliErrors[field.flag] && <small id={numericId + field.flag + "-error"} className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
     </label>;
   }
@@ -306,12 +331,28 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       </>)}
       {renderGroup("设备与性能", <div className="jasna-fields">{["--device", "--batch-size"].map(flag => renderCli(cliField(flag)))}</div>)}
       {renderGroup("模型管理", <>
-      <div className="jasna-model-status-row"><div className="jasna-model-status-list">{["SD 1.5", "BasicVSR++", "LTX"].map(name => <span key={name}>{modelStatus(name)}</span>)}</div><div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || !loaded || checkingModels} aria-busy={checkingModels} onClick={() => void refreshModels(true)}>{checkingModels ? "检查中…" : "检查模型"}</button><button type="button" className="unity-btn" disabled={busy} onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div></div>
+      <div className="jasna-model-management">
+        {["SD 1.5", "BasicVSR++", "LTX"].map(name => {
+          const model = models?.models.find(item => item.name === name);
+          return <div className="jasna-model-record" key={name}>
+            <div className="jasna-model-record-heading"><strong>{name}</strong>{installChip(model ? model.installed ? "已安装" : "缺少文件" : "未检查")}
+              {model?.downloadPage && <button type="button" className="unity-btn" onClick={() => openOfficial(model.downloadPage!)}>官方下载页</button>}
+            </div>
+            {model?.path && <div className="jasna-model-path">{name === "BasicVSR++" ? "模型文件：" : "安装目录："}{model.path}</div>}
+            {model && !model.installed && <div className="jasna-missing-files"><span>缺少文件</span><ul>{model.missing.map(file => <li key={file}>{file}</li>)}</ul></div>}
+          </div>;
+        })}
+        <div className="jasna-model-management-actions"><button type="button" className="unity-btn" disabled={busy || !loaded || checkingModels} aria-busy={checkingModels} onClick={() => void refreshModels(true)}>{checkingModels ? "检查中…" : "检查模型"}</button><button type="button" className="unity-btn" disabled={busy} onClick={() => openOfficial(config.executable)}>官方模型管理</button>
+          <span className="hint">下载文件放入对应位置后，点击检查模型。SD 1.5 与 LTX 的使用需由官方程序验证许可证。</span>
+        </div>
+      </div>
       {modelError && <p className="jasna-field-error" role="alert">{modelError}</p>}
       {renderCli(cliField("--detection-model-path"))}
       </>)}
-      {renderTypeBlock("video", <div className="jasna-fields">{["--restoration-model-path", "--ltx-fast", "--segments"].map(flag => renderCli(cliField(flag)))}</div>, "视频模型与处理范围")}
-      {renderTypeBlock("video", <div className="jasna-fields">{["--stream-port", "--stream-segment-duration", "--no-browser"].map(flag => renderCli(cliField(flag)))}</div>, "视频流媒体")}
+      {renderTypeBlock("video", <>
+        <section aria-label="视频模型与处理范围"><h3>模型与处理范围</h3><div className="jasna-fields">{["--restoration-model-path", "--ltx-fast", "--segments"].map(flag => renderCli(cliField(flag)))}</div></section>
+        <section aria-label="视频流媒体"><h3>流媒体</h3><div className="jasna-fields">{["--stream-port", "--stream-segment-duration", "--no-browser"].map(flag => renderCli(cliField(flag)))}</div></section>
+      </>, "视频配置")}
       {renderGroup("日志与显示", <div className="jasna-fields">{["--log-level", "--no-progress"].map(flag => renderCli(cliField(flag)))}</div>)}
     </section>;
   }

@@ -402,13 +402,15 @@ def jasna_models(profile):
     sd_missing = []
     if not any((sd/name).is_file() for name in ("sd15-200000.ckpt", "sd15-200000.ckpt.enc")): sd_missing.append("sd15-200000.ckpt.enc")
     if not (sd/"unet/config.json").is_file(): sd_missing.append("unet/config.json")
-    models = [{"name":"SD 1.5","installed":not sd_missing,"missing":sd_missing}]
+    models = [{"name":"SD 1.5","installed":not sd_missing,"missing":sd_missing,"path":str(sd),
+               "downloadPage":"https://huggingface.co/Kruk2/sd-15-jav/tree/main"}]
     selected = profile.get("model","basicvsrpp")
     custom = profile.get("cli",{}).get("--restoration-model-path")
     custom_path = Path(custom) if custom else None
     if custom_path is not None and not custom_path.is_absolute(): custom_path = Path(profile["executable"]).parent / custom_path
     basic = custom_path if custom_path is not None and selected == "basicvsrpp" else root / "lada_mosaic_restoration_model_generic_v1.2.pth"
-    models.append({"name":"BasicVSR++","installed":basic.is_file(),"missing":[] if basic.is_file() else [basic.name]})
+    models.append({"name":"BasicVSR++","installed":basic.is_file(),"missing":[] if basic.is_file() else [basic.name],
+                   "path":str(basic),"downloadPage":"https://huggingface.co/ladaapp/lada/tree/3bfd69ffc21518bde80ba6b61696d51efd0a398b"})
     model = profile.get("model","ltx")
     suffix = {"ltx-basic":"-distill1","ltx":"-distill2","ltx-4step":"-distill4","ltx-8step":"-distill8","ltx-undistilled":""}.get(model,"-distill2")
     precision = "nvfp4" if profile.get("cli",{}).get("--ltx-fast") else "int8"
@@ -420,7 +422,8 @@ def jasna_models(profile):
     if encoder != "full": names.append(f"vae-encoder-{encoder}.safetensors.enc")
     ltx_directory = custom_path if custom_path is not None and str(selected).startswith("ltx") else root / "ltx-restore"
     missing = [name for name in names if not (ltx_directory/name).is_file()]
-    models.append({"name":"LTX","installed":not missing,"missing":missing})
+    models.append({"name":"LTX","installed":not missing,"missing":missing,"path":str(ltx_directory),
+                   "downloadPage":"https://huggingface.co/Kruk2/ltx-restore/tree/0.12.1"})
     detector_names = set()
     known = {"lada_mosaic_detection_model_v4_fast":"lada-yolo-v4", "lada_mosaic_detection_model_v4":"lada-yolo-v4",
              "lada_mosaic_detection_model_v2":"lada-yolo-v2", "lada_vr_mosaic_detection_model_v2_accurate":"zelefans-vr-yolo-v2"}
@@ -429,8 +432,10 @@ def jasna_models(profile):
             if path.is_file() and path.suffix.lower() in (".onnx",".pt"):
                 if path.stem in known: detector_names.add(known[path.stem])
                 elif "rfdetr" in path.stem.lower() or "yolo" in path.stem.lower(): detector_names.add(path.stem)
+    catalog = jasna_detection_catalog(profile)
     return {"models":models,"directory":str(root),"detectionModels":sorted(detector_names),
-            "detectionCatalog":jasna_detection_catalog(profile)}
+            "detectionCatalog":catalog, "defaults":{"detectionBatchSize":8 if catalog[0]["filename"].endswith(".pt") else 4,
+            "restorationPath":str(basic if selected == "basicvsrpp" else ltx_directory)}}
 
 
 def jasna_queue_complete(profile):

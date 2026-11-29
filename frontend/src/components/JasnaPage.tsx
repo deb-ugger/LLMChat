@@ -497,7 +497,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       setModels(result);
       if (notify) {
         const missing = result.models.filter(model => !model.installed).map(model => model.name);
-        showAppNotice(missing.length ? "模型检查完成：" + missing.join("、") + " 缺少文件，请查看左侧清单。"
+        showAppNotice(missing.length ? "模型检查完成：" + missing.join("、") + " 缺少文件，请查看模型清单。"
           : "模型检查完成：" + result.models.length + " 项模型文件均已安装。", missing.length ? "error" : "success");
       }
     } catch (error) {

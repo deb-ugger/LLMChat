@@ -364,6 +364,28 @@ class JasnaContracts(unittest.TestCase):
             custom=Path(directory)/"custom.pth";custom.write_bytes(b"custom model")
             self.assertTrue(worker.process_jasna({**profile,"model":"basicvsrpp","cli":{"--restoration-model-path":str(custom)}})["models"][1]["installed"])
 
+    def test_model_paths_and_automatic_values_match_selected_models(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "jasna-windows-nvidia" / "jasna.exe"
+            executable.parent.mkdir()
+            executable.write_bytes(b"fixture")
+            profile = {"executable": str(executable), "model": "basicvsrpp"}
+            result = worker.jasna_models(profile)
+            root = executable.parent / "model_weights"
+            self.assertEqual(result["defaults"]["detectionBatchSize"], 4)
+            self.assertEqual(result["defaults"]["restorationPath"], str(root / "lada_mosaic_restoration_model_generic_v1.2.pth"))
+            self.assertEqual(result["models"][0]["path"], str(root / "sd-15-jav"))
+            self.assertEqual(result["models"][2]["downloadPage"], "https://huggingface.co/Kruk2/ltx-restore/tree/0.12.1")
+            custom = worker.jasna_models({**profile, "model": "ltx-basic", "cli": {"--restoration-model-path": "custom-ltx"}})
+            self.assertEqual(custom["defaults"]["restorationPath"], str(executable.parent / "custom-ltx"))
+            self.assertEqual(custom["models"][2]["path"], custom["defaults"]["restorationPath"])
+            self.assertIn("vae-encoder-half.safetensors.enc", custom["models"][2]["missing"])
+            self.assertIn("vae-decoder-max.safetensors.enc", custom["models"][2]["missing"])
+            amd = worker.jasna_models({**profile, "executable": str(Path(directory) / "jasna-windows-amd" / "jasna.exe")})
+            self.assertEqual(amd["defaults"]["detectionBatchSize"], 8)
+            for model in result["models"]:
+                self.assertTrue(model["downloadPage"].startswith("https://huggingface.co/"))
+
     def test_detector_catalog_and_verified_download(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / "jasna.exe"

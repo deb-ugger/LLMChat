@@ -19,7 +19,8 @@ export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped
 export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
   size: number | null; downloadUrl: string | null; downloadPage: string };
 export type JasnaModelStatus = { detectionModels?: string[]; detectionCatalog?: JasnaDetectionModel[];
-  models: { name: string; installed: boolean; missing: string[] }[]; directory: string };
+  models: { name: string; installed: boolean; missing: string[]; path?: string; downloadPage?: string }[]; directory: string;
+  defaults?: { detectionBatchSize: number; restorationPath: string } };
 export function jasnaFieldEnabled(field: JasnaCliField, options: JasnaOptions) {
   const flag = field.flag, cli = options.cli ?? {}, ltx = options.model.startsWith("ltx");
   const stream = options.operation === "stream", split = ltx && !!cli["--ltx-auto-split"], segments = !!cli["--segments"];
