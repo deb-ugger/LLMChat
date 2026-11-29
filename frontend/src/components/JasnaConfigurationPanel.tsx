@@ -349,11 +349,11 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       {modelError && <p className="jasna-field-error" role="alert">{modelError}</p>}
       {renderCli(cliField("--detection-model-path"))}
       </>)}
+      {renderGroup("日志与显示", <div className="jasna-fields">{["--log-level", "--no-progress"].map(flag => renderCli(cliField(flag)))}</div>)}
       {renderTypeBlock("video", <>
         <section aria-label="视频模型与处理范围"><h3>模型与处理范围</h3><div className="jasna-fields">{["--restoration-model-path", "--ltx-fast", "--segments"].map(flag => renderCli(cliField(flag)))}</div></section>
         <section aria-label="视频流媒体"><h3>流媒体</h3><div className="jasna-fields">{["--stream-port", "--stream-segment-duration", "--no-browser"].map(flag => renderCli(cliField(flag)))}</div></section>
       </>, "视频配置")}
-      {renderGroup("日志与显示", <div className="jasna-fields">{["--log-level", "--no-progress"].map(flag => renderCli(cliField(flag)))}</div>)}
     </section>;
   }
   return {renderInfo,renderCli,renderParameters};
