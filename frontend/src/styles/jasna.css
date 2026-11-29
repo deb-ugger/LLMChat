@@ -150,19 +150,37 @@
 .jasna-params .jasna-preset-bar :is(input,select) { inline-size:180px; width:180px; flex:none; }
 .jasna-preset-bar>label { flex:none; white-space:nowrap; }
 
-.jasna-official-section { max-width:1100px; }
-.jasna-official-section>h3 { font-size:var(--fs-body); margin:18px 0 10px; }
-.jasna-official-section>.jasna-fields, .jasna-official-section>.jasna-field { margin-block:12px; }
-.jasna-secondary-choices { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.jasna-official-section { max-width:1100px; --jasna-label-width:176px; }
+.jasna-official-section .jasna-fields { display:flex; flex-direction:column; align-items:stretch; gap:0; }
+.jasna-official-section .jasna-field { display:grid; grid-template-columns:var(--jasna-label-width) minmax(0,340px); align-items:center; gap:4px 12px; min-block-size:40px; padding:6px 12px; border-bottom:1px solid color-mix(in srgb,var(--border) 65%,transparent); }
+.jasna-official-section .jasna-field-full { grid-template-columns:var(--jasna-label-width) minmax(0,1fr); }
+.jasna-official-section .jasna-field:last-child { border-bottom:0; }
+.jasna-official-section .jasna-label-row { gap:4px; }
+.jasna-official-section .jasna-field-error { grid-column:2; }
+.jasna-official-section .jasna-field>:is(input,select,textarea) { min-block-size:28px; padding:3px 7px; }
+.jasna-official-section .jasna-field>select { max-inline-size:280px; }
+.jasna-official-section .jasna-field-full>:is(input,textarea) { max-inline-size:680px; }
+.jasna-official-section .jasna-field-numeric>input { inline-size:104px; }
+.jasna-official-section .jasna-field-numeric>input:placeholder-shown { inline-size:180px; max-inline-size:100%; }
+.jasna-official-section .jasna-seed-control { inline-size:204px; max-inline-size:100%; gap:4px; }
+.jasna-official-section .jasna-seed-control>input { min-block-size:28px; block-size:28px; }
+.jasna-official-section .jasna-random-seed { inline-size:28px; block-size:28px; font-size:16px; }
+.jasna-parameter-group { margin-block:12px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--bg-panel); }
+.jasna-parameter-group>h3, .jasna-type-block>h3 { margin:0; padding:8px 12px; font-size:var(--fs-body); border-bottom:1px solid var(--border); }
+.jasna-type-block>section>h3 { margin:0; padding:8px 12px 4px; font-size:var(--fs-caption); }
+.jasna-type-block>section+section { border-top:1px solid var(--border); }
+.jasna-official-section .jasna-model-choices { margin:10px 12px; max-inline-size:528px; }
+.jasna-official-section .hint { margin:8px 12px; }
+.jasna-parameter-group>.jasna-model-status-row { padding:8px 12px; margin:0; }
+.jasna-model-status-list { flex:1; display:flex; flex-direction:column; gap:6px; }
+.jasna-secondary-choices { display:flex; flex-wrap:wrap; gap:6px; margin:8px 12px; }
 .jasna-secondary-choices [aria-checked=true] { border-color:var(--signal); background:color-mix(in srgb,var(--signal) 10%,var(--bg-panel)); }
 .jasna-split-control { display:flex; align-items:center; gap:8px; }
 .jasna-params .jasna-split-control input[type=checkbox] { inline-size:16px; min-block-size:16px; }
 .jasna-split-control input[type=text] { max-inline-size:180px; }
 body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:min(460px,calc(100vw - 16px)); }
 
-.jasna-type-block { min-width:0; margin-block:14px; padding:12px 14px 14px; border:1px solid var(--border); border-radius:var(--radius-md); }
-.jasna-type-block>h3 { margin:0 0 10px; font-size:var(--fs-body); }
-.jasna-type-block>.jasna-fields, .jasna-type-block>.jasna-field { margin-block:12px; }
+.jasna-type-block { min-width:0; margin-block:12px; padding:0; border:1px solid var(--border); border-radius:var(--radius-md); }
 .jasna-type-block-image { background:color-mix(in srgb,#6d8f4e 12%,var(--bg-panel)); border-color:color-mix(in srgb,#64834b 35%,var(--border)); box-shadow:inset 4px 0 0 #64834b; }
 .jasna-type-block-video { background:color-mix(in srgb,#4a6db8 10%,var(--bg-panel)); border-color:color-mix(in srgb,#5075b6 35%,var(--border)); box-shadow:inset 4px 0 0 #5075b6; }
 
@@ -172,8 +190,7 @@ body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:
 .jasna-random-seed:disabled { opacity:.6; cursor:not-allowed; }
 .jasna-random-seed:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
 
-.jasna-type-block-image:has(> .jasna-image-list-head) { padding:0; overflow:hidden; }
-.jasna-image-list-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; border-bottom:1px solid color-mix(in srgb,#64834b 30%,var(--border)); background:color-mix(in srgb,#64834b 12%,var(--bg-panel)); }
+.jasna-image-list-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 12px; border-radius:var(--radius-md) var(--radius-md) 0 0; border-bottom:1px solid color-mix(in srgb,#64834b 30%,var(--border)); background:color-mix(in srgb,#64834b 12%,var(--bg-panel)); }
 .jasna-image-list-head>div { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px; min-inline-size:0; }
 .jasna-image-list-head h3 { margin:0; font-size:var(--fs-body); }
 .jasna-image-list-head>.unity-btn { flex:none; margin-inline-start:auto; min-block-size:28px; }
@@ -184,18 +201,21 @@ body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:
 .jasna-image-list { padding-block:2px 4px; }
 .jasna-image-list-row { min-inline-size:0; min-block-size:36px; padding:4px 12px; border-bottom:1px solid color-mix(in srgb,var(--border) 65%,transparent); }
 .jasna-image-list-row:last-child { border-bottom:0; }
-.jasna-image-list-row>.jasna-field { display:grid; grid-template-columns:88px minmax(0,280px); align-items:center; gap:0; }
-.jasna-image-list-row .jasna-label-row { gap:4px; }
-.jasna-image-list-row .jasna-field-error { grid-column:2; }
-.jasna-image-list-row .jasna-field>input[type=text], .jasna-image-list-row .jasna-field>select { inline-size:88px; min-block-size:26px; block-size:26px; }
-.jasna-image-list-row .jasna-seed-control { inline-size:204px; max-inline-size:100%; gap:4px; }
-.jasna-image-list-row .jasna-seed-control>input { min-block-size:26px; block-size:26px; }
-.jasna-image-list-row .jasna-random-seed { inline-size:26px; block-size:26px; font-size:16px; }
+.jasna-official-section .jasna-image-list-row>.jasna-field { padding:0; min-block-size:32px; }
+.jasna-image-list-row .jasna-field>input[type=text] { inline-size:104px; }
 .jasna-field-range { display:flex; align-items:center; gap:8px; min-inline-size:0; max-inline-size:280px; }
 .jasna-params .jasna-field-range input[type=range] { appearance:none; flex:1; inline-size:100%; min-inline-size:48px; min-block-size:6px; block-size:6px; padding:0; margin:0; border:0; border-radius:3px; background:color-mix(in srgb,var(--border-strong) 75%,transparent); cursor:pointer; }
-.jasna-field-range input[type=range]::-webkit-slider-thumb { appearance:none; inline-size:14px; block-size:14px; border-radius:50%; background:var(--bg-panel); border:2px solid color-mix(in srgb,#64834b 80%,var(--text)); box-shadow:0 0 0 1px var(--border); }
-.jasna-field-range input[type=range]::-moz-range-thumb { inline-size:14px; block-size:14px; border-radius:50%; background:var(--bg-panel); border:2px solid color-mix(in srgb,#64834b 80%,var(--text)); }
+.jasna-field-range input[type=range]::-webkit-slider-thumb { appearance:none; inline-size:14px; block-size:14px; border-radius:50%; background:var(--bg-panel); border:2px solid var(--signal); box-shadow:0 0 0 1px var(--border); }
+.jasna-field-range input[type=range]::-moz-range-thumb { inline-size:14px; block-size:14px; border-radius:50%; background:var(--bg-panel); border:2px solid var(--signal); }
 .jasna-range-value { flex:none; min-inline-size:24px; text-align:right; font-size:var(--fs-body); font-variant-numeric:tabular-nums; color:var(--text); }
+@media(max-width:650px) {
+  .jasna-official-section { --jasna-label-width:124px; }
+  .jasna-parameter-group>.jasna-model-status-row { flex-direction:column; align-items:stretch; }
+}
+@media(max-width:420px) {
+  .jasna-official-section .jasna-field { grid-template-columns:minmax(0,1fr); gap:4px; }
+  .jasna-official-section .jasna-field-error { grid-column:1; }
+}
 
 @supports (appearance: base-select) {
   :is(.jasna-page, .jasna-configuration) select option[data-description]:not([data-description=""]) {

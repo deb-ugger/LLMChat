@@ -2,7 +2,7 @@
 import { type Dispatch, type SetStateAction, type ReactNode } from "react";
 import { api } from "../api";
 import { jasnaCliFields, jasnaFieldBounds, jasnaFieldEnabled, jasnaFieldValue, type JasnaOptions, type JasnaCliField, type JasnaConfig, type JasnaModelStatus, type JasnaView } from "../jasna";
-import { jasnaTabs, jasnaDetectionFields, jasnaFieldLevel, jasnaFieldPlacement, type JasnaTab } from "../jasnaLayout";
+import { jasnaTabs, jasnaDetectionFields, jasnaFieldLevel, type JasnaTab } from "../jasnaLayout";
 import { jasnaOfficialHint, jasnaOptionHint, jasnaParameterHint } from "../jasnaHints";
 import { isJasnaPresetModified, type JasnaPresetStore } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
@@ -105,6 +105,10 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     const value = field.flag === "--codec" && options.operation === "stream" ? "h264" : jasnaFieldValue(field, options);
     const disabled = readOnly || busy && field.flag !== "--post-export-command" || !jasnaFieldEnabled(field, effectiveOptions);
     const full = field.type === "lines" || /(?:path|directory|settings|command|args|segments|pattern)$/.test(field.flag);
+    const bounds = jasnaFieldBounds(field, options);
+    // Only small, integer domains have a defined step; optional automatic values stay editable.
+    const slider = field.type === "integer" && !field.choices && field.default !== null &&
+      bounds.min !== undefined && bounds.max !== undefined && bounds.max - bounds.min <= 60;
     const input = (<input aria-label={field.label} disabled={disabled} value={String(value)} inputMode={field.type === "integer" || field.type === "number" ? "decimal" : "text"}
           placeholder={field.flag === "--batch-size" ? "按设备自动选择" : field.flag === "--cq" ? "按编码与显卡计算" : "留空自动选择"} aria-invalid={!!cliErrors[field.flag]}
           aria-describedby={cliErrors[field.flag] ? numericId + field.flag + "-error" : undefined}
@@ -113,7 +117,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
             if (field.type === "integer" && !/^\d*$/.test(text) || field.type === "number" && !/^\d*(?:\.\d*)?$/.test(text)) return;
             changeCli(field.flag, text);
           }} onBlur={() => { if (field.type === "integer" || field.type === "number") finishCliNumber(field); }} />);
-    return <label className={"jasna-field" + (full ? " jasna-field-full" : "")} key={field.flag} data-cli={field.flag}>
+    return <label className={"jasna-field" + (full ? " jasna-field-full" : "") + (field.type === "integer" || field.type === "number" ? " jasna-field-numeric" : "")} key={field.flag} data-cli={field.flag}>
       {renderLabel(field)}
       {field.type === "boolean" ? <select aria-label={field.label} data-tooltip="" disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value === "true")}>
         <option value="true" data-tooltip="">开启</option><option value="false" data-tooltip="">关闭</option>
@@ -124,7 +128,13 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         {value !== "source" && !field.choices.some(choice => String(choice) === String(value)) && <option value={String(value)} data-tooltip="">无效选项：{String(value)}</option>}
         {field.flag === "--codec" && (value === "source" || !!options.cli?.["--segments"] || options.model.startsWith("ltx") && !!options.cli?.["--ltx-auto-split"]) && <option value="source" {...optionAttributes(field, "source")}>保持原视频编码</option>}
         {field.choices.map(choice => <option key={choice} value={String(choice)} {...optionAttributes(field, String(choice))}>{choice === "default" && field.flag === "--upscale-dlss5-style" ? "标准" : choice === "auto" && field.flag === "--vr-mode" ? "自动（推荐）" : choiceLabel(choice)}</option>)}
-      </select> : field.type === "lines" ? <textarea aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value)} />
+      </select> : slider ? <span className="jasna-field-range">
+        <input type="range" aria-label={field.label} min={bounds.min} max={bounds.max} step={1} value={String(value)}
+          aria-valuetext={String(value)} disabled={disabled} aria-invalid={!!cliErrors[field.flag]}
+          aria-describedby={cliErrors[field.flag] ? numericId + field.flag + "-error" : undefined}
+          onInput={event => changeCli(field.flag, event.currentTarget.value)} onBlur={() => finishCliNumber(field)} />
+        <span className="jasna-range-value" aria-hidden="true">{String(value)}</span>
+      </span> : field.type === "lines" ? <textarea aria-label={field.label} disabled={disabled} value={String(value)} onChange={event => changeCli(field.flag, event.target.value)} />
         : field.flag === "--ltx-seed" ? renderSeedControl(input, "video", disabled) : input}
       {cliErrors[field.flag] && <small id={numericId + field.flag + "-error"} className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
     </label>;
@@ -132,7 +142,8 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   const cliField = (flag: string) => jasnaCliFields.find(field => field.flag === flag)!;
   const offered = (field: JasnaCliField) => ["simple", "advanced", "expert"].indexOf(jasnaFieldLevel(field)) <= ["simple", "advanced", "expert"].indexOf(view);
   function renderFields(flags: string[]) {
-    return <div className="jasna-fields">{flags.map(cliField).filter(field => offered(field) && (jasnaFieldEnabled(field, effectiveOptions) || field.flag === "--scene-detection")).map(renderCli)}</div>;
+    const fields = flags.map(cliField).filter(field => offered(field) && (jasnaFieldEnabled(field, effectiveOptions) || field.flag === "--scene-detection"));
+    return fields.length ? <div className="jasna-fields">{fields.map(renderCli)}</div> : null;
   }
   function imageNumber(field: JasnaNumericField) {
     const flag = field === "steps" ? "--sd15-steps" : field === "strength" ? "--sd15-strength" : "--sd15-seed";
@@ -181,15 +192,18 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       {cliErrors[field.flag] && <small className="jasna-field-error" role="alert">{cliErrors[field.flag]}</small>}
     </label>;
   }
-  function renderTypeBlock(type: "video" | "image", content: ReactNode) {
+  function renderGroup(title: string, content: ReactNode) {
+    return content ? <section className="jasna-parameter-group" aria-label={title}><h3>{title}</h3>{content}</section> : null;
+  }
+  function renderTypeBlock(type: "video" | "image", content: ReactNode, title?: string) {
     const label = type === "video" ? "视频" : "图片";
     return <section className={"jasna-type-block jasna-type-block-" + type} aria-label={label + "参数"}>
-      <h3>{label}</h3>{content}
+      <h3>{title ?? label}</h3>{content}
     </section>;
   }
   function renderParameters() {
     if (tab === "模型") return <section className="jasna-official-section">
-      {renderFields(["--fp16"])}
+      {renderGroup("计算精度", renderFields(["--fp16"]))}
       {renderTypeBlock("video", <>
       <div className="jasna-model-choices" role="radiogroup" aria-label="模型类型">
         <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model === "basicvsrpp"} disabled={busy} data-tooltip=""
@@ -206,11 +220,11 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       </> : renderFields(["--temporal-overlap","--denoise","--max-clip-size"])}
       {view === "expert" && renderSelect("视频解码器", jasnaOfficialHint("decode_backend")!, options.decoder ?? "auto", [["auto","自动"],["vali","VALI"],["pyav-hw","PyAV 硬件"],["pyav-sw","CPU"]], value => setOptions(previous => ({ ...previous,decoder:value as JasnaOptions["decoder"] })))}
       {options.model === "basicvsrpp" && renderFields(["--compile-basicvsrpp"])}
-      </>)}
+      </>, "视频修复")}
     </section>;
     if (tab === "检测") return <section className="jasna-official-section">
-      {renderFields(jasnaDetectionFields.filter(flag => cliField(flag).scope === "common"))}
-      {renderTypeBlock("video", renderFields(jasnaDetectionFields.filter(flag => cliField(flag).scope === "video")))}
+      {renderGroup("检测模型与阈值", renderFields(jasnaDetectionFields.filter(flag => cliField(flag).scope === "common")))}
+      {renderTypeBlock("video", renderFields(jasnaDetectionFields.filter(flag => cliField(flag).scope === "video")), "视频跟踪")}
     </section>;
     if (tab === "放大") return <section className="jasna-official-section">
       {renderTypeBlock("video", <>
@@ -221,18 +235,20 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       ].map(([key,label]) => <button type="button" role="radio" key={key} className="unity-btn" aria-checked={options.secondary === key} data-tooltip=""
         disabled={busy || options.model.startsWith("ltx") && !options.cli?.["--ltx-auto-split"] && !["none","rtx-super-res"].includes(key)} onClick={() => setOptions(previous => ({ ...previous,secondary:key }))}><strong>{label}</strong><small>{jasnaOptionHint(cliField("--secondary-restoration"), key, options)}</small></button>)}</div>
       {renderFields(["--rtx-scale","--rtx-quality","--rtx-denoise","--rtx-deblur","--tvai-ffmpeg-path","--tvai-model","--tvai-scale","--tvai-workers","--tvai-denoise"])}</section>
-      </>)}
+      </>, "视频放大与增强")}
     </section>;
     if (tab === "输出") return <section className="jasna-official-section">
+      {renderGroup("文件与队列", <>
       <div className="jasna-fields">
         {renderSelect("文件冲突", jasnaOfficialHint("file_conflict")!, options.fileConflict ?? "auto_rename", [["auto_rename","自动重命名"],["overwrite","覆盖"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,fileConflict:value as JasnaOptions["fileConflict"] })))}
         {view !== "simple" && renderSelect("过时的进度", jasnaOfficialHint("saved_progress_conflict")! + "\n旧检查点保留在原工作目录，重新开始使用新的工作子目录。", options.outdatedProgress ?? "ask", [["ask","询问"],["start_over","重新开始"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,outdatedProgress:value as JasnaOptions["outdatedProgress"] })))}
       </div>
       {renderSelect("队列完成后", jasnaOfficialHint("post_export_action")! + "\n没有成功导出文件、停止或取消队列时不执行。", String(options.cli?.["--post-export-action"] || "none"), [["none","无"],["shutdown","关闭电脑"],["command","自定义命令"]], value => changeCli("--post-export-action", value))}
       {options.cli?.["--post-export-action"] === "command" && renderCli(cliField("--post-export-command"))}
+      </>)}
       {renderTypeBlock("video", <>
         {renderFields(["--codec","--cq","--sharpen","--retarget-high-fps","--frame-generation","--fmp4","--lut","--encoder-settings","--working-directory","--post-export-video-command"])}
-      </>)}
+      </>, "视频编码与导出")}
     </section>;
     if (tab === "图片") {
       const model = models?.models.find(item => item.name === "SD 1.5");
@@ -256,16 +272,20 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         </section>
       </section>;
     }
-    const otherFields = jasnaCliFields.filter(field => jasnaFieldPlacement(field).tab === "其他");
     return <section className="jasna-official-section">
-      <div className="jasna-fields">{otherFields.filter(field => jasnaFieldPlacement(field).scope === "common").map(renderCli)}</div>
-      {renderSelect("输出位置", jasnaOfficialHint("output_location")! + "\n指定目录在 Jasna 设置中长期保存。", options.sameAsInput ? "input" : "directory", [["directory","指定目录"],["input","与输入相同"]], value => setOptions(previous => ({ ...previous,sameAsInput:value === "input" })))}
-      <h3>模型管理</h3><div className="jasna-model-status-row"><span>{modelStatus("SD 1.5")}<br/>{modelStatus("BasicVSR++")}<br/>{modelStatus("LTX")}</span><button type="button" className="unity-btn" disabled={busy || !loaded || checkingModels} aria-busy={checkingModels} onClick={() => void refreshModels(true)}>{checkingModels ? "检查中…" : "检查模型"}</button><button type="button" className="unity-btn" disabled={busy} onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div>
+      {renderGroup("文件输出", <>
+        {renderSelect("输出位置", jasnaOfficialHint("output_location")! + "\n指定目录在 Jasna 设置中长期保存。", options.sameAsInput ? "input" : "directory", [["directory","指定目录"],["input","与输入相同"]], value => setOptions(previous => ({ ...previous,sameAsInput:value === "input" })))}
+        {renderCli(cliField("--output-pattern"))}
+      </>)}
+      {renderGroup("设备与性能", <div className="jasna-fields">{["--device", "--batch-size"].map(flag => renderCli(cliField(flag)))}</div>)}
+      {renderGroup("模型管理", <>
+      <div className="jasna-model-status-row"><div className="jasna-model-status-list">{["SD 1.5", "BasicVSR++", "LTX"].map(name => <span key={name}>{modelStatus(name)}</span>)}</div><div className="jasna-buttons"><button type="button" className="unity-btn" disabled={busy || !loaded || checkingModels} aria-busy={checkingModels} onClick={() => void refreshModels(true)}>{checkingModels ? "检查中…" : "检查模型"}</button><button type="button" className="unity-btn" disabled={busy} onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div></div>
       {modelError && <p className="jasna-field-error" role="alert">{modelError}</p>}
-      {(["video", "image"] as const).map(type => {
-        const fields = otherFields.filter(field => jasnaFieldPlacement(field).scope === type);
-        return fields.length ? <div key={type}>{renderTypeBlock(type, <div className="jasna-fields">{fields.map(renderCli)}</div>)}</div> : null;
-      })}
+      {renderCli(cliField("--detection-model-path"))}
+      </>)}
+      {renderTypeBlock("video", <div className="jasna-fields">{["--restoration-model-path", "--ltx-fast", "--segments"].map(flag => renderCli(cliField(flag)))}</div>, "视频模型与处理范围")}
+      {renderTypeBlock("video", <div className="jasna-fields">{["--stream-port", "--stream-segment-duration", "--no-browser"].map(flag => renderCli(cliField(flag)))}</div>, "视频流媒体")}
+      {renderGroup("日志与显示", <div className="jasna-fields">{["--log-level", "--no-progress"].map(flag => renderCli(cliField(flag)))}</div>)}
     </section>;
   }
   return {renderInfo,renderCli,renderParameters};
