@@ -973,7 +973,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   const modified = config && changes?.changed.has(config.id);
   const differs = config && changes?.different.has(config.id);
   const activeProgress = config && !finished && currentProgress?.configId === config.id ? currentProgress : undefined;
-  return <div className={"game-benchmark-config-layout" + (step === "jasna" ? " is-jasna-config" : "")} style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
+  return <div className={"game-benchmark-config-layout" + (step === "jasna" && config && imageWorkspace ? " is-jasna-config" : "")} style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
     {step === "jasna" && <JasnaBenchmarkConfigHosts configs={configs} context={resultQueueId ? "task-" + resultQueueId : "draft"} locked={readOnly} started={started} onChange={(id, jasna) => update(id, config => ({ ...config, jasna }))} />}
     <ul ref={list} className="game-benchmark-config-list" aria-label="测试配置列表">
       {configs.map((item, itemIndex) => {
@@ -1678,7 +1678,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     <div className="game-benchmark-scroll"><div className="game-text-benchmark">
       {adding && <p className="hint" role="status">正在准备样本…</p>}
       {recordMode === "test" ? <>
-      <div className={"game-benchmark-columns" + (step === "jasna" ? " is-jasna-task" : "")}>
+      <div className="game-benchmark-columns">
       {taskView || <section className="game-benchmark-section game-benchmark-config" aria-labelledby={taskTitleId}>
         <header className="game-benchmark-task-head">
           <div className="game-benchmark-task-actions">

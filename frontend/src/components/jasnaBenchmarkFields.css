@@ -5,11 +5,7 @@
 .jasna-task-outputs>div { display:flex; flex-wrap:wrap; gap:6px; }
 .jasna-task-outputs>.unity-btn { align-self:flex-start; }
 .jasna-task-output-error { color:var(--danger); font-size:var(--fs-caption); overflow-wrap:anywhere; }
-.game-benchmark-page .game-benchmark-columns.is-jasna-task { grid-template-columns:minmax(0, 3fr) minmax(300px, 1fr); grid-template-rows:auto minmax(0, 1fr); }
-.game-benchmark-browser-fallback:has(.is-jasna-task) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
-.game-benchmark-page .game-benchmark-columns.is-jasna-task > :first-child { grid-column:1; grid-row:1 / 3; }
-.game-benchmark-columns.is-jasna-task > .game-benchmark-queue { grid-column:2; grid-row:1; }
-.game-benchmark-columns.is-jasna-task > .game-benchmark-records { grid-column:2; grid-row:2; }
+.game-benchmark-browser-fallback:has(.is-jasna-config) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
 .game-benchmark-config-layout.is-jasna-config { flex:1; grid-template-rows:auto minmax(260px, 1fr); min-block-size:min(600px, calc(100cqh - 140px)); }
 .is-jasna-config > .game-benchmark-config-list { max-block-size:150px; }
 .is-jasna-config > .game-benchmark-editor { min-block-size:0; overflow:visible; }
@@ -22,8 +18,8 @@
 .is-jasna-config .game-benchmark-run-summary { max-block-size:180px; overflow:auto; }
 .jasna-task-images { grid-column:1 / -1; grid-row:2; display:flex; flex-direction:column; min-inline-size:0; min-block-size:0; border-block-start:1px solid var(--border); }
 .jasna-task-images > .jasna-task-source-actions { flex:none; padding:8px; border-block-end:1px solid var(--border); }
-.jasna-task-image-columns { display:grid; grid-template-columns:minmax(160px, 21%) minmax(0, 1fr); flex:1; min-block-size:0; min-inline-size:0; }
-.jasna-task-image-queue { display:flex; flex-direction:column; border-inline-end:1px solid var(--border); }
+.jasna-task-image-columns { display:grid; flex:1; min-block-size:0; min-inline-size:0; }
+.jasna-task-image-queue { display:flex; flex-direction:column; }
 .jasna-task-image-queue > .image-browser-list { display:flex; flex-direction:column; flex:1; overflow:hidden; }
 .jasna-task-image-queue header { flex:none; display:grid; gap:8px; padding:10px; border-block-end:1px solid var(--border); }
 .jasna-task-image-queue h4 { margin:0; display:flex; justify-content:space-between; gap:8px; font-size:var(--fs-body); }
@@ -42,8 +38,14 @@
 .jasna-task-image-browser { display:grid; min-block-size:0; min-inline-size:0; overflow:hidden; }
 .jasna-task-image-browser > .training-dataset-image-list { display:flex; flex-direction:column; overflow:hidden; min-block-size:0; inline-size:100%; max-inline-size:none; width:100%; max-width:none; }
 .jasna-task-image-browser .dataset-picker-images { flex:1; overflow:auto; min-block-size:0; }
-.jasna-task-image-divider { border:0; padding:0; cursor:col-resize; touch-action:none; background:var(--border); }
-.jasna-task-image-divider:hover { background:var(--accent); }
+.jasna-task-images .jasna-task-image-divider { position:relative; min-inline-size:0; min-block-size:0; block-size:100%; margin:0; border:0; border-radius:0; padding:0; box-shadow:none; cursor:col-resize; touch-action:none; background:transparent; }
+.jasna-task-image-divider::before { content:""; position:absolute; inset-block:0; inset-inline-start:50%; inline-size:1px; background:var(--border); }
+.jasna-task-image-divider:is(:hover,:focus-visible)::before { background:var(--accent); }
+.dataset-picker-search-row { display:flex; align-items:center; gap:4px; margin:0 8px 8px; min-inline-size:0; }
+.dataset-picker-search-row > .training-dataset-search-field { flex:1; min-inline-size:0; }
+.dataset-picker-search-row > button { flex:none; }
+.dataset-picker-search-row > button[data-active="true"] { color:var(--accent); background:var(--bg-hover); }
+.dataset-picker-filter-popup { position:fixed; inset:auto; margin:0; box-sizing:border-box; inline-size:240px; padding:8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); box-shadow:var(--shadow-md); }
 .jasna-task-picture { display:flex; flex-direction:column; overflow:hidden; min-inline-size:0; min-block-size:0; }
 .jasna-task-picture > header { display:flex; gap:8px; align-items:center; padding:8px; border-block-end:1px solid var(--border); }
 .jasna-task-picture > header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-caption); }
@@ -51,9 +53,3 @@
 .jasna-task-picture > header button { margin-inline-start:auto; }
 .jasna-task-picture > .training-dataset-canvas-frame { flex:1; min-block-size:0; }
 .jasna-task-picture-empty { padding:16px; }
-@media (max-width:1100px) {
-  .game-benchmark-page .game-benchmark-columns.is-jasna-task { grid-template-columns:minmax(0, 1fr); }
-  .game-benchmark-page .game-benchmark-columns.is-jasna-task > :first-child,
-  .game-benchmark-columns.is-jasna-task > .game-benchmark-queue,
-  .game-benchmark-columns.is-jasna-task > .game-benchmark-records { grid-column:1; grid-row:auto; max-block-size:none; }
-}

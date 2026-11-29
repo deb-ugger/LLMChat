@@ -54,6 +54,8 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
   const [browserOpen, setBrowserOpen] = useState(true);
   const list = useRef<HTMLUListElement>(null);
   const queueList = useRef<HTMLUListElement>(null);
+  const queueSplit = useDatasetListSplit(true, { storageKey: "llmchat-jasna-task-queue-width", defaultWidth: 200, minWidth: 140, reserveDetail: 560,
+    dividerLabel: "调整图片队列宽度", resetTooltip: "拖动调整图片队列宽度；双击恢复200px；方向键调整，Home/End到边界" });
   const split = useDatasetListSplit(browserOpen, { storageKey: "llmchat-jasna-task-browser-width", defaultWidth: 260, minWidth: 200, reserveDetail: 280,
     resetTooltip: "拖动调整图片列表宽度；双击恢复260px；方向键调整，Home/End到边界" });
   const queuePath = useRef("");
@@ -147,7 +149,7 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
       })()}>添加图片</button><span>{queuePaths.length} 张待处理</span>
       {loading && <span role="status">正在读取测试集…</span>}{error && <span className="jasna-task-output-error" role="alert">{error}</span>}
     </div>
-    <div className="jasna-task-image-columns">
+    <div className="jasna-task-image-columns" ref={queueSplit.workspaceRef} style={{ gridTemplateColumns: `${queueSplit.width}px 6px minmax(0, 1fr)` }}>
       <ImageBrowser className="jasna-task-image-queue" listProps={{ "aria-label": "图片队列" }} onListKeyDown={navigateQueue}
         getListImage={target => { const item = queueSamples.find(sample => sample.sourcePath === target.closest<HTMLElement>("[data-source-path]")?.dataset.sourcePath); return item ? () => item.read(item.image, new AbortController().signal) : undefined; }}
         list={<><header><h4>图片队列 <small>{queuePaths.length} 张</small></h4><ImageListViewToggle value={queueLayout} onChange={setQueueLayout} />
@@ -163,14 +165,15 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
               </button>
             </li>;
           })}</ul>{!queuePaths.length && <p className="hint">从右侧选中图片加入队列，或直接添加图片。</p>}</>} />
+      <button {...queueSplit.dividerProps} className="jasna-task-image-divider" />
       <ImageBrowser className="jasna-task-image-browser" ref={split.workspaceRef}
         onKeyDown={event => { if (!browserOpen) navigate(event); }}
-        style={{ gridTemplateColumns: browserOpen ? `minmax(0, ${split.width}px) 8px minmax(0, 1fr)` : "minmax(0, 1fr)" }}
+        style={{ gridTemplateColumns: browserOpen ? `minmax(0, ${split.width}px) 6px minmax(0, 1fr)` : "minmax(0, 1fr)" }}
         listProps={{ className: "training-dataset-image-list", "aria-label": "图片查看列表" }}
         divider={browserOpen && <button {...split.dividerProps} className="jasna-task-image-divider" />}
         getListImage={target => { const sample = browseSamples.find(sample => sample.image.id === target.closest<HTMLElement>("[data-image-id]")?.dataset.imageId); return sample ? () => sample.read(sample.image, new AbortController().signal) : undefined; }}
         onListKeyDown={navigate} onPreviewKeyDown={navigate}
-        list={browserOpen ? <DatasetImageList samples={browseSamples} shown={shown} total={visible.length} activeId={active?.image.id ?? ""} selected={selected} setSelected={setSelected}
+        list={browserOpen ? <DatasetImageList compactFilter samples={browseSamples} shown={shown} total={visible.length} activeId={active?.image.id ?? ""} selected={selected} setSelected={setSelected}
           onActivate={activate} layout={layout} setLayout={setLayout} listRef={list} search={search} onSearch={value => { setSearch(value); setPage(0); }}
           filter={filter} onFilter={value => { setFilter(value); setPage(0); }} page={currentPage} pages={pages} onPage={setPage}
           busy={loading} adding={false} canAdd={!disabled && browseSamples.some(sample => selected.has(sample.image.id) && !queued.has(pathKey(sample.sourcePath!)))}

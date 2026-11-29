@@ -118,7 +118,29 @@ try{
   await browse.locator('[data-image-id="dataset-1"] .training-dataset-sample').waitFor();
   assert.equal(await queue.getByRole('button',{name:'查看 dataset-1.png',exact:true}).count(),1,'closing the browser preserves the processing queue');
   async function configWindow(){const ready=page.waitForEvent('popup');await page.getByRole('button',{name:'配置 Jasna',exact:true}).click();const child=await ready;child.on('pageerror',error=>errors.push(error.message));await child.waitForLoadState();await child.addScriptTag({content:javascript});await child.getByRole('textbox',{name:'种子',exact:true}).waitFor();return child;}
+  const searchBox=await workspace.getByRole('searchbox',{name:'查找测试图片',exact:true}).boundingBox();
+  const filterButton=workspace.getByRole('button',{name:'筛选图片',exact:true}),filterBox=await filterButton.boundingBox();
+  assert.ok(Math.abs((searchBox.y+searchBox.height/2)-(filterBox.y+filterBox.height/2))<3,'the filter icon shares the search row');
+  await filterButton.click();await page.getByRole('dialog',{name:'图片筛选',exact:true}).getByRole('combobox',{name:'筛选图片',exact:true}).selectOption('queued');
+  assert.equal(await browse.getByRole('listbox',{name:'测试图片',exact:true}).getByRole('option').count(),1);await page.getByRole('combobox',{name:'筛选图片',exact:true}).selectOption('all');await filterButton.click();
+  for(const name of ['调整图片队列宽度','调整图片列表宽度']){
+    const divider=workspace.getByLabel(name,{exact:true});const width=Number(await divider.getAttribute('aria-valuenow')),box=await divider.boundingBox();
+    assert.equal(await divider.evaluate(e=>getComputedStyle(e,'::before').width),'1px','splitters use a one-pixel visible line');
+    await page.mouse.move(box.x+box.width/2,box.y+Math.min(80,box.height/2));await page.mouse.down();await page.mouse.move(box.x+box.width/2+24,box.y+Math.min(80,box.height/2),{steps:4});await page.mouse.up();
+    assert.ok(Number(await divider.getAttribute('aria-valuenow'))>width,'both image splitters resize their corresponding pane');
+    await divider.dblclick();
+  }
   const first=await configWindow();assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'0');
+  await page.locator('.game-benchmark-page').evaluate(element=>{element.classList.remove('game-benchmark-browser-fallback');Object.assign(element.style,{position:'fixed',inset:'0',transform:'none',width:'100vw',height:'100dvh'});});
+  const positions=await page.locator('.game-benchmark-columns > section').evaluateAll(elements=>elements.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y})));
+  assert.equal(positions.length,3);assert.ok(positions[0].x<positions[1].x&&positions[1].x<positions[2].x,'the current task queue stays between configuration and test records');
+  assert.ok(Math.abs(positions[0].y-positions[1].y)<2&&Math.abs(positions[1].y-positions[2].y)<2,'the task queue and records remain on the original row');
+  const configButton=page.locator('.game-benchmark-config-list li').first().getByRole('button');
+  await configButton.click();assert.equal(await page.getByRole('region',{name:'Jasna 图片工作区'}).count(),0);
+  assert.equal(await page.locator('.is-jasna-config').count(),0,'clearing the viewed configuration removes the expanded image layout');
+  assert.ok((await page.locator('.game-benchmark-config-layout').boundingBox()).height<160,'the unselected configuration returns to its compact height');
+  if(process.env.JASNA_TASK_VISUAL)console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
+  await configButton.click();await page.getByRole('region',{name:'Jasna 图片工作区'}).waitFor();
   await page.getByRole('button',{name:'添加任务',exact:true}).click();const second=await configWindow();
   await first.getByRole('textbox',{name:'种子',exact:true}).fill('111');await first.getByRole('textbox',{name:'种子',exact:true}).press('Tab');await first.getByRole('button',{name:'保存配置',exact:true}).click();
   await second.getByRole('textbox',{name:'种子',exact:true}).fill('222');await second.getByRole('textbox',{name:'种子',exact:true}).press('Tab');
