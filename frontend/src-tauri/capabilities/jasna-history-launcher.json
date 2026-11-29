@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "jasna-history-launcher",
-  "description": "Open Jasna output configuration windows from the main window",
-  "windows": ["main"],
+  "description": "Open Jasna configuration windows from the main and benchmark windows",
+  "windows": ["main", "game-benchmark"],
   "permissions": ["core:webview:allow-create-webview-window", "core:window:allow-set-focus"]
 }
