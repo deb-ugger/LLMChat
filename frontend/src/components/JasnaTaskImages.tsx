@@ -1,0 +1,182 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { open as choose } from "@tauri-apps/plugin-dialog";
+import { api } from "../api";
+import { readFileBytes } from "../localDocFile";
+import type { AnnotatedImage } from "../benchmark/imageSampleSet";
+import { openTrainingDataset, readDatasetCatalog } from "../benchmark/trainingDatasets";
+import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
+import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples, type DatasetBrowseSample } from "./DatasetImagePicker";
+import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
+import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
+import { useImageContextMenu } from "./ImageContextMenu";
+import { SamplePicture, useSamplePicture } from "./TrainingDatasetImage";
+import { showAppNotice } from "./AppNotice";
+
+const fileName = (path: string) => path.split(/[/\\]/).at(-1) || path;
+const pathKey = (path: string) => path.replaceAll("\\", "/").toLowerCase();
+
+function TaskPicture({ sample }: { sample: DatasetBrowseSample }) {
+  const picture = useSamplePicture(sample.image, sample.read);
+  const { viewport, bitmap, zoom, changeZoom, canvasPadding, minimap, panToImagePoint, syncCanvasScroll, onWheelZoom,
+    panning, startPan, movePan, endPan } = useImageCanvasScroll({ width: sample.image.width, height: sample.image.height, src: picture.url });
+  return <section className="jasna-task-picture" aria-label="大图展示">
+    <header><strong>{sample.image.name}</strong><span>{sample.image.width} × {sample.image.height}</span>
+      <button type="button" className="unity-btn" data-tooltip="滚轮缩放；双击恢复 100%" onDoubleClick={() => changeZoom(1)}>{Math.round(zoom * 100)}%</button></header>
+    <div className="training-dataset-canvas-frame">
+      <ImageCanvasViewport ref={viewport} tabIndex={0} data-game-image-preview-pane="" data-image-name={sample.image.name}
+        aria-label="测试图片画布" className={"training-dataset-canvas is-pan-ready" + (panning ? " is-panning" : "")}
+        onWheelZoom={onWheelZoom} onScroll={syncCanvasScroll} onPointerDown={event => { if (event.button === 0 || event.button === 1) startPan(event); }}
+        onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
+        <div className="image-canvas-scroll-track" style={{ paddingInline: canvasPadding.padX, paddingBlock: canvasPadding.padY }}>
+          <div ref={bitmap} className="training-dataset-canvas-image image-canvas-stage" style={{ width: sample.image.width * zoom, height: sample.image.height * zoom }}>
+            {picture.url ? <img src={picture.url} alt={sample.image.name} draggable={false} /> : <span>{picture.failed ? "图片读取失败" : "正在读取图片…"}</span>}
+          </div>
+        </div>
+      </ImageCanvasViewport>
+      {minimap && <ImageCanvasMinimap map={minimap} onNavigate={panToImagePoint} />}
+    </div>
+  </section>;
+}
+
+export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrowse, disabled }: {
+  path: string; imagePaths: readonly string[]; onDataset?: (path: string) => void; onImages?: (paths: string[]) => void; onBrowse?: () => void; disabled: boolean;
+}) {
+  const [catalog, setCatalog] = useState(readDatasetCatalog);
+  const [samples, setSamples] = useState<DatasetBrowseSample[]>([]);
+  const queuePaths = !onImages && path ? [...new Map([...samples.map(sample => sample.sourcePath!), ...imagePaths].map(path => [pathKey(path), path])).values()] : imagePaths;
+  const cache = useRef(new Map<string, DatasetBrowseSample>());
+  const [revision, setRevision] = useState(0), [loading, setLoading] = useState(false), [error, setError] = useState("");
+  const [activePath, setActivePath] = useState("");
+  const [selected, setSelected] = useState(new Set<string>()), [queueSelected, setQueueSelected] = useState(new Set<string>());
+  const [search, setSearch] = useState(""), [filter, setFilter] = useState("all"), [page, setPage] = useState(0);
+  const [layout, setLayout] = useImageListLayout("llmchat-jasna-task-browser-layout");
+  const [queueLayout, setQueueLayout] = useImageListLayout("llmchat-jasna-task-queue-layout");
+  const [browserOpen, setBrowserOpen] = useState(true);
+  const list = useRef<HTMLUListElement>(null);
+  const queueList = useRef<HTMLUListElement>(null);
+  const split = useDatasetListSplit(browserOpen, { storageKey: "llmchat-jasna-task-browser-width", defaultWidth: 260, minWidth: 200, reserveDetail: 280,
+    resetTooltip: "拖动调整图片列表宽度；双击恢复260px；方向键调整，Home/End到边界" });
+  const queuePath = useRef("");
+  const menu = useImageContextMenu({ extraItems: close => <>
+    <button type="button" role="menuitem" onClick={() => { close(); void api.revealPath(queuePath.current).catch(error => showAppNotice(String(error), "error")); }}>从文件夹中打开</button>
+    <button type="button" role="menuitem" disabled={disabled} onClick={() => { close(); onImages?.(queuePaths.filter(path => pathKey(path) !== pathKey(queuePath.current))); }}>移除</button>
+  </> });
+  useEffect(() => {
+    const refresh = () => setCatalog(readDatasetCatalog());
+    window.addEventListener("llmchat-training-datasets-changed", refresh); window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener("llmchat-training-datasets-changed", refresh); window.removeEventListener("storage", refresh); };
+  }, []);
+  useEffect(() => {
+    let live = true;
+    setSamples([]); setSelected(new Set()); setPage(0); setError(""); setLoading(!!path);
+    if (path) { setBrowserOpen(true); void openTrainingDataset(path).then(dataset => {
+      if (!live) return;
+      const values = datasetBrowseSamples(dataset);
+      for (const sample of values) cache.current.set(pathKey(sample.sourcePath!), sample);
+      setSamples(values); setRevision(value => value + 1);
+    }).catch(reason => { if (live) setError("读取测试集失败：" + String(reason)); }).finally(() => { if (live) setLoading(false); }); }
+    return () => { live = false; };
+  }, [path]);
+  const pathsKey = JSON.stringify(queuePaths);
+  useEffect(() => {
+    let live = true;
+    const missing = queuePaths.filter(path => !cache.current.has(pathKey(path)));
+    if (missing.length) void (async () => {
+      for (const path of missing) {
+        try {
+          const bitmap = await createImageBitmap(new Blob([await readFileBytes(path)]));
+          try {
+            if (!live) return;
+            const image: AnnotatedImage = { id: pathKey(path), name: fileName(path), file: path, sourceFile: path, sourceHash: pathKey(path),
+              width: bitmap.width, height: bitmap.height, kind: "PNG", container: "手动添加", objectId: "", renderedFile: "", renderedHash: "",
+              selected: true, ocrCompleted: false, completed: false, error: "", regions: [], annotation: {} };
+            if (!cache.current.has(pathKey(path))) cache.current.set(pathKey(path), { image, sourcePath: path, read: async (_, signal) => {
+              signal.throwIfAborted(); const bytes = await readFileBytes(path); signal.throwIfAborted(); return new Blob([bytes]);
+            } });
+            setRevision(value => value + 1);
+          } finally { bitmap.close(); }
+        } catch (reason) { if (live) setError("读取队列图片失败：" + String(reason)); }
+      }
+    })();
+    setQueueSelected(previous => new Set([...previous].filter(path => queuePaths.includes(path))));
+    return () => { live = false; };
+  }, [pathsKey]);
+  const queueSamples = useMemo(() => queuePaths.flatMap(path => { const sample = samples.find(sample => pathKey(sample.sourcePath!) === pathKey(path)) ?? cache.current.get(pathKey(path)); return sample ? [sample] : []; }), [pathsKey, revision, samples]);
+  const browseSamples = path ? samples : queueSamples;
+  const queued = new Set(queuePaths.map(pathKey));
+  const visible = browseSamples.filter(sample => {
+    if (search && !sample.image.name.toLowerCase().includes(search.toLowerCase())) return false;
+    const inQueue = queued.has(pathKey(sample.sourcePath!)), masks = !!sample.image.annotation.mosaic?.boxes?.length;
+    return filter === "queued" ? inQueue : filter === "unqueued" ? !inQueue : filter === "masks" ? masks : filter === "no-masks" ? !masks : filter !== "tested";
+  });
+  const pages = Math.max(1, Math.ceil(visible.length / 48)), currentPage = Math.min(page, pages - 1), shown = visible.slice(currentPage * 48, (currentPage + 1) * 48);
+  const active = [...browseSamples, ...queueSamples].find(sample => pathKey(sample.sourcePath!) === pathKey(activePath)) ?? shown[0] ?? queueSamples[0];
+  function activate(id: string) { const sample = browseSamples.find(sample => sample.image.id === id); if (sample) setActivePath(sample.sourcePath!); }
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || (event.target as Element).closest("input,textarea,select,[contenteditable]")) return;
+    const index = Math.max(0, visible.findIndex(sample => sample === active));
+    const next = event.key === "PageDown" ? Math.min(visible.length - 1, (currentPage + 1) * 48) : event.key === "PageUp" ? Math.max(0, (currentPage - 1) * 48) :
+      ["ArrowDown", "ArrowRight"].includes(event.key) ? Math.min(visible.length - 1, index + 1) : ["ArrowUp", "ArrowLeft"].includes(event.key) ? Math.max(0, index - 1) : undefined;
+    if (next === undefined || !visible[next]) return;
+    event.preventDefault(); activate(visible[next].image.id); setPage(Math.floor(next / 48));
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[data-image-id="' + CSS.escape(visible[next].image.id) + '"] button')?.focus({ preventScroll: true }));
+  }
+  function addSelected() {
+    const additions = browseSamples.filter(sample => selected.has(sample.image.id)).map(sample => sample.sourcePath!);
+    onImages?.([...new Map([...queuePaths, ...additions].map(path => [pathKey(path), path])).values()]);
+  }
+  function navigateQueue(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || !(event.target as Element).closest(".jasna-task-queue-image")) return;
+    const index = Math.max(0, queuePaths.findIndex(path => pathKey(path) === pathKey(active?.sourcePath ?? "")));
+    const step = Math.max(1, Math.floor((queueList.current?.clientHeight ?? 320) / (queueList.current?.firstElementChild?.clientHeight || 32)));
+    const next = event.key === "PageDown" ? Math.min(queuePaths.length - 1, index + step) : event.key === "PageUp" ? Math.max(0, index - step) :
+      ["ArrowDown", "ArrowRight"].includes(event.key) ? Math.min(queuePaths.length - 1, index + 1) : ["ArrowUp", "ArrowLeft"].includes(event.key) ? Math.max(0, index - 1) : undefined;
+    if (next === undefined || !queuePaths[next]) return;
+    event.preventDefault(); setActivePath(queuePaths[next]);
+    requestAnimationFrame(() => queueList.current?.querySelectorAll<HTMLButtonElement>(".jasna-task-queue-image")[next]?.focus({ preventScroll: false }));
+  }
+  return <section className="jasna-task-images" aria-label="Jasna 图片工作区">
+    <div className="jasna-task-source-actions">
+      <DatasetSourceSelect catalog={catalog} value={path} disabled={disabled} onChange={value => onDataset?.(value)} />
+      {!browserOpen && <button type="button" className="unity-btn" onClick={() => setBrowserOpen(true)}>图片查看</button>}
+      {onBrowse && <button type="button" className="unity-btn" disabled={disabled} onClick={onBrowse}>浏览测试集</button>}
+      <button type="button" className="unity-btn" disabled={disabled} onClick={() => void (async () => {
+        try { const result = await choose({ multiple: true, title: "添加 Jasna 测试图片", filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"] }] });
+          if (result) onImages?.([...new Map([...queuePaths, ...(typeof result === "string" ? [result] : result)].map(path => [pathKey(path), path])).values()]);
+        } catch (reason) { showAppNotice("选择图片失败：" + String(reason), "error"); }
+      })()}>添加图片</button><span>{queuePaths.length} 张待处理</span>
+      {loading && <span role="status">正在读取测试集…</span>}{error && <span className="jasna-task-output-error" role="alert">{error}</span>}
+    </div>
+    <div className="jasna-task-image-columns">
+      <ImageBrowser className="jasna-task-image-queue" listProps={{ "aria-label": "图片队列" }} onListKeyDown={navigateQueue}
+        getListImage={target => { const item = queueSamples.find(sample => sample.sourcePath === target.closest<HTMLElement>("[data-source-path]")?.dataset.sourcePath); return item ? () => item.read(item.image, new AbortController().signal) : undefined; }}
+        list={<><header><h4>图片队列 <small>{queuePaths.length} 张</small></h4><ImageListViewToggle value={queueLayout} onChange={setQueueLayout} />
+          <div><button className="unity-btn" type="button" disabled={disabled || !queueSelected.size} onClick={() => onImages?.(queuePaths.filter(path => !queueSelected.has(path)))}>移除所选</button>
+            <button className="unity-btn" type="button" disabled={disabled || !queuePaths.length} onClick={() => onImages?.([])}>清空</button></div></header>
+          <ul ref={queueList} data-layout={queueLayout}>{queuePaths.map(path => {
+            const sample = queueSamples.find(sample => pathKey(sample.sourcePath!) === pathKey(path)), name = sample?.image.name || fileName(path);
+            return <li key={path} data-source-path={path} data-image-name={name} data-active={active && pathKey(active.sourcePath!) === pathKey(path)}
+              onContextMenu={event => { queuePath.current = path; menu.open(event, () => sample ? sample.read(sample.image, new AbortController().signal) : Promise.reject(new Error("图片尚未读取")), name); }}>
+              <input type="checkbox" aria-label={"选择队列图片 " + name} checked={queueSelected.has(path)} onChange={event => { const checked = event.target.checked; setQueueSelected(previous => { const next = new Set(previous); if (checked) next.add(path); else next.delete(path); return next; }); }} />
+              <button className="jasna-task-queue-image" type="button" aria-label={"查看 " + name} onClick={() => setActivePath(path)}>
+                {queueLayout === "thumbnails" && sample && <SamplePicture image={sample.image} read={sample.read} />}<strong title={path}>{name}</strong>
+              </button>
+            </li>;
+          })}</ul>{!queuePaths.length && <p className="hint">从右侧选中图片加入队列，或直接添加图片。</p>}</>} />
+      <ImageBrowser className="jasna-task-image-browser" ref={split.workspaceRef}
+        onKeyDown={event => { if (!browserOpen) navigate(event); }}
+        style={{ gridTemplateColumns: browserOpen ? `minmax(0, ${split.width}px) 8px minmax(0, 1fr)` : "minmax(0, 1fr)" }}
+        listProps={{ className: "training-dataset-image-list", "aria-label": "图片查看列表" }}
+        divider={browserOpen && <button {...split.dividerProps} className="jasna-task-image-divider" />}
+        getListImage={target => { const sample = browseSamples.find(sample => sample.image.id === target.closest<HTMLElement>("[data-image-id]")?.dataset.imageId); return sample ? () => sample.read(sample.image, new AbortController().signal) : undefined; }}
+        onListKeyDown={navigate} onPreviewKeyDown={navigate}
+        list={browserOpen ? <DatasetImageList samples={browseSamples} shown={shown} total={visible.length} activeId={active?.image.id ?? ""} selected={selected} setSelected={setSelected}
+          onActivate={activate} layout={layout} setLayout={setLayout} listRef={list} search={search} onSearch={value => { setSearch(value); setPage(0); }}
+          filter={filter} onFilter={value => { setFilter(value); setPage(0); }} page={currentPage} pages={pages} onPage={setPage}
+          busy={loading} adding={false} canAdd={!disabled && browseSamples.some(sample => selected.has(sample.image.id) && !queued.has(pathKey(sample.sourcePath!)))}
+          onAdd={addSelected} onClose={() => { setBrowserOpen(false); onDataset?.(""); }} /> : null}>
+        {active ? <TaskPicture key={active.sourcePath} sample={active} /> : <p className="hint jasna-task-picture-empty">选择图片查看原图。</p>}
+      </ImageBrowser>
+    </div>{menu.element}
+  </section>;
+}

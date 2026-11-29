@@ -1,12 +1,59 @@
 .jasna-task-config, .jasna-task-source-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.jasna-task-config { padding:12px 8px; border-block:1px solid var(--border); }
+.jasna-task-config { margin-inline-start:auto; }
 .jasna-task-config>span, .jasna-task-source-actions>span { color:var(--text-muted); font-size:var(--fs-caption); }
-.jasna-task-sources { padding:10px 12px; border-bottom:1px solid var(--border); }
-.jasna-task-source-actions strong { font-size:var(--fs-body); }
-.jasna-task-file-list { display:grid; gap:4px; max-height:140px; overflow:auto; padding:0; margin:8px 0 0; list-style:none; }
-.jasna-task-file-list li { display:flex; align-items:center; gap:8px; min-width:0; }
-.jasna-task-file-list li>span { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:var(--fs-caption); }
 .jasna-task-outputs { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
 .jasna-task-outputs>div { display:flex; flex-wrap:wrap; gap:6px; }
 .jasna-task-outputs>.unity-btn { align-self:flex-start; }
 .jasna-task-output-error { color:var(--danger); font-size:var(--fs-caption); overflow-wrap:anywhere; }
+.game-benchmark-page .game-benchmark-columns.is-jasna-task { grid-template-columns:minmax(0, 3fr) minmax(300px, 1fr); grid-template-rows:auto minmax(0, 1fr); }
+.game-benchmark-browser-fallback:has(.is-jasna-task) { width:min(1800px, 96vw); height:94vh; max-width:96vw; max-height:94vh; }
+.game-benchmark-page .game-benchmark-columns.is-jasna-task > :first-child { grid-column:1; grid-row:1 / 3; }
+.game-benchmark-columns.is-jasna-task > .game-benchmark-queue { grid-column:2; grid-row:1; }
+.game-benchmark-columns.is-jasna-task > .game-benchmark-records { grid-column:2; grid-row:2; }
+.game-benchmark-config-layout.is-jasna-config { flex:1; grid-template-rows:auto minmax(260px, 1fr); min-block-size:min(600px, calc(100cqh - 140px)); }
+.is-jasna-config > .game-benchmark-config-list { max-block-size:150px; }
+.is-jasna-config > .game-benchmark-editor { min-block-size:0; overflow:visible; }
+.is-jasna-config .game-benchmark-editor-head { display:flex; flex-wrap:wrap; gap:8px 12px; margin:0; padding-block:8px; }
+.is-jasna-config .game-benchmark-editor-name { flex:0 1 220px; }
+.is-jasna-config .game-benchmark-editor-name input { min-inline-size:80px; }
+.is-jasna-config .game-benchmark-editor-foot { gap:8px; padding:4px 12px; }
+.is-jasna-config .game-benchmark-editor-foot > span { display:none; }
+.is-jasna-config .game-benchmark-item-fields { padding-block:0; }
+.is-jasna-config .game-benchmark-run-summary { max-block-size:180px; overflow:auto; }
+.jasna-task-images { grid-column:1 / -1; grid-row:2; display:flex; flex-direction:column; min-inline-size:0; min-block-size:0; border-block-start:1px solid var(--border); }
+.jasna-task-images > .jasna-task-source-actions { flex:none; padding:8px; border-block-end:1px solid var(--border); }
+.jasna-task-image-columns { display:grid; grid-template-columns:minmax(160px, 21%) minmax(0, 1fr); flex:1; min-block-size:0; min-inline-size:0; }
+.jasna-task-image-queue { display:flex; flex-direction:column; border-inline-end:1px solid var(--border); }
+.jasna-task-image-queue > .image-browser-list { display:flex; flex-direction:column; flex:1; overflow:hidden; }
+.jasna-task-image-queue header { flex:none; display:grid; gap:8px; padding:10px; border-block-end:1px solid var(--border); }
+.jasna-task-image-queue h4 { margin:0; display:flex; justify-content:space-between; gap:8px; font-size:var(--fs-body); }
+.jasna-task-image-queue h4 small { color:var(--text-muted); font-size:var(--fs-caption); font-weight:normal; }
+.jasna-task-image-queue header > div:last-child { display:flex; flex-wrap:wrap; gap:6px; }
+.jasna-task-image-queue ul { overflow:auto; margin:0; padding:6px; list-style:none; }
+.jasna-task-image-queue li { display:flex; gap:6px; padding:6px; border:1px solid transparent; border-radius:var(--radius-sm); }
+.jasna-task-image-queue li:hover { background:var(--bg-hover); }
+.jasna-task-image-queue li[data-active="true"] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 10%,var(--bg-panel)); }
+.jasna-task-image-queue li:has(input:checked) { box-shadow:inset 3px 0 var(--accent); }
+.jasna-task-image-queue li > input { flex:none; align-self:start; margin-block-start:4px; }
+.jasna-task-queue-image { flex:1; min-inline-size:0; display:flex; flex-direction:column; gap:6px; color:var(--text); background:none; border:0; padding:0; text-align:start; cursor:pointer; font:inherit; }
+.jasna-task-queue-image strong { max-inline-size:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:var(--fs-caption); }
+.jasna-task-queue-image img { inline-size:100%; block-size:100px; object-fit:contain; }
+.jasna-task-image-queue .hint { padding:8px; }
+.jasna-task-image-browser { display:grid; min-block-size:0; min-inline-size:0; overflow:hidden; }
+.jasna-task-image-browser > .training-dataset-image-list { display:flex; flex-direction:column; overflow:hidden; min-block-size:0; inline-size:100%; max-inline-size:none; width:100%; max-width:none; }
+.jasna-task-image-browser .dataset-picker-images { flex:1; overflow:auto; min-block-size:0; }
+.jasna-task-image-divider { border:0; padding:0; cursor:col-resize; touch-action:none; background:var(--border); }
+.jasna-task-image-divider:hover { background:var(--accent); }
+.jasna-task-picture { display:flex; flex-direction:column; overflow:hidden; min-inline-size:0; min-block-size:0; }
+.jasna-task-picture > header { display:flex; gap:8px; align-items:center; padding:8px; border-block-end:1px solid var(--border); }
+.jasna-task-picture > header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-caption); }
+.jasna-task-picture > header span { color:var(--text-muted); font-size:var(--fs-caption); white-space:nowrap; }
+.jasna-task-picture > header button { margin-inline-start:auto; }
+.jasna-task-picture > .training-dataset-canvas-frame { flex:1; min-block-size:0; }
+.jasna-task-picture-empty { padding:16px; }
+@media (max-width:1100px) {
+  .game-benchmark-page .game-benchmark-columns.is-jasna-task { grid-template-columns:minmax(0, 1fr); }
+  .game-benchmark-page .game-benchmark-columns.is-jasna-task > :first-child,
+  .game-benchmark-columns.is-jasna-task > .game-benchmark-queue,
+  .game-benchmark-columns.is-jasna-task > .game-benchmark-records { grid-column:1; grid-row:auto; max-block-size:none; }
+}

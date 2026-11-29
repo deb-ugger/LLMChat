@@ -5,7 +5,8 @@ import { BuildSpeedTest } from "./BuildSpeedTest";
 import { JasnaPage } from "./JasnaPage";
 import { defaultJasnaOptions } from "../jasna";
 import { createStandaloneJasnaBenchmark } from "../benchmark/jasnaBenchmark";
-import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkSources, JasnaBenchmarkResults, JasnaBenchmarkArchive } from "./JasnaBenchmarkFields";
+import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkResults, JasnaBenchmarkArchive } from "./JasnaBenchmarkFields";
+import { JasnaTaskImages } from "./JasnaTaskImages";
 import { writeOutput } from "../appOutput";
 import { SchemeTestPage } from "./SchemeTestPage";
 import { TrainingDatasetsPage } from "./TrainingDatasetsPage";
@@ -884,7 +885,8 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
 }
 
 function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, completed, changes, fixedSlots, expanded, toggleConfig,
-  images, engines, models, currentProgress, latestRunByConfig, resultQueueId, samplePreview, onEdited, refineFilter, guardFilter }: {
+  images, engines, models, currentProgress, latestRunByConfig, resultQueueId, samplePreview, onEdited, refineFilter, guardFilter, imageWorkspace }: {
+  imageWorkspace?: ReactNode;
   step: Target; configs: BenchmarkConfig[]; setConfigs: Dispatch<SetStateAction<BenchmarkConfig[]>>;
   readOnly: boolean; started?: ReadonlySet<string>; completed?: ReadonlySet<string>;
   changes?: ReturnType<typeof benchmarkRoundChanges>; fixedSlots?: boolean; expanded: ReadonlySet<string>; toggleConfig: (id: string, open: boolean) => void;
@@ -971,7 +973,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   const modified = config && changes?.changed.has(config.id);
   const differs = config && changes?.different.has(config.id);
   const activeProgress = config && !finished && currentProgress?.configId === config.id ? currentProgress : undefined;
-  return <div className="game-benchmark-config-layout" style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
+  return <div className={"game-benchmark-config-layout" + (step === "jasna" ? " is-jasna-config" : "")} style={{ "--config-list-w": listWidth + "px" } as React.CSSProperties}>
     {step === "jasna" && <JasnaBenchmarkConfigHosts configs={configs} context={resultQueueId ? "task-" + resultQueueId : "draft"} locked={readOnly} started={started} onChange={(id, jasna) => update(id, config => ({ ...config, jasna }))} />}
     <ul ref={list} className="game-benchmark-config-list" aria-label="测试配置列表">
       {configs.map((item, itemIndex) => {
@@ -1005,8 +1007,8 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
             <input aria-label={"第 " + (index + 1) + " 项名称"} value={config.label}
               onChange={event => update(config.id, previous => ({ ...previous, label: event.target.value }))} />
           </label>
-        </div>
         {step === "jasna" && <JasnaBenchmarkConfigFields config={config} scope={(resultQueueId ? "task-" + resultQueueId : "draft") + "-" + config.id} locked={locked} />}
+        </div>
         {mosaicStep && config.mosaic && <div className="game-benchmark-toolbar">
           {mosaicStep === "mosaicScreen" && <>
             <label>筛选方式<select value={config.mosaic.detector} onChange={event => changeMosaic(config.id, { detector: event.target.value as MosaicSettings["detector"] })}>
@@ -1140,6 +1142,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
           </div>
         </footer>
       </div> : <p className="game-benchmark-editor-empty hint">从左侧选一条配置</p>}
+    {step === "jasna" && config && imageWorkspace}
   </div>;
 }
 
@@ -1189,7 +1192,7 @@ function BenchmarkTaskView({ job, number, parameters, configs, changes, setConfi
         if (previous.has(id) === open) return previous;
         return open ? new Set([id]) : new Set();
       })} models={models} currentProgress={running && job.progress?.round === job.round ? job.progress : undefined}
-      latestRunByConfig={latestRunByConfig} resultQueueId={job.id} refineFilter={refineFilter} guardFilter={guardFilter} />
+      latestRunByConfig={latestRunByConfig} resultQueueId={job.id} imageWorkspace={job.step === "jasna" ? <JasnaTaskImages path={parameters.sampleSetPath ?? ""} imagePaths={parameters.imagePaths ?? []} disabled /> : undefined} refineFilter={refineFilter} guardFilter={guardFilter} />
   </BenchmarkSection>;
 }
 
@@ -1482,7 +1485,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const [useSampleSet,setUseSampleSet] = useState(() => draft?.useSampleSet ?? rememberedSamples.useSampleSet ?? !!saved.sampleSetPath);
   const [browseSampleSet,setBrowseSampleSet] = useState(false);
   const [imagePaths, setImagePaths] = useState<string[]>(draft?.imagePaths ?? saved.imagePaths ?? []);
-  const sampleSetMode = step === "jasna" ? !!sampleSetPath : !!(imageStep || mosaicStep) && useSampleSet;
+  const sampleSetMode = !!(imageStep || mosaicStep) && useSampleSet;
   const chooseSampleSet = (path: string) => {
     setSampleSetPath(path);
     writeViewPreference(sampleSetKey, path);
@@ -1516,7 +1519,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const totalRounds = Number(rounds);
   const validRounds = Number.isInteger(totalRounds) && totalRounds >= 1 && totalRounds <= 100;
   const serializeConfigs = (items: BenchmarkConfig[]) =>
-    JSON.stringify({ configs: items, rounds: totalRounds, sampleLimit, sampleSetPath: sampleSetMode ? sampleSetPath || undefined : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
+    JSON.stringify({ configs: items, rounds: totalRounds, sampleLimit, sampleSetPath: step === "jasna" ? sampleSetPath : sampleSetMode ? sampleSetPath || undefined : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
   const serialized = serializeConfigs(configs);
   const running = snapshot.running || snapshot.stopping;
   const queueStartIssue = snapshot.jobs.some(job => job.status === "待开始" || job.status === "等待")
@@ -1527,7 +1530,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const configIssue = (config: BenchmarkConfig) => {
     if (!validRounds) return "循环轮次必须为 1 至 100";
     if (sampleSetMode && !sampleSetPath) return "请先选择已标注样本集";
-    if (step === "jasna") return !config.jasna ? "请设置 Jasna 参数" : !sampleSetPath && !imagePaths.length ? "请选择测试集或添加图片" : "";
+    if (step === "jasna") return !config.jasna ? "请设置 Jasna 参数" : !imagePaths.length ? "请从测试集加入图片或直接添加图片" : "";
     if (mosaicStep) {
       const options = config.mosaic;
       if (!options) return "缺少去码测试配置";
@@ -1610,7 +1613,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
 
   const latestRunByConfig = useMemo(() => latestBenchmarkRunsByConfig(history.filter(run =>
     run.performance.scope === runScope && run.performance.step === step)), [history, runScope, step]);
-  const scopeDescription = step === "jasna" ? "测试集与添加的图片合并为同一批输入，结果按配置、轮次独立归档。" : sampleSetMode ? "使用独立样本集，同一任务的所有配置使用同一批样本。"
+  const scopeDescription = step === "jasna" ? "图片队列中的所有图片按配置、轮次执行，结果独立归档。" : sampleSetMode ? "使用独立样本集，同一任务的所有配置使用同一批样本。"
     : mosaicStep === "mosaicRefine" || imageStep === "refine" ? "复筛测试优先使用正式复筛前的初筛快照。"
     : mosaicStep ? "使用去码工作台的原图和蒙版，结果独立归档。"
     : imageStep ? "当前步骤有 " + (imageCounts?.[imageStep] ?? 0) + " 张可测试图片。测试结果独立归档。"
@@ -1675,7 +1678,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     <div className="game-benchmark-scroll"><div className="game-text-benchmark">
       {adding && <p className="hint" role="status">正在准备样本…</p>}
       {recordMode === "test" ? <>
-      <div className="game-benchmark-columns">
+      <div className={"game-benchmark-columns" + (step === "jasna" ? " is-jasna-task" : "")}>
       {taskView || <section className="game-benchmark-section game-benchmark-config" aria-labelledby={taskTitleId}>
         <header className="game-benchmark-task-head">
           <div className="game-benchmark-task-actions">
@@ -1709,8 +1712,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
             {taskMenu}
           </div>
         </header>
-      {step === "jasna" && <JasnaBenchmarkSources path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={setImagePaths} onBrowse={() => setBrowseSampleSet(true)} disabled={adding} />}
       <BenchmarkConfigCards step={step} configs={configs} setConfigs={setConfigs} readOnly={adding} expanded={expanded}
+        imageWorkspace={step === "jasna" ? <JasnaTaskImages path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={setImagePaths} onBrowse={() => setBrowseSampleSet(true)} disabled={adding} /> : undefined}
         toggleConfig={toggleConfig} images={images} engines={current.engines} models={models} currentProgress={currentProgress}
         latestRunByConfig={latestRunByConfig} samplePreview={samplePreview} onEdited={id =>
           setSamplePreview(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)))}
