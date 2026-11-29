@@ -1138,7 +1138,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
         </p>}
         {resultQueueId && lastRun && <BenchmarkTaskRunSummary key={lastRun.performance.taskId} run={lastRun} queueId={resultQueueId} step={step} />}
         <footer className="game-benchmark-editor-foot">
-          {step === "jasna" && imageWorkspace && <button type="button" className="unity-btn" onClick={() => setImageEditConfig(config.id)}>编辑图片队列</button>}
+          {step === "jasna" && imageWorkspace && <button type="button" className="unity-btn" onClick={() => setImageEditConfig(config.id)}>{readOnly ? "查看图片队列" : "编辑图片队列"}</button>}
           {started && <span>{finished ? "已执行" : activeProgress ? "运行中" : alreadyStarted ? "已开始" : "未开始"}</span>}
           {differs && <span className="game-benchmark-difference-label">跨轮差异</span>}
           {modified && <span className="game-benchmark-draft-label">未保存</span>}
@@ -1460,6 +1460,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const imageStep = !isMosaicStep(step) && step !== "screen" && step !== "translate" && step !== "jasna" ? step : undefined;
   const images = imageStep ? imageSetup : undefined;
   const scope = images?.scope || textScope;
+  const activeJob = snapshot.jobs.find(job => job.status === "运行中" && job.requestScope === textScope && job.step === step);
+  const activeJobRef = useRef(activeJob); activeJobRef.current = activeJob;
   const mainRole = imageStep ? imageBenchmarkSteps[imageStep].role : "textScreen";
   const roles = step === "translate" ? benchmarkRoles : ["text"] as const;
   const requiresModel = step === "review";
@@ -1500,6 +1502,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const [imagePaths, setImagePaths] = useState<string[]>(draft?.imagePaths ?? saved.imagePaths ?? []);
   const sampleSetMode = !!(imageStep || mosaicStep) && useSampleSet;
   const chooseSampleSet = (path: string) => {
+    if (activeJobRef.current) { showAppNotice("任务运行中，不能修改图片队列", "error"); return; }
     setSampleSetPath(path);
     writeViewPreference(sampleSetKey, path);
     setUseSampleSet(true);
@@ -1512,16 +1515,18 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const [checking, setChecking] = useState(false);
   const [selectionCount, setSelectionCount] = useState(selectedCount);
   const [adding, setAdding] = useState(false);
+  const draftReadOnly = adding || !!activeJob;
   const planFile = useRef<HTMLInputElement>(null);
   const headerTools = useContext(BenchmarkHeader);
   const moreId = useId();
   const taskTitleId = useId();
   const morePanel = useRef<HTMLDivElement>(null);
   async function importTaskPlan(file: File) {
-    if ((step !== "jasna" && !mosaicSetup) || adding) return;
+    if ((step !== "jasna" && !mosaicSetup) || draftReadOnly) return;
     setAdding(true);
     try {
       const raw = await file.text();
+      if (activeJobRef.current) throw new Error("任务运行中，不能导入配置");
       if (step === "jasna") {
         const imported = readJasnaTaskConfigs(raw, current);
         setConfigs(imported);setExpanded(new Set([imported[0].id]));setSamplePreview({});
@@ -1546,7 +1551,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     ? undefined : "队列中没有待开始的任务";
   const controlQueueAction = (command: "benchmark-start-queue" | "benchmark-pause-queue") =>
     void control(command).catch(error => showAppNotice(String(error), "error"));
-  const currentProgress = snapshot.jobs.find(job => job.status === "运行中" && job.requestScope === textScope && job.step === step)?.progress;
+  const currentProgress = activeJob?.progress;
   const configIssue = (config: BenchmarkConfig) => {
     if (!validRounds) return "循环轮次必须为 1 至 100";
     if (sampleSetMode && !sampleSetPath) return "请先选择已标注样本集";
@@ -1580,7 +1585,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     enabledConfigs.map(configIssue).find(Boolean);
   useEffect(() => { onDraft({ configs, rounds, sampleLimit, sampleSetPath, useSampleSet, imagePaths }); }, [configs, rounds, sampleLimit, sampleSetPath, useSampleSet, imagePaths]);
   const saveQueue = (items = configs) => {
-    if (!validRounds) return false;
+    if (!validRounds || activeJobRef.current) return false;
     const next = items === configs ? serialized : serializeConfigs(items);
     if (next === savedQueue) return false;
     localStorage.setItem(key, next);
@@ -1621,7 +1626,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     finally { setChecking(false); }
   };
   const start = async (priority: boolean) => {
-    if (adding || issue) return;
+    if (draftReadOnly || issue) return;
     const configsSnapshot = structuredClone(enabledConfigs).map(config => ({ ...config, engines: config.engines || (imageStep ? images?.engines : current.engines) }));
     setAdding(true);
     try {
@@ -1648,10 +1653,10 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
           onClick={() => { morePanel.current?.hidePopover(); setBrowseSampleSet(true); }}>查看测试集</button>}
         {step === "translate" && <button type="button" className="unity-btn" disabled={checking || !enabledConfigs.length}
           onClick={() => { morePanel.current?.hidePopover(); void inspect(); }}>检查样本</button>}
-        {(step === "jasna" || mosaicSetup) && <button type="button" className="unity-btn" disabled={adding}
+        {(step === "jasna" || mosaicSetup) && <button type="button" className="unity-btn" disabled={draftReadOnly}
           title={step === "jasna" ? "读取 Jasna 参数预设 JSON，替换当前测试配置，保留图片队列和轮次" : "读取 JSON 配置单，按文件顺序加入测试队列"} onClick={() => { morePanel.current?.hidePopover(); planFile.current?.click(); }}>导入配置单</button>}
         {mosaicStep === "mosaicRefine" && <button type="button" className="unity-btn"
-          disabled={adding || !validRounds || !mosaicSetup}
+          disabled={draftReadOnly || !validRounds || !mosaicSetup}
           title="替换当前工程的复筛配置并保存，保留循环轮次、样本设置和测试记录"
           onClick={() => { morePanel.current?.hidePopover(); replaceWithMosaicRefinePresets(); }}>替换并保存 24 组对照</button>}
         <button type="button" className="unity-btn" disabled={adding || snapshot.stopping || (!running && !!queueStartIssue)}
@@ -1668,7 +1673,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
       {targetControls}
       {testDraftVisible && <div className="game-benchmark-toolbar game-benchmark-sample-tools">
         {step === "jasna" ? <span className="game-benchmark-scope-static">范围 <b>自选图片</b></span> : (imageStep || mosaicStep) ? <label data-tooltip={sampleSetMode && sampleSetPath ? sampleSetPath : scopeDescription}>
-          范围<select value={sampleSetMode ? "annotated" : mosaicStep === "mosaicRefine" ? "checked" : sampleSettings?.selection || "checked"}
+          范围<select disabled={draftReadOnly} value={sampleSetMode ? "annotated" : mosaicStep === "mosaicRefine" ? "checked" : sampleSettings?.selection || "checked"}
             onChange={event => {
               const value = event.target.value;
               setUseSampleSet(value === "annotated");
@@ -1681,7 +1686,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
           </select>
         </label> : <span className="game-benchmark-scope-static" data-tooltip={scopeDescription}>范围 <b>已勾选文本</b></span>}
         <label>上限<input type="number" min={0} step={1} value={sampleLimit || ""} placeholder="不限"
-          title="留空时测试范围内的全部样本" onChange={event => setSampleLimit(Math.max(0, Math.trunc(Number(event.target.value))))} /></label>
+          title="留空时测试范围内的全部样本" disabled={draftReadOnly} onChange={event => setSampleLimit(Math.max(0, Math.trunc(Number(event.target.value))))} /></label>
       </div>}
     </div>}
     {testDraftVisible && <span className="game-benchmark-header-divider" aria-hidden="true" />}
@@ -1705,25 +1710,25 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
             <h3 id={taskTitleId}>测试任务 <small>· {configs.length} 组</small></h3>
             <div className="game-benchmark-rounds" role="group" aria-label="循环轮次">
               <span>循环轮次</span>
-              <button type="button" aria-label="减少轮次" disabled={adding || Number(rounds) <= 1}
+              <button type="button" aria-label="减少轮次" disabled={draftReadOnly || Number(rounds) <= 1}
                 onClick={() => setRounds(String(Math.max(1, Number(rounds) - 1)))}>−</button>
-              <input type="number" min={1} max={100} step={1} value={rounds} disabled={adding} aria-label="循环轮次"
+              <input type="number" min={1} max={100} step={1} value={rounds} disabled={draftReadOnly} aria-label="循环轮次"
                 onChange={event => setRounds(event.target.value)} />
-              <button type="button" aria-label="增加轮次" disabled={adding || Number(rounds) >= 100}
+              <button type="button" aria-label="增加轮次" disabled={draftReadOnly || Number(rounds) >= 100}
                 onClick={() => setRounds(String(Math.min(100, Number(rounds) + 1)))}>+</button>
             </div>
-            <button type="button" className="unity-btn" disabled={!!issue || adding} title={issue}
+            <button type="button" className="unity-btn" disabled={!!issue || draftReadOnly} title={issue}
               onClick={() => void start(true)}>立即开始</button>
-            <button type="button" className="unity-btn is-primary" disabled={!!issue || adding} title={issue}
+            <button type="button" className="unity-btn is-primary" disabled={!!issue || draftReadOnly} title={issue}
               onClick={() => void start(false)}>加入队列</button>
           </div>
           <div className="game-benchmark-task-manage">
-            <button type="button" className="unity-btn" disabled={adding} onClick={() => {
+            <button type="button" className="unity-btn" disabled={draftReadOnly} onClick={() => {
               const config = capture(configs.length + 1);
               if (config.mosaic && sampleSettings) config.mosaic.selection = sampleSettings.selection;
               setConfigs(previous => [...previous, config]);
             }}>添加任务配置</button>
-            <button type="button" className="unity-btn" disabled={!validRounds || serialized === savedQueue}
+            <button type="button" className="unity-btn" disabled={draftReadOnly || !validRounds || serialized === savedQueue}
               onClick={() => {
                 try { if (saveQueue()) showAppNotice("任务配置已保存"); }
                 catch (error) { showAppNotice("任务配置保存失败：" + String(error), "error"); }
@@ -1731,8 +1736,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
             {taskMenu}
           </div>
         </header>
-      <BenchmarkConfigCards step={step} configs={configs} setConfigs={setConfigs} readOnly={adding} expanded={expanded}
-        imageWorkspace={step === "jasna" ? onClose => <JasnaTaskImages onClose={onClose} path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={setImagePaths} onBrowse={() => setBrowseSampleSet(true)} disabled={adding} /> : undefined}
+      <BenchmarkConfigCards step={step} configs={configs} setConfigs={setConfigs} readOnly={draftReadOnly} expanded={expanded}
+        imageWorkspace={step === "jasna" ? onClose => <JasnaTaskImages onClose={onClose} path={sampleSetPath} imagePaths={imagePaths} onDataset={chooseSampleSet} onImages={paths => { if (activeJobRef.current) showAppNotice("任务运行中，不能修改图片队列", "error"); else setImagePaths(paths); }} onBrowse={() => setBrowseSampleSet(true)} disabled={draftReadOnly} /> : undefined}
         toggleConfig={toggleConfig} images={images} engines={current.engines} models={models} currentProgress={currentProgress}
         latestRunByConfig={latestRunByConfig} samplePreview={samplePreview} onEdited={id =>
           setSamplePreview(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)))}
