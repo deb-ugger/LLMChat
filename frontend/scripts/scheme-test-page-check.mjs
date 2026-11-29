@@ -26,10 +26,10 @@ const entry = [
   "import React,{StrictMode} from 'react';import{createRoot}from'react-dom/client';",
   "import{JasnaPage}from'./components/JasnaPage';import{SchemeTestPage}from'./components/SchemeTestPage';import{getAppDownloads}from'./appDownloads';",
   "import'./styles.css';import'./unityOffline.css';",
-  "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];window.revealed=[];",
+  "window.inspections=[];window.inspectResolvers={};window.activeInspections=0;window.peakInspections=0;window.runs=[];window.comfyChecks=0;window.isTauri=true;window.getDownloads=getAppDownloads;window.saveCalls=[];window.revealed=[];window.modelInspections=[];window.pendingModels=[];window.failModels=false;window.holdModels=false;",
   "window.appGuards=new Set();window.closeSafely=async()=>{for(const guard of window.appGuards)await guard();};",
   "window.chosenProject='E:/chosen/project';window.chosenPython='D:/manual/python.exe';window.fileDialogs=[];",
-  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw'&&args.profile?.engine==='jasna'&&args.profile.inspect)return {ready:true,missing:[],authorization:'Active offline'};if(cmd==='run_style_redraw'&&args.profile?.operation==='models')return {directory:'E:/Jasna/models',models:[],detectionModels:[]};if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/conda/envs/detected/python.exe'},aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='read_file_bytes')return (await window.imageBlob()).arrayBuffer();if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
+  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{if(cmd==='run_style_redraw'&&args.profile?.engine==='jasna'&&args.profile.inspect)return {ready:true,missing:[],authorization:'Active offline'};if(cmd==='run_style_redraw'&&args.profile?.operation==='models'){window.modelInspections.push(args.profile);if(window.failModels)throw Error('模拟模型检查失败');const installed=!args.profile.executable.includes('missing');const result={directory:'E:/Jasna/models',models:[{name:'SD 1.5',installed,missing:installed?[]:['model.enc']}],detectionModels:['rfdetr-v6'],detectionCatalog:[{name:'rfdetr-v6',installed:true,path:'E:/Jasna/models/rfdetr.pt'},{name:'rfdetr-v6-large',installed:false,path:'E:/Jasna/models/large.pt'}]};if(window.holdModels)return new Promise(resolve=>window.pendingModels.push({executable:args.profile.executable,resolve:()=>resolve(result)}));return result;}if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/conda/envs/detected/python.exe'},aletheia:{project:'installed-a',python:'D:/conda/envs/detected/python.exe',weights:''}},training:{python:'D:/conda/envs/training/python.exe'},globalPython:'D:/global/python.exe'};if(cmd==='read_file_bytes')return (await window.imageBlob()).arrayBuffer();if(cmd==='file_stat')return [100,1];if(cmd==='plugin:dialog|open'){window.fileDialogs.push(args.options);return args.options.directory?window.chosenProject:window.chosenPython;}if(cmd==='read_redraw_queue'){window.comfyChecks++;return new Promise(resolve=>window.comfyResolve=resolve);}if(cmd==='plugin:dialog|save'){window.saveCalls.push(args);return 'D:/fixture/result.png';}if(cmd==='write_file_bytes')return;throw Error(cmd);}};",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;const ctx=canvas.getContext('2d');ctx.fillStyle='#356787';ctx.fillRect(0,0,800,600);window.imageBlob=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
   "window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));",
   "window.downloads=[];HTMLAnchorElement.prototype.click=function(){window.downloads.push(fetch(this.href).then(r=>r.arrayBuffer()));};",
@@ -260,6 +260,28 @@ try {
   await page.evaluate(()=>window.isTauri=false);const jasnaPopupReady=page.waitForEvent('popup');await jasnaRow.getByRole('button',{name:'配置 Jasna',exact:true}).click();
   const jasnaPopup=await jasnaPopupReady;await page.evaluate(()=>window.isTauri=true);jasnaPopup.on('pageerror',error=>errors.push(error.message));await jasnaPopup.waitForLoadState();await jasnaPopup.addScriptTag({content:javascript});
   await jasnaPopup.getByRole('region',{name:'Jasna 测试参数',exact:true}).getByRole('textbox',{name:'种子',exact:true}).waitFor();
+  await jasnaPopup.getByText('SD 1.5 文件已安装',{exact:true}).waitFor();
+  assert.equal(await jasnaPopup.getByRole('button',{name:'交互式处理图片',exact:true}).count(),0,'configuration-only windows do not show an unwired processing action');
+  await jasnaPopup.getByRole('tab',{name:'检测',exact:true}).click();
+  assert.equal(await jasnaPopup.locator('.jasna-detector-select option[value="rfdetr-v6"]').getAttribute('data-install'),'已安装');
+  assert.equal(await jasnaPopup.locator('.jasna-detector-select option[value="rfdetr-v6-large"]').getAttribute('data-install'),'未下载');
+  await jasnaPopup.getByRole('tab',{name:'其他',exact:true}).click();
+  const modelRefresh=jasnaPopup.getByRole('button',{name:'检查模型',exact:true});assert.equal(await modelRefresh.isEnabled(),true);
+  const inspectionsBefore=await jasnaPopup.evaluate(()=>window.modelInspections.length);await modelRefresh.click();
+  await jasnaPopup.waitForFunction(before=>window.modelInspections.length===before+1,inspectionsBefore);
+  await jasnaPopup.getByRole('tab',{name:'图片',exact:true}).click();
+  await jasnaPopup.getByText('程序与运行环境',{exact:true}).click();
+  const program=jasnaPopup.getByRole('textbox',{name:'Jasna 测试程序',exact:true});
+  await program.fill('E:/missing/jasna.exe');await jasnaPopup.getByText('SD 1.5 需下载或更新',{exact:true}).waitFor();
+  await jasnaPopup.evaluate(()=>{window.failModels=true;});await program.fill('E:/failed/jasna.exe');
+  await jasnaPopup.getByRole('alert').filter({hasText:'模拟模型检查失败'}).waitFor();
+  await jasnaPopup.evaluate(()=>{window.failModels=false;window.holdModels=true;});await program.fill('E:/missing-slow/jasna.exe');
+  await jasnaPopup.waitForFunction(()=>window.pendingModels.some(item=>item.executable==='E:/missing-slow/jasna.exe'));
+  await program.fill('E:/Jasna/jasna.exe');await jasnaPopup.waitForFunction(()=>window.pendingModels.some(item=>item.executable==='E:/Jasna/jasna.exe'));
+  await jasnaPopup.evaluate(()=>window.pendingModels.find(item=>item.executable==='E:/Jasna/jasna.exe').resolve());
+  await jasnaPopup.getByText('SD 1.5 文件已安装',{exact:true}).waitFor();
+  await jasnaPopup.evaluate(()=>{window.pendingModels.find(item=>item.executable==='E:/missing-slow/jasna.exe').resolve();window.holdModels=false;});
+  await jasnaPopup.waitForTimeout(50);assert.equal(await jasnaPopup.getByText('SD 1.5 文件已安装',{exact:true}).count(),1,'late checks from a previous program cannot replace current installation status');
   assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/测试种子.*同步更新/);
   assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
   await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).evaluate(input=>{input.value='33';input.dispatchEvent(new Event('input',{bubbles:true}));});await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).press('Tab');

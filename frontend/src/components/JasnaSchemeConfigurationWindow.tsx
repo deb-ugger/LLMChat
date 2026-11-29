@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as choose } from "@tauri-apps/plugin-dialog";
@@ -20,6 +20,7 @@ export function JasnaSchemeConfigurationWindow() {
   const [errors,setErrors]=useState<Partial<Record<JasnaNumericField,string>>>({}),[cliErrors,setCliErrors]=useState<Record<string,string>>({});
   const [loaded,setLoaded]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState("");
   const [models,setModels]=useState<JasnaModelStatus>(),[modelError,setModelError]=useState(""),[checkingModels,setCheckingModels]=useState(false);
+  const modelCheck=useRef(0);
   const [presetStore,setPresetStore]=useState(readJasnaPresets),[presetName,setPresetName]=useState("");
   const numericId=useId();
   function apply(next:JasnaOptions) {setOptions(structuredClone(next));setDrafts({steps:String(next.steps),strength:String(next.strength),seed:String(next.seed)});setErrors({});setCliErrors({});}
@@ -29,6 +30,12 @@ export function JasnaSchemeConfigurationWindow() {
       .catch(error=>{if(live)setError(String(error));});
     return()=>{live=false;};
   },[]);
+  useEffect(()=>{
+    if(!loaded)return;
+    setModels(undefined);setModelError("");setCheckingModels(true);
+    const timer=window.setTimeout(()=>void refreshModels(),250);
+    return()=>{window.clearTimeout(timer);modelCheck.current++;};
+  },[loaded,config.executable,config.python,options.model,options.cli?.["--ltx-fast"],options.cli?.["--ltx-vae-encoder"],options.cli?.["--ltx-vae-decoder"],options.cli?.["--restoration-model-path"],options.cli?.["--detection-model-path"],options.cli?.["--device"]]);
   function editNumber(field:JasnaNumericField,text:string) {
     if(!(field==="strength"?/^\d*(?:\.\d*)?$/:/^\d*$/).test(text))return;
     setDrafts(previous=>({...previous,[field]:text}));setErrors(previous=>({...previous,[field]:""}));
@@ -48,8 +55,15 @@ export function JasnaSchemeConfigurationWindow() {
     changeCli(field.flag,String(Math.min(bounds.max??Infinity,Math.max(bounds.min??-Infinity,Number(value)))));
   }
   async function refreshModels() {
+    const check=++modelCheck.current;
     setCheckingModels(true);setModelError("");
-    try{setModels(await inspectJasnaModels(config,options));}catch(error){setModelError(String(error));}finally{setCheckingModels(false);}
+    try {
+      if(!config.executable)throw new Error("请先选择 Jasna 程序");
+      const value=await inspectJasnaModels(config,options);
+      if(check===modelCheck.current)setModels(value);
+    } catch(error) {
+      if(check===modelCheck.current){setModels(undefined);setModelError("模型检查失败："+String(error));}
+    } finally {if(check===modelCheck.current)setCheckingModels(false);}
   }
   function validated() {
     const next={...options,steps:Number(drafts.steps),strength:Number(drafts.strength),seed:Number(drafts.seed),operation:"process" as const};
@@ -85,13 +99,14 @@ export function JasnaSchemeConfigurationWindow() {
         <input aria-label={field==="executable"?"Jasna 测试程序":"Jasna 测试 Python"} value={config[field]} disabled={pending} onChange={event=>setConfig(previous=>({...previous,[field]:event.target.value}))}/><button type="button" className="unity-btn" disabled={pending} onClick={()=>void browse(field)}>选择程序</button></label>)}</div></details>
     </header>
     <section className="jasna-params jasna-history-configuration" aria-label="Jasna 测试参数">
-      {loaded&&<JasnaConfigurationPanel options={options} busy={pending} view={view} tab={tab} setView={setView} setTab={setTab} setOptions={setOptions} numericId={numericId}
+      {loaded&&<JasnaConfigurationPanel options={options} loaded={loaded} busy={pending} view={view} tab={tab} setView={setView} setTab={setTab} setOptions={setOptions} numericId={numericId}
         drafts={drafts} errors={errors} cliErrors={cliErrors} setCliErrors={setCliErrors} editNumber={editNumber} finishNumber={finishNumber} changeCli={changeCli} finishCliNumber={finishCliNumber}
         config={config} models={models} modelError={modelError} checkingModels={checkingModels} refreshModels={refreshModels}
         preset={{store:presetStore,name:presetName,onName:setPresetName,onSelect:id=>{apply(jasnaPresetOptions(presetStore,id));const next={...presetStore,selected:id};writeJasnaPresets(next);setPresetStore(next);},
           onSave:update=>{const next=validated();if(!next)return;try{setPresetStore(saveJasnaPreset(presetStore,update?presetStore.presets.find(item=>item.id===presetStore.selected)?.name??"":presetName,next,update?presetStore.selected:undefined));setPresetName("");showAppNotice("预设已保存");}catch(error){setError(String(error));}},
           onDelete:()=>{const next={selected:"default",presets:presetStore.presets.filter(item=>item.id!==presetStore.selected)};writeJasnaPresets(next);setPresetStore(next);}}}/>}
     </section>
+    {modelError&&tab!=="其他"&&<p className="jasna-field-error" role="alert">{modelError}</p>}
     {error&&<p className="jasna-field-error" role="alert">{error}</p>}
     <footer className="jasna-history-footer"><button type="button" className="unity-btn" disabled={!loaded||pending} onClick={()=>void save()}>保存配置</button><button type="button" className="unity-btn" onClick={close}>关闭</button></footer>
   </main></AuxiliaryWindowChrome>;

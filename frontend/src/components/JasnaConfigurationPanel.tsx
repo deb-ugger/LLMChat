@@ -129,7 +129,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     const selected = models?.detectionCatalog?.find(model => model.name === value);
     const status = (name: string) => {
       if (props.downloadingDetector === name) return "下载中";
-      if (!models) return "未检查";
+      if (!models) return checkingModels ? "检查中…" : "未检查";
       const installed = models.detectionCatalog?.find(model => model.name === name)?.installed ?? models.detectionModels?.includes(name);
       return installed ? "已安装" : "未下载";
     };
@@ -310,9 +310,9 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
             <div><h3>图片处理</h3><span className="jasna-install-chip" role="status"
               data-tone={model ? model.installed ? "ok" : "warn" : "unknown"}
               data-tooltip={model && !model.installed ? "缺少：" + model.missing.join("、") : undefined}>
-              {model ? model.installed ? "SD 1.5 文件已安装" : "SD 1.5 需下载或更新" : "SD 1.5 尚未检查"}
+              {model ? model.installed ? "SD 1.5 文件已安装" : "SD 1.5 需下载或更新" : checkingModels ? "SD 1.5 检查中…" : "SD 1.5 尚未检查"}
             </span></div>
-            <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>
+            {props.setImageWorkbench && <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>}
           </header>
           <div className="jasna-image-list">
             {offered(cliField("--sd15-steps")) && <div className="jasna-image-list-row" data-field="steps">{imageNumber("steps")}</div>}
