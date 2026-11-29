@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "jasna-history",
+  "description": "Window controls for read-only Jasna output configurations",
+  "windows": ["jasna-history-*"],
+  "permissions": ["core:default", "core:window:allow-close", "core:window:allow-start-dragging", "core:window:allow-minimize", "core:window:allow-toggle-maximize", "allow-runtime-log"]
+}

@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
+const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL("../src/",import.meta.url)),loader:"ts",
+  contents:'export * from "./jasnaHistory";'},bundle:true,write:false,platform:"node",format:"esm"});
+const history=await import("data:text/javascript;base64,"+Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const options={steps:25,strength:.6,seed:7,model:"ltx",secondary:"none",cli:{"--sd15-variants":"2","--ltx-seed":"99"}};
+const records=history.createJasnaOutputRecords("E:/input/a.png",["E:/out/a_v1.png","E:/out/a_v2.png"],options);
+assert.deepEqual(records.map(record=>record.seed),[7,8]);
+assert.equal(records[0].configuration.cli["--sd15-freeu"],true);
+assert.equal(records[0].configuration.cli["--detection-score-threshold"],"0.35");
+options.seed=123;options.cli["--sd15-variants"]="5";
+assert.equal(records[0].configuration.seed,7);assert.equal(records[0].configuration.cli["--sd15-variants"],"2");
+records[0].configuration.seed=42;assert.equal(records[1].configuration.seed,8);assert.equal(records[1].generationSeed,7);
+const video=history.createJasnaOutputRecords("E:/input/movie.mp4",["E:/out/movie.mp4"],options)[0];
+const legacy=history.restoreJasnaHistory({items:[{input:"E:/input/a.png",state:"done",output:"E:/out/old.png",configuration:options}]});
+assert.equal(legacy.length,1);assert.equal(legacy[0].createdAt,undefined);assert.equal(legacy[0].legacy,true);
+assert.deepEqual(history.restoreJasnaHistory({items:[],history:records}),records);
+assert.deepEqual(history.restoreJasnaHistory({items:[{state:"done",output:"E:/out/old.png"}],history:[]}),[]);
+console.log("Jasna history checks passed: immutable effective parameter snapshots, per-file image and LTX seeds, legacy migration, and independent history retention.");

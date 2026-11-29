@@ -20,13 +20,14 @@ const jasnaMock=[
   "export async function processJasna(config,input,options,promptId,progress,task={}){window.calls.push({config,input,options,promptId,task});progress('正在生成');if(input.includes('fail'))throw Error('模拟官方处理失败');const result={paths:options.cli?.['--sd15-variants']==='2'?['E:/output/v1.png','E:/output/v2.png']:undefined,path:options.cli?.['--sd15-variants']==='2'?'E:/output/v1.png':'E:/output/'+input.split('/').at(-1),log:'官方处理日志 '+input};if(window.holdProcessing)return new Promise(resolve=>window.completeProcess=()=>resolve(result));return result;}",
 ].join("\n");
 const entry=[
+  "import {JasnaHistoryWindow} from './components/JasnaOutputHistory';import{jasnaHistoryWindowId}from'./jasnaHistoryWindow';",
   "import React,{StrictMode}from'react';import{createRoot}from'react-dom/client';import{JasnaPage}from'./components/JasnaPage';import'./styles.css';import'./unityOffline.css';import{AppTooltip}from'./components/AppTooltip';import{jasnaFieldPlacement}from'./jasnaLayout';import{jasnaCliFields}from'./jasna';window.fieldPlacements=jasnaCliFields.map(field=>({flag:field.flag,...jasnaFieldPlacement(field),description:field.description}));",
-  "window.calls=[];window.batchCalls=[];window.cancelled=[];window.opened=[];window.notices=[];window.guards=new Set();window.holdProcessing=false;window.queueFinishes=[];window.previews=[];window.previewSaves=[];window.stalePending=false;window.skipNext='';window.fixtureFolderFiles=[];",
+  "window.calls=[];window.batchCalls=[];window.cancelled=[];window.opened=[];window.revealed=[];window.deleted=[];window.notices=[];window.guards=new Set();window.holdProcessing=false;window.queueFinishes=[];window.previews=[];window.previewSaves=[];window.stalePending=false;window.skipNext='';window.fixtureFolderFiles=[];",
   "window.closeSafely=async()=>{for(const guard of window.guards)await guard();};window.files=['E:/input/image.png','E:/input/fail.png','E:/input/movie.mp4'];",
   "window.addEventListener('llmchat:notice',event=>window.notices.push(event.detail));",
   "const canvas=document.createElement('canvas');canvas.width=800;canvas.height=600;canvas.getContext('2d').fillRect(0,0,800,600);window.png=()=>new Promise(resolve=>canvas.toBlob(resolve,'image/png'));",
-  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(command,args)=>{if(command==='run_style_redraw')return {environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe'},aletheia:{python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe'}},training:{python:'D:/anaconda3/envs/llmchat-training-py312/python.exe'},globalPython:'D:/anaconda3/python.exe'};if(command==='file_stat')return [100,1];if(command==='read_file_bytes')return (await window.png()).arrayBuffer();if(command==='plugin:dialog|open')return args.options.multiple?window.files:null;throw Error(command);}};",
-  "createRoot(document.getElementById('root')).render(<StrictMode><JasnaPage active/><AppTooltip/></StrictMode>);",
+  "window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(command,args)=>{if(command==='delete_download_file'){window.deleted.push(args.path);return;}if(command==='run_style_redraw')return {environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe'},aletheia:{python:'D:/anaconda3/envs/llmchat-schemes-py313/python.exe'}},training:{python:'D:/anaconda3/envs/llmchat-training-py312/python.exe'},globalPython:'D:/anaconda3/python.exe'};if(command==='file_stat')return [100,1];if(command==='read_file_bytes')return (await window.png()).arrayBuffer();if(command==='plugin:dialog|open')return args.options.multiple?window.files:null;throw Error(command);}};",
+  "createRoot(document.getElementById('root')).render(<StrictMode>{jasnaHistoryWindowId?<JasnaHistoryWindow/>:<JasnaPage active/>}<AppTooltip/></StrictMode>);",
 ].join("\n");
 const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL("../src",import.meta.url)),loader:"tsx",contents:entry},
   bundle:true,write:false,platform:"browser",format:"iife",outfile:"fixture.js",
@@ -34,7 +35,8 @@ const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL("../src",impor
     builder.onResolve({filter:/^jasna-original$/},()=>({path:fileURLToPath(new URL("../src/jasna.ts",import.meta.url)),namespace:"jasna-original"}));
     builder.onLoad({filter:/.*/,namespace:"jasna-original"},args=>({contents:readFileSync(args.path,"utf8"),loader:"ts",resolveDir:fileURLToPath(new URL("../src",import.meta.url))}));
     builder.onLoad({filter:/[\\/]jasna\.ts$/,namespace:"file"},()=>({contents:jasnaMock,loader:"ts"}));
-    builder.onLoad({filter:/[\\/]api\.ts$/},()=>({contents:"export const API_BASE='';export const api={openPath:async path=>window.opened.push(path)};",loader:"ts"}));
+    builder.onLoad({filter:/[\\/]api\.ts$/},()=>({contents:"export const API_BASE='';export const api={openPath:async path=>window.opened.push(path),revealPath:async path=>window.revealed.push(path)};",loader:"ts"}));
+    builder.onLoad({filter:/[\\/]WindowControls\.tsx$/},()=>({contents:"export function AuxiliaryWindowChrome({title,children}){return <div className='game-aux-shell'><header className='window-bar'>{title}</header><div className='game-aux-content'>{children}</div></div>;}",loader:"tsx"}));
     builder.onLoad({filter:/[\\/]appClose\.ts$/},()=>({contents:"export async function registerAppCloseGuard(guard){window.guards.add(guard);return()=>window.guards.delete(guard);}",loader:"ts"}));
   }}],define:{"import.meta.env.DEV":"false","import.meta.env.VITE_API_BASE":'""'},logOverride:{"empty-import-meta":"silent"}});
 const {chromium}=createRequire(import.meta.url)(process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT);
@@ -125,8 +127,34 @@ try{
   assert.ok(calls.every(call=>!('--post-export-action' in call.options.cli)&&!('--post-export-command' in call.options.cli)));
   assert.deepEqual(await page.evaluate(()=>window.queueFinishes),[{action:'command',command:'fixture-command'}]);
   assert.deepEqual(await rows().locator('.jasna-item-state').allTextContents(),['完成','失败','完成']);
+  const historyRows=()=>page.locator('.jasna-history-item');
+  assert.equal(await historyRows().count(),4);
+  await historyRows().first().getByRole('button',{name:'movie.mp4',exact:true}).click();assert.equal((await page.evaluate(()=>window.opened)).at(-1),'E:/output/movie.mp4');
+  await historyRows().nth(1).click({button:'right'});await page.getByRole('menuitem',{name:'在文件夹中打开',exact:true}).click();assert.equal((await page.evaluate(()=>window.revealed)).at(-1),'E:/output/v1.png');
+  await tab('图片');await field('种子').fill('123');await field('种子').press('Tab');
+  await historyRows().nth(1).click({button:'right'});const popupReady=page.waitForEvent('popup');await page.getByRole('menuitem',{name:'查看详细配置',exact:true}).click();
+  const configurationWindow=await popupReady;configurationWindow.on('pageerror',error=>errors.push(error.message));await configurationWindow.waitForLoadState();await configurationWindow.addScriptTag({content:javascript});
+  await configurationWindow.getByRole('region',{name:'历史参数',exact:true}).waitFor();
+  const readonlyForm=configurationWindow.locator('.jasna-configuration');assert.equal(await readonlyForm.getAttribute('data-readonly'),'true');
+  assert.equal(await readonlyForm.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'7');assert.equal(await readonlyForm.getByRole('textbox',{name:'步数',exact:true}).inputValue(),'40');
+  assert.deepEqual(await readonlyForm.locator('[data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli)),await page.getByRole('tabpanel').locator('[data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli)));
+  assert.ok(await readonlyForm.locator('input,select,textarea').evaluateAll(nodes=>nodes.every(node=>node.disabled)));
+  assert.equal(await readonlyForm.getByRole('button',{name:'随机种子',exact:true}).isDisabled(),true);
+  await configurationWindow.getByRole('tab',{name:'输出',exact:true}).click();assert.equal(await readonlyForm.getByRole('combobox',{name:'队列完成后',exact:true}).isDisabled(),true);
+  await configurationWindow.getByRole('tab',{name:'图片',exact:true}).click();
+  if(process.env.JASNA_TEST_SCREENSHOT)await configurationWindow.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-configuration-window.png')});
+  await configurationWindow.getByRole('textbox',{name:'历史配置新预设名称',exact:true}).fill('历史参数');await configurationWindow.getByRole('button',{name:'另存为新预设',exact:true}).click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('llmchat-jasna-presets')).presets.some(preset=>preset.name==='历史参数'));
+  assert.equal(await field('种子').inputValue(),'123');
+  await configurationWindow.getByRole('button',{name:'将配置应用到当前页面',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="种子"]')?.value==='7');assert.equal(await page.evaluate(()=>window.calls.length),3);
+  await configurationWindow.close();
+  await historyRows().nth(2).click({button:'right'});const variantPopupReady=page.waitForEvent('popup');await page.getByRole('menuitem',{name:'查看详细配置',exact:true}).click();const variantWindow=await variantPopupReady;await variantWindow.waitForLoadState();await variantWindow.addScriptTag({content:javascript});await variantWindow.getByRole('region',{name:'历史参数',exact:true}).waitFor();assert.equal(await variantWindow.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'8');await variantWindow.close();
+  if(process.env.JASNA_TEST_SCREENSHOT)await page.screenshot({path:process.env.JASNA_TEST_SCREENSHOT.replace(/\.png$/,'-output-history.png')});
+  await historyRows().first().click({button:'right'});await page.getByRole('menuitem',{name:'移除历史记录',exact:true}).click();assert.equal(await historyRows().count(),3);assert.equal(await page.evaluate(()=>window.deleted.length),0);
+  await historyRows().first().click({button:'right'});await page.getByRole('menuitem',{name:'删除结果文件',exact:true}).click();await page.getByRole('dialog',{name:'删除结果文件',exact:true}).getByRole('button',{name:'取消',exact:true}).click();assert.equal(await historyRows().count(),3);
+  await historyRows().first().click({button:'right'});await page.getByRole('menuitem',{name:'删除结果文件',exact:true}).click();await page.getByRole('dialog',{name:'删除结果文件',exact:true}).getByRole('button',{name:'确认删除',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.jasna-history-item').length===2);assert.deepEqual(await page.evaluate(()=>window.deleted),['E:/output/v1.png']);
   await rows().first().getByRole('button',{name:'image.png',exact:true}).click();await page.getByRole('combobox',{name:'结果文件',exact:true}).selectOption('1');await page.getByRole('button',{name:'打开所选结果',exact:true}).click();assert.equal((await page.evaluate(()=>window.opened)).at(-1),'E:/output/v2.png');
-  await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();await rows().first().waitFor();assert.equal(await rows().count(),3);assert.equal(await page.getByRole('combobox',{name:'预设',exact:true}).inputValue(),presetId);assert.equal(await page.evaluate(()=>window.calls.length),0);
+  await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();await rows().first().waitFor();assert.equal(await rows().count(),3);assert.equal(await historyRows().count(),2);assert.equal(await page.getByRole('combobox',{name:'预设',exact:true}).inputValue(),presetId);assert.equal(await page.evaluate(()=>window.calls.length),0);
   assert.equal(await page.getByRole('separator',{name:'调整文件队列宽度'}).getAttribute('aria-valuenow'),'296');
   await tab('图片');assert.equal(await field('种子').inputValue(),'7');await tab('模型');assert.equal(await field('种子').inputValue(),'99');
   await page.getByRole('button',{name:'清空列表',exact:true}).click();await page.evaluate(()=>{window.files=['E:/input/stale.mp4'];window.stalePending=true;});await page.getByRole('button',{name:'添加文件',exact:true}).click();
@@ -160,7 +188,8 @@ try{
     for(const block of await page.locator('.jasna-type-block').all())assert.notEqual(await block.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
   }
   await page.getByRole('button',{name:'删除预设',exact:true}).click();assert.equal(await page.getByRole('combobox',{name:'预设',exact:true}).inputValue(),'default');
+  await page.setViewportSize({width:1024,height:640});await page.waitForTimeout(100);assert.ok(await page.locator('.jasna-output-history').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.jasna-workspace').getBoundingClientRect().bottom+1));
   for(const width of [640,390]){await page.setViewportSize({width,height:1080});await page.waitForTimeout(100);assert.equal(await page.getByRole('separator',{name:'调整文件队列宽度'}).isVisible(),false);assert.ok(await page.locator('.jasna-page').evaluate(el=>el.scrollWidth<=el.clientWidth+1));}
   assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);
-  console.log('Jasna checks passed: official tabs and detail levels; preset create/save/reset/delete/restore; model file status; complete hover hints and blank/blur limits; splitter persistence; independent typed dispatch; interactive candidates and selective save; stale progress decisions; queue action once, never after stop/skip/benchmark; folder expansion; themes and narrow layouts.');
+  console.log('Jasna checks passed: shared editable/read-only parameter forms; independent configuration windows and cross-window apply/preset actions; persistent output history with per-variant seeds and file menus; official tabs and detail levels; presets; hover hints and numeric limits; splitter; typed batch dispatch; candidates; stale decisions; cancellation; themes and narrow layouts.');
 }finally{await browser.close();}

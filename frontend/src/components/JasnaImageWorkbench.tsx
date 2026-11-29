@@ -5,6 +5,7 @@ import { cancelJasna, jasnaOperation, type JasnaConfig, type JasnaOptions, type 
 import { readFileBytes } from "../localDocFile";
 import { GameImageViewer, useImageBlobUrl } from "./GameImageViewer";
 import { useImageContextMenu } from "./ImageContextMenu";
+import { snapshotJasnaConfiguration } from "../jasnaHistory";
 import { showAppNotice } from "./AppNotice";
 import "./JasnaImageWorkbench.css";
 
@@ -40,9 +41,10 @@ function ImagePane({ path, label, controls, onDelete, busy }: {
   </section>;
 }
 
-type Candidate = { input: string; seed: number; path: string; cacheKey: string };
-export function JasnaImageWorkbench({ config, options, files, onClose, onRunningChange }: {
+type Candidate = { input: string; seed: number; path: string; cacheKey: string; configuration:JasnaOptions };
+export function JasnaImageWorkbench({ config, options, files, onClose, onRunningChange, onSaved }: {
   config: JasnaConfig; options: JasnaOptions; files: string[]; onClose: () => void; onRunningChange?: (running: boolean) => void;
+  onSaved?:(input:string,path:string,configuration:JasnaOptions)=>void;
 }) {
   const [images, setImages] = useState([...new Set(files)]), [index, setIndex] = useState(0);
   const [seed, setSeed] = useState(String(options.seed)), [error, setError] = useState("");
@@ -71,10 +73,11 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
     const value = validateSeed();if (value === undefined) return;
     const number = Math.min(4294967295, Math.max(0, value + change));setSeed(String(number));setError("");
     const current = { id: crypto.randomUUID(), cancelled: false };task.current = current;setBusy(true);setStatus("正在生成候选…");
+    const configuration=snapshotJasnaConfiguration({...options,seed:number,cli:{...options.cli,"--sd15-variants":"1"}},input);
     try {
       const result = await jasnaOperation<JasnaResult>(config, "image-preview", { ...options, input, seed: number, promptId: current.id }, setStatus);
       if (!current.cancelled) {
-        const item = { input, seed: number, path: result.path, cacheKey: result.cacheKey! };
+        const item = { input, seed: number, path: result.path, cacheKey: result.cacheKey!, configuration };
         setCandidates(previous => [...previous.filter(candidate => candidate.cacheKey !== item.cacheKey), item]);setSelected(item.cacheKey);setStatus("候选已生成，选择后保存");
       }
     } catch (error) { if (!current.cancelled) { setStatus("生成失败");showAppNotice(String(error), "error"); } }
@@ -89,6 +92,7 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
     try {
       const result = await jasnaOperation<JasnaResult>(config, "save-preview", { ...options, input: candidate.input, seed: candidate.seed, cacheKey: candidate.cacheKey });
       setSavedPaths(previous => ({ ...previous, [candidate.cacheKey]: result.path }));
+      if(!result.skipped)onSaved?.(candidate.input,result.path,candidate.configuration);
       setStatus(result.path);showAppNotice(result.skipped ? "已有文件，按策略跳过" : "所选候选已保存");
     } catch (error) { showAppNotice(String(error), "error"); }
     finally { setBusy(false); }

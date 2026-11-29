@@ -1,5 +1,7 @@
 import { isGameBenchmarkWindow } from "./gameBenchmarkWindow";
 import { currentGameAuxWindow } from "./gameAuxWindows";
+import { jasnaHistoryWindowId } from "./jasnaHistoryWindow";
+import { JasnaHistoryWindow } from "./components/JasnaOutputHistory";
 import { GameAuxiliaryHost, GameAuxiliaryWindow } from "./components/GameAuxWindows";
 import { GameTextBenchmarkHost, GameTextBenchmarkWindow } from "./components/GameTextBenchmarkDialog";
 import { recoverGamePerformanceArchives } from "./gameModelPerformance";
@@ -28,9 +30,9 @@ document.addEventListener("contextmenu", (e) => {
 installRuntimeLogging();
 initTheme();
 const auxiliary = currentGameAuxWindow();
-initAppDownloads(!auxiliary && !isGameBenchmarkWindow);
-if (!auxiliary) recoverGamePerformanceArchives();
-if (!auxiliary && !isGameBenchmarkWindow) {
+initAppDownloads(!auxiliary && !isGameBenchmarkWindow && !jasnaHistoryWindowId);
+if (!auxiliary && !jasnaHistoryWindowId) recoverGamePerformanceArchives();
+if (!auxiliary && !isGameBenchmarkWindow && !jasnaHistoryWindowId) {
   try { refreshSavedGameTestConfigurations(); }
   catch (error) { logRuntimeError("game-test-config-refresh", error); }
   void initializeAppClose().catch(error=>logRuntimeError("app-close-init-error",error));
@@ -38,7 +40,7 @@ if (!auxiliary && !isGameBenchmarkWindow) {
 installControlLabelBehavior();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {auxiliary ? <GameAuxiliaryWindow kind={auxiliary} /> : isGameBenchmarkWindow ? <GameTextBenchmarkWindow />
+    {jasnaHistoryWindowId ? <JasnaHistoryWindow /> : auxiliary ? <GameAuxiliaryWindow kind={auxiliary} /> : isGameBenchmarkWindow ? <GameTextBenchmarkWindow />
       : <><App /><GameTextBenchmarkHost /><GameAuxiliaryHost /></>}
     <AppTooltip />
     <AppNotice />

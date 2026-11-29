@@ -1,10 +1,11 @@
 import type { JasnaOptions } from "./jasna";
+import type { JasnaOutputRecord } from "./jasnaHistory";
 
 export type JasnaItem = { id: string; input: string; state: "queued" | "running" | "done" | "failed" | "stopped" | "skipped";
   configuration?: JasnaOptions; outputDirectory?: string; kind?: "folder" | "benchmark"; outputToken?: string; outputs?: string[]; unchanged?: boolean; output?: string; error?: string; log?: string; seconds?: number; parameters?: string };
 export type JasnaNumericField = "steps" | "strength" | "seed";
 export type JasnaSession = { items: JasnaItem[]; selected: string; options: JasnaOptions;
-  drafts: Record<JasnaNumericField, string>; status: string };
+  drafts: Record<JasnaNumericField, string>; status: string; history?: JasnaOutputRecord[] };
 
 let database: Promise<IDBDatabase> | undefined;
 let writes = Promise.resolve();
