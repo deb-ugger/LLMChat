@@ -10,7 +10,7 @@ export type AppDownload = {
   status: DownloadStatus;
   path?: string;
   detail?: string;
-  progress?: { value: number; max: number };
+  progress?: { value: number; max: number; unit?: "bytes"; bytesPerSecond?: number };
   error?: string;
   availableActions?: DownloadAction[];
 };

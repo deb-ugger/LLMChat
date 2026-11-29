@@ -6,6 +6,8 @@ import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna,
 import { fileStat, readFileBytes } from "../localDocFile";
 import { readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem as Item, type JasnaNumericField } from "../jasnaSession";
 import { registerAppCloseGuard } from "../appClose";
+import { addDownload, updateDownload } from "../appDownloads";
+import type { JasnaResult } from "../jasna";
 import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
@@ -137,6 +139,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const [items, setItems] = useState<Item[]>(() => (initial?.items ?? []).map(item => item.state === "running" ?
     { ...item, state: "stopped", error: "上次处理未完成，可重新开始" } : item));
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.items.some(item => item.state === "running") ? "已恢复处理记录，未完成项可重新开始" : initial?.status ?? "");
+  const [downloadingDetector, setDownloadingDetector] = useState<string>();
   const [selected, setSelected] = useState(initial?.selected ?? "");
   const queueMenu=useRef<HTMLDivElement>(null);
   const [queueContext,setQueueContext]=useState<{id:string;x:number;y:number}>();
@@ -277,6 +280,12 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     setOptions(previous => ({ ...previous, [field]: value }));
   }
   function validatedOptions(targets: Item[], operation: JasnaOptions["operation"]): JasnaOptions | undefined {
+    const detectorName = String(options.cli?.["--detection-model"] || "rfdetr-v6");
+    const detector = models?.detectionCatalog?.find(model => model.name === detectorName);
+    if (operation !== "benchmark" && detector?.installed === false && !options.cli?.["--detection-model-path"]) {
+      setSettingsPage(false);setBenchmarkPage(false);setTab("检测");
+      showAppNotice("请先下载检测模型 " + detectorName, "error");return;
+    }
     const images = operation === "process" && targets.some(item => item.kind === "folder" || isJasnaImage(item.input));
     const videos = operation !== "benchmark" && targets.some(item => item.kind === "folder" || !isJasnaImage(item.input));
     if (videos && options.model.startsWith("ltx") && operation === "stream") {
@@ -500,6 +509,42 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       if (check === modelCheck.current) setCheckingModels(false);
     }
   }
+  async function downloadDetector(name: string) {
+    const model = models?.detectionCatalog?.find(model => model.name === name);
+    if (!model || busy || checkingModels || task.current) return;
+    if (!model.downloadUrl) {
+      await api.openPath(model.downloadPage).catch(error => showAppNotice(String(error), "error"));
+      return;
+    }
+    const current = { controller: new AbortController(), promptId: crypto.randomUUID() };
+    task.current = current;setBusy(true);setDownloadingDetector(name);
+    setStatus("正在下载检测模型 " + name);
+    const downloadId = addDownload({ name: model.filename, source: "Jasna 检测模型", path: model.path, status: "running",
+      progress: { value: 0, max: model.size!, unit: "bytes", bytesPerSecond: 0 } }, {
+        cancel: id => { updateDownload(id, { status: "cancelling" });void stop(); },
+      });
+    try {
+      const result = await jasnaOperation<JasnaResult & JasnaModelStatus>(config, "download-detector",
+        { ...options, detector: name, promptId: current.promptId }, message => {
+          const progress = JSON.parse(message) as { downloaded: number; total: number; bytesPerSecond: number; phase: string };
+          updateDownload(downloadId, { detail: progress.phase === "verifying" ? "正在校验文件" : progress.phase === "connecting" ? "正在连接下载源" : undefined,
+            progress: { value: progress.downloaded, max: progress.total, unit: "bytes", bytesPerSecond: progress.bytesPerSecond } });
+        });
+      setModels(result);
+      current.controller.signal.throwIfAborted();
+      changeCli("--detection-model", name);
+      updateDownload(downloadId, { status: "completed", detail: undefined });
+      setStatus(name + " 下载完成，已选用");showAppNotice(name + " 下载完成，已选用");
+    } catch (error) {
+      const cancelled = current.controller.signal.aborted;
+      const reason = error instanceof Error ? error.message : String(error);
+      updateDownload(downloadId, { status: cancelled ? "cancelled" : "failed", detail: undefined, error: cancelled ? undefined : reason });
+      setStatus(cancelled ? "模型下载已取消" : "模型下载失败");
+      if (!cancelled) showAppNotice("模型下载失败：" + reason, "error");
+    } finally {
+      task.current = undefined;setBusy(false);setDownloadingDetector(undefined);
+    }
+  }
   function deletePreset() {
     const store={selected:"default",presets:presetStore.presets.filter(preset=>preset.id !== presetStore.selected)};
     writeJasnaPresets(store);setPresetStore(store);showAppNotice("预设已删除，当前参数保留");
@@ -521,7 +566,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     } catch (error) { showAppNotice(String(error), "error"); }
   }
   const configurationProps: JasnaConfigurationProps = {options:effectiveOptions,busy,view,tab,setView,setTab,setOptions,numericId,config,
-    drafts,errors,cliErrors,setCliErrors,editNumber,finishNumber,changeCli,finishCliNumber,models,loaded,checkingModels,modelError,refreshModels,setImageWorkbench};
+    drafts,errors,cliErrors,setCliErrors,editNumber,finishNumber,changeCli,finishCliNumber,models,loaded,checkingModels,modelError,refreshModels,setImageWorkbench,
+    downloadingDetector,downloadDetector};
   const {renderInfo,renderCli}=createJasnaParameterControls(configurationProps);
   return <section ref={pageRef} className="jasna-page" aria-label="Jasna">
     <header className="jasna-toolbar">

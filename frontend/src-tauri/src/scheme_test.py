@@ -15,6 +15,7 @@ import uuid
 import re
 import shlex
 import codecs
+import urllib.request
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -305,6 +306,96 @@ def jasna_write_manifest(plan, state):
     temporary.write_text(json.dumps(value,ensure_ascii=True),encoding="utf-8");temporary.replace(path)
 
 
+# Optional detector artifacts from Jasna v0.12.4 docs and their upstream release metadata.
+JASNA_DETECTOR_DOWNLOADS = {
+    "rfdetr-v6-large.onnx": ("https://github.com/Kruk2/jasna/releases/download/0.1/rfdetr-v6-large.onnx", 134609135,
+                             "eb919d8c3d9675092941d27ae0e6d3a89e5584f61fa3bdd3e44e0a6cf46fea84"),
+    "rfdetr-v6-large.pt": ("https://github.com/Kruk2/jasna/releases/download/0.1/rfdetr-v6-large.pt", 146006813,
+                           "0b10cb7ba184fe6772359f599b1cf4088e37ff29f3cb1d2e7dca1fbdc9a1ad43"),
+    "lada_vr_mosaic_detection_model_v2_accurate.pt": (
+        "https://huggingface.co/zelefans/vrmr/resolve/0f65a21133335f9a4ec6fc5d7da8d3385bfdb8b1/lada_vr_mosaic_detection_model_v2_accurate.pt",
+        90054557, "91fe7a48b0e9edf51361918c8a30f752c64511005e643343a7382d951f3fe0f8"),
+    "lada_mosaic_detection_model_v4_fast.pt": (
+        "https://huggingface.co/ladaapp/lada/resolve/404620fe2f6b72657b92f76e62af914c8b3ee686/lada_mosaic_detection_model_v4_fast.pt",
+        5981796, "9a6b660d1d3e3797d39515e08b0e72fcc59815f38279faa7a4ab374ab2c1e3b4"),
+}
+
+
+def jasna_detection_catalog(profile):
+    root = Path(profile["executable"]).parent / "model_weights"
+    release = root.parent.name.lower()
+    amd = "amd" in release or ("nvidia" not in release and any(root.glob("rfdetr-*.pt")) and not any(root.glob("rfdetr-*.onnx")))
+    suffix = ".pt" if amd else ".onnx"
+    filenames = {"rfdetr-v6": "rfdetr-v6" + suffix, "rfdetr-v6-large": "rfdetr-v6-large" + suffix,
+                 "rfdetr-vr-v1": "rfdetr-vr-v1" + suffix, "lada-yolo-v4": "lada_mosaic_detection_model_v4_fast.pt",
+                 "zelefans-vr-yolo-v2": "lada_vr_mosaic_detection_model_v2_accurate.pt"}
+    catalog = []
+    for name, filename in filenames.items():
+        artifact = JASNA_DETECTOR_DOWNLOADS.get(filename)
+        catalog.append({"name": name, "filename": filename, "path": str(root / filename),
+                        "installed": (root / filename).is_file(), "size": artifact[1] if artifact else None,
+                        "downloadUrl": artifact[0] if artifact else None,
+                        "downloadPage": "https://github.com/Kruk2/jasna/releases"})
+    return catalog
+
+
+def jasna_download_detector(profile, cancel_path=None):
+    model = next((entry for entry in jasna_detection_catalog(profile) if entry["name"] == profile.get("detector")), None)
+    if model is None: raise ValueError("请选择可下载的检测模型")
+    if model["installed"]: return {"path": model["path"], "log": "模型已安装", **jasna_models(profile)}
+    artifact = JASNA_DETECTOR_DOWNLOADS.get(model["filename"])
+    if not artifact: raise ValueError("此模型随官方安装包提供，请从官方安装包恢复模型文件")
+    url, total, expected_hash = artifact
+    target = Path(model["path"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + "." + uuid.uuid4().hex + ".download")
+    downloaded = 0
+    phase = "connecting"
+    finished = threading.Event()
+
+    def check_cancel():
+        if cancel_path and Path(cancel_path).exists(): raise RuntimeError("模型下载已取消")
+
+    def report(speed):
+        emit("status", json.dumps({"downloaded": downloaded, "total": total, "bytesPerSecond": speed, "phase": phase}))
+
+    def report_progress():
+        previous, previous_time = 0, time.monotonic()
+        while not finished.wait(.5):
+            now, current = time.monotonic(), downloaded
+            report((current - previous) / (now - previous_time))
+            previous, previous_time = current, now
+
+    reporter = threading.Thread(target=report_progress)
+    digest = hashlib.sha256()
+    try:
+        check_cancel()
+        report(0)
+        reporter.start()
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "LLMChat/1.0"})
+            with urllib.request.urlopen(request, timeout=30) as response, partial.open("wb") as output:
+                phase = "downloading"
+                while True:
+                    check_cancel()
+                    chunk = response.read(256 * 1024)
+                    if not chunk: break
+                    output.write(chunk)
+                    digest.update(chunk)
+                    downloaded += len(chunk)
+        finally:
+            finished.set()
+            reporter.join()
+        check_cancel()
+        phase = "verifying"
+        report(0)
+        if downloaded != total or digest.hexdigest() != expected_hash: raise ValueError("模型下载不完整或校验失败，请重新下载")
+        partial.replace(target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return {"path": str(target), "log": "模型下载完成", **jasna_models(profile)}
+
+
 def jasna_models(profile):
     root = Path(profile["executable"]).parent / "model_weights"
     sd = root / "sd-15-jav"
@@ -331,13 +422,15 @@ def jasna_models(profile):
     missing = [name for name in names if not (ltx_directory/name).is_file()]
     models.append({"name":"LTX","installed":not missing,"missing":missing})
     detector_names = set()
-    known = {"lada_mosaic_detection_model_v4_fast":"lada-yolo-v4", "lada_mosaic_detection_model_v4":"lada-yolo-v4"}
+    known = {"lada_mosaic_detection_model_v4_fast":"lada-yolo-v4", "lada_mosaic_detection_model_v4":"lada-yolo-v4",
+             "lada_mosaic_detection_model_v2":"lada-yolo-v2", "lada_vr_mosaic_detection_model_v2_accurate":"zelefans-vr-yolo-v2"}
     if root.is_dir():
         for path in root.iterdir():
             if path.is_file() and path.suffix.lower() in (".onnx",".pt"):
                 if path.stem in known: detector_names.add(known[path.stem])
                 elif "rfdetr" in path.stem.lower() or "yolo" in path.stem.lower(): detector_names.add(path.stem)
-    return {"models":models,"directory":str(root),"detectionModels":sorted(detector_names)}
+    return {"models":models,"directory":str(root),"detectionModels":sorted(detector_names),
+            "detectionCatalog":jasna_detection_catalog(profile)}
 
 
 def jasna_queue_complete(profile):
@@ -586,7 +679,7 @@ def jasna_batch(profile, *, report_items=True):
     return {"items":[{"id":job["id"], **results[job["id"]]} for job in profile.get("jobs", [])]}
 
 
-def process_jasna(profile):
+def process_jasna(profile, cancel_path=None):
     operation = profile.get("operation", "process")
     executable = Path(profile.get("executable", ""))
     if not executable.is_absolute() or not executable.is_file(): raise ValueError("请选择官方 Jasna 程序")
@@ -604,6 +697,7 @@ def process_jasna(profile):
         return {"path": "", "paths": [], "log": logs}
     if operation == "batch": return jasna_batch(profile)
     if operation == "models": return jasna_models(profile)
+    if operation == "download-detector": return jasna_download_detector(profile, cancel_path)
     if operation == "queue-complete": return jasna_queue_complete(profile)
     if operation == "image-preview": return jasna_preview(profile)
     if operation == "save-preview": return jasna_save_preview(profile)
@@ -776,7 +870,7 @@ def run(data):
     if missing:
         raise ValueError("缺少文件：" + "、".join(missing))
     if profile["engine"] == "jasna":
-        emit("result", jasna_scheme_image(data) if profile.get("operation")=="scheme-image" else process_jasna(profile))
+        emit("result", jasna_scheme_image(data) if profile.get("operation")=="scheme-image" else process_jasna(profile, data.get("cancelPath")))
         return
     image = Image.open(io.BytesIO(base64.b64decode(data["image"], validate=True))).convert("RGBA")
     mask = selected_mask(image, data["regions"]) if profile["engine"] != "hentai" else None
@@ -793,7 +887,7 @@ def run(data):
 if __name__ == "__main__":
     request = json.load(sys.stdin)
     cancel_path = request.get("cancelPath")
-    if cancel_path:
+    if cancel_path and request.get("profile", {}).get("operation") != "download-detector":
         def watch_cancel():
             while True:
                 if Path(cancel_path).exists():

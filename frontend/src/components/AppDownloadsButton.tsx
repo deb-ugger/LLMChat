@@ -19,6 +19,13 @@ const statusLabels: Record<DownloadStatus, string> = {
   "handed-off": "由浏览器处理",
 };
 
+function formatDownloadBytes(bytes: number) {
+  const units = ["B", "KiB", "MiB", "GiB"];
+  let value = bytes, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024;unit++; }
+  return value.toFixed(unit ? 1 : 0) + " " + units[unit];
+}
+
 function DownloadRow({ task }: { task: AppDownload }) {
   const { id, name, source, path, status, detail, progress, error } = task;
   const [deleting, setDeleting] = useState(false);
@@ -55,6 +62,12 @@ function DownloadRow({ task }: { task: AppDownload }) {
       </div>
       {detail && <div className="app-download-detail" data-tooltip={display(detail)}>{display(detail)}</div>}
       {progress && (status === "running" || status === "paused") && <progress aria-label={`${name}的下载进度`} value={progress.value} max={progress.max} />}
+      {progress?.unit === "bytes" && (status === "running" || status === "paused") &&
+        <div className="app-download-footer app-download-status" aria-label="下载量与速度">
+          <span>{progress.max > 0 ? Math.min(100, progress.value / progress.max * 100).toFixed(1) + "%" : "—"}</span>
+          <span>{formatDownloadBytes(progress.value)} / {formatDownloadBytes(progress.max)}</span>
+          <span>{progress.bytesPerSecond === undefined ? "—" : formatDownloadBytes(status === "paused" ? 0 : progress.bytesPerSecond) + "/s"}</span>
+        </div>}
       {error && <p className="app-download-error">{display(error)}</p>}
       {(pause || resume || cancel) && <div className="app-download-actions">
         {pause && <button type="button" onClick={() => pause(id)}>暂停</button>}

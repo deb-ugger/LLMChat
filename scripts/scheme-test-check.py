@@ -364,6 +364,91 @@ class JasnaContracts(unittest.TestCase):
             custom=Path(directory)/"custom.pth";custom.write_bytes(b"custom model")
             self.assertTrue(worker.process_jasna({**profile,"model":"basicvsrpp","cli":{"--restoration-model-path":str(custom)}})["models"][1]["installed"])
 
+    def test_detector_catalog_and_verified_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "jasna.exe"
+            executable.write_bytes(b"fixture")
+            profile = {"executable": str(executable), "operation": "download-detector", "detector": "rfdetr-v6-large"}
+            catalog = worker.jasna_detection_catalog(profile)
+            large = next(model for model in catalog if model["name"] == "rfdetr-v6-large")
+            self.assertFalse(large["installed"])
+            self.assertEqual(large["filename"], "rfdetr-v6-large.onnx")
+            self.assertIn("zelefans-vr-yolo-v2", [model["name"] for model in catalog])
+            content = b"fixture detector weights"
+            artifact = (large["downloadUrl"], len(content), worker.hashlib.sha256(content).hexdigest())
+            with (patch.dict(worker.JASNA_DETECTOR_DOWNLOADS, {large["filename"]: artifact}),
+                  patch.object(worker.urllib.request, "urlopen", return_value=io.BytesIO(content)) as request,
+                  patch.object(worker, "emit") as progress):
+                result = worker.process_jasna(profile)
+                self.assertEqual(Path(result["path"]).read_bytes(), content)
+                self.assertIn("rfdetr-v6-large", result["detectionModels"])
+                self.assertTrue(next(model for model in result["detectionCatalog"] if model["name"] == "rfdetr-v6-large")["installed"])
+                self.assertEqual(request.call_args.args[0].full_url, large["downloadUrl"])
+                phases = [json.loads(call.args[1])["phase"] for call in progress.call_args_list]
+                self.assertEqual(phases[0], "connecting")
+                self.assertEqual(phases[-1], "verifying")
+                worker.run({"profile": {**profile, "engine": "jasna"}, "cancelPath": str(Path(directory) / "cancel")})
+                self.assertEqual(progress.call_args.args[0], "result")
+                self.assertEqual(progress.call_args.args[1]["path"], result["path"])
+                self.assertEqual(request.call_count, 1)
+            weights = Path(result["path"]).parent
+            (weights / "lada_vr_mosaic_detection_model_v2_accurate.pt").write_bytes(content)
+            self.assertIn("zelefans-vr-yolo-v2", worker.jasna_models(profile)["detectionModels"])
+            (weights / "rfdetr-v6.pt").write_bytes(content)
+            Path(result["path"]).unlink()
+            self.assertEqual(next(model for model in worker.jasna_detection_catalog(profile)
+                                  if model["name"] == "rfdetr-v6-large")["filename"], "rfdetr-v6-large.pt")
+
+    def test_detector_download_failure_and_cancellation_leave_no_installed_file(self):
+        for failure in ("truncated", "checksum", "cancelled"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                executable = Path(directory) / "jasna.exe"
+                executable.write_bytes(b"fixture")
+                marker = Path(directory) / "cancel"
+                profile = {"executable": str(executable), "operation": "download-detector", "detector": "rfdetr-v6-large"}
+                model = next(model for model in worker.jasna_detection_catalog(profile) if model["name"] == profile["detector"])
+                content = b"fixture weights"
+                artifact = (model["downloadUrl"], len(content), worker.hashlib.sha256(content).hexdigest())
+
+                class Response(io.BytesIO):
+                    def read(self, size):
+                        data = super().read(size)
+                        if failure == "cancelled": marker.touch()
+                        return data
+
+                body = content[:-1] if failure == "truncated" else content.upper() if failure == "checksum" else content
+                with (patch.dict(worker.JASNA_DETECTOR_DOWNLOADS, {model["filename"]: artifact}),
+                      patch.object(worker.urllib.request, "urlopen", return_value=Response(body)),
+                      patch.object(worker, "emit")):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        worker.process_jasna(profile, marker)
+                self.assertFalse(Path(model["path"]).exists())
+                self.assertFalse(list(Path(model["path"]).parent.glob("*.download")))
+                with self.assertRaisesRegex(ValueError, "检测模型"):
+                    worker.process_jasna({**profile, "detector": "../escape"})
+
+    def test_detector_download_reports_transfer_speed_and_stalls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "jasna.exe"
+            executable.write_bytes(b"fixture")
+            profile = {"executable": str(executable), "detector": "rfdetr-v6-large"}
+            content = b"fixture weights"
+
+            class Response(io.BytesIO):
+                def read(self, size):
+                    worker.time.sleep(.55)
+                    return super().read(size)
+
+            artifact = ("https://fixture.invalid/weights", len(content), worker.hashlib.sha256(content).hexdigest())
+            with (patch.dict(worker.JASNA_DETECTOR_DOWNLOADS, {"rfdetr-v6-large.onnx": artifact}),
+                  patch.object(worker.urllib.request, "urlopen", return_value=Response(content)),
+                  patch.object(worker, "emit") as emit):
+                worker.jasna_download_detector(profile)
+            progress = [json.loads(call.args[1]) for call in emit.call_args_list if call.args[0] == "status"]
+            self.assertTrue(any(row["phase"] == "downloading" and row["bytesPerSecond"] == 0 for row in progress))
+            self.assertTrue(any(row["bytesPerSecond"] > 0 and row["downloaded"] == len(content) for row in progress))
+            self.assertTrue(all(row["total"] == len(content) for row in progress))
+
     def test_interactive_preview_cache_and_selective_save(self):
         with tempfile.TemporaryDirectory() as directory:
             source=Path(directory)/"image.png";Image.new("RGB",(8,8)).save(source)

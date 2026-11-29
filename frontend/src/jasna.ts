@@ -16,7 +16,10 @@ export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed
 export type JasnaView = "simple" | "advanced" | "expert";
 export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean; skipped?: boolean; cacheKey?: string };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
-export type JasnaModelStatus = { detectionModels?: string[]; models: { name: string; installed: boolean; missing: string[] }[]; directory: string };
+export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
+  size: number | null; downloadUrl: string | null; downloadPage: string };
+export type JasnaModelStatus = { detectionModels?: string[]; detectionCatalog?: JasnaDetectionModel[];
+  models: { name: string; installed: boolean; missing: string[] }[]; directory: string };
 export function jasnaFieldEnabled(field: JasnaCliField, options: JasnaOptions) {
   const flag = field.flag, cli = options.cli ?? {}, ltx = options.model.startsWith("ltx");
   const stream = options.operation === "stream", split = ltx && !!cli["--ltx-auto-split"], segments = !!cli["--segments"];

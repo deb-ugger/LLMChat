@@ -18,6 +18,7 @@ export type JasnaConfigurationProps = {
   changeCli?:(flag:string,value:string|boolean)=>void; finishCliNumber?:(field:JasnaCliField)=>void;
   models?:JasnaModelStatus; loaded?:boolean; checkingModels?:boolean; modelError?:string;
   refreshModels?:(notify?:boolean)=>Promise<void>; setImageWorkbench?:(value:boolean)=>void;
+  downloadingDetector?:string; downloadDetector?:(name:string)=>Promise<void>;
   preset?:{store:JasnaPresetStore; name:string; onName:(name:string)=>void; onSelect:(id:string)=>void;
     onSave:(update:boolean)=>void; onDelete:()=>void};
 };
@@ -99,8 +100,34 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         }}>↻</button>
     </span>;
   }
+  function renderDetectionModel(field: JasnaCliField) {
+    const value = String(jasnaFieldValue(field, options));
+    const names = [...new Set(["rfdetr-v6", "rfdetr-v6-large", "rfdetr-vr-v1", "lada-yolo-v4", "zelefans-vr-yolo-v2",
+      ...(models?.detectionModels ?? []), value])];
+    const selected = models?.detectionCatalog?.find(model => model.name === value);
+    const status = (name: string) => {
+      if (props.downloadingDetector === name) return "下载中";
+      if (!models) return "未检查";
+      const installed = models.detectionCatalog?.find(model => model.name === name)?.installed ?? models.detectionModels?.includes(name);
+      return installed ? "已安装" : "未下载";
+    };
+    return <label className="jasna-field" data-cli={field.flag}>{renderLabel({ ...field, choices: names })}
+      <span className="jasna-buttons" style={{ flexWrap: "nowrap", minWidth: 0 }}>
+        <select aria-label={field.label} value={value} disabled={busy || readOnly} data-tooltip=""
+          style={{ flex: 1, inlineSize: "auto", minWidth: 0 }} onChange={event => changeCli(field.flag, event.target.value)}>
+          {names.map(name => <option key={name} value={name} {...optionAttributes(field, name)}>{name} · {status(name)}</option>)}
+        </select>
+        {!readOnly && selected && !selected.installed && props.downloadDetector && <button type="button" className="unity-btn"
+          disabled={busy || checkingModels || !loaded} aria-label={"下载检测模型 " + value}
+          onClick={() => void props.downloadDetector!(value)}>
+          {props.downloadingDetector === value ? "下载中…" : selected.downloadUrl
+            ? "下载" + (selected.size ? " · " + (selected.size / 1048576).toFixed(0) + " MiB" : "") : "官方安装包"}
+        </button>}
+      </span>
+    </label>;
+  }
   function renderCli(field: JasnaCliField) {
-    if (field.flag === "--detection-model") field = { ...field, choices: [...new Set([...(models?.detectionModels ?? ["rfdetr-v6","rfdetr-vr-v1","lada-yolo-v4"]), String(jasnaFieldValue(field,options))])] };
+    if (field.flag === "--detection-model") return renderDetectionModel(field);
     if (field.flag === "--tvai-model") field = { ...field, choices: [...new Set(["iris-2","prob-4","iris-3","nyx-1", String(jasnaFieldValue(field,options))])] };
     const value = field.flag === "--codec" && options.operation === "stream" ? "h264" : jasnaFieldValue(field, options);
     const disabled = readOnly || busy && field.flag !== "--post-export-command" || !jasnaFieldEnabled(field, effectiveOptions);
