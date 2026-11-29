@@ -480,6 +480,8 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
     const remaining = queue.filter(item => !ids.has(item.image.id));
     setQueue(remaining);
     setQueueSelected(previous => new Set([...previous].filter(id => !ids.has(id))));
+    setResults(previous => previous.filter(result => !ids.has(result.image.id)));
+    setViewer(previous => previous && ids.has(previous.image.id) ? undefined : previous);
     if (ids.has(activeId) && !samples.some(sample => sample.image.id === activeId)) setActiveId(remaining[0]?.image.id ?? "");
   }
   async function run(targets: Sample[]) {

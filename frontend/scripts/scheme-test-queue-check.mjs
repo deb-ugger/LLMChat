@@ -8,6 +8,18 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   const browse=()=>page.locator(".scheme-test-browser>.image-browser-list");
   const rows=()=>browse().locator(".scheme-test-tile");
   const queued=()=>queue().locator(".scheme-test-queue-item");
+  async function cachedResults() {
+    await page.evaluate(()=>window.closeSafely());
+    return page.evaluate(()=>new Promise((resolve,reject)=>{
+      const opening=indexedDB.open("llmchat-scheme-test-session",1);
+      opening.onerror=()=>reject(opening.error);
+      opening.onsuccess=()=>{
+        const db=opening.result,transaction=db.transaction("session","readonly"),request=transaction.objectStore("session").get("current");
+        transaction.oncomplete=()=>{const rows=request.result?.results??[];db.close();resolve(rows.map(row=>({imageId:row.image.id,error:!!row.error,blob:!!row.blob})));};
+        transaction.onabort=()=>{db.close();reject(transaction.error);};
+      };
+    }));
+  }
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");
   await rows().first().waitFor();assert.equal(await rows().count(),48);assert.equal(await queued().count(),0);
   await rows().first().locator(".training-dataset-sample").click();
@@ -29,17 +41,27 @@ export async function checkSchemeQueue({context,openPage,javascript,errors}) {
   if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/scheme-test-queue-open.png")});
   await page.getByRole("button",{name:"关闭图片查看",exact:true}).click();assert.equal(await browse().count(),0);assert.equal(await queued().count(),2);
   assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"","closing the viewer clears its dataset selection");
-  await page.getByRole("button",{name:"测试任务队列",exact:true}).click();await page.waitForFunction(()=>window.runs.length===2);await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
+  await page.locator('[data-scheme-id="codeformer"]').getByRole("checkbox").check();
+  await page.getByRole("button",{name:"测试任务队列",exact:true}).click();await page.waitForFunction(()=>window.runs.length===4);await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
+  assert.equal((await cachedResults()).length,4,"successful blobs and failed results are persisted before removal");
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");await rows().first().waitFor();
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");assert.equal(await queued().count(),2,"changing sources preserves the queue");assert.equal(await browse().count(),0,"the first dataset option closes the viewer");
   if(process.env.SCHEME_QUEUE_SCREENSHOTS)await page.screenshot({path:resolve("../tmp/scheme-test-queue-closed.png")});
   await page.evaluate(()=>window.closeSafely());await page.close();page=await openPage();await queued().nth(1).waitFor();
   assert.equal(await browse().count(),0,"closed source viewer is restored");assert.equal(await page.getByRole("combobox",{name:"数据集",exact:true}).inputValue(),"");
   await queued().first().locator(".training-dataset-sample").click({button:"right"});await page.getByRole("menuitem",{name:"从队列移除",exact:true}).click();assert.equal(await queued().count(),1);
+  const retained=await cachedResults();assert.equal(retained.length,2);assert.ok(retained.every(result=>result.imageId==="image-1"),"single removal deletes only the removed image's cached results");
+  assert.ok(retained.some(result=>result.blob)&&retained.some(result=>result.error),"other images keep both successful and failed results");
   await queue().getByRole("button",{name:"移除已选",exact:true}).click();assert.equal(await queued().count(),0);
+  assert.deepEqual(await cachedResults(),[],"batch removal releases all selected result blobs and records");
+  await page.close();page=await openPage();assert.deepEqual(await cachedResults(),[],"removed result caches do not return after reopening");
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("fixture");await rows().first().waitFor();assert.equal(await rows().count(),48,"removal never removes source images");
   await rows().first().getByRole("checkbox").check();await browse().getByRole("button",{name:"加入任务队列",exact:true}).click();await queued().first().waitFor();
+  assert.equal(await page.locator(".scheme-result:not(.scheme-result-original)").count(),0,"re-adding an image does not reuse removed results");
+  await page.getByRole("button",{name:"测试任务队列",exact:true}).click();await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
+  assert.equal((await cachedResults()).length,2);
   await queue().getByRole("button",{name:"清空队列",exact:true}).click();assert.equal(await queued().count(),0);
+  assert.deepEqual(await cachedResults(),[],"clearing the queue also clears its result cache");
   await page.getByRole("combobox",{name:"数据集",exact:true}).selectOption("");await page.evaluate(()=>window.chosenPython="E:/uploads/new.png");
   await page.getByRole("button",{name:"上传图片",exact:true}).click();await rows().first().waitFor();
   await browse().getByRole("button",{name:"加入任务队列",exact:true}).click();await queued().first().waitFor();
