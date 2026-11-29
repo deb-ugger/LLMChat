@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -9,6 +9,8 @@ import { registerAppCloseGuard } from "../appClose";
 import { GameImageViewer, type GameImageViews } from "./GameImageViewer";
 import { showAppNotice } from "./AppNotice";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
+import { usePersistedWidth } from "../hooks/usePersistedWidth";
+import { usePersistedHeight } from "../hooks/usePersistedHeight";
 import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import { jasnaFieldPlacement, jasnaOptionsForInput, type JasnaTab } from "../jasnaLayout";
 import { readJasnaPresets, writeJasnaPresets, jasnaPresetOptions, saveJasnaPreset } from "../jasnaPresets";
@@ -62,9 +64,32 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const [settingsPage, setSettingsPage] = useState(false), [benchmarkPage, setBenchmarkPage] = useState(false);
   const [tab, setTab] = useState<JasnaTab>("模型");
   const [view, setView] = useState<JasnaView>(() => (localStorage.getItem("llmchat-jasna-view") as JasnaView | null) ?? "expert");
-  const [resultsOpen, setResultsOpen] = useState(!!initial?.selected);
+  const pageRef = useRef<HTMLElement>(null);
+  const [pageSize, setPageSize] = useState({ width: 0, height: 0 });
+  const historyMaxWidth = Math.max(240, pageSize.width - 220 - 380);
+  const historySplit = usePersistedWidth("llmchat-jasna-history-width", 320, 240, historyMaxWidth);
+  const resultsMaxHeight = Math.max(80, Math.floor(pageSize.height * .6));
+  const resultsSplit = usePersistedHeight("llmchat-jasna-results-height", initial?.selected ? 240 : 0,
+    0, resultsMaxHeight, { collapseBelow: 48 });
+  const resultsOpen = !resultsSplit.collapsed;
+  function setResultsOpen(open: boolean) {
+    resultsSplit.setHeight(height => open ? height || 240 : 0);
+  }
+  useLayoutEffect(() => {
+    const page = pageRef.current;
+    if (!active || !page) return;
+    const measure = () => {
+      const style = getComputedStyle(page);
+      setPageSize({ width: page.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        height: page.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, [active]);
   const queueSplit = useDatasetListSplit(active, { storageKey: "llmchat-jasna-queue-width", defaultWidth: 280,
-    minWidth: 220, reserveDetail: 670, dividerLabel: "调整文件队列宽度",
+    minWidth: 220, reserveDetail: historySplit.width + 380, dividerLabel: "调整文件队列宽度",
     resetTooltip: "拖动调整队列宽度；双击恢复280px；方向键调整，Home/End到边界" });
   const [officialInfo, setOfficialInfo] = useState(""), [licenseCode, setLicenseCode] = useState(""), [online, setOnline] = useState(false);
   const [resultIndex, setResultIndex] = useState(0);
@@ -490,7 +515,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const configurationProps: JasnaConfigurationProps = {options:effectiveOptions,busy,view,tab,setView,setTab,setOptions,numericId,config,
     drafts,errors,cliErrors,setCliErrors,editNumber,finishNumber,changeCli,finishCliNumber,models,loaded,checkingModels,modelError,refreshModels,setImageWorkbench};
   const {renderInfo,renderCli}=createJasnaParameterControls(configurationProps);
-  return <section className="jasna-page" aria-label="Jasna">
+  return <section ref={pageRef} className="jasna-page" aria-label="Jasna">
     <header className="jasna-toolbar">
       <strong>Jasna</strong>
       <label className="jasna-mode">{renderInfo("任务方式", "文件导出保存图片或视频结果；流媒体只播放视频，不输出处理后的文件，并且不支持 LTX。性能测试从独立入口运行。", "文件导出、流媒体播放", "文件导出")}<select aria-label="处理方式" value={options.operation ?? "process"} disabled={busy}
@@ -503,7 +528,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       </div>
     </header>
     <div className="jasna-workspace" ref={queueSplit.workspaceRef}>
-      <div className="jasna-layout" style={{ gridTemplateColumns: `${queueSplit.width}px 10px minmax(0, 1fr) clamp(240px, 20%, 320px)`, "--jasna-queue-width":`${queueSplit.width}px` } as CSSProperties}>
+      <div className="jasna-layout" style={{ gridTemplateColumns: `${queueSplit.width}px 10px minmax(0, 1fr) 10px ${historySplit.width}px`, "--jasna-queue-width":`${queueSplit.width}px` } as CSSProperties}>
         <aside className="jasna-queue" aria-label="文件队列">
           <div className="jasna-queue-head"><h3>文件队列</h3><span>{items.length} 项</span></div>
           <div className="jasna-buttons jasna-queue-actions">
@@ -578,15 +603,37 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
             <JasnaConfigurationPanel {...configurationProps} preset={{store:presetStore,name:presetName,onName:setPresetName,onSelect:applyPreset,onSave:savePreset,onDelete:deletePreset}} />
           </>}
         </main>
+        <button type="button" className="jasna-queue-divider jasna-history-divider" role="separator"
+          aria-label="调整输出历史宽度" aria-orientation="vertical"
+          aria-valuemin={240} aria-valuemax={historyMaxWidth} aria-valuenow={Math.round(historySplit.width)}
+          data-tooltip="拖动调整输出历史宽度；双击恢复320px；左右方向键调整，Home/End到边界"
+          onMouseDown={event => historySplit.beginResize(event, "grow-left")}
+          onDoubleClick={() => historySplit.setWidth(320)} onKeyDown={event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();event.stopPropagation();
+            historySplit.setWidth(event.key === "Home" ? 240 : event.key === "End" ? historyMaxWidth
+              : historySplit.width + (event.key === "ArrowLeft" ? 16 : -16));
+          }} />
         <JasnaOutputHistory records={history} busy={busy} onRemove={id=>setHistory(previous=>previous.filter(record=>record.id!==id))}/>
       </div>
     </div>
+    <button type="button" className="jasna-results-divider" role="separator"
+      aria-label="调整结果与日志高度" aria-orientation="horizontal"
+      aria-valuemin={0} aria-valuemax={resultsMaxHeight} aria-valuenow={Math.round(resultsSplit.height)}
+      data-tooltip="拖动调整结果与日志高度；双击恢复240px；上下方向键调整，Home收起，End展开到最大"
+      onMouseDown={event => resultsSplit.beginResize(event, "grow-up")}
+      onDoubleClick={() => resultsSplit.setHeight(240)} onKeyDown={event => {
+        if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();event.stopPropagation();
+        resultsSplit.setHeight(event.key === "Home" ? 0 : event.key === "End" ? resultsMaxHeight
+          : resultsSplit.height + (event.key === "ArrowUp" ? resultsOpen ? 24 : 240 : -24));
+      }} />
     <section className="jasna-results">
-      <div className="jasna-results-bar"><button type="button" className="jasna-results-toggle" aria-expanded={resultsOpen} onClick={() => setResultsOpen(value => !value)}>结果与日志 {resultsOpen ? "▾" : "▸"}</button>
+      <div className="jasna-results-bar"><button type="button" className="jasna-results-toggle" aria-expanded={resultsOpen} onClick={() => setResultsOpen(!resultsOpen)}>结果与日志 {resultsOpen ? "▾" : "▸"}</button>
         <span className="jasna-output-path" title={visibleOutputDirectory}>输出：{visibleOutputDirectory || (options.sameAsInput ? "原文件所在目录" : "尚未选择")}</span>
         <button type="button" className="unity-btn" disabled={!visibleOutputDirectory} onClick={() => void api.openPath(visibleOutputDirectory!).catch(error => showAppNotice(String(error), "error"))}>打开目录</button>
       </div>
-      <div className="jasna-results-content" hidden={!resultsOpen}>
+      <div className="jasna-results-content" hidden={!resultsOpen} style={{ height: resultsSplit.height }}>
         {detail && <section className="jasna-detail" aria-label="处理详情">
           <strong>{filename(detail.input)}</strong><p className="hint">{detail.parameters || detail.input}</p>
           {detail.configuration && <details><summary>任务参数</summary><pre>{JSON.stringify(detail.configuration, null, 2)}</pre></details>}
