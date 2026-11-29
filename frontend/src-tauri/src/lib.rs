@@ -10,6 +10,7 @@ mod training_results;
 mod clipboard;
 mod game_image_zip;
 mod download_files;
+mod local_file_actions;
 mod style_redraw;
 mod speech;
 mod unity_offline;
@@ -895,6 +896,7 @@ pub fn run() {
             clipboard::clipboard_read_image_png,
             write_file_bytes,
             download_files::delete_download_file,
+            local_file_actions::copy_local_file,
             style_redraw::run_style_redraw,
             style_redraw::cancel_mosaic_redraw,
             style_redraw::find_redraw_directories,

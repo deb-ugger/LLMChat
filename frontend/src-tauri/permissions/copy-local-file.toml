@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-copy-local-file"
+description = "Allow saving a copy of a user-selected local file"
+commands.allow = ["copy_local_file"]

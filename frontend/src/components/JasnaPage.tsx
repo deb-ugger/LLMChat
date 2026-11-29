@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { open as choose } from "@tauri-apps/plugin-dialog";
+import { open as choose, save as chooseSavePath } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, processJasnaBatch, type JasnaBatchEvent, saveJasnaConfig, queryJasna, jasnaCliFields, jasnaFieldEnabled, jasnaFieldBounds, jasnaFieldValue, type JasnaCliField, type JasnaConfig, type JasnaOptions, defaultJasnaOptions, planJasna, inspectJasnaModels, finishJasnaQueue, jasnaOperation, type JasnaModelStatus, type JasnaView } from "../jasna";
@@ -26,7 +26,7 @@ import "../styles/jasna.css";
 import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples } from "./DatasetImagePicker";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import { readDatasetCatalog, openTrainingDataset, type TrainingDataset } from "../benchmark/trainingDatasets";
-import { ImageFileMenuItems } from "./ImageContextMenu";
+import { CopyImageMenuItem } from "./ImageContextMenu";
 
 const filename = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const states = { queued: "待处理", running: "处理中", done: "完成", failed: "失败", stopped: "已停止", skipped: "已跳过" };
@@ -187,13 +187,30 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const [busy, setBusy] = useState(false), [status, setStatus] = useState(initial?.items.some(item => item.state === "running") ? "已恢复处理记录，未完成项可重新开始" : initial?.status ?? "");
   const [downloadingDetector, setDownloadingDetector] = useState<string>();
   const [selected, setSelected] = useState(initial?.selected ?? "");
+  const [savingQueueFile,setSavingQueueFile]=useState(false);
   const queueMenu=useRef<HTMLDivElement>(null);
   const [queueContext,setQueueContext]=useState<{id:string;x:number;y:number}>();
   useEffect(()=>{
     const menu=queueMenu.current;if(!queueContext || !menu)return;
     menu.showPopover();const point=getFixedMenuPoint(queueContext.x,queueContext.y,menu.offsetWidth,menu.offsetHeight);
-    menu.style.left=point.x+"px";menu.style.top=point.y+"px";menu.querySelector<HTMLButtonElement>('button')?.focus();
+    menu.style.left=point.x+"px";menu.style.top=point.y+"px";menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   },[queueContext]);
+  async function saveQueueFile() {
+    const item = items.find(item => item.id === queueContext?.id);
+    if (!item || savingQueueFile || item.kind === "folder" || item.kind === "benchmark") return;
+    queueMenu.current?.hidePopover(); setSavingQueueFile(true);
+    try {
+      const name = filename(item.input);
+      const path = await chooseSavePath({ title: "另存为", defaultPath: config.outputDirectory
+        ? config.outputDirectory.replace(/[\\/]+$/, "") + "/" + name : name });
+      if (!path) return;
+      showAppNotice("正在另存为…");
+      await invoke("copy_local_file", { source: item.input, path });
+      showAppNotice("已另存为：" + path);
+    } catch (error) {
+      showAppNotice("另存为失败：" + (error instanceof Error ? error.message : String(error)), "error");
+    } finally { setSavingQueueFile(false); }
+  }
   const [history,setHistory] = useState<JasnaOutputRecord[]>(()=>restoreJasnaHistory(initial));
   const [viewer, setViewer] = useState<{ name: string; views: GameImageViews }>();
   const task = useRef<{ controller: AbortController; promptId?: string } | undefined>(undefined);
@@ -811,9 +828,18 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       {status && <span className="jasna-run-status" role="status">{status}</span>}
     </footer>
     {decision && <div className="jasna-decision-backdrop"><section role="dialog" aria-modal="true" aria-label="过时的进度" className="jasna-decision"><h3>过时的进度</h3><p>{decision.text}</p><div className="jasna-buttons">{([["start_over","重新开始"],["skip","跳过"],["cancel","取消队列"]] as const).map(([answer,label]) => <button type="button" className="unity-btn" key={answer} onClick={() => { decision.resolve(answer);setDecision(undefined); }}>{label}</button>)}</div></section></div>}
-    <div ref={queueMenu} popover="auto" className="jasna-history-menu" role="menu" aria-label="文件队列操作">
-      {contextItem && isJasnaImage(contextItem.input) && <ImageFileMenuItems name={filename(contextItem.input)}
+    <div ref={queueMenu} popover="auto" className="jasna-history-menu" role="menu" aria-label="文件队列操作" onKeyDown={event => {
+      if (!["ArrowUp","ArrowDown","Home","End"].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (at + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+    }}>
+      {contextItem && isJasnaImage(contextItem.input) && <CopyImageMenuItem
         read={async () => new Blob([await readFileBytes(contextItem.input)])} onSelect={() => queueMenu.current?.hidePopover()} />}
+      <button type="button" role="menuitem" disabled={!loaded || savingQueueFile || !contextItem || contextItem.kind === "folder" || contextItem.kind === "benchmark"}
+        data-tooltip={contextItem?.kind === "folder" ? "文件夹不能另存为单个文件" : undefined}
+        onClick={() => void saveQueueFile()}>{savingQueueFile ? "正在另存为…" : contextItem && isJasnaImage(contextItem.input) ? "图片另存为" : "另存为"}</button>
       <button type="button" role="menuitem" disabled={!contextItem || contextItem.kind === "benchmark"} onClick={() => {
         queueMenu.current?.hidePopover(); if (contextItem) void api.revealPath(contextItem.input).catch(error => showAppNotice("定位文件失败：" + String(error), "error"));
       }}>在文件夹中打开</button>
