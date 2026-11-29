@@ -62,6 +62,8 @@
 .jasna-task-picture .image-canvas-stage, .jasna-result-canvas .image-canvas-stage { position:relative; }
 .jasna-input-mask-overlay { position:absolute; inset:0; inline-size:100%; block-size:100%; pointer-events:none; }
 .jasna-input-mask-overlay rect { fill:color-mix(in srgb,var(--danger) 18%,transparent); stroke:var(--danger); stroke-width:2px; }
+.jasna-input-mask-overlay rect[data-change="changed"] { stroke-width:1.25px; stroke-opacity:.75; stroke-dasharray:5 3; }
+.jasna-input-mask-overlay rect[data-selected="true"] { stroke:var(--signal); stroke-opacity:1; stroke-width:1.5px; }
 .jasna-mask-toggle { display:inline-flex; align-items:center; gap:4px; font-size:var(--fs-caption); white-space:nowrap; }
 .jasna-mask-toggle input { margin:0; }
 .jasna-task-mask-status { color:var(--text-muted); font-size:var(--fs-caption); }
@@ -101,6 +103,9 @@
 .jasna-comparison-card > header > div { display:grid; flex:1; gap:4px; min-inline-size:0; overflow-wrap:anywhere; }
 .jasna-comparison-card > header strong { font-size:var(--fs-body); }
 .jasna-comparison-card > header button { flex:none; }
+.jasna-comparison-masks { display:flex; flex:none; flex-wrap:wrap; gap:6px; padding:6px 10px; max-block-size:84px; overflow:auto; border-block-end:1px solid var(--border); }
+.jasna-comparison-masks .unity-btn { padding:3px 7px; font-size:var(--fs-caption); }
+.jasna-comparison-masks .unity-btn[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); }
 .jasna-comparison-card > footer { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:6px; border-block-start:1px solid var(--border); }
 .jasna-comparison-card > footer button { padding:4px 7px; font-size:var(--fs-caption); }
 .jasna-comparison-card > footer button:last-child { margin-inline-start:auto; }

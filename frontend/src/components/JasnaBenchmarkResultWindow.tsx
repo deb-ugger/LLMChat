@@ -22,13 +22,14 @@ import "../styles/jasna.css";
 
 const nameOf=(path:string)=>path.split(/[/\\]/).at(-1)||path;
 
-function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=false,pixels,onParameters}:{
-  title:string;path?:string;sample:ImageBenchmarkInput;error?:string;subtitle?:string;showMasks:boolean;original?:boolean;pixels?:JasnaPixelOutcome;onParameters?:()=>void;
+function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=false,pixels,onParameters,onRevealMasks}:{
+  title:string;path?:string;sample:ImageBenchmarkInput;error?:string;subtitle?:string;showMasks:boolean;original?:boolean;pixels?:JasnaPixelOutcome;onParameters?:()=>void;onRevealMasks:()=>void;
 }) {
   const [picture,setPicture]=useState<{url:string;width:number;height:number}>(),[loadError,setLoadError]=useState("");
+  const [selectedMask,setSelectedMask]=useState<number>();
   useEffect(()=>{
     let live=true,url="";
-    setPicture(undefined);setLoadError("");
+    setPicture(undefined);setLoadError("");setSelectedMask(undefined);
     if(path)void(async()=>{
       const blob=new Blob([await readFileBytes(path)]),bitmap=await createImageBitmap(blob);
       const {width,height}=bitmap;bitmap.close();
@@ -48,6 +49,13 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
     </div>
       {onParameters&&<button type="button" className="unity-btn" onClick={onParameters}>配置</button>}
     </header>
+    {!!sample.boxes?.length&&<nav className="jasna-comparison-masks" aria-label="蒙版定位">{sample.boxes.map((box,index)=>{
+      const region=original?undefined:pixels?.comparison?.regions[index];
+      return <button key={index} type="button" className="unity-btn" disabled={!picture} aria-pressed={selectedMask===index}
+        onClick={()=>{setSelectedMask(index);onRevealMasks();canvas.panToImagePoint((box[0]+box[2])/2/sample.width,(box[1]+box[3])/2/sample.height);}}>
+        蒙版 {index+1}{region?(region.changed?" · 有改动":" · 未动"):""}
+      </button>;
+    })}</nav>}
     <div className="image-canvas-viewer-frame">
       <ImageCanvasViewport ref={canvas.viewport} tabIndex={0} data-game-image-preview-pane="" data-image-name={title}
         aria-label={title+"画布"} className={"jasna-result-canvas"+(canvas.panning?" is-panning":"")} onWheelZoom={canvas.onWheelZoom} onScroll={canvas.syncCanvasScroll}
@@ -56,7 +64,7 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
         {picture?<div className="image-canvas-scroll-track" style={{paddingInline:canvas.canvasPadding.padX,paddingBlock:canvas.canvasPadding.padY}}>
           <div ref={canvas.bitmap} className="image-canvas-stage" style={{width:picture.width*canvas.zoom,height:picture.height*canvas.zoom}}>
             <img src={picture.url} alt={title} draggable={false}/>
-            {showMasks&&sample.boxes&&<JasnaMaskOverlay boxes={sample.boxes} width={sample.width} height={sample.height} changed={original?undefined:pixels?.comparison?.regions.map(region=>region.changed)}/>}
+            {showMasks&&sample.boxes&&<JasnaMaskOverlay boxes={sample.boxes} width={sample.width} height={sample.height} changed={original?undefined:pixels?.comparison?.regions.map(region=>region.changed)} selected={selectedMask}/>}
           </div></div>:<p role={loadError||error?"alert":"status"}>{loadError||error||(path?"正在读取图片…":"没有原图路径")}</p>}
       </ImageCanvasViewport>
       {canvas.minimap&&(canvas.minimap.view.width+.5<canvas.minimap.mapW||canvas.minimap.view.height+.5<canvas.minimap.mapH)&&<ImageCanvasMinimap map={canvas.minimap} onNavigate={canvas.panToImagePoint}/>}
@@ -139,8 +147,8 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
         {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
         {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
       </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
-        <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks}/>
-        {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)}
+        <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks} onRevealMasks={()=>setShowMasks(true)}/>
+        {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)} onRevealMasks={()=>setShowMasks(true)}
           subtitle={`${result.outcome?.status??result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
       </div>}
       </section>
