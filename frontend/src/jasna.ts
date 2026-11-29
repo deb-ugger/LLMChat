@@ -1,8 +1,9 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import cliSchema from "./jasnaCliOptions.json";
+import type { JasnaPreprocess } from "./jasnaPreprocess";
 
 export type JasnaConfig = { executable: string; python: string; outputDirectory: string; stateDirectory?: string };
-export type JasnaOptions = { steps: number; strength: number; seed: number; model: string;
+export type JasnaOptions = { steps: number; strength: number; seed: number; model: string; preprocess?:Partial<JasnaPreprocess>;
   secondary: string; ltxModel?: string; ltxSplitThreshold?: string;
   fileConflict?: "auto_rename" | "overwrite" | "skip"; outdatedProgress?: "ask" | "start_over" | "skip";
   sameAsInput?: boolean; decoder?: "auto" | "vali" | "pyav-hw" | "pyav-sw"; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };

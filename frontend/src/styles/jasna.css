@@ -134,6 +134,16 @@
 .jasna-help-button:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
 
 .jasna-preset-bar { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+.jasna-preset-icons { display:flex; align-items:center; gap:2px; }
+.jasna-preset-icon { display:grid; place-items:center; width:32px; height:32px; padding:5px; border:0; background:none; color:var(--text); cursor:pointer; }
+.jasna-preset-icon:disabled { opacity:.4; cursor:not-allowed; }
+.jasna-preset-icon:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
+.jasna-tabbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--border); margin-bottom:14px; }
+.jasna-tabbar>.jasna-tabs { flex:1 1 400px; min-width:0; margin:0; border-bottom:0; }
+.jasna-tabbar>.jasna-view-bar { flex:none; margin:0 0 0 auto; }
+.jasna-runtime-fields { flex:none; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:8px 0; }
+.jasna-runtime-fields label { display:flex; flex-direction:column; gap:4px; min-width:0; }
+@media(max-width:600px) { .jasna-runtime-fields { grid-template-columns:minmax(0,1fr); } }
 .jasna-preset-bar label { display:flex; align-items:center; gap:6px; }
 .jasna-preset-bar select { width:180px; }
 .jasna-preset-bar>input { width:160px; }

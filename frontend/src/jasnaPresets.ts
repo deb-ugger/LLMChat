@@ -1,4 +1,5 @@
-import { defaultJasnaOptions, type JasnaOptions } from "./jasna";
+import { defaultJasnaOptions, jasnaCliFields, jasnaFieldValue, type JasnaOptions } from "./jasna";
+import { getJasnaPreprocess } from "./jasnaPreprocess";
 
 export type JasnaPreset = { id: string; name: string; options: JasnaOptions };
 export type JasnaPresetStore = { selected: string; presets: JasnaPreset[] };
@@ -24,10 +25,12 @@ export function saveJasnaPreset(store: JasnaPresetStore, name: string, options: 
   writeJasnaPresets(next); return next;
 }
 
+export function jasnaOptionsSignature(options:JasnaOptions) {
+  const base={...defaultJasnaOptions,...options,cli:undefined};
+  const preprocess=Object.fromEntries(Object.entries(getJasnaPreprocess(options.preprocess)).map(([key,value])=>[key,key==="mode"||String(value).trim()===""?value:Number(value)]));
+  return JSON.stringify([Object.entries({...base,preprocess}).filter(([,value])=>value!==undefined).sort(([a],[b])=>a.localeCompare(b)),
+    jasnaCliFields.map(field=>{const value=jasnaFieldValue(field,options);return [field.flag,(field.type==="integer"||field.type==="number")&&value!==""?Number(value):value];})]);
+}
 export function isJasnaPresetModified(store: JasnaPresetStore, options: JasnaOptions) {
-  const signature = (value: JasnaOptions) => {
-    const { cli = {}, ...rest } = value;
-    return JSON.stringify([Object.entries(rest).filter(([,value]) => value !== undefined).sort(([a],[b]) => a.localeCompare(b)), Object.entries(cli).sort(([a],[b]) => a.localeCompare(b))]);
-  };
-  return signature({ ...defaultJasnaOptions, ...jasnaPresetOptions(store, store.selected) }) !== signature(options);
+  return jasnaOptionsSignature(jasnaPresetOptions(store,store.selected))!==jasnaOptionsSignature(options);
 }

@@ -7,6 +7,7 @@ import { jasnaOfficialHint, jasnaOptionHint, jasnaParameterHint } from "../jasna
 import { isJasnaPresetModified, type JasnaPresetStore } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
 import { showAppNotice } from "./AppNotice";
+import { getJasnaPreprocess, jasnaPreprocessKeys, jasnaPreprocessFields, jasnaPreprocessBounds } from "../jasnaPreprocess";
 
 export type JasnaConfigurationProps = {
   options:JasnaOptions; readOnly?:boolean; busy?:boolean; view:JasnaView; tab:JasnaTab;
@@ -254,6 +255,26 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     </section>;
   }
   function renderParameters() {
+    if(tab==="预处理") {
+      const settings=getJasnaPreprocess(options.preprocess);
+      return <section className="jasna-official-section">
+        <p className="jasna-model-note">仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。</p>
+        {renderGroup("图片预处理",<>
+          {renderSelect("预处理方式","原生整图直接使用官方结果；重叠分块覆盖整图；现有区域补修使用方案测试已有蒙版，无区域时继续原生整图。",settings.mode,
+            [["none","原生整图"],["tiles","重叠分块"],["regions","现有区域局部补修"]],mode=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),mode:mode as typeof settings.mode}})))}
+          <div className="jasna-fields">{jasnaPreprocessKeys(settings).map(key=>{
+            const field=jasnaPreprocessFields[key],bounds=jasnaPreprocessBounds(key,settings),errorKey="preprocess."+key;
+            return <label className="jasna-field" key={key}>{renderLabel({flag:"preprocess."+key,label:field.label,type:"integer",default:Number(settings[key]),group:"预处理",scope:"image",description:field.help,min:bounds.min,max:bounds.max})}
+              <input aria-label={field.label} inputMode="numeric" value={settings[key]} disabled={busy} aria-invalid={!!cliErrors[errorKey]}
+                onChange={event=>{if(/^\d*$/.test(event.target.value)){const text=event.target.value;setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),[key]:text}}));setCliErrors(previous=>({...previous,[errorKey]:""}));}}}
+                onBlur={()=>{const raw=String(settings[key]);if(!raw.trim()){setCliErrors(previous=>({...previous,[errorKey]:"请填写数字"}));return;}
+                  const number=Number(raw);if(!Number.isFinite(number)){setCliErrors(previous=>({...previous,[errorKey]:"请输入有效整数"}));return;}
+                  setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),[key]:Math.min(bounds.max,Math.max(bounds.min,number))}}));}}/>
+              {cliErrors[errorKey]&&<small className="jasna-field-error" role="alert">{cliErrors[errorKey]}</small>}</label>;
+          })}</div>
+        </>)}
+      </section>;
+    }
     if (tab === "模型") return <section className="jasna-official-section">
       {renderGroup("计算精度", renderFields(["--fp16"]))}
       {renderTypeBlock("video", <>
@@ -370,16 +391,22 @@ export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
             <div className="jasna-preset-bar">
               <label>{renderInfo("预设", "按名称切换整组图片、视频和输出参数。Default 为只读出厂预设；自定义预设可保存、恢复或删除，不包含许可证码与程序路径。", "Default、自定义预设")}<select data-tooltip="" aria-label="预设" value={preset.store.selected} disabled={busy} onChange={event => preset.onSelect(event.target.value)}><option value="default" data-tooltip="" data-description="使用出厂参数。" aria-description="使用出厂参数。">Default</option>{preset.store.presets.map(preset => <option key={preset.id} value={preset.id} data-tooltip="" data-description="应用此预设保存的图片、视频和输出参数。" aria-description="应用此预设保存的图片、视频和输出参数。">{preset.name}</option>)}</select></label>
               {(isJasnaPresetModified(preset.store, options) || numericFields.some(field => drafts[field] !== String(options[field]))) && <span className="hint">已修改</span>}
-              <button type="button" className="unity-btn" disabled={busy || preset.store.selected === "default"} onClick={() => preset.onSave(true)}>保存预设</button>
+              <div className="jasna-preset-icons" role="group" aria-label="预设操作">
+                <button type="button" className="jasna-preset-icon" aria-label="保存预设" data-tooltip="保存当前参数到所选预设" disabled={busy || preset.store.selected === "default"} onClick={()=>preset.onSave(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3Zm3 0v6h10V3M7 21v-8h10v8"/></svg></button>
+                <button type="button" className="jasna-preset-icon" aria-label="删除预设" data-tooltip="删除所选预设，保留当前参数" disabled={busy || preset.store.selected === "default"} onClick={preset.onDelete}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg></button>
+              </div>
               <button type="button" className="unity-btn" disabled={busy} onClick={() => preset.onSelect(preset.store.selected)}>恢复预设</button>
               <input data-tooltip="输入新的预设名称后另存。名称不能与现有预设重复，Default 出厂预设不能覆盖。" aria-label="新预设名称" placeholder="新预设名称" value={preset.name} disabled={busy} onChange={event => preset.onName(event.target.value)} />
               <button type="button" className="unity-btn" disabled={busy || !preset.name.trim()} onClick={() => preset.onSave(false)}>另存预设</button>
-              <button type="button" className="unity-btn" disabled={busy || preset.store.selected === "default"} onClick={preset.onDelete}>删除预设</button>
+
             </div>
     </> : <div className="jasna-preset-bar"><strong>历史配置</strong><span>只读</span></div>}
-            <div className="jasna-view-bar" role="group" aria-label="参数显示级别">{([["simple","简洁"],["advanced","高级"],["expert","专家"]] as const).map(([level,label]) => <button type="button" className="unity-btn" key={level} aria-pressed={view === level} onClick={() => { setView(level);if (!readOnly) localStorage.setItem("llmchat-jasna-view",level);if(level === "simple" && tab === "检测")setTab("模型"); }}>{label}</button>)}{renderInfo("参数显示级别", "简洁显示主要选择，高级显示更多功能，专家包含速度与排障配置。隐藏参数仍保留并按任务适用条件生效。", "简洁、高级、专家", "专家", false)}</div>
+
+            <div className="jasna-tabbar">
             <div className="jasna-tabs" role="tablist" aria-label="参数分类">{jasnaTabs.filter(name => view !== "simple" || name !== "检测").map(name => <button key={name} type="button" role="tab" id={numericId + "-tab-" + name} aria-controls={numericId + "-panel"} aria-selected={tab === name}
               onClick={() => setTab(name)}>{name}</button>)}</div>
+            <div className="jasna-view-bar" role="group" aria-label="参数显示级别">{([["simple","简洁"],["advanced","高级"],["expert","专家"]] as const).map(([level,label]) => <button type="button" className="unity-btn" key={level} aria-pressed={view === level} onClick={() => { setView(level);if (!readOnly) localStorage.setItem("llmchat-jasna-view",level);if(level === "simple" && tab === "检测")setTab("模型"); }}>{label}</button>)}{renderInfo("参数显示级别", "简洁显示主要选择，高级显示更多功能，专家包含速度与排障配置。隐藏参数仍保留并按任务适用条件生效。", "简洁、高级、专家", "专家", false)}</div>
+            </div>
             <div role="tabpanel" id={numericId + "-panel"} aria-labelledby={numericId + "-tab-" + tab}>
               {renderParameters()}
             </div>

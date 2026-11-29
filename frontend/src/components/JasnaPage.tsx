@@ -23,6 +23,7 @@ import { getFixedMenuPoint } from "../viewportLayout";
 import { useJasnaHistoryHost } from "../jasnaHistoryWindow";
 import { JasnaConfigurationPanel, createJasnaParameterControls, numericFields, numericSettings, numericError, type JasnaConfigurationProps } from "./JasnaConfigurationPanel";
 import "../styles/jasna.css";
+import { validateJasnaPreprocess } from "../jasnaPreprocess";
 import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples, openDatasetSourcePicker } from "./DatasetImagePicker";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import { readDatasetCatalog, openTrainingDataset, type TrainingDataset } from "../benchmark/trainingDatasets";
@@ -404,6 +405,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         }
       }
     }
+    const preprocessing=images?validateJasnaPreprocess(options.preprocess):undefined;
+    if(preprocessing){setTab("预处理");setCliErrors(previous=>({...previous,["preprocess."+preprocessing.key]:preprocessing.message}));return;}
     return { ...options, operation, ...(images ? { steps: Number(drafts.steps), strength: Number(drafts.strength), seed: Number(drafts.seed) } : {}) };
   }
   async function run() {

@@ -51,7 +51,7 @@ try{
   const field=name=>page.getByRole('textbox',{name,exact:true});
   const tab=name=>page.getByRole('tab',{name,exact:true}).click();
   const rows=()=>page.locator('.jasna-queue-item');
-  assert.deepEqual(await page.getByRole('tab').allTextContents(),['模型','检测','放大','输出','图片','其他']);
+  assert.deepEqual(await page.getByRole('tab').allTextContents(),['预处理','模型','检测','放大','输出','图片','其他']);
   assert.equal((await page.evaluate(()=>window.fieldPlacements)).length,71);
   await page.getByRole('button',{name:'简洁',exact:true}).click();assert.equal(await page.getByRole('tab',{name:'检测',exact:true}).count(),0);
   await tab('图片');
@@ -200,7 +200,7 @@ try{
   const freshPage=await freshContext.newPage();freshPage.on('pageerror',error=>errors.push(error.message));await freshPage.goto('http://localhost:14278/');await freshPage.addScriptTag({content:javascript});
   await freshPage.getByRole('combobox',{name:'预设',exact:true}).waitFor();assert.equal(await freshPage.getByRole('combobox',{name:'预设',exact:true}).inputValue(),presetId);assert.equal(await freshPage.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'99');
   await freshPage.getByRole('tab',{name:'图片',exact:true}).click();assert.equal(await freshPage.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'7');await freshContext.close();
-  for(const name of ['模型','检测','放大','输出','图片','其他']){
+  for(const name of ['预处理','模型','检测','放大','输出','图片','其他']){
     await tab(name);const options=await page.getByRole('tabpanel').locator('select option').evaluateAll(nodes=>nodes.map(node=>({value:node.value,text:node.textContent})));
     assert.ok(options.every(option=>option.value!==''&&!option.text.includes('默认')),'no inherited options in '+name);
     const hints=await page.getByRole('tabpanel').locator('[data-tooltip]').evaluateAll(nodes=>nodes.map(node=>node.dataset.tooltip));assert.ok(hints.every(text=>!text.includes('默认')&&!/^适用[:：]/m.test(text)),'no redundant default or scope declarations in '+name);

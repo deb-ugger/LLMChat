@@ -14,11 +14,12 @@ import shutil
 import uuid
 import re
 import shlex
+import tempfile
 import codecs
 import urllib.request
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 
 def emit(kind, value, output=None):
@@ -272,7 +273,7 @@ def jasna_plan(profile):
     source_stat, exe_stat = source.stat(), executable.stat()
     signature = hashlib.sha256(json.dumps({"input":str(source.resolve()),"size":source_stat.st_size,"mtime":source_stat.st_mtime_ns,
         "program":str(executable.resolve()),"programSize":exe_stat.st_size,"programMtime":exe_stat.st_mtime_ns,
-        "parameters":processing,"decoder":profile.get("decoder","auto"),"destination":str(jasna_output_path(profile,source,image))},sort_keys=True,ensure_ascii=True).encode()).hexdigest()
+        "parameters":processing,**({"preprocess":jasna_preprocess_identity(profile)} if image and jasna_preprocess_identity(profile) else {}),"decoder":profile.get("decoder","auto"),"destination":str(jasna_output_path(profile,source,image))},sort_keys=True,ensure_ascii=True).encode()).hexdigest()
     resumable = not image and (str(profile.get("model","")).startswith("ltx") or bool(profile.get("cli",{}).get("--segments")))
     unfinished = previous and previous.get("state") != "done" and previous.get("resumable",False)
     stale = bool(unfinished and previous["signature"] != signature)
@@ -449,6 +450,160 @@ def jasna_queue_complete(profile):
     return {"path":"","paths":[],"log":"队列完成操作已执行"}
 
 
+def jasna_preprocess_settings(profile):
+    raw=profile.get("preprocess") or {}
+    if not isinstance(raw,dict): raise ValueError("预处理配置无效")
+    mode=raw.get("mode","none")
+    if mode not in ("none","tiles","regions"): raise ValueError("请选择预处理方式")
+    value={"mode":mode}
+    if mode=="none": return value
+    defaults={"tileSize":1024,"overlap":128,"padding":96,"minimumSize":512,"feather":32}
+    bounds={"tileSize":(256,2048),"overlap":(0,1024),"padding":(0,512),"minimumSize":(256,2048),"feather":(0,128)}
+    keys=("tileSize","overlap","feather") if mode=="tiles" else ("padding","minimumSize","feather")
+    for key in keys:
+        try:
+            number=float(raw.get(key,defaults[key]))
+            if not np.isfinite(number) or not number.is_integer() or not bounds[key][0]<=number<=bounds[key][1]: raise ValueError()
+        except (ValueError,TypeError): raise ValueError("预处理 "+key+" 超出允许的整数范围") from None
+        value[key]=int(number)
+    if mode=="tiles" and (value["overlap"]*2>value["tileSize"] or value["feather"]*2>value["overlap"]):
+        raise ValueError("重叠宽度不能超过分块尺寸的一半，融合宽度不能超过重叠宽度的一半")
+    return value
+
+
+def jasna_preprocess_identity(profile):
+    value=jasna_preprocess_settings(profile)
+    if value["mode"]=="none": return None
+    value["version"]=1
+    if value["mode"]=="regions": value["regions"]=profile.get("imageRegions",[])
+    return value
+
+
+def jasna_preprocess_rectangles(size, settings, regions):
+    width,height=size
+    if settings["mode"]=="tiles":
+        tile,overlap=settings["tileSize"],settings["overlap"]
+        def positions(length):
+            if length<=tile:return [0]
+            result=list(range(0,length-tile+1,tile-overlap))
+            if result[-1]!=length-tile:result.append(length-tile)
+            return result
+        return [(x,y,min(x+tile,width),min(y+tile,height)) for y in positions(height) for x in positions(width)]
+    if settings["mode"]!="regions" or not regions:return [(0,0,width,height)]
+    boxes=[]
+    for raw in regions:
+        if not isinstance(raw,(tuple,list)) or len(raw)!=4 or not all(isinstance(v,(int,float)) and np.isfinite(v) for v in raw):
+            raise ValueError("局部补修区域必须是四个有效坐标")
+        left,top,right,bottom=raw
+        if not 0<=left<right<=width or not 0<=top<bottom<=height:raise ValueError("局部补修区域超出图片范围")
+        boxes.append((int(np.floor(left)),int(np.floor(top)),int(np.ceil(right)),int(np.ceil(bottom))))
+    merged=[]
+    gap=min(settings["padding"],64)
+    for box in boxes:
+        index=0
+        while index<len(merged):
+            other=merged[index]
+            if box[0]-gap<other[2] and box[2]+gap>other[0] and box[1]-gap<other[3] and box[3]+gap>other[1]:
+                box=(min(box[0],other[0]),min(box[1],other[1]),max(box[2],other[2]),max(box[3],other[3]))
+                merged.pop(index);index=0
+            else:index+=1
+        merged.append(box)
+    result=[]
+    for left,top,right,bottom in merged:
+        crop_width=min(width,max(settings["minimumSize"],right-left+2*settings["padding"]))
+        crop_height=min(height,max(settings["minimumSize"],bottom-top+2*settings["padding"]))
+        x=max(0,min(width-crop_width,int((left+right-crop_width)/2)))
+        y=max(0,min(height-crop_height,int((top+bottom-crop_height)/2)))
+        rect=(x,y,x+crop_width,y+crop_height)
+        if rect not in result:result.append(rect)
+    return result
+
+
+def jasna_blend_preprocessed(original, rectangles, generated, feather):
+    source=np.asarray(original.convert("RGBA"))
+    height,width=source.shape[:2]
+    delta=np.zeros((height,width,3),np.float32);weights=np.zeros((height,width),np.float32)
+    for rect,path in zip(rectangles,generated):
+        left,top,right,bottom=rect
+        with Image.open(path) as image:
+            if image.size!=(right-left,bottom-top):raise ValueError("分块修复结果尺寸与裁块不一致")
+            pixels=np.asarray(image.convert("RGB")).astype(np.float32)
+        before=source[top:bottom,left:right,:3].astype(np.float32)
+        changed=np.any(pixels!=before,axis=2)&(source[top:bottom,left:right,3]>0)
+        wx=np.ones(right-left,np.float32);wy=np.ones(bottom-top,np.float32)
+        fx=min(feather,len(wx)//2);fy=min(feather,len(wy)//2)
+        if fx:
+            ramp=np.linspace(0,1,fx,dtype=np.float32)
+            if left>0:wx[:fx]*=ramp
+            if right<width:wx[-fx:]*=ramp[::-1]
+        if fy:
+            ramp=np.linspace(0,1,fy,dtype=np.float32)
+            if top>0:wy[:fy]*=ramp
+            if bottom<height:wy[-fy:]*=ramp[::-1]
+        weight=wy[:,None]*wx[None,:]*changed
+        delta[top:bottom,left:right]+=(pixels-before)*weight[:,:,None]
+        weights[top:bottom,left:right]+=weight
+    result=source.copy()
+    result[:,:,:3]=np.clip(np.rint(source[:,:,:3].astype(np.float32)+delta/np.maximum(1,weights[:,:,None])),0,255).astype(np.uint8)
+    return Image.fromarray(result,"RGBA")
+
+
+def jasna_preprocess_batch(entries):
+    outcomes={};prepared=[]
+    first=entries[0]["profile"]
+    state=jasna_state_directory(first);state.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="preprocess-",dir=state) as directory:
+        root=Path(directory);inputs=root/"input";outputs=root/"output";inputs.mkdir();outputs.mkdir()
+        for entry_index,entry in enumerate(entries):
+            try:
+                settings=jasna_preprocess_settings(entry["profile"])
+                stat=Path(entry["input"]).stat()
+                with Image.open(entry["input"]) as image: original=ImageOps.exif_transpose(image).convert("RGBA")
+                rects=jasna_preprocess_rectangles(original.size,settings,entry["profile"].get("imageRegions",[]))
+                emit("status",Path(entry["input"]).name+" · 预处理 "+str(len(rects))+" 个裁块",sys.__stdout__)
+                names=[]
+                for index,rect in enumerate(rects):
+                    name=f"image-{entry_index:06d}-part-{index:06d}"
+                    original.crop(rect).save(inputs/(name+".png"),"PNG");names.append(name)
+                prepared.append({**entry,"settings":settings,"rectangles":rects,"names":names,"sourceStat":(stat.st_size,stat.st_mtime_ns)})
+                original.close()
+            except Exception as error:outcomes[entry["id"]]={"error":str(error)}
+        if not prepared:return outcomes
+        args=jasna_arguments(first,image=True)
+        for flag in ("--working-directory","--output-pattern"):
+            if flag in args:
+                index=args.index(flag);del args[index:index+2]
+        command=[first["executable"],"--input",str(inputs),"--output",str(outputs),*args,"--output-pattern","{original}.png"]
+        if "--log-level" not in command:command+=["--log-level","info"]
+        code,logs=run_jasna_command(command,Path(first["executable"]).parent)
+        for entry in prepared:
+            original=None
+            try:
+                if code:raise RuntimeError("Jasna 分块修复失败。"+logs[-6000:])
+                stat=Path(entry["input"]).stat()
+                if (stat.st_size,stat.st_mtime_ns)!=entry["sourceStat"]:raise ValueError("原图在处理期间发生变化，请重新运行")
+                with Image.open(entry["input"]) as image: original=ImageOps.exif_transpose(image).convert("RGBA")
+                targets=jasna_variant_paths(Path(entry["output"]),entry["count"])
+                for variant,target in enumerate(targets):
+                    paths=[jasna_variant_paths(outputs/(name+".png"),entry["count"])[variant] for name in entry["names"]]
+                    if not all(path.is_file() for path in paths):raise RuntimeError("Jasna 未生成全部裁块结果")
+                    blended=jasna_blend_preprocessed(original,entry["rectangles"],paths,entry["settings"].get("feather",0))
+                    target.parent.mkdir(parents=True,exist_ok=True);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
+                    try:blended.save(temporary,"PNG");temporary.replace(target)
+                    finally:temporary.unlink(missing_ok=True)
+                outcomes[entry["id"]]={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs}
+            except Exception as error:outcomes[entry["id"]]={"error":str(error),"log":logs}
+            finally:
+                if original is not None:original.close()
+    return outcomes
+
+
+def jasna_render_image(profile, source, output, count):
+    result=jasna_preprocess_batch([{"id":"preview","input":str(source),"output":str(output),"count":count,"profile":profile}])["preview"]
+    if result.get("error"):raise RuntimeError(result["error"])
+    return 0,result["log"]
+
+
 def jasna_preview_parameters(profile):
     values=jasna_values(profile);defaults={field["flag"]:field.get("default") for field in JASNA_SCHEMA}
     def value(flag): return values.get(flag,defaults.get(flag))
@@ -457,7 +612,8 @@ def jasna_preview_parameters(profile):
     if threshold is None: threshold=.25 if "yolo" in detector else .4 if detector in ("rfdetr-v6-large","rfdetr-vr-v1") else .35
     return {"steps":int(float(value("--sd15-steps"))),"strength":float(value("--sd15-strength")),"seed":int(float(value("--sd15-seed"))),
             "model":value("--image-restoration-model-name"),"freeu":value("--sd15-freeu"),"detector":detector,
-            "detectorPath":value("--detection-model-path"),"threshold":float(threshold),"fp16":value("--fp16")}
+            "detectorPath":value("--detection-model-path"),"threshold":float(threshold),"fp16":value("--fp16"),
+            **({"preprocess":jasna_preprocess_identity(profile)} if jasna_preprocess_identity(profile) else {})}
 
 
 def jasna_write_preview_index(plan):
@@ -477,6 +633,8 @@ def jasna_preview_plan(profile):
     context={"source":str(source.resolve()),"mtime":source_stat.st_mtime_ns,"size":source_stat.st_size,
              "program":str(executable),"programMtime":program_stat.st_mtime_ns,"programSize":program_stat.st_size}
     key = hashlib.sha256(json.dumps({**context,"args":args},sort_keys=True).encode()).hexdigest()
+    preprocessing=jasna_preprocess_identity(profile)
+    if preprocessing: key=hashlib.sha256(json.dumps({**context,"args":args,"preprocess":preprocessing},sort_keys=True).encode()).hexdigest()
     identity=root/("identity-"+hashlib.sha256(json.dumps({**context,"parameters":jasna_preview_parameters(profile)},sort_keys=True).encode()).hexdigest()+".json")
     indexed=None
     if identity.is_file():
@@ -497,7 +655,7 @@ def jasna_preview(profile):
     partial = root / (key + ".partial.png")
     command=[str(executable),"--input",str(source),"--output",str(partial),*args]
     if "--log-level" not in command: command += ["--log-level","info"]
-    code,logs = run_jasna_command(command,executable.parent)
+    code,logs = jasna_render_image(profile,source,partial,1) if jasna_preprocess_settings(profile)["mode"]!="none" else run_jasna_command(command,executable.parent)
     if code or not partial.is_file(): raise RuntimeError("官方图片候选生成失败。"+logs[-6000:])
     with Image.open(partial) as image: image.verify()
     partial.replace(output)
@@ -536,7 +694,7 @@ def jasna_preview_batch(profile):
         if "--log-level" not in command: command += ["--log-level","info"]
         expected=jasna_variant_paths(partial,len(group))
         try:
-            code,log=run_jasna_command(command,plan["executable"].parent)
+            code,log=jasna_render_image(group_profile,plan["source"],partial,len(group)) if jasna_preprocess_settings(profile)["mode"]!="none" else run_jasna_command(command,plan["executable"].parent)
             logs.append(log)
             if code or not all(path.is_file() for path in expected): raise RuntimeError("官方图片候选生成失败。"+log[-6000:])
             for path in expected:
@@ -673,6 +831,13 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
         key = (plan["image"], Path(plan["path"]).suffix.lower(), tuple(args), plan.get("batch", {}).get("root"))
         groups.setdefault(key, []).append(entry)
     for (image, suffix, args, saved_root), group in groups.items():
+        if image and any(jasna_preprocess_settings(entry["profile"])["mode"]!="none" for entry in group):
+            for entry in group:event(entry,running=True);jasna_write_manifest(entry["plan"],"running")
+            processed=jasna_preprocess_batch([{"id":entry["id"],"input":entry["profile"]["input"],"output":entry["plan"]["path"],"count":entry["plan"]["variants"],"profile":entry["profile"]} for entry in group])
+            for entry in group:
+                result=processed[entry["id"]];jasna_write_manifest(entry["plan"],"failed" if result.get("error") else "done")
+                results[entry["id"]]=result;event(entry,result=result)
+            continue
         if len(group) == 1:
             single(group[0]); continue
         root = Path(saved_root) if saved_root else jasna_state_directory(profile) / "batches" / uuid.uuid4().hex
@@ -829,7 +994,8 @@ def process_jasna(profile, cancel_path=None):
     if decoder not in ("auto","vali","pyav-hw","pyav-sw"): raise ValueError("无效的视频解码器")
     emit("status","官方 Jasna 正在处理文件",sys.__stdout__)
     try:
-        if "decoder" in profile: code,logs=run_jasna_command(command,executable.parent,environment={**os.environ,"JASNA_DECODE_BACKEND":decoder})
+        if operation=="process" and plan["image"] and jasna_preprocess_settings(profile)["mode"]!="none": code,logs=jasna_render_image(profile,source,output,plan["variants"])
+        elif "decoder" in profile: code,logs=run_jasna_command(command,executable.parent,environment={**os.environ,"JASNA_DECODE_BACKEND":decoder})
         else: code,logs=run_jasna_command(command,executable.parent)
         if code: raise RuntimeError("官方 Jasna 执行失败。"+logs[-6000:])
         paths=[]
@@ -928,7 +1094,7 @@ def jasna_scheme_result(source, generated):
 
 
 def jasna_scheme_image(data):
-    profile=data["profile"]
+    profile={**data["profile"],"imageRegions":[region["box"] for region in data.get("regions",[])] if jasna_preprocess_settings(data["profile"])["mode"]=="regions" else []}
     original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
     if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
@@ -970,8 +1136,9 @@ def jasna_scheme_image_batch(profile):
                 staged.add(path)
                 with Image.open(path) as image: original=image.convert("RGBA")
                 source=jasna_scheme_source(original,profile)
-                plan=jasna_preview_plan({**profile,"input":str(source)})
-                prepared[identifier]={"plan":plan}
+                regions=[region["box"] for region in job.get("regions",[])] if jasna_preprocess_settings(profile)["mode"]=="regions" else []
+                plan=jasna_preview_plan({**profile,"input":str(source),"imageRegions":regions})
+                prepared[identifier]={"plan":plan,"imageRegions":regions}
                 if plan["output"].is_file(): complete(identifier,cached=True)
                 else: missing.setdefault(plan["key"],[]).append(identifier)
             except Exception as error: complete(identifier,error)
@@ -982,7 +1149,7 @@ def jasna_scheme_image_batch(profile):
     for identifiers in missing.values():
         identifier=identifiers[0];plan=prepared[identifier]["plan"]
         aliases[identifier]=identifiers
-        jobs.append({"id":identifier,"input":str(plan["source"]),"outputDirectory":str(generated_root),
+        jobs.append({"id":identifier,"input":str(plan["source"]),"outputDirectory":str(generated_root),"imageRegions":prepared[identifier]["imageRegions"],
                      "cli":{**profile.get("cli",{}),"--output-pattern":plan["key"]+".png"}})
     def on_item(value):
         identifiers=aliases[value["id"]]

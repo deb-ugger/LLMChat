@@ -1,15 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { defaultJasnaOptions, jasnaCliFields, jasnaFieldBounds, jasnaFieldEnabled, jasnaFieldValue, inspectJasnaModels, type JasnaConfig, type JasnaOptions, type JasnaView, type JasnaModelStatus } from "../jasna";
 import { requestJasnaScheme } from "../jasnaSchemeConfiguration";
-import { readJasnaPresets, saveJasnaPreset, writeJasnaPresets, jasnaPresetOptions } from "../jasnaPresets";
+import { readJasnaPresets, saveJasnaPreset, writeJasnaPresets, jasnaPresetOptions, jasnaOptionsSignature } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
 import type { JasnaTab } from "../jasnaLayout";
 import { JasnaConfigurationPanel, numericError } from "./JasnaConfigurationPanel";
 import { AuxiliaryWindowChrome } from "./WindowControls";
 import { showAppNotice } from "./AppNotice";
+import { validateJasnaPreprocess } from "../jasnaPreprocess";
+import { fileStat } from "../localDocFile";
+import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
+import { SearchableSelect } from "./SearchableSelect";
 import "../styles/jasna.css";
 
 export function JasnaSchemeConfigurationWindow() {
@@ -20,13 +24,17 @@ export function JasnaSchemeConfigurationWindow() {
   const [errors,setErrors]=useState<Partial<Record<JasnaNumericField,string>>>({}),[cliErrors,setCliErrors]=useState<Record<string,string>>({});
   const [loaded,setLoaded]=useState(false),[pending,setPending]=useState(false),[error,setError]=useState("");
   const [models,setModels]=useState<JasnaModelStatus>(),[modelError,setModelError]=useState(""),[checkingModels,setCheckingModels]=useState(false);
+  const [programs,setPrograms]=useState<string[]>([]),[pythons,setPythons]=useState<string[]>([]),[globalPython,setGlobalPython]=useState<string|null>();
+  const [baseline,setBaseline]=useState("");
+  const signature=(value:JasnaOptions,runtime:JasnaConfig)=>JSON.stringify([jasnaOptionsSignature(value),Object.entries(runtime).filter(([,value])=>value!==undefined).sort(([a],[b])=>a.localeCompare(b))]);
+  const dirty=loaded && signature({...options,steps:drafts.steps.trim()?Number(drafts.steps):NaN,strength:drafts.strength.trim()?Number(drafts.strength):NaN,seed:drafts.seed.trim()?Number(drafts.seed):NaN},config)!==baseline;
   const modelCheck=useRef(0);
   const [presetStore,setPresetStore]=useState(readJasnaPresets),[presetName,setPresetName]=useState("");
   const numericId=useId();
   function apply(next:JasnaOptions) {setOptions(structuredClone(next));setDrafts({steps:String(next.steps),strength:String(next.strength),seed:String(next.seed)});setErrors({});setCliErrors({});}
   useEffect(()=>{
     let live=true;
-    void requestJasnaScheme("load").then(value=>{if(live&&value){apply(value.options);setConfig(value.config);setLoaded(true);}})
+    void requestJasnaScheme("load").then(value=>{if(live&&value){apply(value.options);setConfig(value.config);setBaseline(signature(value.options,value.config));setLoaded(true);}})
       .catch(error=>{if(live)setError(String(error));});
     return()=>{live=false;};
   },[]);
@@ -36,6 +44,18 @@ export function JasnaSchemeConfigurationWindow() {
     const timer=window.setTimeout(()=>void refreshModels(),250);
     return()=>{window.clearTimeout(timer);modelCheck.current++;};
   },[loaded,config.executable,config.python,options.model,options.cli?.["--ltx-fast"],options.cli?.["--ltx-vae-encoder"],options.cli?.["--ltx-vae-decoder"],options.cli?.["--restoration-model-path"],options.cli?.["--detection-model-path"],options.cli?.["--device"]]);
+  async function discover() {
+    try {
+      const inventory=await invoke<{environments:Record<string,{python?:string;executable?:string}>;training?:{python?:string};globalPython?:string|null}>("run_style_redraw",{directory:"",image:"",steps:1,regions:[],mode:"scheme-environments",profile:{},progress:new Channel<string>()});
+      const available=async(paths:(string|undefined)[])=>{
+        const found=await Promise.allSettled([...new Set(paths.filter((path):path is string=>!!path))].map(async path=>{await fileStat(path);return path;}));
+        return found.flatMap(value=>value.status==="fulfilled"?[value.value]:[]);
+      };
+      const [executables,interpreters]=await Promise.all([available([inventory.environments.jasna?.executable]),available([...Object.values(inventory.environments).map(item=>item.python),inventory.training?.python])]);
+      setPrograms(executables);setPythons(interpreters);setGlobalPython(inventory.globalPython);
+    }catch(error){setError("自动检测程序失败："+String(error));}
+  }
+  useEffect(()=>{void discover();},[]);
   function editNumber(field:JasnaNumericField,text:string) {
     if(!(field==="strength"?/^\d*(?:\.\d*)?$/:/^\d*$/).test(text))return;
     setDrafts(previous=>({...previous,[field]:text}));setErrors(previous=>({...previous,[field]:""}));
@@ -69,6 +89,8 @@ export function JasnaSchemeConfigurationWindow() {
     const next={...options,steps:Number(drafts.steps),strength:Number(drafts.strength),seed:Number(drafts.seed),operation:"process" as const};
     const invalid=Object.fromEntries((["steps","strength","seed"] as const).map(field=>[field,numericError(field,drafts[field])]));
     setErrors(invalid);if(Object.values(invalid).some(Boolean)){setTab("图片");return;}
+    const preprocessing=validateJasnaPreprocess(next.preprocess);
+    if(preprocessing){setTab("预处理");setCliErrors(previous=>({...previous,["preprocess."+preprocessing.key]:preprocessing.message}));return;}
     for(const field of jasnaCliFields) {
       if(!["common","image","folder"].includes(field.scope)||!jasnaFieldEnabled(field,next))continue;
       const value=jasnaFieldValue(field,next),bounds=jasnaFieldBounds(field,next);
@@ -84,7 +106,7 @@ export function JasnaSchemeConfigurationWindow() {
   }
   async function save() {
     const next=validated();if(!next)return;setPending(true);setError("");
-    try{await requestJasnaScheme("save",{options:next,config});showAppNotice("Jasna 测试配置已保存");}
+    try{await requestJasnaScheme("save",{options:next,config});apply(next);setBaseline(signature(next,config));showAppNotice("Jasna 测试配置已保存");}
     catch(error){setError(String(error));}finally{setPending(false);}
   }
   async function browse(field:"executable"|"python") {
@@ -93,10 +115,15 @@ export function JasnaSchemeConfigurationWindow() {
   }
   const close=()=>{if(isTauri())void getCurrentWindow().close();else window.close();};
   return <AuxiliaryWindowChrome title="Jasna 方案测试配置"><main className="jasna-history-window">
-    <header className="jasna-history-metadata"><p>使用 SD 1.5 自动检测修复，无需预先添加蒙版；使用完整修复结果，不按测试蒙版裁切。每次比较一张结果。</p>
+    <header className="jasna-history-metadata"><p>使用 SD 1.5 自动检测修复，无需预先添加蒙版。预处理可选重叠分块或现有区域补修；局部补修无框时使用原生整图。每次比较一张结果。</p>
       <p>Jasna 使用方案测试页面顶部的“测试种子”；在此修改种子并保存后，会同步更新测试页的种子。</p>
-      <details><summary>程序与运行环境</summary><div className="jasna-fields">{(["executable","python"] as const).map(field=><label className="jasna-field" key={field}>{field==="executable"?"Jasna 程序":"Python 程序"}
-        <input aria-label={field==="executable"?"Jasna 测试程序":"Jasna 测试 Python"} value={config[field]} disabled={pending} onChange={event=>setConfig(previous=>({...previous,[field]:event.target.value}))}/><button type="button" className="unity-btn" disabled={pending} onClick={()=>void browse(field)}>选择程序</button></label>)}</div></details>
+      <div className="jasna-runtime-fields">
+        <label>Jasna 程序<SearchableSelect aria-label="Jasna 测试程序" value={config.executable} disabled={pending} preserveOrder placeholder="选择 Jasna 程序" onOpen={()=>void discover()}
+          onChange={event=>{const path=event.target.value;if(path==="__manual__")void browse("executable");else setConfig(previous=>({...previous,executable:path}));}}>
+          {[...new Set([...programs,config.executable].filter(Boolean))].map(path=><option key={path} value={path}>{path}</option>)}<option value="__manual__">手动选择程序…</option>
+        </SearchableSelect></label>
+        <label>Python 程序<PythonEnvironmentSelect aria-label="Jasna 测试 Python" value={config.python} paths={pythons} globalPython={globalPython} disabled={pending} onRefresh={()=>void discover()} onBrowse={()=>void browse("python")} onChange={python=>setConfig(previous=>({...previous,python}))}/></label>
+      </div>
     </header>
     <section className="jasna-params jasna-history-configuration" aria-label="Jasna 测试参数">
       {loaded&&<JasnaConfigurationPanel options={options} loaded={loaded} busy={pending} view={view} tab={tab} setView={setView} setTab={setTab} setOptions={setOptions} numericId={numericId}
@@ -108,6 +135,6 @@ export function JasnaSchemeConfigurationWindow() {
     </section>
     {modelError&&tab!=="其他"&&<p className="jasna-field-error" role="alert">{modelError}</p>}
     {error&&<p className="jasna-field-error" role="alert">{error}</p>}
-    <footer className="jasna-history-footer"><button type="button" className="unity-btn" disabled={!loaded||pending} onClick={()=>void save()}>保存配置</button><button type="button" className="unity-btn" onClick={close}>关闭</button></footer>
+    <footer className="jasna-history-footer"><button type="button" className="unity-btn" disabled={!loaded||pending||!dirty} onClick={()=>void save()}>保存配置</button><button type="button" className="unity-btn" onClick={close}>关闭</button></footer>
   </main></AuxiliaryWindowChrome>;
 }

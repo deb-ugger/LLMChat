@@ -1,9 +1,9 @@
 import type { JasnaCliField, JasnaOptions } from "./jasna";
 import { isJasnaImage, jasnaFieldEnabled } from "./jasna";
 
-export type JasnaTab = "模型" | "检测" | "放大" | "输出" | "图片" | "其他";
+export type JasnaTab = "预处理" | "模型" | "检测" | "放大" | "输出" | "图片" | "其他";
 export type JasnaFieldPlacement = { tab: JasnaTab | "测试"; scope: "common" | "image" | "video"; section?: string };
-export const jasnaTabs: JasnaTab[] = ["模型", "检测", "放大", "输出", "图片", "其他"];
+export const jasnaTabs: JasnaTab[] = ["预处理", "模型", "检测", "放大", "输出", "图片", "其他"];
 // Core pages follow the supplied official screenshots, including conditional model controls.
 export const jasnaModelFields = ["--temporal-overlap", "--denoise", "--max-clip-size", "--ltx-seed", "--ltx-large-canvas", "--ltx-auto-split", "--ltx-overlap", "--ltx-vae-encoder", "--ltx-vae-decoder", "--ltx-trial", "--fp16", "--compile-basicvsrpp"];
 export const jasnaDetectionFields = ["--detection-model", "--detection-score-threshold", "--vr-mode", "--max-detection-gap", "--min-detection-duration", "--scene-detection"];

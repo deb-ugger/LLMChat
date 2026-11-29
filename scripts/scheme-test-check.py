@@ -965,6 +965,97 @@ class JasnaBatchContracts(unittest.TestCase):
             self.assertTrue((output/"nested/b_restored.png").is_file())
             self.assertFalse(any(call.args[1].startswith("JASNA_ITEM ") for call in self.events.call_args_list))
 
+
+class JasnaPreprocessContracts(unittest.TestCase):
+    def setUp(self):
+        quiet=patch.object(worker,"emit");self.events=quiet.start();self.addCleanup(quiet.stop)
+        self.commands=[]
+    def official(self,command,cwd,**kwargs):
+        self.commands.append(command)
+        source=Path(command[command.index("--input")+1]);output=Path(command[command.index("--output")+1])
+        files=sorted(source.iterdir()) if source.is_dir() else [source]
+        count=int(command[command.index("--sd15-variants")+1]) if "--sd15-variants" in command else 1
+        seed=int(command[command.index("--sd15-seed")+1])
+        for path in files:
+            with Image.open(path) as image:size=image.size
+            target=output/(path.stem+".png") if source.is_dir() else output
+            for index,result in enumerate(worker.jasna_variant_paths(target,count)):
+                Image.new("RGB",size,((seed+index)%256,90,120)).save(result)
+        return 0,"done"
+    def profile(self,root,mode="tiles"):
+        source=root/"image.png";Image.new("RGBA",(400,300),(22,44,66,120)).save(source)
+        return {"executable":sys.executable,"input":str(source),"seed":111,"stateDirectory":str(root/"state"),
+                "outputDirectory":str(root/"out"),"operation":"image-preview-batch","cli":{"--sd15-variants":"2"},
+                "preprocess":{"mode":mode,"tileSize":256,"overlap":64,"feather":16,"padding":32,"minimumSize":256}}
+    def test_tiles_batch_variants_preserve_size_alpha_and_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root)
+            with patch.object(worker,"run_jasna_command",side_effect=self.official):
+                result=worker.process_jasna(profile);cached=worker.process_jasna(profile)
+            self.assertEqual(len(self.commands),1);self.assertEqual(cached["generated"],0)
+            self.assertEqual([entry["seed"] for entry in result["candidates"]],[111,112])
+            for index,path in enumerate(result["paths"]):
+                pixels=np.asarray(Image.open(path))
+                self.assertEqual(pixels.shape,(300,400,4));self.assertTrue((pixels[:,:,3]==120).all())
+                np.testing.assert_array_equal(pixels[:,:,:3],np.broadcast_to([111+index,90,120],pixels[:,:,:3].shape))
+            self.assertEqual(list((root/"state").glob("preprocess-*")),[])
+    def test_region_context_feathers_outside_and_keeps_uncovered_pixels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"regions");profile["cli"]["--sd15-variants"]="1"
+            profile["imageRegions"]=[[190,140,210,160]]
+            with patch.object(worker,"run_jasna_command",side_effect=self.official):result=worker.process_jasna(profile)
+            pixels=np.asarray(Image.open(result["path"]))
+            rect=worker.jasna_preprocess_rectangles((400,300),worker.jasna_preprocess_settings(profile),profile["imageRegions"])[0]
+            self.assertEqual(tuple(pixels[150,200]),(111,90,120,120));self.assertEqual(tuple(pixels[0,0]),(22,44,66,120))
+            self.assertEqual(tuple(pixels[rect[1],rect[0]]),(22,44,66,120))
+            self.assertTrue(22<int(pixels[rect[1]+8,rect[0]+8,0])<111)
+    def test_region_mode_without_boxes_uses_full_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"regions")
+            with patch.object(worker,"run_jasna_command",side_effect=self.official):result=worker.process_jasna(profile)
+            self.assertEqual(tuple(np.asarray(Image.open(result["path"]))[0,0]),(111,90,120,120))
+    def test_queue_images_share_native_crop_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root)
+            other=root/"other.png";Image.new("RGBA",(400,300),(50,60,70,255)).save(other)
+            profile.update(operation="batch",jobs=[{"id":"one","input":profile["input"]},{"id":"two","input":str(other)}])
+            with patch.object(worker,"run_jasna_command",side_effect=self.official):result=worker.process_jasna(profile)
+            self.assertEqual(len(self.commands),1);self.assertTrue(all("error" not in entry for entry in result["items"]))
+            self.assertEqual([len(entry["paths"]) for entry in result["items"]],[2,2])
+    def test_settings_reject_empty_and_incompatible_geometry(self):
+        for settings in ({"mode":"bad"},{"mode":"tiles","tileSize":""},{"mode":"tiles","tileSize":256,"overlap":256},
+                         {"mode":"tiles","overlap":0,"feather":1},{"mode":"regions","minimumSize":12}):
+            with self.subTest(settings=settings),self.assertRaises(ValueError):worker.jasna_preprocess_settings({"preprocess":settings})
+        self.assertEqual(len(worker.jasna_preprocess_rectangles((3840,2160),worker.jasna_preprocess_settings({"preprocess":{"mode":"tiles"}}),[])),15)
+    def test_preprocessing_and_region_geometry_affect_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"regions")
+            profile["imageRegions"]=[[20,20,40,40]]
+            first=worker.jasna_preview_plan(profile)
+            second=worker.jasna_preview_plan({**profile,"imageRegions":[[200,200,240,240]]})
+            self.assertNotEqual(first["identity"],second["identity"])
+            self.assertNotEqual(first["key"],second["key"])
+            self.assertNotEqual(first["key"],worker.jasna_preview_plan({**profile,"preprocess":{"mode":"none"}})["key"])
+            raw=worker.jasna_preview_parameters({**profile,"preprocess":{"mode":"none"}})
+            self.assertNotIn("preprocess",raw)
+
+    def test_scheme_regions_are_forwarded_and_distinct_masks_get_distinct_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.profile(root,"regions");profile["cli"]["--sd15-variants"]="1"
+            uploads=root/"state/scheme-uploads";uploads.mkdir(parents=True)
+            jobs=[]
+            for index,box in enumerate(([20,20,40,40],[350,250,370,270])):
+                path=uploads/(str(index)+".bin");Image.new("RGBA",(400,300),(22,44,66,120)).save(path,"PNG")
+                jobs.append({"id":str(index),"input":str(path),"regions":[{"box":box}]})
+            profile.update(operation="scheme-image-batch",jobs=jobs)
+            with patch.object(worker,"run_jasna_command",side_effect=self.official):result=worker.jasna_scheme_image_batch(profile)
+            self.assertEqual(len(self.commands),1);self.assertTrue(all("error" not in item for item in result["items"]))
+            self.assertNotEqual(result["items"][0]["cacheKey"],result["items"][1]["cacheKey"])
+            events=[json.loads(call.args[1].removeprefix("JASNA_SCHEME_ITEM ")) for call in self.events.call_args_list if str(call.args[1]).startswith("JASNA_SCHEME_ITEM ")]
+            images={event["id"]:np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(event["result"]["image"])))) for event in events if "result" in event}
+            self.assertEqual(int(images["0"][100,100,0]),111);self.assertEqual(int(images["1"][100,100,0]),22)
+
+
 if __name__ == "__main__":
     if "--models" in sys.argv:
         import argparse

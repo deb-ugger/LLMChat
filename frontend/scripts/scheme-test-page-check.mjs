@@ -272,26 +272,36 @@ try {
   const inspectionsBefore=await jasnaPopup.evaluate(()=>window.modelInspections.length);await modelRefresh.click();
   await jasnaPopup.waitForFunction(before=>window.modelInspections.length===before+1,inspectionsBefore);
   await jasnaPopup.getByRole('tab',{name:'图片',exact:true}).click();
-  await jasnaPopup.getByText('程序与运行环境',{exact:true}).click();
-  const program=jasnaPopup.getByRole('textbox',{name:'Jasna 测试程序',exact:true});
-  await program.fill('E:/missing/jasna.exe');await jasnaPopup.getByText('SD 1.5 需下载或更新',{exact:true}).waitFor();
-  await jasnaPopup.evaluate(()=>{window.failModels=true;});await program.fill('E:/failed/jasna.exe');
+  assert.equal(await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).isDisabled(),true);
+  assert.equal(await jasnaPopup.locator('.jasna-runtime-fields').isVisible(),true);
+  assert.deepEqual(await jasnaPopup.getByRole('tab').allTextContents(),['预处理','模型','检测','放大','输出','图片','其他']);
+  const program=jasnaPopup.getByRole('combobox',{name:'Jasna 测试程序',exact:true});
+  async function chooseProgram(path){await jasnaPopup.evaluate(path=>window.chosenPython=path,path);await program.click();await jasnaPopup.getByRole('option',{name:'手动选择程序…',exact:true}).click();}
+  await chooseProgram('E:/missing/jasna.exe');await jasnaPopup.getByText('SD 1.5 需下载或更新',{exact:true}).waitFor();
+  await jasnaPopup.evaluate(()=>{window.failModels=true;});await chooseProgram('E:/failed/jasna.exe');
   await jasnaPopup.getByRole('alert').filter({hasText:'模拟模型检查失败'}).waitFor();
-  await jasnaPopup.evaluate(()=>{window.failModels=false;window.holdModels=true;});await program.fill('E:/missing-slow/jasna.exe');
+  await jasnaPopup.evaluate(()=>{window.failModels=false;window.holdModels=true;});await chooseProgram('E:/missing-slow/jasna.exe');
   await jasnaPopup.waitForFunction(()=>window.pendingModels.some(item=>item.executable==='E:/missing-slow/jasna.exe'));
-  await program.fill('E:/Jasna/jasna.exe');await jasnaPopup.waitForFunction(()=>window.pendingModels.some(item=>item.executable==='E:/Jasna/jasna.exe'));
+  await chooseProgram('E:/Jasna/jasna.exe');await jasnaPopup.waitForFunction(()=>window.pendingModels.some(item=>item.executable==='E:/Jasna/jasna.exe'));
   await jasnaPopup.evaluate(()=>window.pendingModels.find(item=>item.executable==='E:/Jasna/jasna.exe').resolve());
   await jasnaPopup.getByText('SD 1.5 文件已安装',{exact:true}).waitFor();
   await jasnaPopup.evaluate(()=>{window.pendingModels.find(item=>item.executable==='E:/missing-slow/jasna.exe').resolve();window.holdModels=false;});
   await jasnaPopup.waitForTimeout(50);assert.equal(await jasnaPopup.getByText('SD 1.5 文件已安装',{exact:true}).count(),1,'late checks from a previous program cannot replace current installation status');
   assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/测试种子.*同步更新/);
-  assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/无需预先添加蒙版.*不按测试蒙版裁切/);
+  assert.match(await jasnaPopup.locator('.jasna-history-metadata').innerText(),/无需预先添加蒙版.*现有区域补修/);
   assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
   await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).evaluate(input=>{input.value='33';input.dispatchEvent(new Event('input',{bubbles:true}));});await jasnaPopup.getByRole('slider',{name:'步数',exact:true}).press('Tab');
+  assert.equal(await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).isDisabled(),false);
   for(const [label,value]of [['强度','0.5'],['种子','111']]){const input=jasnaPopup.getByRole('textbox',{name:label,exact:true});await input.fill(value);await input.press('Tab');}
   await jasnaPopup.getByRole('combobox',{name:'FreeU',exact:true}).selectOption('false');
+  await jasnaPopup.getByRole('tab',{name:'预处理',exact:true}).click();await jasnaPopup.getByRole('combobox',{name:'预处理方式',exact:true}).selectOption('tiles');
+  const tileSize=jasnaPopup.getByRole('textbox',{name:'分块尺寸',exact:true});await tileSize.fill('');await tileSize.press('Tab');assert.equal(await tileSize.inputValue(),'');assert.equal(await tileSize.getAttribute('aria-invalid'),'true');await tileSize.fill('9999');await tileSize.press('Tab');assert.equal(await tileSize.inputValue(),'2048');await tileSize.fill('512');await tileSize.press('Tab');
+  for(const [label,value]of [['重叠宽度','64'],['融合宽度','16']]){const input=jasnaPopup.getByRole('textbox',{name:label,exact:true});await input.fill(value);await input.press('Tab');}
+  assert.ok(await jasnaPopup.locator('.jasna-tabbar .jasna-view-bar').count());
+  assert.equal(await jasnaPopup.getByRole('button',{name:'保存预设',exact:true}).evaluate(element=>getComputedStyle(element).borderWidth),'0px');
   if(process.env.SCHEME_TEST_SCREENSHOT)await jasnaPopup.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,'-jasna-configuration.png')});
   await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="测试种子"]')?.value==='111');assert.equal(await jasnaRow.getByRole('checkbox').isChecked(),false);
+  await jasnaPopup.waitForFunction(()=>[...document.querySelectorAll('button')].find(button=>button.textContent==='保存配置')?.disabled);assert.equal(await jasnaPopup.getByRole('button',{name:'保存配置',exact:true}).isDisabled(),true);
   await jasnaPopup.close();
   for(const checkbox of await page.locator('.scheme-test-scheme-select input[type=checkbox]').all())await checkbox.uncheck();
   await jasnaRow.getByRole('checkbox').check();assert.equal(await stage().locator('rect[data-mosaic-box]').count(),0,'uploaded image starts without a manual mask');
@@ -319,7 +329,7 @@ try {
   assert.deepEqual(await statusLayout(),beforeStatus,'clearing status keeps the image position');
   await page.evaluate(()=>{window.holdScheme=false;window.finishScheme();});
   await page.getByRole("status").filter({hasText:"测试完成"}).waitFor();
-  const jasnaRun=(await page.evaluate(()=>window.runs)).at(-1);assert.ok(jasnaRun,JSON.stringify(await page.locator('.scheme-result.is-error').allTextContents()));assert.equal(jasnaRun.engine,'jasna');assert.deepEqual(jasnaRun.boxes,[],'Jasna receives images without requiring a separate mask');assert.equal(jasnaRun.seed,111);assert.equal(jasnaRun.jasna.options.steps,33);assert.equal(jasnaRun.jasna.options.strength,.5);assert.equal(jasnaRun.jasna.options.cli['--sd15-freeu'],false);
+  const jasnaRun=(await page.evaluate(()=>window.runs)).at(-1);assert.ok(jasnaRun,JSON.stringify(await page.locator('.scheme-result.is-error').allTextContents()));assert.equal(jasnaRun.engine,'jasna');assert.deepEqual(jasnaRun.boxes,[],'Jasna receives images without requiring a separate mask');assert.equal(jasnaRun.seed,111);assert.equal(jasnaRun.jasna.options.steps,33);assert.equal(jasnaRun.jasna.options.preprocess.mode,'tiles');assert.equal(jasnaRun.jasna.options.strength,.5);assert.equal(jasnaRun.jasna.options.cli['--sd15-freeu'],false);
   if(process.env.SCHEME_TEST_SCREENSHOT)await page.screenshot({path:process.env.SCHEME_TEST_SCREENSHOT.replace(/\.png$/,'-jasna-scheme.png')});
 
   assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==="error")),[]);

@@ -1,5 +1,6 @@
 import { isJasnaImage, jasnaCliFields, jasnaFieldEnabled, jasnaFieldValue, type JasnaOptions } from "./jasna";
 import type { JasnaSession } from "./jasnaSession";
+import { getJasnaPreprocess, jasnaEffectivePreprocess } from "./jasnaPreprocess";
 
 export type JasnaOutputRecord = { id: string; input: string; path: string; createdAt?: number; seed?: number; generationSeed?:number; seconds?:number; batchSize?:number;
   configuration?: JasnaOptions; source: "queue" | "interactive"; legacy?: boolean; previewKey?:string; previewPath?:string };
@@ -9,10 +10,12 @@ export function jasnaPreviewParameters(options:JasnaOptions) {
   const value=(flag:string)=>jasnaFieldValue(jasnaCliFields.find(field=>field.flag===flag)!,options);
   return {steps:Number(options.cli?.["--sd15-steps"]??options.steps),strength:Number(options.cli?.["--sd15-strength"]??options.strength),
     seed:Number(options.cli?.["--sd15-seed"]??options.seed),model:value("--image-restoration-model-name"),freeu:value("--sd15-freeu"),
-    detector:value("--detection-model"),detectorPath:value("--detection-model-path"),threshold:Number(value("--detection-score-threshold")),fp16:value("--fp16")};
+    detector:value("--detection-model"),detectorPath:value("--detection-model-path"),threshold:Number(value("--detection-score-threshold")),fp16:value("--fp16"),
+    ...(jasnaEffectivePreprocess(options.preprocess)?{preprocess:jasnaEffectivePreprocess(options.preprocess)}:{})};
 }
 export function snapshotJasnaConfiguration(options: JasnaOptions, input: string): JasnaOptions {
   const result = structuredClone(options), image = isJasnaImage(input);
+  if(image)result.preprocess=getJasnaPreprocess(result.preprocess);
   result.fileConflict ??= "auto_rename"; result.outdatedProgress ??= "ask";
   result.sameAsInput ??= false; result.decoder ??= "auto"; result.operation ??= "process";
   const cli = { ...result.cli };
