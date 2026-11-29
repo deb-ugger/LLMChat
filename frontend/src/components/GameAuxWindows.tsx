@@ -9,6 +9,7 @@ import { GameTestConfigurations } from "./GameTestConfigurations";
 import { GameWorkflowHelpPage } from "./GameWorkflowHelp";
 import { BenchmarkReviewWindow } from "./RunComparePanel";
 import { AuxiliaryWindowChrome } from "./WindowControls";
+import { openBrowserAuxiliaryWindow } from "../auxiliaryWindows";
 
 const windowTitles: Record<GameAuxKind, string> = {
   help: "游戏翻译流程", configuration: "测试配置", "benchmark-review": "测试结果对照",
@@ -36,10 +37,8 @@ export function GameAuxiliaryHost() {
           const url = new URL(window.location.href);
           const label = "game-" + setup.kind;
           url.searchParams.set("game-window", label);
-          const size = setup.kind === "help" ? "760,height=730" : setup.kind === "configuration" ? "980,height=740" : "1180,height=800";
-          const child = window.open(url, label, "popup,width=" + size);
-          if (!child) throw new Error("浏览器阻止了新窗口");
-          child.focus();
+          const [width,height] = setup.kind === "help" ? [760,730] : setup.kind === "configuration" ? [980,740] : [1180,800];
+          openBrowserAuxiliaryWindow(label,url,width,height);
         }
         if (!sameContext) channel.postMessage({ type: "setup-changed", kind: setup.kind });
       } catch (error) {

@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
+import { centeredAuxiliaryPosition, openBrowserAuxiliaryWindow } from "./auxiliaryWindows";
 import type { JasnaOutputRecord } from "./jasnaHistory";
 
 export const jasnaHistoryWindowId = new URLSearchParams(window.location.search).get("jasna-history");
 const channelName = "llmchat-jasna-output-history";
+const openingWindows = new Map<string, Promise<void>>();
 type HistoryRequest = { type:"request"; id:string; recordId:string; action:"apply" | "preset"; name?:string };
 export function useJasnaHistoryHost(actions: { find:(id:string)=>JasnaOutputRecord | undefined;
   apply:(record:JasnaOutputRecord)=>void; preset:(record:JasnaOutputRecord,name:string)=>void }) {
@@ -50,15 +53,35 @@ export async function openJasnaHistoryWindow(record: JasnaOutputRecord) {
 
 export async function openJasnaAuxiliaryWindow(label:string,url:string,title:string) {
   if (!isTauri()) {
-    const child = window.open(new URL(url,window.location.href),label,"popup,width=940,height=760");
-    if (!child) throw new Error("浏览器阻止了配置窗口");
-    child.focus(); return;
+    openBrowserAuxiliaryWindow(label,new URL(url,window.location.href),940,760);
+    return;
   }
-  const existing = await WebviewWindow.getByLabel(label);
-  if (existing) { await existing.setFocus(); return; }
-  await new Promise<void>((resolve,reject) => {
-    const child = new WebviewWindow(label,{url,title,width:940,height:760,minWidth:520,minHeight:400,decorations:false});
-    void child.once("tauri://created",()=>resolve()).catch(reject);
-    void child.once("tauri://error",event=>reject(new Error(String(event.payload)))).catch(reject);
-  });
+  const opening = openingWindows.get(label) ?? (async () => {
+    const existing = await WebviewWindow.getByLabel(label);
+    if (existing) {
+      await existing.show();
+      await existing.unminimize();
+      await existing.setFocus();
+      return;
+    }
+    await new Promise<void>((resolve,reject) => {
+      const child = new WebviewWindow(label,{url,title,width:940,height:760,minWidth:520,minHeight:400,decorations:false,visible:false});
+      void child.once("tauri://created",async()=>{
+        try {
+          const parent=getCurrentWindow();
+          const [position,size]=await Promise.all([parent.outerPosition(),parent.outerSize()]);
+          // Move onto the parent's monitor before measuring the child's physical size.
+          await child.setPosition(new PhysicalPosition(position.x,position.y));
+          const bounds=await child.outerSize();
+          const center=centeredAuxiliaryPosition({...position,...size},bounds);
+          await child.setPosition(new PhysicalPosition(center.x,center.y));
+          await child.show();await child.setFocus();resolve();
+        } catch(error) {reject(error);}
+      }).catch(reject);
+      void child.once("tauri://error",event=>reject(new Error(String(event.payload)))).catch(reject);
+    });
+  })();
+  openingWindows.set(label,opening);
+  try { await opening; }
+  finally { if (openingWindows.get(label) === opening) openingWindows.delete(label); }
 }

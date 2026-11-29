@@ -3,5 +3,5 @@
   "identifier": "jasna-history-launcher",
   "description": "Open Jasna configuration windows from the main and benchmark windows",
   "windows": ["main", "game-benchmark"],
-  "permissions": ["core:webview:allow-create-webview-window", "core:window:allow-set-focus"]
+  "permissions": ["core:webview:allow-create-webview-window", "core:window:allow-show", "core:window:allow-unminimize", "core:window:allow-set-focus", "core:window:allow-set-position"]
 }
