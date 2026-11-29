@@ -462,7 +462,7 @@ def jasna_preprocess_settings(profile):
     raw=profile.get("preprocess") or {}
     if not isinstance(raw,dict): raise ValueError("预处理配置无效")
     mode=raw.get("mode","none")
-    if mode not in ("none","tiles","regions"): raise ValueError("请选择预处理方式")
+    if mode not in ("none","tiles","regions","hybrid"): raise ValueError("请选择预处理方式")
     value={"mode":mode}
     if mode=="none": return value
     defaults={"tileSize":1024,"overlap":128,"padding":96,"minimumSize":512,"feather":32}
@@ -483,7 +483,7 @@ def jasna_preprocess_identity(profile):
     value=jasna_preprocess_settings(profile)
     if value["mode"]=="none": return None
     value["version"]=2 if value["mode"]=="regions" else 1
-    if value["mode"]=="regions": value["regions"]=profile.get("imageRegions",[])
+    if value["mode"] in ("regions","hybrid"): value["regions"]=profile.get("imageRegions",[])
     return value
 
 
@@ -598,7 +598,103 @@ def jasna_output_report(profile, paths):
     return result
 
 
+def jasna_merge_retry(source, baseline, retry, regions, eligible, feather):
+    """Add retry changes only where all preceding stages left pixels untouched."""
+    with Image.open(source) as image:original=np.asarray(ImageOps.exif_transpose(image).convert("RGBA"))
+    with Image.open(baseline) as image:before=np.asarray(image.convert("RGBA"))
+    with Image.open(retry) as image:after=np.asarray(image.convert("RGB"))
+    if before.shape!=original.shape or after.shape!=original[:,:,:3].shape:raise ValueError("补检结果尺寸与原图不一致")
+    height,width=original.shape[:2];known=np.zeros((height,width),bool);core=known.copy();allowed=known.copy()
+    boxes=jasna_region_boxes((width,height),regions)
+    for index,(l,t,r,b) in enumerate(boxes):
+        known[t:b,l:r]=True
+        if index in eligible:
+            core[t:b,l:r]=True
+            allowed[max(0,t-feather):min(height,b+feather),max(0,l-feather):min(width,r+feather)]=True
+    changed_before=np.any(before[:,:,:3]!=original[:,:,:3],axis=2)
+    changed_after=np.any(after!=original[:,:,:3],axis=2)
+    apply=allowed&(~known|core)&~changed_before&changed_after&(original[:,:,3]>0)
+    result=before.copy();result[:,:,:3][apply]=after[apply];result[:,:,3]=original[:,:,3]
+    return Image.fromarray(result,"RGBA")
+
+
+def jasna_hybrid_batch(entries, *, on_item=None):
+    outcomes={};pending={};state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="hybrid-",dir=state) as directory:
+        root=Path(directory)
+        def finish(entry,paths,baseline,attempts,logs,error=None):
+            try:
+                targets=jasna_variant_paths(Path(entry["output"]),entry["count"])
+                for source,target in zip(paths,targets):
+                    target.parent.mkdir(parents=True,exist_ok=True);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
+                    try:shutil.copy2(source,temporary);temporary.replace(target)
+                    finally:temporary.unlink(missing_ok=True)
+                result={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs,
+                        **jasna_output_report(entry["profile"],targets)}
+                if "repair" in result:
+                    result["repair"].update(baseline=baseline.get("repair"),attempts=attempts,baselinePreserved=True)
+                if error:result["error"]=error
+            except Exception as failure:result={"error":str(failure),"log":logs}
+            outcomes[entry["id"]]=result
+            if on_item:on_item(entry["id"],result)
+        def missing(report):
+            return [sorted(row["index"] for row in variant["regions"] if not row["changedPixels"]) for variant in report.get("repair",{}).get("variants",[])]
+        by_id={entry["id"]:entry for entry in entries}
+        def baseline_ready(identifier,result):
+            entry=by_id[identifier]
+            if result.get("error"):
+                outcomes[identifier]=result
+                if on_item:on_item(identifier,result)
+                return
+            report=jasna_output_report(entry["profile"],result["paths"]);remaining=missing(report)
+            indices=sorted({index for variant in remaining for index in variant})
+            emit("status",Path(entry["input"]).name+" · 整图结束，未改动框 "+str(len(indices))+" 个",sys.__stdout__)
+            if not indices:finish(entry,result["paths"],report,[],"整图阶段：\n"+result["log"])
+            else:pending[identifier]={"entry":entry,"paths":result["paths"],"baseline":report,"remaining":remaining,"attempts":[],"log":"整图阶段：\n"+result["log"]}
+        baseline_entries=[{**entry,"output":str(root/"baseline"/(str(index)+".png")),
+                           "profile":{**entry["profile"],"preprocess":{"mode":"none"}}} for index,entry in enumerate(entries)]
+        jasna_preprocess_batch(baseline_entries,on_item=baseline_ready)
+        # One retry at the configured threshold, then at 0.15; no size escalation.
+        for phase,threshold in enumerate((None,.15),1):
+            phase_entries=[];current={}
+            for identifier,item in list(pending.items()):
+                entry=item["entry"];value=jasna_values(entry["profile"]).get("--detection-score-threshold")
+                if threshold is not None and value is not None and float(value)<=threshold:
+                    finish(entry,item["paths"],item["baseline"],item["attempts"],item["log"]);del pending[identifier];continue
+                indices=sorted({index for variant in item["remaining"] for index in variant})
+                cli={**entry["profile"].get("cli",{})}
+                if threshold is not None:cli["--detection-score-threshold"]=str(threshold)
+                item["attempts"].append({"threshold":threshold if threshold is not None else float(value) if value is not None else None,"regionIndices":indices})
+                emit("status",Path(entry["input"]).name+" · 逐框补检 "+str(phase)+"，仅处理框 "+", ".join(str(i+1) for i in indices),sys.__stdout__)
+                profile={**entry["profile"],"cli":cli,"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions"},
+                         "imageRegions":[entry["profile"]["imageRegions"][index] for index in indices]}
+                current[identifier]=item
+                phase_entries.append({**entry,"profile":profile,"output":str(root/("retry-"+str(phase))/(str(len(phase_entries))+".png"))})
+            if not phase_entries:continue
+            def retry_ready(identifier,result):
+                item=current[identifier];entry=item["entry"];logs=item["log"]+"\n逐框补检 "+str(phase)+"：\n"+result.get("log","")
+                if result.get("error"):
+                    finish(entry,item["paths"],item["baseline"],item["attempts"],logs,"逐框补检失败，保留此前结果："+result["error"])
+                    pending.pop(identifier,None);return
+                paths=[]
+                try:
+                    for variant,(base,retry) in enumerate(zip(item["paths"],result["paths"])):
+                        target=root/("merged-"+str(phase))/(str(list(by_id).index(identifier))+"-"+str(variant)+".png");target.parent.mkdir(parents=True,exist_ok=True)
+                        merged=jasna_merge_retry(entry["input"],base,retry,entry["profile"].get("imageRegions",[]),item["remaining"][variant],
+                                                 jasna_preprocess_settings(entry["profile"])["feather"])
+                        merged.save(target,"PNG");merged.close();paths.append(str(target))
+                    report=jasna_output_report(entry["profile"],paths);remaining=missing(report)
+                    if phase==2 or not any(remaining):
+                        finish(entry,paths,item["baseline"],item["attempts"],logs);pending.pop(identifier,None)
+                    else:item.update(paths=paths,remaining=remaining,log=logs)
+                except Exception as failure:
+                    finish(entry,item["paths"],item["baseline"],item["attempts"],logs,str(failure));pending.pop(identifier,None)
+            jasna_preprocess_batch(phase_entries,on_item=retry_ready)
+    return outcomes
+
+
 def jasna_preprocess_batch(entries, *, on_item=None):
+    if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="hybrid":return jasna_hybrid_batch(entries,on_item=on_item)
     outcomes={};prepared=[]
     def complete(entry,result):
         outcomes[entry["id"]]=result
@@ -915,7 +1011,10 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
             def completed(identifier,result):
                 entry=by_id[identifier]
                 if not result.get("error"):
-                    try:result.update(jasna_output_report(entry["profile"],result["paths"]))
+                    try:
+                        report=jasna_output_report(entry["profile"],result["paths"])
+                        if result.get("repair") and report.get("repair"):report["repair"]={**result["repair"],**report["repair"]}
+                        result.update(report)
                     except Exception as error:result["error"]="逐框结果检查失败："+str(error)
                 jasna_write_manifest(entry["plan"],"failed" if result.get("error") else "done")
                 results[identifier]=result;event(entry,result=result)
@@ -1179,7 +1278,7 @@ def jasna_scheme_result(source, generated):
 
 
 def jasna_scheme_image(data):
-    profile={**data["profile"],"imageRegions":[region["box"] for region in data.get("regions",[])] if jasna_preprocess_settings(data["profile"])["mode"]=="regions" else []}
+    profile={**data["profile"],"imageRegions":[region["box"] for region in data.get("regions",[])] if jasna_preprocess_settings(data["profile"])["mode"] in ("regions","hybrid") else []}
     original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
     if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
@@ -1221,7 +1320,7 @@ def jasna_scheme_image_batch(profile):
                 staged.add(path)
                 with Image.open(path) as image: original=image.convert("RGBA")
                 source=jasna_scheme_source(original,profile)
-                regions=[region["box"] for region in job.get("regions",[])] if jasna_preprocess_settings(profile)["mode"]=="regions" else []
+                regions=[region["box"] for region in job.get("regions",[])] if jasna_preprocess_settings(profile)["mode"] in ("regions","hybrid") else []
                 plan=jasna_preview_plan({**profile,"input":str(source),"imageRegions":regions})
                 prepared[identifier]={"plan":plan,"imageRegions":regions}
                 if plan["output"].is_file(): complete(identifier,cached=True)

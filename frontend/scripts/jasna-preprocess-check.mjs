@@ -7,8 +7,12 @@ assert.equal(api.validateJasnaPreprocess(),undefined);
 for(const value of [{mode:'tiles',tileSize:''},{mode:'tiles',tileSize:256,overlap:256},{mode:'tiles',overlap:0,feather:1},{mode:'regions',padding:900}])assert.ok(api.validateJasnaPreprocess(value));
 assert.equal(api.validateJasnaPreprocess({mode:'tiles',tileSize:512,overlap:64,feather:16}),undefined);
 assert.equal(api.jasnaEffectivePreprocess({mode:'none',tileSize:999}),undefined);
-assert.deepEqual(api.jasnaEffectivePreprocess({mode:'regions',padding:64}),{mode:'regions',version:1,padding:64,minimumSize:512,feather:32});
+assert.deepEqual(api.jasnaEffectivePreprocess({mode:'regions',padding:64}),{mode:'regions',version:2,padding:64,minimumSize:512,feather:32});
 const options={steps:25,strength:.6,seed:111,model:'basicvsrpp',secondary:'none'};
 assert.equal(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:api.defaultJasnaPreprocess,cli:{'--fp16':true}}));
 assert.notEqual(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:{mode:'tiles'}}));
 console.log('Jasna preprocessing checks passed: defaults, numeric bounds, active parameters and configuration change signatures.');
+
+assert.equal(api.validateJasnaPreprocess({mode:'hybrid',minimumSize:512}),undefined);
+assert.deepEqual(api.jasnaPreprocessKeys(api.getJasnaPreprocess({mode:'hybrid'})),['padding','minimumSize','feather']);
+assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'hybrid'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}));

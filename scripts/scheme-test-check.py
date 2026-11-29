@@ -1019,6 +1019,85 @@ class JasnaPreprocessContracts(unittest.TestCase):
         return {"executable":sys.executable,"input":str(source),"seed":111,"stateDirectory":str(root/"state"),
                 "outputDirectory":str(root/"out"),"operation":"image-preview-batch","cli":{"--sd15-variants":"2"},
                 "preprocess":{"mode":mode,"tileSize":256,"overlap":64,"feather":16,"padding":32,"minimumSize":256}}
+    def hybrid_profile(self,root):
+        profile=self.profile(root,"hybrid")
+        profile.update(operation="batch",steps=35,strength=.6,imageRegions=[[50,50,70,70],[150,100,170,120],[300,200,320,220]],
+                       cli={"--sd15-variants":"1","--detection-model":"rfdetr-v6-large","--detection-score-threshold":"0.25","--sd15-freeu":True})
+        profile["jobs"]=[{"id":"one","input":profile["input"],"imageRegions":profile["imageRegions"]}]
+        return profile
+    def hybrid_official(self,command,cwd,**kwargs):
+        self.commands.append(command)
+        inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+        files=sorted(inputs.iterdir());threshold=float(command[command.index("--detection-score-threshold")+1])
+        for index,path in enumerate(files):
+            with Image.open(path) as image:
+                result=image.convert("RGBA")
+                if image.size==(400,300):
+                    for y in range(50,70):
+                        for x in range(50,70):result.putpixel((x,y),(111,90,120,120))
+                    result.putpixel((5,5),(77,88,99,120))
+                elif index==0:
+                    result=Image.new("RGBA",image.size,(180,160,140,120) if threshold==.15 else (140,120,100,120))
+                result.save(outputs/path.name)
+        return 0,"official"
+    def test_hybrid_retries_only_missing_regions_and_preserves_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.hybrid_profile(root)
+            with patch.object(worker,"run_jasna_command",side_effect=self.hybrid_official):result=worker.process_jasna(profile)["items"][0]
+            self.assertNotIn("error",result)
+            self.assertEqual(len(self.commands),3)
+            self.assertEqual([float(command[command.index("--detection-score-threshold")+1]) for command in self.commands],[.25,.25,.15])
+            for command in self.commands:
+                self.assertEqual(command[command.index("--sd15-steps")+1],"35")
+                self.assertEqual(command[command.index("--sd15-strength")+1],"0.6")
+                self.assertEqual(command[command.index("--sd15-seed")+1],"111")
+            report=result["repair"]
+            self.assertEqual([attempt["regionIndices"] for attempt in report["attempts"]],[[1,2],[2]])
+            self.assertEqual(report["baseline"]["changed"],1);self.assertEqual(report["changed"],3)
+            pixels=np.asarray(Image.open(result["path"]))
+            self.assertEqual(tuple(pixels[60,60]),(111,90,120,120))
+            self.assertEqual(tuple(pixels[5,5]),(77,88,99,120))
+            self.assertEqual(tuple(pixels[110,160]),(140,120,100,120))
+            self.assertEqual(tuple(pixels[210,310]),(180,160,140,120))
+    def test_hybrid_lower_threshold_failure_keeps_previous_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.hybrid_profile(root)
+            def official(command,cwd,**kwargs):
+                if command[command.index("--detection-score-threshold")+1]=="0.15":return 1,"official failed"
+                return self.hybrid_official(command,cwd,**kwargs)
+            with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.process_jasna(profile)["items"][0]
+            self.assertIn("保留此前结果",result["error"])
+            self.assertTrue(Path(result["path"]).is_file())
+            self.assertEqual(result["repair"]["changed"],2)
+            self.assertEqual(tuple(np.asarray(Image.open(result["path"]))[60,60]),(111,90,120,120))
+    def test_hybrid_does_not_raise_an_already_lower_threshold(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.hybrid_profile(root);profile["cli"]["--detection-score-threshold"]="0.10"
+            with patch.object(worker,"run_jasna_command",side_effect=self.hybrid_official):result=worker.process_jasna(profile)["items"][0]
+            self.assertEqual(len(self.commands),2);self.assertEqual(result["repair"]["changed"],2)
+            self.assertEqual(len(result["repair"]["attempts"]),1)
+    def test_hybrid_without_known_boxes_never_crops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile=self.profile(Path(directory),"hybrid");profile.update(operation="batch",jobs=[{"id":"one","input":profile["input"]}])
+            with patch.object(worker,"run_jasna_command",side_effect=self.official):result=worker.process_jasna(profile)["items"][0]
+            self.assertEqual(len(self.commands),1);self.assertNotIn("repair",result)
+    def test_hybrid_variants_merge_only_their_own_missing_regions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.hybrid_profile(root);profile["cli"]["--sd15-variants"]="2";profile["jobs"][0]["imageRegions"]=[[50,50,70,70]]
+            def official(command,cwd,**kwargs):
+                self.commands.append(command);inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                for path in inputs.iterdir():
+                    with Image.open(path) as image:
+                        for index,target in enumerate(worker.jasna_variant_paths(outputs/path.name,2)):
+                            result=image.copy()
+                            if image.size==(400,300) and index==0:result=Image.new("RGBA",image.size,(111,90,120,120))
+                            if image.size!=(400,300):result=Image.new("RGBA",image.size,(222,180,160,120))
+                            result.save(target)
+                return 0,"official"
+            with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.process_jasna(profile)["items"][0]
+            self.assertEqual(len(self.commands),2)
+            self.assertEqual(tuple(np.asarray(Image.open(result["paths"][0]))[60,60]),(111,90,120,120))
+            self.assertEqual(tuple(np.asarray(Image.open(result["paths"][1]))[60,60]),(222,180,160,120))
     def test_preprocessed_original_progress_streams_before_silent_process_exit(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.profile(root)

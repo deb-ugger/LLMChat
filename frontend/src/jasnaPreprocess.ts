@@ -1,4 +1,4 @@
-export type JasnaPreprocess = { mode:"none"|"tiles"|"regions"; tileSize:number|string; overlap:number|string;
+export type JasnaPreprocess = { mode:"none"|"tiles"|"regions"|"hybrid"; tileSize:number|string; overlap:number|string;
   padding:number|string; minimumSize:number|string; feather:number|string };
 export const defaultJasnaPreprocess:JasnaPreprocess={mode:"none",tileSize:1024,overlap:128,padding:96,minimumSize:512,feather:32};
 export const jasnaPreprocessFields={
@@ -11,7 +11,7 @@ export const jasnaPreprocessFields={
 export type JasnaPreprocessNumber=keyof typeof jasnaPreprocessFields;
 export function getJasnaPreprocess(value?:Partial<JasnaPreprocess>):JasnaPreprocess {return {...defaultJasnaPreprocess,...value};}
 export function jasnaPreprocessKeys(value:JasnaPreprocess):JasnaPreprocessNumber[] {
-  return value.mode==="tiles"?["tileSize","overlap","feather"]:value.mode==="regions"?["padding","minimumSize","feather"]:[];
+  return value.mode==="tiles"?["tileSize","overlap","feather"]:(value.mode==="regions"||value.mode==="hybrid")?["padding","minimumSize","feather"]:[];
 }
 export function jasnaPreprocessBounds(key:JasnaPreprocessNumber,value:JasnaPreprocess) {
   const definition=jasnaPreprocessFields[key];
@@ -20,7 +20,7 @@ export function jasnaPreprocessBounds(key:JasnaPreprocessNumber,value:JasnaPrepr
 }
 export function validateJasnaPreprocess(raw?:Partial<JasnaPreprocess>):{key:JasnaPreprocessNumber|"mode";message:string}|undefined {
   const value=getJasnaPreprocess(raw);
-  if(!["none","tiles","regions"].includes(value.mode))return {key:"mode",message:"请选择预处理方式"};
+  if(!["none","tiles","regions","hybrid"].includes(value.mode))return {key:"mode",message:"请选择预处理方式"};
   for(const key of jasnaPreprocessKeys(value)) {
     const bounds=jasnaPreprocessBounds(key,value),number=Number(value[key]);
     if(String(value[key]).trim()===""||!Number.isInteger(number)||number<bounds.min||number>bounds.max)

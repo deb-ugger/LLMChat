@@ -2,8 +2,8 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
-const bundled=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',contents:'export * from "./benchmark/jasnaImageComparisons";export {jasnaRepairSummary} from "./jasna";export * from "./components/jasnaComparisonLayout";'},bundle:true,write:false,platform:'node',format:'esm'});
-const {buildJasnaImageComparisons,jasnaComparisonLayout,jasnaRepairSummary}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const bundled=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',contents:'export * from "./benchmark/jasnaImageComparisons";export {jasnaRepairSummary} from "./jasna";export {validateJasnaPreprocess,jasnaEffectivePreprocess} from "./jasnaPreprocess";export * from "./components/jasnaComparisonLayout";'},bundle:true,write:false,platform:'node',format:'esm'});
+const {buildJasnaImageComparisons,jasnaComparisonLayout,jasnaRepairSummary,validateJasnaPreprocess,jasnaEffectivePreprocess}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const image=id=>({id,file:id+'.png',sourceHash:'hash-'+id,width:800,height:600,category:'测试',checked:true});
 const run=(id,slot,round=1)=>({round,label:id,status:'完成',performance:{taskId:id,benchmark:{batchIndex:slot}}});
 const a={run:run('A',0),details:{samples:[image('one'),image('two')],results:{0:{inputPath:'E:/one.png',outputs:['A-one.png'],seed:111},1:{inputPath:'E:/two.png',outputs:['A-two.png'],seed:111}}}};
@@ -37,3 +37,9 @@ const nextPresets=JSON.parse(readFileSync(new URL('../../docs/presets/jasna-imag
 assert.deepEqual(nextPresets.map(item=>item.options.preprocess.mode),['none','regions']);
 for(const {options}of nextPresets){assert.equal(options.steps,35);assert.equal(options.strength,.6);assert.equal(options.seed,111);assert.equal(options.cli['--sd15-variants'],'1');assert.equal(options.cli['--sd15-freeu'],true);assert.equal(options.cli['--detection-model'],'rfdetr-v6-large');assert.equal(options.cli['--detection-score-threshold'],'0.25');}
 assert.equal(nextPresets[1].options.preprocess.minimumSize,512);
+
+const hybrid=JSON.parse(readFileSync(new URL('../../docs/presets/jasna-image-tests-v3.json',import.meta.url),'utf8')).presets;
+assert.equal(hybrid.length,1);assert.equal(hybrid[0].options.preprocess.mode,'hybrid');assert.equal(hybrid[0].options.preprocess.minimumSize,512);
+assert.equal(validateJasnaPreprocess(hybrid[0].options.preprocess),undefined);assert.equal(jasnaEffectivePreprocess(hybrid[0].options.preprocess).mode,'hybrid');
+for(const field of ['steps','strength','seed'])assert.equal(hybrid[0].options[field],nextPresets[1].options[field]);
+assert.deepEqual(hybrid[0].options.cli,nextPresets[1].options.cli);
