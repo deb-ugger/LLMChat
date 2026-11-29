@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {fileURLToPath} from 'node:url';
-const bundled=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',contents:'export * from "./benchmark/jasnaImageComparisons";'},bundle:true,write:false,platform:'node',format:'esm'});
-const {buildJasnaImageComparisons}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
+const bundled=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',contents:'export * from "./benchmark/jasnaImageComparisons";export * from "./components/jasnaComparisonLayout";'},bundle:true,write:false,platform:'node',format:'esm'});
+const {buildJasnaImageComparisons,jasnaComparisonLayout}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const image=id=>({id,file:id+'.png',sourceHash:'hash-'+id,width:800,height:600,category:'测试',checked:true});
 const run=(id,slot,round=1)=>({round,label:id,status:'完成',performance:{taskId:id,benchmark:{batchIndex:slot}}});
 const a={run:run('A',0),details:{samples:[image('one'),image('two')],results:{0:{inputPath:'E:/one.png',outputs:['A-one.png'],seed:111},1:{inputPath:'E:/two.png',outputs:['A-two.png'],seed:111}}}};
@@ -20,4 +20,8 @@ assert.deepEqual(buildJasnaImageComparisons([later,b,a])[0].results.map(item=>it
 const failed={run:run('failed',3),details:{samples:[image('one')],results:{0:{status:'失败',reason:'推理失败'}}}};
 assert.equal(buildJasnaImageComparisons([a,failed])[0].results.at(-1).error,'推理失败');
 assert.equal(buildJasnaImageComparisons([a,failed])[1].results.at(-1).error,'本次配置没有这张图片的结果');
+const expanded=jasnaComparisonLayout(2200,1100,8,4/3);
+assert.equal(expanded.columns,4);assert.ok(expanded.height>500);assert.ok(Math.abs(expanded.height*2+12-1100)<2);
+const compact=jasnaComparisonLayout(850,600,8,4/3);assert.ok(compact.height>=300);assert.ok(compact.columns<=3);
+assert.equal(jasnaComparisonLayout(300,600,8,1).columns,1);
 console.log('Jasna image comparison checks passed: image identity, reordered archives, rounds/configuration order, variants/seeds, failure placeholders and immutable metadata.');

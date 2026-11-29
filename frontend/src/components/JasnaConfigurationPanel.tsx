@@ -10,7 +10,7 @@ import { showAppNotice } from "./AppNotice";
 import { getJasnaPreprocess, jasnaPreprocessKeys, jasnaPreprocessFields, jasnaPreprocessBounds } from "../jasnaPreprocess";
 
 export type JasnaConfigurationProps = {
-  options:JasnaOptions; readOnly?:boolean; busy?:boolean; view:JasnaView; tab:JasnaTab;
+  options:JasnaOptions; readOnly?:boolean; imageOnly?:boolean; busy?:boolean; view:JasnaView; tab:JasnaTab;
   setView:Dispatch<SetStateAction<JasnaView>>; setTab:Dispatch<SetStateAction<JasnaTab>>;
   setOptions?:Dispatch<SetStateAction<JasnaOptions>>; numericId?:string; config?:JasnaConfig;
   drafts?:Record<JasnaNumericField,string>; errors?:Partial<Record<JasnaNumericField,string>>;
@@ -38,8 +38,11 @@ export function numericError(field: JasnaNumericField, text: string) {
     return "请输入 " + setting.min + "–" + setting.max + " 之间的" + (setting.integer ? "整数" : "数字");
   return "";
 }
+const parameterTabs=(view:JasnaView,imageOnly=false)=>jasnaTabs.filter(name=>
+  (!imageOnly||name!=="放大"&&(name!=="模型"||view==="expert"))&&(view!=="simple"||name!=="检测"));
 export function createJasnaParameterControls(props: JasnaConfigurationProps) {
-  const {options,view,tab,readOnly=false,models,loaded=false,checkingModels=false,modelError=""} = props;
+  const {options,view,readOnly=false,models,loaded=false,checkingModels=false,modelError=""} = props;
+  const tab=parameterTabs(view,props.imageOnly).includes(props.tab)?props.tab:"图片";
   const busy=readOnly || !!props.busy, advanced=view !== "simple";
   const numericId=props.numericId ?? "jasna-configuration";
   const config=props.config ?? {executable:"",python:"",outputDirectory:""};
@@ -151,6 +154,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     </label>;
   }
   function renderCli(field: JasnaCliField) {
+    if(props.imageOnly&&!['common','image','folder'].includes(field.scope))return null;
     if (field.flag === "--detection-model") return renderDetectionModel(field);
     if (field.flag === "--tvai-model") field = { ...field, choices: [...new Set(["iris-2","prob-4","iris-3","nyx-1", String(jasnaFieldValue(field,options))])] };
     const value = field.flag === "--codec" && options.operation === "stream" ? "h264" : jasnaFieldValue(field, options);
@@ -195,7 +199,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   const cliField = (flag: string) => jasnaCliFields.find(field => field.flag === flag)!;
   const offered = (field: JasnaCliField) => ["simple", "advanced", "expert"].indexOf(jasnaFieldLevel(field)) <= ["simple", "advanced", "expert"].indexOf(view);
   function renderFields(flags: string[]) {
-    const fields = flags.map(cliField).filter(field => offered(field) && (jasnaFieldEnabled(field, effectiveOptions) || field.flag === "--scene-detection"));
+    const fields = flags.map(cliField).filter(field => (!props.imageOnly||['common','image','folder'].includes(field.scope)) && offered(field) && (jasnaFieldEnabled(field, effectiveOptions) || field.flag === "--scene-detection"));
     return fields.length ? <div className="jasna-fields">{fields.map(renderCli)}</div> : null;
   }
   function imageNumber(field: JasnaNumericField) {
@@ -249,6 +253,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     return content ? <section className="jasna-parameter-group" aria-label={title}><h3>{title}</h3>{content}</section> : null;
   }
   function renderTypeBlock(type: "video" | "image", content: ReactNode, title?: string) {
+    if(props.imageOnly&&type==="video")return null;
     const label = type === "video" ? "视频" : "图片";
     return <section className={"jasna-type-block jasna-type-block-" + type} aria-label={label + "参数"}>
       <h3>{title ?? label}</h3>{content}
@@ -314,7 +319,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       {renderGroup("文件与队列", <>
       <div className="jasna-fields">
         {renderSelect("文件冲突", jasnaOfficialHint("file_conflict")!, options.fileConflict ?? "auto_rename", [["auto_rename","自动重命名"],["overwrite","覆盖"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,fileConflict:value as JasnaOptions["fileConflict"] })))}
-        {view !== "simple" && renderSelect("过时的进度", jasnaOfficialHint("saved_progress_conflict")! + "\n旧检查点保留在原工作目录，重新开始使用新的工作子目录。", options.outdatedProgress ?? "ask", [["ask","询问"],["start_over","重新开始"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,outdatedProgress:value as JasnaOptions["outdatedProgress"] })))}
+        {!props.imageOnly && view !== "simple" && renderSelect("过时的进度", jasnaOfficialHint("saved_progress_conflict")! + "\n旧检查点保留在原工作目录，重新开始使用新的工作子目录。", options.outdatedProgress ?? "ask", [["ask","询问"],["start_over","重新开始"],["skip","跳过"]], value => setOptions(previous => ({ ...previous,outdatedProgress:value as JasnaOptions["outdatedProgress"] })))}
       </div>
       {renderSelect("队列完成后", jasnaOfficialHint("post_export_action")! + "\n没有成功导出文件、停止或取消队列时不执行。", String(options.cli?.["--post-export-action"] || "none"), [["none","无"],["shutdown","关闭电脑"],["command","自定义命令"]], value => changeCli("--post-export-action", value))}
       {options.cli?.["--post-export-action"] === "command" && renderCli(cliField("--post-export-command"))}
@@ -353,7 +358,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       {renderGroup("设备与性能", <div className="jasna-fields">{["--device", "--batch-size"].map(flag => renderCli(cliField(flag)))}</div>)}
       {renderGroup("模型管理", <>
       <div className="jasna-model-management">
-        {["SD 1.5", "BasicVSR++", "LTX"].map(name => {
+        {(props.imageOnly?["SD 1.5"]:["SD 1.5", "BasicVSR++", "LTX"]).map(name => {
           const model = models?.models.find(item => item.name === name);
           return <div className="jasna-model-record" key={name}>
             <div className="jasna-model-record-heading"><strong>{name}</strong>{installChip(model ? model.installed ? "已安装" : "缺少文件" : "未检查")}
@@ -364,7 +369,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
           </div>;
         })}
         <div className="jasna-model-management-actions"><button type="button" className="unity-btn" disabled={busy || !loaded || checkingModels} aria-busy={checkingModels} onClick={() => void refreshModels(true)}>{checkingModels ? "检查中…" : "检查模型"}</button><button type="button" className="unity-btn" disabled={busy} onClick={() => openOfficial(config.executable)}>官方模型管理</button>
-          <span className="hint">下载文件放入对应位置后，点击检查模型。SD 1.5 与 LTX 的使用需由官方程序验证许可证。</span>
+          <span className="hint">下载文件放入对应位置后，点击检查模型。{props.imageOnly?"SD 1.5":"SD 1.5 与 LTX"}的使用需由官方程序验证许可证。</span>
         </div>
       </div>
       {modelError && <p className="jasna-field-error" role="alert">{modelError}</p>}
@@ -381,7 +386,8 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
 }
 
 export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
-  const {options,view,tab,setView,setTab,readOnly=false,preset}=props;
+  const {options,view,setView,setTab,readOnly=false,preset}=props;
+  const tab=parameterTabs(view,props.imageOnly).includes(props.tab)?props.tab:"图片";
   const importInput=useRef<HTMLInputElement>(null);
   const [importing,setImporting]=useState(false);
   const busy=readOnly || !!props.busy || importing;
@@ -417,7 +423,7 @@ export function JasnaConfigurationPanel(props:JasnaConfigurationProps) {
     </> : <div className="jasna-preset-bar"><strong>历史配置</strong><span>只读</span></div>}
 
             <div className="jasna-tabbar">
-            <div className="jasna-tabs" role="tablist" aria-label="参数分类">{jasnaTabs.filter(name => view !== "simple" || name !== "检测").map(name => <button key={name} type="button" role="tab" id={numericId + "-tab-" + name} aria-controls={numericId + "-panel"} aria-selected={tab === name}
+            <div className="jasna-tabs" role="tablist" aria-label="参数分类">{parameterTabs(view,props.imageOnly).map(name => <button key={name} type="button" role="tab" id={numericId + "-tab-" + name} aria-controls={numericId + "-panel"} aria-selected={tab === name}
               onClick={() => setTab(name)}>{name}</button>)}</div>
             <div className="jasna-view-bar" role="group" aria-label="参数显示级别">{([["simple","简洁"],["advanced","高级"],["expert","专家"]] as const).map(([level,label]) => <button type="button" className="unity-btn" key={level} aria-pressed={view === level} onClick={() => { setView(level);if (!readOnly && !preset?.temporary) localStorage.setItem("llmchat-jasna-view",level);if(level === "simple" && tab === "检测")setTab("模型"); }}>{label}</button>)}{renderInfo("参数显示级别", "简洁显示主要选择，高级显示更多功能，专家包含速度与排障配置。隐藏参数仍保留并按任务适用条件生效。", "简洁、高级、专家", "专家", false)}</div>
             </div>

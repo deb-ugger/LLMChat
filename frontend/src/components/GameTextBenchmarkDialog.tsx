@@ -1374,7 +1374,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
          <span className="game-benchmark-record-meta">
            {date && <time dateTime={task.firstTime}>{new Date(task.firstTime).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" })}</time>}
            {canCompare || taskStep === "jasna" ? <span className={taskStep === "jasna" ? "jasna-record-result-link" : "game-benchmark-record-compare"}>
-             {date && " · "}<button type="button" onClick={event => { event.preventDefault();event.stopPropagation();openComparison(); }}>{taskStep === "jasna" ? "查看结果" : "打开对照"}</button>
+             {date && taskStep !== "jasna" && " · "}<button type="button" className={taskStep === "jasna"?"jasna-record-result-button":undefined} onClick={event => { event.preventDefault();event.stopPropagation();openComparison(); }}>{taskStep === "jasna" ? "查看结果" : "打开对照"}</button>
            </span> : <span>{date && " · "}{incomplete ? "已停止" : "查看记录"}</span>}
          </span>
        </span>

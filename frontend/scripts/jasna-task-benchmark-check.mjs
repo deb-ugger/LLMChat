@@ -8,8 +8,21 @@ const sourceRoot=fileURLToPath(new URL("../src",import.meta.url));
 const {chromium}=createRequire(import.meta.url)(process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT);
 const browser=await chromium.launch({executablePath:process.env.IMAGE_BROWSER_TEST_EXECUTABLE,headless:true});
 const errors=[];
+const imageScopes=new Set(['common','image','folder']);
+const nonImageFlags=new Set(JSON.parse(readFileSync(new URL('../src/jasnaCliOptions.json',import.meta.url),'utf8')).filter(field=>!imageScopes.has(field.scope)).map(field=>field.flag));
+async function checkImageConfiguration(surface){
+  assert.equal(await surface.getByRole('tab',{name:'放大',exact:true}).count(),0);
+  const tabs=await surface.getByRole('tablist',{name:'参数分类',exact:true}).getByRole('tab').allTextContents();
+  for(const name of tabs){await surface.getByRole('tab',{name,exact:true}).click();
+    const fields=await surface.locator('[data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli));
+    assert.ok(fields.every(flag=>!nonImageFlags.has(flag)),'image configurations exclude video, streaming and benchmark parameters in '+name);
+    assert.equal(await surface.locator('.jasna-type-block-video').count(),0);
+    assert.equal(await surface.getByRole('radiogroup',{name:'模型类型',exact:true}).count(),0);
+  }
+  await surface.getByRole('tab',{name:'图片',exact:true}).click();
+}
 async function openFixture(bundle,settings={}){
-  const context=await browser.newContext({viewport:{width:1920,height:1080}});
+  const context=await browser.newContext({viewport:{width:1920,height:1080},deviceScaleFactor:settings.deviceScaleFactor??1});
   const css=bundle.outputFiles.find(file=>file.path.endsWith('.css'))?.text||'';
   const html='<style>'+css+'\n*{box-sizing:border-box}body{margin:0;background:var(--bg-app);color:var(--text)}#root{height:100vh}</style><div id="root"></div>';
   await context.route('http://localhost:14283/**',route=>route.fulfill({contentType:'text/html',body:html}));
@@ -175,6 +188,7 @@ try{
   const originalRuntime=await page.evaluate(()=>{const runtime=JSON.stringify({executable:'E:/original/jasna.exe',python:'D:/original/python.exe',outputDirectory:'E:/original-output'});localStorage.setItem('llmchat-jasna-config',runtime);localStorage.setItem('llmchat-jasna-view','advanced');localStorage.setItem('llmchat-jasna-presets',JSON.stringify({selected:'default',presets:[{id:'original',name:'原有预设',options:{steps:40,strength:.6,seed:444,model:'basicvsrpp',secondary:'none'}}]}));return runtime;});
   const originalPresets=await page.evaluate(()=>localStorage.getItem('llmchat-jasna-presets'));
   const first=await configWindow();assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'0');
+  await checkImageConfiguration(first);
   assert.equal(await first.getByRole('button',{name:'保存预设',exact:true}).count(),0);assert.equal(await first.getByRole('button',{name:'删除预设',exact:true}).count(),0);
   await first.getByRole('combobox',{name:'预设',exact:true}).selectOption('original');assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'444');
   await first.getByRole('button',{name:'简洁',exact:true}).click();await first.getByRole('button',{name:'专家',exact:true}).click();
@@ -244,7 +258,7 @@ try{
   assert.deepEqual(errors,[]);await context.close();
   realQueue=true;
   const queuedUi=await build(uiOptions);
-  ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels}));
+  ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels,deviceScaleFactor:1.25}));
   await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'返回配置',exact:true}).click();
   await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
   await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
@@ -293,7 +307,9 @@ try{
   await record.locator(':scope > summary').click();
   assert.equal(await record.locator('.game-benchmark-record-runs > details').count(),0,'Jasna archives do not expand one card per configuration');
   assert.equal(await record.getByRole('button',{name:'查看结果',exact:true}).count(),1);
-  if(process.env.JASNA_COMPARISON_VISUAL)console.log('IMAGE:'+(await record.screenshot({type:'jpeg',quality:45})).toString('base64'));
+  const entryStyle=await record.getByRole('button',{name:'查看结果',exact:true}).evaluate(button=>({height:button.getBoundingClientRect().height,background:getComputedStyle(button).backgroundColor,color:getComputedStyle(button).color}));
+  assert.ok(entryStyle.height>=36&&entryStyle.background!=='rgba(0, 0, 0, 0)'&&entryStyle.background!==entryStyle.color,'the result entry is a visible filled button');
+  if(process.env.JASNA_COMPARISON_VISUAL||process.env.JASNA_ADAPTIVE_VISUAL)console.log('IMAGE:'+(await record.screenshot({type:'jpeg',quality:45})).toString('base64'));
   const resultReady=page.waitForEvent('popup');await record.getByRole('button',{name:'查看结果',exact:true}).click();
   const resultPage=await resultReady;resultPage.on('pageerror',error=>errors.push(error.message));await resultPage.waitForLoadState();await resultPage.evaluate(pixels=>window.fixtureSettings={pixels},core.pixels);
   await resultPage.addScriptTag({content:queuedUi.outputFiles.find(file=>file.path.endsWith('.js')).text});
@@ -309,6 +325,7 @@ try{
   await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
   await comparisonCards.nth(1).getByRole('button',{name:'配置',exact:true}).click();
   assert.equal(await resultPage.getByRole('region',{name:'配置与耗时',exact:true}).getByRole('textbox',{name:'种子',exact:true}).isDisabled(),true,'result configurations use the shared read-only form');
+  await checkImageConfiguration(resultPage.getByRole('region',{name:'配置与耗时',exact:true}));
   await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
   const zoomBefore=await original.getByRole('button',{name:'恢复原始比例',exact:true}).innerText();await original.getByRole('button',{name:'放大图片',exact:true}).click();assert.notEqual(await original.getByRole('button',{name:'恢复原始比例',exact:true}).innerText(),zoomBefore);
   await original.getByRole('button',{name:'恢复原始比例',exact:true}).click();await original.getByRole('group',{name:'画布导航',exact:true}).waitFor({state:'visible'});
@@ -322,7 +339,7 @@ try{
   await page.evaluate(base=>{
     const samples=Array.from({length:60},(_,i)=>({id:'many-'+i,file:'photo-'+String(i+1).padStart(2,'0')+'.png',width:960,height:640,sourceHash:'hash-'+i,category:'测试',checked:true}));
     localStorage.setItem('llmchat-benchmark-images:many-images',JSON.stringify(samples));
-    const runs=['A','B'].map((name,index)=>({...base,label:'配置 '+name,round:1,performance:{...base.performance,taskId:'many-'+name,benchmark:{...base.performance.benchmark,queueId:'many-images',batchIndex:index}}}));
+    const runs=['A','B','C','D','E','F','G'].map((name,index)=>({...base,label:'配置 '+name,round:1,performance:{...base.performance,taskId:'many-'+name,benchmark:{...base.performance.benchmark,queueId:'many-images',batchIndex:index}}}));
     runs.forEach(run=>localStorage.setItem('llmchat-benchmark-images:many-images:'+run.performance.taskId,JSON.stringify(Object.fromEntries(samples.map((sample,i)=>[i,{category:'完成',status:'完成',inputPath:'E:/original/'+sample.file,outputs:['E:/generated/'+run.label+'/'+sample.file],seed:111}])))));
     return window.openResultWindow({kind:'benchmark-review',queueId:'many-images',jasnaRuns:runs,step:'jasna',label:'多图对照',itemUnit:'张'});
   },archived[0]);
@@ -330,7 +347,24 @@ try{
   assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'the batch result window is reused');
   await resultPage.getByRole('button',{name:'下一页图片',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),12);
   await resultPage.getByRole('searchbox',{name:'查找图片',exact:true}).fill('photo-60');assert.equal(await resultList.getByRole('option').count(),1);await resultList.getByRole('option').getByRole('button').click();
-  await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 60/).waitFor();assert.equal(await comparisonCards.count(),3,'only the selected image and its configurations are mounted');
+  await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 60/).waitFor();assert.equal(await comparisonCards.count(),8,'only the selected image and its configurations are mounted');
+  const smallCardHeight=await original.evaluate(element=>element.getBoundingClientRect().height);
+  await resultPage.setViewportSize({width:2032,height:1078});
+  await resultPage.waitForFunction(small=>document.querySelector('.jasna-comparison-card').getBoundingClientRect().height>small+50,smallCardHeight);
+  assert.ok(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>element.scrollHeight<=element.clientHeight+2),'a maximized window uses its height for the entire comparison grid');
+  await resultPage.waitForFunction(()=>document.querySelectorAll('.jasna-comparison-card .image-canvas-stage > img').length===8);
+  await resultPage.waitForFunction(()=>[...document.querySelectorAll('.jasna-comparison-card')].every(card=>{const frame=card.querySelector('.image-canvas-viewer-frame').getBoundingClientRect(),img=card.querySelector('.image-canvas-stage > img').getBoundingClientRect();return img.width<=frame.width+2&&img.height<=frame.height+2&&Math.max(img.width/frame.width,img.height/frame.height)>.85;}));
+  const fitting=await resultPage.locator('.jasna-comparison-card').evaluateAll(cards=>cards.map(card=>{
+    const outer=card.getBoundingClientRect(),frame=card.querySelector('.image-canvas-viewer-frame').getBoundingClientRect(),image=card.querySelector('.image-canvas-stage > img').getBoundingClientRect();
+    return {inside:frame.left>=outer.left&&frame.right<=outer.right+1&&frame.bottom<=outer.bottom,fill:Math.max(image.width/frame.width,image.height/frame.height)};
+  }));assert.ok(fitting.every(item=>item.inside&&item.fill>.85),'all canvases remain bounded and fit their available space at 125% display scaling');
+  assert.ok(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>element.getBoundingClientRect().bottom<=innerHeight+1));
+  if(process.env.JASNA_ADAPTIVE_VISUAL){
+    const capture=await resultPage.screenshot({type:'jpeg',quality:40});
+    const preview=await resultPage.evaluate(async url=>{const img=new Image();img.src=url;await img.decode();const canvas=document.createElement('canvas');canvas.width=Math.round(img.width/2);canvas.height=Math.round(img.height/2);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.65);},'data:image/jpeg;base64,'+capture.toString('base64'));
+    console.log('IMAGE:'+preview.split(',')[1]);
+  }
+  await resultPage.setViewportSize({width:1180,height:800});
   await page.evaluate(base=>{
     localStorage.setItem('llmchat-benchmark-images:failed-result',JSON.stringify([{id:'failed',file:'failed.png',width:960,height:640,sourceHash:'failed',category:'测试',checked:true,boxes:[[50,60,170,200]]}]));
     localStorage.setItem('llmchat-benchmark-images:failed-result:run',JSON.stringify({0:{status:'失败',category:'Jasna 失败',reason:'模型处理失败',inputPath:'E:/original.png',seed:111}}));

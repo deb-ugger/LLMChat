@@ -126,7 +126,7 @@ export function JasnaSchemeConfigurationWindow() {
       </div>
     </header>
     <section className="jasna-params jasna-history-configuration" aria-label="Jasna 测试参数">
-      {loaded&&<JasnaConfigurationPanel options={options} loaded={loaded} busy={pending} view={view} tab={tab} setView={setView} setTab={setTab} setOptions={setOptions} numericId={numericId}
+      {loaded&&<JasnaConfigurationPanel options={options} imageOnly loaded={loaded} busy={pending} view={view} tab={tab} setView={setView} setTab={setTab} setOptions={setOptions} numericId={numericId}
         drafts={drafts} errors={errors} cliErrors={cliErrors} setCliErrors={setCliErrors} editNumber={editNumber} finishNumber={finishNumber} changeCli={changeCli} finishCliNumber={finishCliNumber}
         config={config} models={models} modelError={modelError} checkingModels={checkingModels} refreshModels={refreshModels}
         preset={{store:presetStore,name:presetName,temporary:!!jasnaSchemeScope,onName:setPresetName,onImport:setPresetStore,onSelect:id=>{apply(jasnaPresetOptions(presetStore,id));const next={...presetStore,selected:id};if(!jasnaSchemeScope)writeJasnaPresets(next);setPresetStore(next);},

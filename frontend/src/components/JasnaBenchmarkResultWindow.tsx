@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../api";
 import type { GameBenchmarkReviewSetup } from "../gameAuxWindows";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
@@ -14,6 +14,7 @@ import type { JasnaTab } from "../jasnaLayout";
 import type { JasnaView } from "../jasna";
 import { showAppNotice } from "./AppNotice";
 import { JasnaMaskOverlay } from "./JasnaMaskOverlay";
+import { jasnaComparisonLayout } from "./jasnaComparisonLayout";
 import "./jasnaBenchmarkFields.css";
 import "../styles/jasna.css";
 
@@ -34,7 +35,7 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
     })().catch(error=>{if(live)setLoadError("图片读取失败："+String(error));});
     return()=>{live=false;if(url)URL.revokeObjectURL(url);};
   },[path]);
-  const canvas=useImageCanvasScroll({width:picture?.width??sample.width,height:picture?.height??sample.height,src:picture?.url,fitMax:1,resetKey:path});
+  const canvas=useImageCanvasScroll({width:picture?.width??sample.width,height:picture?.height??sample.height,src:picture?.url,fitMax:8,maxZoom:8,fitInsetX:16,fitInsetY:16,resetKey:path});
   return <article className="jasna-comparison-card" aria-label={title} data-kind={original?"original":"generated"}>
     <header><div><strong>{title}</strong>{subtitle&&<span className="hint">{subtitle}</span>}</div>
       {onParameters&&<button type="button" className="unity-btn" onClick={onParameters}>配置</button>}
@@ -76,6 +77,13 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   const images=useMemo(()=>buildJasnaImageComparisons(archives??[]),[archives]);
   const filtered=useMemo(()=>images.filter(image=>nameOf(image.sample.file).toLowerCase().includes(search.toLowerCase())),[images,search]);
   const active=filtered.find(image=>image.id===selected)??filtered[0],activeIndex=filtered.findIndex(image=>image.id===active?.id);
+  const grid=useRef<HTMLDivElement>(null),[gridSize,setGridSize]=useState({width:0,height:0});
+  useLayoutEffect(()=>{
+    const element=grid.current;if(!element)return;
+    const measure=()=>{const width=Math.max(0,element.clientWidth-24),height=Math.max(0,element.clientHeight-24);setGridSize(previous=>previous.width===width&&previous.height===height?previous:{width,height});};
+    measure();const observer=new ResizeObserver(measure);observer.observe(element);return()=>observer.disconnect();
+  },[active?.id,!!configuration]);
+  const layout=jasnaComparisonLayout(gridSize.width,gridSize.height,1+(active?.results.length??0),active?active.sample.width/active.sample.height:1);
   const pages=Math.max(1,Math.ceil(filtered.length/48)),currentPage=Math.min(page,pages-1),shown=filtered.slice(currentPage*48,(currentPage+1)*48);
   const split=useDatasetListSplit(!!images.length,{storageKey:"llmchat-jasna-result-list-width",defaultWidth:260,minWidth:180,reserveDetail:360,dividerLabel:"调整结果列表宽度",resetTooltip:"拖动调整结果列表宽度；双击恢复260px"});
   const config=configuration?.run.performance.benchmark?.config as BenchmarkConfig|undefined;
@@ -103,9 +111,9 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
       </div></header>
       {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="unity-btn" onClick={()=>setConfiguration(undefined)}>返回对照</button></header>
         <p>状态 {configuration.run.status} · 整轮耗时 {gameDuration(configuration.run.performance.elapsedMs)} · 完成 {configuration.run.translated}/{configuration.run.selected}</p>
-        {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
+        {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
         {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
-      </section>:active&&<div className="jasna-comparison-grid">
+      </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
         <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks}/>
         {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks}
           subtitle={`${result.outcome?.status??result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
