@@ -61,6 +61,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const [presetName, setPresetName] = useState("");
   const [models, setModels] = useState<JasnaModelStatus>();
   const [modelError, setModelError] = useState("");
+  const [checkingModels, setCheckingModels] = useState(false);
+  const modelCheck = useRef(0);
   const [imageWorkbench, setImageWorkbench] = useState(false);
   const [decision, setDecision] = useState<{ text: string; resolve: (answer: "start_over" | "skip" | "cancel") => void }>();
   const [options, setOptions] = useState<JasnaOptions>(() => {
@@ -400,12 +402,28 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   }
   function modelStatus(name: string) {
     const model = models?.models.find(item => item.name === name);
-    return modelError || (model ? name + (model.installed ? " · 文件已安装" : " · 缺少：" + model.missing.join("、")) : name + " · 尚未检查");
+    return model ? name + (model.installed ? " · 文件已安装" : " · 缺少：" + model.missing.join("、")) : name + " · 尚未检查";
   }
-  async function refreshModels() {
-    setModelError("");
-    try { setModels(await inspectJasnaModels(config, options)); }
-    catch (error) { setModelError("模型检查失败：" + String(error)); }
+  async function refreshModels(notify = false) {
+    const check = ++modelCheck.current;
+    setCheckingModels(true); setModelError("");
+    try {
+      const result = await inspectJasnaModels(config, options);
+      if (check !== modelCheck.current) return;
+      setModels(result);
+      if (notify) {
+        const missing = result.models.filter(model => !model.installed).map(model => model.name);
+        showAppNotice(missing.length ? "模型检查完成：" + missing.join("、") + " 缺少文件，请查看左侧清单。"
+          : "模型检查完成：" + result.models.length + " 项模型文件均已安装。", missing.length ? "error" : "success");
+      }
+    } catch (error) {
+      if (check !== modelCheck.current) return;
+      const reason = "模型检查失败：" + (error instanceof Error ? error.message : String(error));
+      setModels(undefined); setModelError(reason);
+      if (notify) showAppNotice(reason, "error");
+    } finally {
+      if (check === modelCheck.current) setCheckingModels(false);
+    }
   }
   function applyPreset(id: string) {
     try {
@@ -562,7 +580,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     return <section className="jasna-official-section">
       <div className="jasna-fields">{otherFields.filter(field => jasnaFieldPlacement(field).scope === "common").map(renderCli)}</div>
       {renderSelect("输出位置", jasnaOfficialHint("output_location")! + "\n指定目录在 Jasna 设置中长期保存。", options.sameAsInput ? "input" : "directory", [["directory","指定目录"],["input","与输入相同"]], value => setOptions(previous => ({ ...previous,sameAsInput:value === "input" })))}
-      <h3>模型管理</h3><div className="jasna-model-status-row"><span>{modelStatus("SD 1.5")}<br/>{modelStatus("BasicVSR++")}<br/>{modelStatus("LTX")}</span><button type="button" className="unity-btn" disabled={busy || !loaded} onClick={() => void refreshModels()}>检查模型</button><button type="button" className="unity-btn" disabled={busy} onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div>
+      <h3>模型管理</h3><div className="jasna-model-status-row"><span>{modelStatus("SD 1.5")}<br/>{modelStatus("BasicVSR++")}<br/>{modelStatus("LTX")}</span><button type="button" className="unity-btn" disabled={busy || !loaded || checkingModels} aria-busy={checkingModels} onClick={() => void refreshModels(true)}>{checkingModels ? "检查中…" : "检查模型"}</button><button type="button" className="unity-btn" disabled={busy} onClick={() => void api.openPath(config.executable).catch(error => showAppNotice(String(error), "error"))}>官方模型管理</button></div>
+      {modelError && <p className="jasna-field-error" role="alert">{modelError}</p>}
       {(["video", "image"] as const).map(type => {
         const fields = otherFields.filter(field => jasnaFieldPlacement(field).scope === type);
         return fields.length ? <div key={type}>{renderTypeBlock(type, <div className="jasna-fields">{fields.map(renderCli)}</div>)}</div> : null;
