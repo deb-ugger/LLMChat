@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {build} from "esbuild";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
@@ -20,6 +21,8 @@ async function openFixture(bundle,settings={}){
 }
 try{
   const unit=await build({stdin:{resolveDir:sourceRoot,loader:'ts',contents:'import * as tasks from "./benchmark/jasnaBenchmark";window.tasks=tasks;'},bundle:true,write:false,platform:'browser',format:'iife',outfile:'fixture.js',plugins:[{name:'native-task',setup(b){
+    b.onResolve({filter:/^@tauri-apps\/api\/core$/},()=>({path:'core',namespace:'artifact-fixture'}));
+    b.onLoad({filter:/.*/,namespace:'artifact-fixture'},()=>({loader:'js',contents:'export const isTauri=()=>true;export const invoke=async(cmd,args)=>{window.fileWrites.push({cmd,...args});};'}));
     b.onResolve({filter:/^@techstark\/opencv-js$/},()=>({path:"opencv",namespace:"opencv-fixture"}));
     b.onLoad({filter:/.*/,namespace:"opencv-fixture"},()=>({loader:"js",contents:"export default {};"}));
     b.onLoad({filter:/[\\/]localDocFile\.ts$/},()=>({loader:'ts',contents:'export async function readFileBytes(path){const bytes=window.files.get(path);if(!bytes)throw Error("missing "+path);return bytes;}' }));
@@ -32,11 +35,12 @@ try{
   const core=await page.evaluate(async()=>{
     const canvas=document.createElement('canvas');canvas.width=960;canvas.height=640;const paint=canvas.getContext('2d');paint.fillStyle='#d8e4e9';paint.fillRect(0,0,960,640);paint.fillStyle='#526f72';paint.beginPath();paint.moveTo(0,420);paint.lineTo(310,180);paint.lineTo(610,460);paint.lineTo(800,290);paint.lineTo(960,390);paint.lineTo(960,640);paint.lineTo(0,640);paint.fill();paint.fillStyle='#c19b64';paint.fillRect(100,510,760,26);
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),bytes=await blob.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
-    window.files=new Map([['E:/set/images/'+hash+'.png',bytes],['E:/extra.png',bytes]]);window.calls=[];window.cancelled=[];
-    const image={id:hash,file:'dataset.png',name:'dataset.png',sourceHash:hash,width:8,height:6,selected:true,regions:[]};
+    window.files=new Map([['E:/set/images/'+hash+'.png',bytes],['E:/extra.png',bytes]]);window.calls=[];window.cancelled=[];window.fileWrites=[];
+    const image={id:hash,file:'dataset.png',name:'dataset.png',sourceHash:hash,width:8,height:6,selected:true,regions:[],annotation:{mosaic:{boxes:[[1,1,6,5]]}}};
     const dataset={images:[image],project:{root:'E:/set/'},read:async()=>blob};
     const input=await window.tasks.prepareJasnaBenchmarkInputs(dataset,['E:/set/images/'+hash+'.png','E:/extra.png'],0);
     const limited=await window.tasks.prepareJasnaBenchmarkInputs(dataset,['E:/extra.png'],1);
+    const subset=await window.tasks.prepareJasnaBenchmarkInputs({...dataset,images:[image,{...image,id:'not-selected',sourceHash:'f'.repeat(64)}]},['E:/set/images/'+hash+'.png'],0);
     let changed=false;window.files.set('E:/extra.png',new Uint8Array([1,2]).buffer);try{await input.read(input.images[1],new AbortController().signal);}catch(error){changed=error.message.includes('内容已更换');}window.files.set('E:/extra.png',bytes);
     window.nativeConfig={executable:'E:/Jasna/jasna.exe',python:'D:/python.exe',stateDirectory:'E:/state',outputDirectory:'E:/user-output'};
     const config={id:'one',label:'A',jasna:{options:{steps:30,strength:.5,seed:111,model:'basicvsrpp',secondary:'none',sameAsInput:true,cli:{'--sd15-variants':'2','--sd15-seed':'7','--working-directory':'D:/shared'}}}};
@@ -46,9 +50,14 @@ try{
     window.failSecond=true;const failures=await run(config,{},'scope',()=>{},'run-three');window.failSecond=false;
     window.abortNative=true;window.controller=new AbortController();const partial=[];let aborted=false;try{await window.tasks.runJasnaBenchmark(input,'queue-one',window.controller.signal,()=>{})(config,{},'scope',(id,row)=>partial.push(row),'run-four');}catch(error){aborted=error.name==='AbortError';}
     const standalone=window.tasks.createStandaloneJasnaBenchmark(()=>{});
-    return {count:input.images.length,limited:limited.images.length,changed,first,failures,outcomes,calls:window.calls,unchanged:config.jasna.options,aborted,partial:partial.length,cancelled:window.cancelled.length,standalone:{scope:standalone.scope,part:standalone.initialPart,selected:standalone.getWorkload().selected.length},pixels:Array.from(new Uint8Array(bytes))};
+    return {count:input.images.length,limited:limited.images.length,subset:subset.images.length,writes:window.fileWrites,changed,first,failures,outcomes,calls:window.calls,unchanged:config.jasna.options,aborted,partial:partial.length,cancelled:window.cancelled.length,standalone:{scope:standalone.scope,part:standalone.initialPart,selected:standalone.getWorkload().selected.length},pixels:Array.from(new Uint8Array(bytes))};
   });
   assert.equal(core.count,2);assert.equal(core.limited,1);assert.ok(core.changed);assert.equal(core.first.translated,2);assert.equal(core.first.failed,0);
+  assert.equal(core.subset,1,'dataset loading must preserve the selected subset');assert.deepEqual(core.calls[0].jobs[0].imageRegions,[[1,1,6,5]]);
+  assert.equal(core.outcomes[0].log,'done');assert.equal(core.calls[0].jobs.length,2,'all images in a configuration use one batch call');
+  const savedRuns=core.writes.filter(write=>write.path.endsWith('/run.json')).map(write=>JSON.parse(new TextDecoder().decode(new Uint8Array(write.contents))));
+  const completedRun=savedRuns.find(run=>run.status==='done');assert.equal(completedRun.images.length,2);assert.equal(completedRun.configuration.seed,111);assert.ok(completedRun.elapsedMs>=0);assert.ok(savedRuns.some(run=>run.status==='stopped'));
+  assert.ok(core.writes.some(write=>write.path.endsWith('/official.log')));
   assert.equal(core.outcomes[0].outputs.length,2);assert.equal(core.calls[0].options.sameAsInput,false);assert.equal(core.calls[0].options.cli['--working-directory'],undefined);
   assert.equal(core.calls[0].options.cli['--sd15-seed'],undefined);assert.equal(core.calls[0].options.seed,111,'the edited task seed overrides stale CLI seed values');
   assert.equal(core.unchanged.sameAsInput,true);assert.equal(core.unchanged.cli['--working-directory'],'D:/shared');
@@ -139,7 +148,12 @@ try{
   }
   await page.getByRole('button',{name:'返回配置',exact:true}).click();
   assert.equal(await page.getByRole('region',{name:'Jasna 图片工作区'}).count(),0);
+  const originalRuntime=await page.evaluate(()=>{const runtime=JSON.stringify({executable:'E:/original/jasna.exe',python:'D:/original/python.exe',outputDirectory:'E:/original-output'});localStorage.setItem('llmchat-jasna-config',runtime);localStorage.setItem('llmchat-jasna-view','advanced');localStorage.setItem('llmchat-jasna-presets',JSON.stringify({selected:'default',presets:[{id:'original',name:'原有预设',options:{steps:40,strength:.6,seed:444,model:'basicvsrpp',secondary:'none'}}]}));return runtime;});
+  const originalPresets=await page.evaluate(()=>localStorage.getItem('llmchat-jasna-presets'));
   const first=await configWindow();assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'0');
+  assert.equal(await first.getByRole('button',{name:'保存预设',exact:true}).count(),0);assert.equal(await first.getByRole('button',{name:'删除预设',exact:true}).count(),0);
+  await first.getByRole('combobox',{name:'预设',exact:true}).selectOption('original');assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'444');
+  await first.getByRole('button',{name:'简洁',exact:true}).click();await first.getByRole('button',{name:'专家',exact:true}).click();
   await page.locator('.game-benchmark-page').evaluate(element=>{element.classList.remove('game-benchmark-browser-fallback');Object.assign(element.style,{position:'fixed',inset:'0',transform:'none',width:'100vw',height:'100dvh'});});
   const positions=await page.locator('.game-benchmark-columns > section').evaluateAll(elements=>elements.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y})));
   assert.equal(positions.length,3);assert.ok(positions[0].x<positions[1].x&&positions[1].x<positions[2].x,'the current task queue stays between configuration and test records');
@@ -170,8 +184,11 @@ try{
   await second.getByRole('slider',{name:'变体数量',exact:true}).evaluate(input=>{input.value='2';input.dispatchEvent(new Event('input',{bubbles:true}));});await second.getByRole('slider',{name:'变体数量',exact:true}).press('Tab');
   await second.getByRole('button',{name:'保存配置',exact:true}).click();
   await page.getByText(/种子 222/).waitFor();assert.equal(await page.evaluate(()=>window.defaultSaved),false,'task configuration never modifies the scheme-test host');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-config')),originalRuntime,'saving a task must not overwrite global program settings');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-presets')),originalPresets,'selecting a preset for a task must not mutate saved presets or their selection');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-view')),'advanced');
   await page.getByRole('spinbutton',{name:'循环轮次',exact:true}).fill('2');await page.getByRole('button',{name:'加入队列',exact:true}).click();
-  const queued=await page.evaluate(()=>window.enqueued[0]);assert.equal(queued.step,'jasna');assert.equal(queued.rounds,2);assert.equal(queued.sampleSetPath,undefined);assert.deepEqual(queued.imagePaths,['E:/fixture/images/'+ '1'.repeat(64)+'.png','E:/extra.png']);assert.deepEqual(queued.configs.map(c=>c.jasna.options.seed),[111,222]);
+  const queued=await page.evaluate(()=>window.enqueued[0]);assert.equal(queued.step,'jasna');assert.equal(queued.rounds,2);assert.equal(queued.sampleSetPath,'fixture-dataset');assert.deepEqual(queued.imagePaths,['E:/fixture/images/'+ '1'.repeat(64)+'.png','E:/extra.png']);assert.deepEqual(queued.configs.map(c=>c.jasna.options.seed),[111,222]);
   assert.equal(queued.configs[1].jasna.options.cli['--sd15-variants'],'2','task configuration supports multiple variants without changing scheme-test restrictions');
   if(process.env.JASNA_TASK_VISUAL){
     console.log('IMAGE:'+(await page.screenshot({type:'jpeg',quality:45})).toString('base64'));
@@ -183,7 +200,19 @@ try{
   await first.close();await second.close();await context.close();
   ({page,context}=await openFixture(ui,{standalone:true,pixels:core.pixels}));await page.getByRole('button',{name:'配置 Jasna',exact:true}).waitFor();assert.equal(await page.getByRole('combobox',{name:'步骤',exact:true}).inputValue(),'jasna');
   await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'加入队列',exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.enqueued[0].scope),'jasna-test-tasks');assert.deepEqual(errors,[]);await context.close();
+  assert.equal(await page.evaluate(()=>window.enqueued[0].scope),'jasna-test-tasks');
+  await page.getByRole('button',{name:'返回配置',exact:true}).click();
+  await page.getByRole('button',{name:'更多 ▾',exact:true}).click();await page.getByRole('button',{name:'导入配置单',exact:true}).waitFor({state:'visible'});
+  const importFile=readFileSync(new URL('../../docs/presets/jasna-image-tests-v1.json',import.meta.url));
+  await page.locator('input[aria-label="测试配置文件"]').setInputFiles({name:'jasna-image-tests-v1.json',mimeType:'application/json',buffer:importFile});
+  await page.waitForFunction(()=>document.querySelectorAll('.game-benchmark-config-list li').length===7);
+  assert.equal(await page.evaluate(()=>window.enqueued.length),1,'importing presets does not start or enqueue a task');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-presets')),null,'task import does not write global presets');
+  await page.getByRole('button',{name:'加入队列',exact:true}).click();
+  const importedTask=await page.evaluate(()=>window.enqueued[1]);assert.equal(importedTask.configs.length,7);assert.deepEqual(importedTask.imagePaths,['E:/extra.png']);
+  assert.deepEqual(importedTask.configs.map(config=>config.jasna.options.preprocess.mode),['none','none','none','regions','regions','regions','tiles']);
+  assert.equal(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error').length),0);
+  assert.deepEqual(errors,[]);await context.close();
   realQueue=true;
   const queuedUi=await build(uiOptions);
   ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels}));

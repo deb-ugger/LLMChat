@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { defaultJasnaOptions, loadJasnaConfig, saveJasnaConfig } from "../jasna";
+import { defaultJasnaOptions, loadJasnaConfig } from "../jasna";
 import { openJasnaSchemeConfiguration, useJasnaSchemeHost } from "../jasnaSchemeConfiguration";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
 import { readImageBenchmarkDetails, type ImageBenchmarkDetails } from "../benchmark/imageBenchmarkHistory";
@@ -11,7 +11,7 @@ import "./jasnaBenchmarkFields.css";
 
 function ConfigHost({ config, locked, scope, onChange }: { config: BenchmarkConfig; locked: boolean; scope: string; onChange: (id: string, value: NonNullable<BenchmarkConfig["jasna"]>) => void }) {
   useJasnaSchemeHost({ load: async () => ({ options: structuredClone(config.jasna?.options ?? defaultJasnaOptions), config: config.jasna?.config ?? await loadJasnaConfig() }),
-    save: value => { if (locked) throw new Error("当前配置已经开始运行，不能修改"); saveJasnaConfig(value.config); onChange(config.id, structuredClone(value)); } }, scope);
+    save: value => { if (locked) throw new Error("当前配置已经开始运行，不能修改"); onChange(config.id, structuredClone(value)); } }, scope);
   return null;
 }
 export function JasnaBenchmarkConfigHosts({ configs, locked, started, context, onChange }: {

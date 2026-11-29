@@ -96,18 +96,22 @@ function importedOptions(raw: unknown): JasnaOptions {
   return options;
 }
 
-/** Validate the whole file before persisting; importing never switches the active form. */
-export function importJasnaPresets(raw: unknown, store: JasnaPresetStore): { store: JasnaPresetStore; added: number; skipped: number } {
+export function readJasnaPresetFile(raw: unknown): Pick<JasnaPreset, "name" | "options">[] {
   const file = presetObject(raw);
   if (file.format !== "llmchat-jasna-presets" || file.version !== 1 || !Array.isArray(file.presets) || !file.presets.length)
     throw new Error("请选择 LLMChat Jasna 预设文件（版本 1）");
-  const incoming = file.presets.map((raw, index) => {
+  return file.presets.map((raw, index) => {
     try {
       const preset = presetObject(raw), name = typeof preset.name === "string" ? preset.name.trim() : "";
       if (!name || name === "Default" || name === "默认") throw new Error("预设名称无效");
       return { name, options: importedOptions(preset.options) };
     } catch (error) { throw new Error("第 " + (index + 1) + " 个预设：" + (error instanceof Error ? error.message : String(error))); }
   });
+}
+
+/** Validate the whole file before persisting; importing never switches the active form. */
+export function importJasnaPresets(raw: unknown, store: JasnaPresetStore): { store: JasnaPresetStore; added: number; skipped: number } {
+  const incoming = readJasnaPresetFile(raw);
   const presets = [...store.presets];
   let skipped = 0;
   for (const item of incoming) {

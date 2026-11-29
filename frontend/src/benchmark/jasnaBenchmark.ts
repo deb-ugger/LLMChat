@@ -1,4 +1,5 @@
 import { loadJasnaConfig, processJasnaBatch, cancelJasna, type JasnaConfig, type JasnaBatchOutcome } from "../jasna";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readFileBytes } from "../localDocFile";
 import { sha256Hex } from "../fileFingerprint";
 import { measureGameAsync } from "../gameModelPerformance";
@@ -13,16 +14,22 @@ export function createStandaloneJasnaBenchmark(onMessage: BenchmarkInput["onMess
     getWorkload: () => ({ entries: [], selected: [] }) };
 }
 
-export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
+export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, number[][]>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
 const normalizedPath = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | undefined, imagePaths: readonly string[], limit: number): Promise<JasnaBenchmarkInputs> {
-  const images: UnityImage[] = [], paths = new Map<string, string>(), readers = new Map<string, JasnaBenchmarkInputs["read"]>(), included = new Set<string>();
+  const images: UnityImage[] = [], paths = new Map<string, string>(), regions = new Map<string, number[][]>(), readers = new Map<string, JasnaBenchmarkInputs["read"]>(), included = new Set<string>();
   const add = (image: UnityImage, path: string, read: JasnaBenchmarkInputs["read"]) => {
     const key = normalizedPath(path);
     if (included.has(key) || limit > 0 && images.length >= limit) return;
     included.add(key); images.push(image); paths.set(image.id, path); readers.set(image.id, read);
   };
-  for (const image of dataset?.images ?? []) add(image, dataset!.project.root.replace(/[/\\]$/, "") + "/images/" + image.sourceHash + ".png", dataset!.read);
+  const selectedPaths = new Set(imagePaths.map(normalizedPath));
+  for (const image of dataset?.images ?? []) {
+    const path = dataset!.project.root.replace(/[/\\]$/, "") + "/images/" + image.sourceHash + ".png";
+    if (selectedPaths.size && !selectedPaths.has(normalizedPath(path))) continue;
+    add(image, path, dataset!.read);
+    if (image.annotation?.mosaic?.boxes?.length) regions.set(image.id, structuredClone(image.annotation.mosaic.boxes));
+  }
   for (const path of imagePaths) {
     if (included.has(normalizedPath(path)) || limit > 0 && images.length >= limit) continue;
     const bytes = await readFileBytes(path), bitmap = await createImageBitmap(new Blob([bytes]));
@@ -35,7 +42,7 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
     } finally { bitmap.close(); }
   }
   if (!images.length) throw new Error("请选择测试集或添加可测试的图片");
-  return { images, paths, read: async (image, signal) => {
+  return { images, paths, regions, read: async (image, signal) => {
     const blob = await readers.get(image.id)!(image, signal); signal.throwIfAborted();
     if (await sha256Hex(await blob.arrayBuffer()) !== image.sourceHash) throw new Error("测试图片内容已更换，请重新加入任务：" + image.name);
     return blob;
@@ -52,7 +59,14 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     const cli = { ...options.cli };
     for (const flag of ["--working-directory", "--sd15-steps", "--sd15-strength", "--sd15-seed"]) delete cli[flag];
     const execution = { ...options, cli, operation: "process" as const, sameAsInput: false, fileConflict: "overwrite" as const, outdatedProgress: "start_over" as const };
-    const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string }[] = [], finished = new Set<string>();
+    const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string; imageRegions?: number[][] }[] = [], finished = new Set<string>();
+    const startedAt = new Date().toISOString(), started = performance.now();
+    const saveArtifact = async (name: string, text: string) => {
+      if (isTauri()) await invoke("write_file_bytes", { path: state + "/" + name, contents: Array.from(new TextEncoder().encode(text)) });
+    };
+    const manifest = { version: 1, queueId, runId, label: config.label, startedAt, configuration: { ...runtime, ...execution },
+      images: inputs.images.map(image => ({ id: image.id, path: inputs.paths.get(image.id), sha256: image.sourceHash, width: image.width, height: image.height, regions: inputs.regions.get(image.id) ?? [] })) };
+    await saveArtifact("run.json", JSON.stringify({ ...manifest, status: "running" }, null, 2));
     let completed = 0;
     const progress = (id: string, result?: JasnaBatchOutcome) => {
       if (result && !finished.has(id)) { finished.add(id); completed++; }
@@ -60,7 +74,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     };
     for (const image of inputs.images) {
       signal.throwIfAborted();
-      try { await inputs.read(image, signal); jobs.push({ id: image.id, input: inputs.paths.get(image.id)! }); }
+      try { await inputs.read(image, signal); jobs.push({ id: image.id, input: inputs.paths.get(image.id)!, imageRegions: inputs.regions.get(image.id) }); }
       catch (error) { signal.throwIfAborted(); const value = { error: String(error) }; outcomes.set(image.id, value); progress(image.id, value); }
     }
     const promptId = crypto.randomUUID(), cancel = () => { void cancelJasna(promptId).catch(error => report({ completed, total: inputs.images.length, detail: "停止 Jasna 失败：" + String(error) })); };
@@ -86,8 +100,11 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       const error = result?.error || (outputs.length ? undefined : String(batchFailure || "Jasna 未返回生成结果"));
       if (error) failed++; else translated++;
       record?.(image.id, { category: error ? "Jasna 失败" : "Jasna 已完成", status: error ? "失败" : "完成", reason: error || (result?.unchanged ? "未检测到打码，保留原图" : undefined),
-        outputs, inputPath: inputs.paths.get(image.id), seed: options.seed });
+        outputs, inputPath: inputs.paths.get(image.id), seed: options.seed, log: result?.log });
     }
+    await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
+    await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs: performance.now() - started,
+      status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
     return { translated, failed, summary: "Jasna · SD 1.5 · 输入 " + inputs.images.length + " 张" };
   };

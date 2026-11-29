@@ -15,7 +15,7 @@ import { benchmarkRoundChanges } from "../benchmark/benchmarkRoundPlan";
 import { readImageBenchmarkDetails, type ImageBenchmarkDetails } from "../benchmark/imageBenchmarkHistory";
 import { scoreMosaicComparisonRuns } from "../benchmark/benchmarkMosaicReport";
 import { mosaicStatusLabels } from "../gameMosaicStatus";
-import { readMosaicTaskPlan } from "../benchmark/benchmarkTaskPlan";
+import { readJasnaTaskConfigs, readMosaicTaskPlan } from "../benchmark/benchmarkTaskPlan";
 import { openBenchmarkReview, pickRunReference, runReferenceKey } from "../gameAuxWindows";
 import { formalHistoryResults, formalRecordProject, formalRecordStep } from "../benchmark/formalRunHistory";
 import { ImageSampleSetBrowser } from "./ImageSampleSetBrowser";
@@ -1509,10 +1509,17 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const taskTitleId = useId();
   const morePanel = useRef<HTMLDivElement>(null);
   async function importTaskPlan(file: File) {
-    if (!mosaicSetup || adding) return;
+    if ((step !== "jasna" && !mosaicSetup) || adding) return;
     setAdding(true);
     try {
-      const requests = readMosaicTaskPlan(await file.text(), textScope, current, mosaicSetup, models)
+      const raw = await file.text();
+      if (step === "jasna") {
+        const imported = readJasnaTaskConfigs(raw, current);
+        setConfigs(imported);setExpanded(new Set([imported[0].id]));setSamplePreview({});
+        showAppNotice("已载入 " + imported.length + " 组 Jasna 测试配置，保留当前图片队列");
+        return;
+      }
+      const requests = readMosaicTaskPlan(raw, textScope, current, mosaicSetup!, models)
         .map(request => ({ ...request, priority: false }));
       await enqueue(requests);
       showAppNotice("已导入 " + requests.length + " 个测试任务");
@@ -1609,7 +1616,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     const configsSnapshot = structuredClone(enabledConfigs).map(config => ({ ...config, engines: config.engines || (imageStep ? images?.engines : current.engines) }));
     setAdding(true);
     try {
-      await enqueue({ scope: textScope, step, configs: configsSnapshot, rounds: totalRounds, priority, sampleLimit, sampleSetPath: sampleSetMode ? sampleSetPath : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
+      await enqueue({ scope: textScope, step, configs: configsSnapshot, rounds: totalRounds, priority, sampleLimit, sampleSetPath: step === "jasna" ? sampleSetPath || undefined : sampleSetMode ? sampleSetPath : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
     } catch (error) {
       showAppNotice(String(error), "error");
     } finally { setAdding(false); }
@@ -1632,8 +1639,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
           onClick={() => { morePanel.current?.hidePopover(); setBrowseSampleSet(true); }}>查看测试集</button>}
         {step === "translate" && <button type="button" className="unity-btn" disabled={checking || !enabledConfigs.length}
           onClick={() => { morePanel.current?.hidePopover(); void inspect(); }}>检查样本</button>}
-        {mosaicSetup && <button type="button" className="unity-btn" disabled={adding}
-          title="读取 JSON 配置单，按文件顺序加入测试队列" onClick={() => { morePanel.current?.hidePopover(); planFile.current?.click(); }}>导入配置单</button>}
+        {(step === "jasna" || mosaicSetup) && <button type="button" className="unity-btn" disabled={adding}
+          title={step === "jasna" ? "读取 Jasna 参数预设 JSON，替换当前测试配置，保留图片队列和轮次" : "读取 JSON 配置单，按文件顺序加入测试队列"} onClick={() => { morePanel.current?.hidePopover(); planFile.current?.click(); }}>导入配置单</button>}
         {mosaicStep === "mosaicRefine" && <button type="button" className="unity-btn"
           disabled={adding || !validRounds || !mosaicSetup}
           title="替换当前工程的复筛配置并保存，保留循环轮次、样本设置和测试记录"
@@ -1674,7 +1681,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   return <section className={"game-benchmark-game" + (running ? " is-running" : "")}>
     {headerTools && createPortal(toolbar, headerTools)}
     {browseSampleSet && <ImageSampleSetBrowser path={sampleSetPath} onChoose={chooseSampleSet} onClose={() => setBrowseSampleSet(false)} />}
-    {mosaicSetup && <input ref={planFile} type="file" accept=".json,application/json" hidden onChange={event => {
+    {(step === "jasna" || mosaicSetup) && <input ref={planFile} type="file" accept=".json,application/json" aria-label="测试配置文件" hidden onChange={event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
       if (file) void importTaskPlan(file);

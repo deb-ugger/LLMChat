@@ -4,6 +4,18 @@ import type { MosaicSettings } from "../gameMosaic";
 import { normalizeMosaicScreening, type MosaicScreening } from "../gameMosaicScreening";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
 import { validateMosaicLocalModels } from "../gameMosaicCandidateInputs";
+import { readJasnaPresetFile } from "../jasnaPresets";
+
+export function readJasnaTaskConfigs(raw: string, current: BenchmarkInput["current"]): BenchmarkConfig[] {
+  const presets = readJasnaPresetFile(JSON.parse(raw));
+  if (presets.length > 100) throw new Error("一次最多导入 100 组 Jasna 测试配置");
+  const { modelIds: _modelIds, mosaic: _mosaic, jasna: _jasna, ...defaults } = current;
+  return presets.map(preset => ({
+    ...structuredClone(defaults), id: crypto.randomUUID(), label: preset.name, enabled: true,
+    models: { text: { id: "", lanes: 1 }, dialogue: { id: "", lanes: 1 }, names: { id: "", lanes: 1 } },
+    jasna: { options: preset.options },
+  }));
+}
 
 type Source = "dataset-all" | "project-initial-snapshot";
 type ConfigRow = {

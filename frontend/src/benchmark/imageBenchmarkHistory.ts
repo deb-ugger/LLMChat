@@ -9,7 +9,7 @@ export type ImageBenchmarkInput = {
   mosaicTruth?: MosaicTruth | null;
 };
 export type ImageBenchmarkOutcome = {
-  outputs?: string[]; inputPath?: string; seed?: number;
+  outputs?: string[]; inputPath?: string; seed?: number; log?: string;
   category: string; boxes?: MosaicBox[]; checked?: boolean; reason?: string;
   status?: "完成" | "失败" | "跳过";
   mosaicReviewPolicy?: string;
