@@ -85,13 +85,26 @@
 .jasna-result-divider { position:relative; min-inline-size:0; padding:0; border:0; border-radius:0; background:transparent; cursor:col-resize; touch-action:none; }
 .jasna-result-divider::before { content:""; position:absolute; inset-block:0; inset-inline-start:50%; inline-size:1px; background:var(--border); }
 .jasna-result-divider:is(:hover,:focus-visible)::before { background:var(--accent); }
-.jasna-result-preview { display:flex; flex-direction:column; min-inline-size:0; min-block-size:0; }
-.jasna-result-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:10px; border-block-end:1px solid var(--border); }
-.jasna-result-toolbar > strong { flex:1 0 100%; font-size:var(--fs-body); overflow-wrap:anywhere; }
-.jasna-result-toolbar > div { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-.jasna-result-toolbar > div:last-child { margin-inline-start:auto; }
-.jasna-result-toolbar button { padding:5px 9px; }
-.jasna-result-toolbar button[aria-pressed="true"] { color:var(--accent); border-color:var(--accent); }
+.jasna-comparison-content { display:flex; flex-direction:column; min-inline-size:0; min-block-size:0; }
+.jasna-comparison-toolbar { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; padding:10px; border-block-end:1px solid var(--border); }
+.jasna-comparison-toolbar > strong { flex:1; font-size:var(--fs-body); overflow-wrap:anywhere; }
+.jasna-comparison-toolbar > div { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.jasna-comparison-toolbar button { padding:5px 9px; }
+.jasna-comparison-search { margin:8px; padding:7px 9px; min-inline-size:0; color:var(--text); background:var(--bg-panel); border:1px solid var(--border); border-radius:var(--radius-sm); font:inherit; }
+.jasna-comparison-pagination { display:flex; justify-content:center; align-items:center; gap:10px; padding:8px; margin-block-start:auto; border-block-start:1px solid var(--border); }
+.jasna-comparison-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); align-content:start; gap:12px; padding:12px; overflow:auto; min-block-size:0; }
+.jasna-comparison-card { display:flex; flex-direction:column; block-size:340px; min-block-size:0; min-inline-size:0; border:1px solid var(--border); border-radius:var(--radius-sm); overflow:hidden; }
+.jasna-comparison-card[data-kind="original"] { border-color:var(--accent); }
+.jasna-comparison-card > header { display:flex; align-items:start; flex:none; min-block-size:72px; gap:8px; padding:10px; border-block-end:1px solid var(--border); }
+.jasna-comparison-card > header > div { display:grid; flex:1; gap:4px; min-inline-size:0; overflow-wrap:anywhere; }
+.jasna-comparison-card > header strong { font-size:var(--fs-body); }
+.jasna-comparison-card > header button { flex:none; }
+.jasna-comparison-card > footer { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:6px; border-block-start:1px solid var(--border); }
+.jasna-comparison-card > footer button { padding:4px 7px; font-size:var(--fs-caption); }
+.jasna-comparison-card > footer button:last-child { margin-inline-start:auto; }
+.jasna-comparison-configuration { overflow:auto; padding:12px; min-block-size:0; }
+.jasna-comparison-configuration > header { display:flex; justify-content:space-between; align-items:start; flex-wrap:wrap; gap:8px; }
+.jasna-comparison-configuration pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .jasna-result-canvas { flex:1; block-size:100%; min-inline-size:0; min-block-size:0; overflow:auto; background:var(--bg-app,var(--bg-panel)); cursor:grab; }
 .jasna-result-canvas.is-panning { cursor:grabbing; }
 .jasna-result-canvas > p { padding:16px; overflow-wrap:anywhere; }
@@ -103,5 +116,5 @@
 @media (max-width:640px) {
   .jasna-result-browser { grid-template-columns:minmax(0,1fr)!important; grid-template-rows:minmax(100px,180px) minmax(0,1fr); }
   .jasna-result-divider { display:none; }
-  .jasna-result-toolbar > div:last-child { margin-inline-start:0; }
+  .jasna-comparison-toolbar > strong { flex-basis:100%; }
 }

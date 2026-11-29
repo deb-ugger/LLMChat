@@ -291,37 +291,54 @@ try{
   assert.equal(await page.evaluate(()=>new Set(window.nativeBatches.map(batch=>batch.stateDirectory)).size),4);
   const record=page.locator('.game-benchmark-record-task').filter({hasText:'Jasna'}).first();
   await record.locator(':scope > summary').click();
-  const archivedRun=record.locator('.game-benchmark-record-runs > details').first();
-  await archivedRun.locator(':scope > summary').click();
-  assert.equal(await archivedRun.getByRole('button',{name:'查看结果',exact:true}).count(),1);
-  assert.equal(await archivedRun.getByRole('button',{name:/结果 1$/}).count(),0,'result filenames are not expanded inside the archive card');
-  const resultReady=page.waitForEvent('popup');await archivedRun.getByRole('button',{name:'查看结果',exact:true}).click();
+  assert.equal(await record.locator('.game-benchmark-record-runs > details').count(),0,'Jasna archives do not expand one card per configuration');
+  assert.equal(await record.getByRole('button',{name:'查看结果',exact:true}).count(),1);
+  if(process.env.JASNA_COMPARISON_VISUAL)console.log('IMAGE:'+(await record.screenshot({type:'jpeg',quality:45})).toString('base64'));
+  const resultReady=page.waitForEvent('popup');await record.getByRole('button',{name:'查看结果',exact:true}).click();
   const resultPage=await resultReady;resultPage.on('pageerror',error=>errors.push(error.message));await resultPage.waitForLoadState();await resultPage.evaluate(pixels=>window.fixtureSettings={pixels},core.pixels);
   await resultPage.addScriptTag({content:queuedUi.outputFiles.find(file=>file.path.endsWith('.js')).text});
-  await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
-  const resultList=resultPage.getByRole('listbox',{name:'生成结果',exact:true});assert.equal(await resultList.getByRole('option').count(),2);
-  const resultGeometry=await resultPage.locator('.jasna-result-browser').evaluate(element=>{const list=element.querySelector('.image-browser-list').getBoundingClientRect(),preview=element.querySelector('.jasna-result-preview').getBoundingClientRect();return {list:{x:list.x,y:list.y,width:list.width},preview:{x:preview.x,y:preview.y,width:preview.width,bottom:preview.bottom},height:innerHeight};});
+  const original=resultPage.getByRole('article',{name:'原图',exact:true});await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  const resultList=resultPage.getByRole('listbox',{name:'测试图片',exact:true});assert.equal(await resultList.getByRole('option').count(),2);
+  const comparisonCards=resultPage.locator('.jasna-comparison-grid > article');assert.equal(await comparisonCards.count(),5,'each image has one original and all four configuration/round results');
+  assert.deepEqual(await comparisonCards.evaluateAll(cards=>cards.map(card=>card.dataset.kind)),['original','generated','generated','generated','generated']);
+  assert.deepEqual(await comparisonCards.locator('header strong').allTextContents(),['原图','配置 1 · 第 1 轮','配置 2 · 第 1 轮','配置 1 · 第 2 轮','配置 2 · 第 2 轮']);
+  const resultGeometry=await resultPage.locator('.jasna-result-browser').evaluate(element=>{const list=element.querySelector('.image-browser-list').getBoundingClientRect(),preview=element.querySelector('.jasna-comparison-content').getBoundingClientRect();return {list:{x:list.x,y:list.y,width:list.width},preview:{x:preview.x,y:preview.y,width:preview.width,bottom:preview.bottom},height:innerHeight};});
   assert.ok(resultGeometry.list.width>=180&&resultGeometry.preview.x>resultGeometry.list.x+resultGeometry.list.width,'the result list and canvas occupy separate columns');
   assert.ok(resultGeometry.preview.bottom<=resultGeometry.height+1,'the image canvas remains inside the window');
-  await resultPage.getByRole('button',{name:'下一张',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).getByText(/^图片 2/).waitFor();
-  await resultPage.getByRole('button',{name:'原图',exact:true}).click();assert.equal(await resultPage.getByRole('button',{name:'原图',exact:true}).getAttribute('aria-pressed'),'true');
-  await resultPage.getByRole('button',{name:'生成结果',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
-  const zoomBefore=await resultPage.getByRole('button',{name:'恢复原始比例',exact:true}).innerText();await resultPage.getByRole('button',{name:'放大图片',exact:true}).click();assert.notEqual(await resultPage.getByRole('button',{name:'恢复原始比例',exact:true}).innerText(),zoomBefore);
-  await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').click({button:'right'});await resultPage.getByRole('menuitem',{name:'复制图片',exact:true}).waitFor();await resultPage.keyboard.press('Escape');
-  await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').dblclick();await resultPage.getByRole('dialog').locator('.image-canvas-stage img').waitFor({state:'visible'});await resultPage.getByRole('button',{name:'关闭图片',exact:true}).click();
+  await resultPage.getByRole('button',{name:'下一张',exact:true}).click();await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 2/).waitFor();
+  await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  await comparisonCards.nth(1).getByRole('button',{name:'配置',exact:true}).click();
+  assert.equal(await resultPage.getByRole('region',{name:'配置与耗时',exact:true}).getByRole('textbox',{name:'种子',exact:true}).isDisabled(),true,'result configurations use the shared read-only form');
+  await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
+  const zoomBefore=await original.getByRole('button',{name:'恢复原始比例',exact:true}).innerText();await original.getByRole('button',{name:'放大图片',exact:true}).click();assert.notEqual(await original.getByRole('button',{name:'恢复原始比例',exact:true}).innerText(),zoomBefore);
+  await original.getByRole('button',{name:'恢复原始比例',exact:true}).click();await original.getByRole('group',{name:'画布导航',exact:true}).waitFor({state:'visible'});
+  await original.locator('.image-canvas-stage > img').click({button:'right'});await resultPage.getByRole('menuitem',{name:'复制图片',exact:true}).waitFor();await resultPage.keyboard.press('Escape');
+  await original.locator('.image-canvas-stage > img').dblclick();await resultPage.getByRole('dialog').locator('.image-canvas-stage img').waitFor({state:'visible'});await resultPage.getByRole('button',{name:'关闭图片',exact:true}).click();
+  await resultPage.getByRole('button',{name:'上一张',exact:true}).click();await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
   if(process.env.JASNA_RESULT_VISUAL){console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));await resultPage.evaluate(()=>document.documentElement.dataset.theme='ink');console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));}
+  if(process.env.JASNA_COMPARISON_VISUAL)console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:45})).toString('base64'));
   for(const width of [640,390]){await resultPage.setViewportSize({width,height:800});assert.ok(await resultPage.locator('.jasna-result-window').evaluate(element=>element.scrollWidth<=element.clientWidth+1));}
   await resultPage.setViewportSize({width:1180,height:800});
-  const replacementRun=archived.find(run=>run.performance.taskId!==archived[0].performance.taskId);
-  await page.evaluate(run=>window.openResultWindow({kind:'benchmark-review',queueId:run.performance.benchmark.queueId,runId:run.performance.taskId,step:'jasna',label:'另一次运行',itemUnit:'张'}),replacementRun);
-  await resultPage.getByText('另一次运行',{exact:true}).waitFor();assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'different runs reuse the window while refreshing its contents');
-  await page.evaluate(()=>{
+  await page.evaluate(base=>{
+    const samples=Array.from({length:60},(_,i)=>({id:'many-'+i,file:'photo-'+String(i+1).padStart(2,'0')+'.png',width:960,height:640,sourceHash:'hash-'+i,category:'测试',checked:true}));
+    localStorage.setItem('llmchat-benchmark-images:many-images',JSON.stringify(samples));
+    const runs=['A','B'].map((name,index)=>({...base,label:'配置 '+name,round:1,performance:{...base.performance,taskId:'many-'+name,benchmark:{...base.performance.benchmark,queueId:'many-images',batchIndex:index}}}));
+    runs.forEach(run=>localStorage.setItem('llmchat-benchmark-images:many-images:'+run.performance.taskId,JSON.stringify(Object.fromEntries(samples.map((sample,i)=>[i,{category:'完成',status:'完成',inputPath:'E:/original/'+sample.file,outputs:['E:/generated/'+run.label+'/'+sample.file],seed:111}])))));
+    return window.openResultWindow({kind:'benchmark-review',queueId:'many-images',jasnaRuns:runs,step:'jasna',label:'多图对照',itemUnit:'张'});
+  },archived[0]);
+  await resultPage.getByText('多图对照',{exact:true}).waitFor();await resultPage.waitForFunction(()=>document.querySelectorAll('[role="listbox"][aria-label="测试图片"] [role="option"]').length===48);
+  assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'the batch result window is reused');
+  await resultPage.getByRole('button',{name:'下一页图片',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),12);
+  await resultPage.getByRole('searchbox',{name:'查找图片',exact:true}).fill('photo-60');assert.equal(await resultList.getByRole('option').count(),1);await resultList.getByRole('option').getByRole('button').click();
+  await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 60/).waitFor();assert.equal(await comparisonCards.count(),3,'only the selected image and its configurations are mounted');
+  await page.evaluate(base=>{
     localStorage.setItem('llmchat-benchmark-images:failed-result',JSON.stringify([{id:'failed',file:'failed.png',width:960,height:640,sourceHash:'failed',category:'测试',checked:true,boxes:[[50,60,170,200]]}]));
     localStorage.setItem('llmchat-benchmark-images:failed-result:run',JSON.stringify({0:{status:'失败',category:'Jasna 失败',reason:'模型处理失败',inputPath:'E:/original.png',seed:111}}));
-    return window.openResultWindow({kind:'benchmark-review',queueId:'failed-result',runId:'run',step:'jasna',label:'失败记录',itemUnit:'张'});
-  });
-  await resultPage.getByRole('region',{name:'结果图片',exact:true}).getByRole('alert').filter({hasText:'模型处理失败'}).waitFor();
-  await resultPage.getByRole('button',{name:'原图',exact:true}).click();await resultPage.getByRole('region',{name:'结果图片',exact:true}).locator('.image-canvas-stage > img').waitFor({state:'visible'});
+    const run={...base,label:'失败配置',status:'失败',performance:{...base.performance,taskId:'run',benchmark:{...base.performance.benchmark,queueId:'failed-result'}}};
+    return window.openResultWindow({kind:'benchmark-review',queueId:'failed-result',jasnaRuns:[run],step:'jasna',label:'失败记录',itemUnit:'张'});
+  },archived[0]);
+  await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByRole('alert').filter({hasText:'模型处理失败'}).waitFor();
+  await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
   assert.equal(await resultPage.locator('.jasna-input-mask-overlay rect').count(),1,'history shows the masks recorded for that run');
   await resultPage.getByRole('checkbox',{name:'显示输入蒙版',exact:true}).uncheck();assert.equal(await resultPage.locator('.jasna-input-mask-overlay').count(),0);
   await resultPage.close();
@@ -349,5 +366,5 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.nativeBatches.map(batch=>batch.seed)),[111,222],'eligible tests execute in insertion order');
   assert.equal(await page.evaluate(()=>window.getTaskSnapshot().formalJobs[0].state),'unfinished','paused formal tasks never resume automatically');
   assert.deepEqual(errors,[]);await context.close();
-  console.log('Jasna task checks passed: isolated batch tasks and archives; formal/paused task scheduling; wrapped configuration names; independent reusable result window, source/result navigation, shared canvas/context/full-size controls, failure details, themes and narrow layouts.');
+  console.log('Jasna task checks passed: batch archives, source masks and task scheduling; one result entry per task; image-first original/configuration comparisons; read-only configuration details; 60-image pagination/search; reusable canvases and narrow layouts.');
 }finally{await browser.close();}

@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { GameTestConfiguration, GameTestConfigurationAccess, GameTestConfigurationPart, SavedGameTestConfiguration } from "./gameModelPreset";
+import type { BenchmarkResult } from "./gameTextBenchmark";
 
 export type GameAuxKind = "help" | "configuration" | "benchmark-review";
 export type GameHelpSetup = { kind: "help"; mode: "unity-offline" | "unity-runtime" | "embedded"; supportsImages: boolean };
@@ -10,7 +11,7 @@ export type GameConfigurationSetup = {
   kind: "configuration"; scope: string; models: string[]; current: GameTestConfiguration; initialPart: "text" | "images";
 };
 export type GameBenchmarkReviewSetup = {
-  kind: "benchmark-review"; queueId: string; runId?: string; scope?: string; step?: string; label: string; itemUnit: "条" | "张"; formal?: boolean;
+  kind: "benchmark-review"; queueId: string; jasnaRuns?:readonly BenchmarkResult[]; scope?: string; step?: string; label: string; itemUnit: "条" | "张"; formal?: boolean;
 };
 export type GameAuxOpenSetup = GameHelpSetup | GameConfigurationSetup | GameBenchmarkReviewSetup;
 export type GameAuxSetup = GameAuxOpenSetup & { session: string };

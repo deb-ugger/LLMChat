@@ -1,6 +1,6 @@
 import { defaultJasnaOptions, loadJasnaConfig } from "../jasna";
 import { openJasnaSchemeConfiguration, useJasnaSchemeHost } from "../jasnaSchemeConfiguration";
-import type { BenchmarkConfig } from "../gameTextBenchmark";
+import { readGameBenchmarkHistory, type BenchmarkConfig } from "../gameTextBenchmark";
 import { openBenchmarkReview } from "../gameAuxWindows";
 import { showAppNotice } from "./AppNotice";
 import "./jasnaBenchmarkFields.css";
@@ -24,6 +24,11 @@ export function JasnaBenchmarkConfigFields({ config, locked, scope }: { config: 
     </dl></div>
   </div>;
 }
-export function JasnaBenchmarkResults({queueId,runId,label="Jasna"}:{queueId:string;runId:string;label?:string}) {
-  return <button type="button" className="unity-btn jasna-task-results-open" onClick={()=>void openBenchmarkReview({kind:"benchmark-review",queueId,runId,step:"jasna",label,itemUnit:"张"}).catch(error=>showAppNotice(String(error),"error"))}>查看结果</button>;
+export function JasnaBenchmarkResults({queueId,scope}:{queueId:string;scope?:string}) {
+  async function open(){
+    const jasnaRuns=(await readGameBenchmarkHistory(scope,"jasna")).filter(run=>run.performance.benchmark?.queueId===queueId);
+    if(!jasnaRuns.length)throw new Error("没有可查看的 Jasna 运行记录");
+    await openBenchmarkReview({kind:"benchmark-review",queueId,jasnaRuns,scope,step:"jasna",label:"Jasna",itemUnit:"张"});
+  }
+  return <button type="button" className="unity-btn jasna-task-results-open" onClick={()=>void open().catch(error=>showAppNotice(String(error),"error"))}>查看结果</button>;
 }

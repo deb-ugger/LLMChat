@@ -882,7 +882,7 @@ function BenchmarkTaskRunSummary({ run, queueId, step }: { run: BenchmarkResult;
         <dd style={{ margin: 0, fontVariantNumeric: "tabular-nums" }}><strong>{value}</strong></dd>
       </div>)}
     </dl>
-    {step === "jasna" && runId && <JasnaBenchmarkResults queueId={queueId} runId={runId} label={run.label} />}
+    {step === "jasna" && runId && <JasnaBenchmarkResults queueId={queueId} scope={scope} />}
     {step !== "jasna" && <footer className="game-benchmark-run-summary-foot">
       <button type="button" className="unity-btn" onClick={() => void openBenchmarkReview({
         kind: "benchmark-review", queueId, scope, step, label: benchmarkTargetLabel(step), itemUnit,
@@ -1355,7 +1355,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
      const canCompare = taskStep !== "jasna" && (task.runs.length > 1 || (formal ? canCompareDataset : scoringStep && typeof reference === "string"));
      const openComparison = () => {
        void openBenchmarkReview({ kind: "benchmark-review", queueId: task.id,
-         scope: archivedScope, step: archivedStep, label: taskLabel, itemUnit: sampleUnit, formal })
+         scope: archivedScope, step: archivedStep, label: taskLabel, itemUnit: sampleUnit, formal, jasnaRuns:taskStep==="jasna"?task.runs:undefined })
          .catch(error => showAppNotice(String(error), "error"));
      };
      return <details key={task.id} className={`game-benchmark-record-task is-${tone}`}>
@@ -1373,8 +1373,8 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
          <strong>{task.completed}/{total}</strong>
          <span className="game-benchmark-record-meta">
            {date && <time dateTime={task.firstTime}>{new Date(task.firstTime).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" })}</time>}
-           {canCompare ? <span className="game-benchmark-record-compare">
-             {date && " · "}<button type="button" onClick={event => { event.preventDefault(); openComparison(); }}>打开对照</button>
+           {canCompare || taskStep === "jasna" ? <span className={taskStep === "jasna" ? "jasna-record-result-link" : "game-benchmark-record-compare"}>
+             {date && " · "}<button type="button" onClick={event => { event.preventDefault();event.stopPropagation();openComparison(); }}>{taskStep === "jasna" ? "查看结果" : "打开对照"}</button>
            </span> : <span>{date && " · "}{incomplete ? "已停止" : "查看记录"}</span>}
          </span>
        </span>
@@ -1402,7 +1402,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
        <p className="hint">这条记录没有逐图结果，无法计算对照分。</p>}
      {!formal && mosaicTask && task.stopped > 0 && !task.planned &&
        <p className="hint">此记录缺少原批次配置，无法从记录续跑。</p>}
-     {task.runs.map((result, index) => {
+     {taskStep !== "jasna" && task.runs.map((result, index) => {
        const runConfig = result.performance.benchmark?.config as BenchmarkConfig | undefined;
        const parameters = formal ? result.performance.formalRun?.parameters ?? [] : taskStep && runConfig?.models?.text && runConfig.prompts
          ? formatBenchmarkParameters(taskStep, runConfig, { rounds: task.rounds, sampleLimit: 0, annotated: !!inputSet })
@@ -1434,8 +1434,6 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
            </span>
          </summary>
          <BenchmarkDetailRows rows={parameters} fixedLabels />
-         {taskStep === "jasna" && result.performance.taskId &&
-           <JasnaBenchmarkResults queueId={task.id} runId={result.performance.taskId} label={result.label} />}
          {result.detail && <p>{result.detail}</p>}
          <BenchmarkRunMeasurements result={result} formal={formal} />
          <RunPerformanceDetails run={result.performance} source={formal ? "formal" : "benchmark"} />

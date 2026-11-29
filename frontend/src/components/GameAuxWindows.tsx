@@ -28,7 +28,8 @@ export function GameAuxiliaryHost() {
       const sameContext = setup.kind === "help"
         ? previous?.kind === "help" && previous.mode === setup.mode && previous.supportsImages === setup.supportsImages
         : setup.kind === "benchmark-review"
-          ? previous?.kind === "benchmark-review" && previous.queueId === setup.queueId && previous.runId === setup.runId && previous.step === setup.step
+          ? previous?.kind === "benchmark-review" && previous.queueId === setup.queueId && previous.step === setup.step &&
+            previous.jasnaRuns?.map(run=>run.performance.taskId).join()===setup.jasnaRuns?.map(run=>run.performance.taskId).join()
           : previous?.kind === "configuration" && previous.scope === setup.scope;
       sessions[setup.kind] = { ...setup, session: sameContext ? previous!.session : crypto.randomUUID() };
       opening.add(setup.kind);
