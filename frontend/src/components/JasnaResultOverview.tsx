@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { gameDuration } from "../gameModelPerformance";
@@ -6,12 +7,55 @@ import { jasnaCoverageLabels, jasnaCoveragePercent, jasnaOverviewColumnLabel, ja
   type JasnaOverview, type JasnaCoverageCell } from "../benchmark/jasnaOverview";
 import type { JasnaComparisonResult, JasnaImageComparison } from "../benchmark/jasnaImageComparisons";
 import { showAppNotice } from "./AppNotice";
+import { readFileBytes } from "../localDocFile";
+import { getLayoutRect, getLayoutViewport } from "../viewportLayout";
 import "./JasnaResultOverview.css";
 
 const nameOf = (path: string) => path.split(/[/\\]/).at(-1) || path;
+type ImageHint={key:string;anchor:HTMLElement;path?:string;original:boolean;issue?:string};
+function OverviewImagePreview({hint,id}:{hint:ImageHint;id:string}) {
+  const element=useRef<HTMLDivElement>(null);
+  const [picture,setPicture]=useState<{path?:string;url:string;error:string}>();
+  useEffect(()=>{
+    let live=true,url="";
+    setPicture(undefined);
+    if(hint.path)void readFileBytes(hint.path).then(bytes=>{
+      if(!live)return;
+      url=URL.createObjectURL(new Blob([bytes]));setPicture({path:hint.path,url,error:""});
+    }).catch(error=>{if(live)setPicture({path:hint.path,url:"",error:"图片读取失败："+String(error)});});
+    return()=>{live=false;if(url)URL.revokeObjectURL(url);};
+  },[hint.path]);
+  const current=picture?.path===hint.path?picture:undefined;
+  useLayoutEffect(()=>{
+    const popup=element.current;if(!popup)return;
+    const viewport=getLayoutViewport(),anchor=getLayoutRect(hint.anchor.getBoundingClientRect(),viewport.scale);
+    popup.style.width=Math.min(380,viewport.width-16)+"px";
+    const bounds=getLayoutRect(popup.getBoundingClientRect(),viewport.scale);
+    const left=anchor.right+bounds.width+12<=viewport.width-8?anchor.right+12:anchor.left-bounds.width-12;
+    popup.style.left=Math.max(8,Math.min(left,viewport.width-bounds.width-8))+"px";
+    popup.style.top=Math.max(8,Math.min(anchor.top,viewport.height-bounds.height-8))+"px";
+  },[hint,current?.url,current?.error]);
+  const caption=hint.original?"原图":"生成结果";
+  return createPortal(<div ref={element} id={id} role="tooltip" aria-label="图片预览" className="jasna-overview-image-preview">
+    <header><strong>{caption}</strong>{hint.issue&&<span>{hint.issue}</span>}
+      {hint.path&&!current&&<span role="status">正在读取图片…</span>}
+      {current?.error&&<span role="alert">{current.error}</span>}
+      {!hint.path&&!hint.issue&&<span>{hint.original?"没有原图路径":"没有生成结果"}</span>}
+    </header>
+    {current?.url?<img src={current.url} alt={caption} onError={()=>setPicture({path:hint.path,url:"",error:"图片无法解码"})}/>:hint.path&&!current?<div className="jasna-overview-preview-loading"/>:null}
+  </div>,document.body);
+}
 export function JasnaResultOverview({ title, search, overview, audit, onOpen }: { title: string; search: string; overview: JasnaOverview;
   audit: { completed: number; total: number }; onOpen: (image: JasnaImageComparison, result?: JasnaComparisonResult) => void }) {
   const [filter, setFilter] = useState("all"), [column, setColumn] = useState("");
+  const [hint,setHint]=useState<ImageHint>(),previewId=useId();
+  useEffect(()=>{
+    const hide=()=>setHint(undefined);
+    const key=(event:KeyboardEvent)=>{if(event.key==="Escape")hide();};
+    window.addEventListener("scroll",hide,true);window.addEventListener("resize",hide);window.addEventListener("blur",hide);
+    document.addEventListener("pointerdown",hide,true);document.addEventListener("keydown",key);
+    return()=>{window.removeEventListener("scroll",hide,true);window.removeEventListener("resize",hide);window.removeEventListener("blur",hide);document.removeEventListener("pointerdown",hide,true);document.removeEventListener("keydown",key);};
+  },[]);
   const scroll = useRef<HTMLDivElement>(null), [columnsPerBlock, setColumnsPerBlock] = useState(48);
   useLayoutEffect(() => {
     const element=scroll.current;if(!element)return;
@@ -32,6 +76,7 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
     return selected;
   }, [overview.rows, indices, search, filter, problemFirst]);
   const pages = Math.max(1, Math.ceil(rows.length / 48)), currentPage = Math.min(page, pages - 1), shown = rows.slice(currentPage * 48, (currentPage + 1) * 48);
+  useEffect(()=>setHint(undefined),[search,filter,column,problemFirst,currentPage,columnsPerBlock]);
   const blocks=Array.from({length:Math.max(1,Math.ceil(shown.length/columnsPerBlock))},(_,index)=>shown.slice(index*columnsPerBlock,(index+1)*columnsPerBlock));
   const problemImages = overview.rows.filter(row => indices.some(index => row.cells[index].problem)).length;
   const auditing = audit.completed < audit.total || overview.summaries.some(summary => summary.pending > 0);
@@ -74,8 +119,11 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
         <colgroup><col style={{width:220}}/>{block.map(row=><col key={row.image.id} style={{width:30}}/>)}</colgroup>
         <thead><tr><th scope="col">配置 / 图片</th>{block.map(row=>{
           const number=overview.rows.indexOf(row)+1;
-          return <th key={row.image.id} scope="col" data-image-header={row.image.id}><button type="button" title={row.image.sample.file}
-            aria-label={"查看图片 "+number+" · "+nameOf(row.image.sample.file)} onClick={()=>onOpen(row.image)}>{number}</button></th>;
+          const key="original:"+row.image.id;
+          const preview=(anchor:HTMLElement)=>setHint({key,anchor,path:row.image.source,original:true});
+          return <th key={row.image.id} scope="col" data-image-header={row.image.id} onPointerEnter={event=>{if(event.pointerType!=="touch"&&!event.buttons)preview(event.currentTarget);}} onPointerLeave={()=>setHint(undefined)}><button type="button" data-tooltip=""
+            aria-describedby={hint?.key===key?previewId:undefined} onFocus={event=>{if(event.currentTarget.matches(":focus-visible"))preview(event.currentTarget);}} onBlur={()=>setHint(undefined)}
+            aria-label={"查看图片 "+number+" · "+nameOf(row.image.sample.file)} onClick={()=>{setHint(undefined);onOpen(row.image);}}>{number}</button></th>;
         })}</tr></thead>
         <tbody>{indices.map(index=>{
           const item=overview.columns[index],summary=overview.summaries[index];
@@ -90,8 +138,11 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
               const cell=row.cells[index],measured=["covered","partial","unchanged"].includes(cell.state);
               const label=nameOf(row.image.sample.file)+" · "+jasnaOverviewColumnLabel(item)+" · "+jasnaCoverageLabels[cell.state]+(measured?" "+jasnaCoveragePercent(cell.covered,cell.total)+"（"+cell.covered+"/"+cell.total+" 框）":"")+" · "+cell.issue;
               const short=({failed:"失败",missing:"缺失",skipped:"跳过",pending:"待验",unverified:"未知",unmarked:"无框",excluded:"未入"} as Record<string,string>)[cell.state];
-              return <td key={row.image.id} data-image-id={row.image.id} data-state={cell.state}><button type="button" disabled={cell.state==="excluded"} aria-label={label} title={label}
-                onClick={()=>onOpen(row.image,cell.result)}><span className="jasna-overview-cell-value">{measured?cell.covered+"/"+cell.total:short}</span></button></td>;
+              const key=item.id+":"+row.image.id;
+              const preview=(anchor:HTMLElement)=>setHint({key,anchor,path:cell.result.path,original:false,issue:cell.problem?cell.issue:undefined});
+              return <td key={row.image.id} data-image-id={row.image.id} data-state={cell.state} onPointerEnter={event=>{if(event.pointerType!=="touch"&&!event.buttons)preview(event.currentTarget);}} onPointerLeave={()=>setHint(undefined)}><button type="button" data-tooltip="" disabled={cell.state==="excluded"} aria-label={label}
+                aria-describedby={hint?.key===key?previewId:undefined} onFocus={event=>{if(event.currentTarget.matches(":focus-visible"))preview(event.currentTarget);}} onBlur={()=>setHint(undefined)}
+                onClick={()=>{setHint(undefined);onOpen(row.image,cell.result);}}><span className="jasna-overview-cell-value">{measured?cell.covered+"/"+cell.total:short}</span></button></td>;
             })}
           </tr>;
         })}</tbody>
@@ -103,5 +154,6 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
         <span>{currentPage + 1} / {pages}</span><button type="button" className="unity-btn" aria-label="下一页总览" disabled={currentPage === pages - 1} onClick={() => setPage(currentPage + 1)}>›</button></div>}
       <p>统计优先使用本次归档的逐框指标，旧记录自动核验。覆盖率按蒙版内是否有 RGB 像素改动计算；未核验不计为覆盖，像素改动不代表修复完成。</p>
     </footer>
+    {hint&&<OverviewImagePreview hint={hint} id={previewId}/>}
   </section>;
 }

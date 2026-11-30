@@ -70,10 +70,10 @@ const browserBundle = await build({ stdin: { resolveDir: root, loader: "tsx", co
 import React from'react';import{createRoot}from'react-dom/client';import{JasnaBenchmarkResultWindow}from'./components/JasnaBenchmarkResultWindow';import'./styles.css';import'./unityOffline.css';
 window.exports=[];HTMLAnchorElement.prototype.click=function(){window.exports.push(fetch(this.href).then(response=>response.text()));};
 const archives=window.fixture;window.details=Object.fromEntries(archives.map(item=>[item.run.performance.taskId,item.details]));
-window.nativeInvoke=async(command,args)=>{
+window.imageReads=[];window.failedPreviewPaths=[];window.nativeInvoke=async(command,args)=>{
   if(command==='plugin:dialog|save'){window.saveRequests=(window.saveRequests||0)+1;return window.savePath;}
   if(command==='write_file_bytes'){(window.nativeWrites??=[]).push(args);return;}
-  if(command==='read_file_bytes')return window.png;
+  if(command==='read_file_bytes'){window.imageReads.push(args.path);if(window.delayedPreviewPath===args.path)await new Promise(resolve=>window.releasePreview=resolve);if(window.failedPreviewPaths.includes(args.path))throw Error('模拟图片读取失败');return args.path.startsWith('E:/source/')?window.originalPng:window.png;}
   if(command==='compare_jasna_regions'){window.comparisons=(window.comparisons||0)+1;return args.requests.map(request=>({id:request.id,comparison:{wholeMean:1,regions:request.boxes.map(box=>({width:box[2]-box[0],height:box[3]-box[1],meanAbs:1,changedFrac:.5,changed:true}))}}));}
   return null;
 };
@@ -95,7 +95,8 @@ try {
     await page.route("http://localhost:14281/**", route => route.fulfill({ contentType: "text/html", body: html }));
     await page.goto("http://localhost:14281/");await page.evaluate(async data => {
       window.fixture = data;const canvas = document.createElement("canvas");canvas.width = 640;canvas.height = 480;
-      canvas.getContext("2d").fillRect(0, 0, 640, 480);const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));window.png = await blob.arrayBuffer();
+      const paint=canvas.getContext("2d");paint.fillStyle='#336699';paint.fillRect(0,0,640,480);const original=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));window.originalPng=await original.arrayBuffer();
+      paint.fillStyle='#883344';paint.fillRect(0,0,640,480);const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));window.png = await blob.arrayBuffer();
     }, data);
     await page.addScriptTag({ content: browserBundle.outputFiles.find(file => file.path.endsWith(".js")).text });
     await page.getByRole("region", { name: "配置覆盖总览", exact: true }).waitFor();return page;
@@ -113,6 +114,28 @@ try {
   await page.keyboard.press("ArrowUp");assert.equal(await navigation.getByRole("option").first().getAttribute("aria-selected"),"true");
   assert.equal(await page.locator(".jasna-overview-matrix td").count(),48*7);
   assert.equal(await page.locator("[data-image-header]").count(),48);
+  const preview=page.getByRole('tooltip',{name:'图片预览',exact:true}),header=page.locator('[data-image-header]').first(),cell=page.locator('.jasna-overview-matrix tbody tr').first().locator('td').first();
+  const previewPixel=()=>preview.locator('img').evaluate(img=>{const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;const paint=canvas.getContext('2d');paint.drawImage(img,0,0);return [...paint.getImageData(0,0,1,1).data];});
+  await header.hover();await preview.getByRole('img',{name:'原图',exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="图片预览"] img')?.naturalWidth>0);
+  assert.deepEqual(await previewPixel(),[51,102,153,255]);assert.equal(await preview.locator('header strong').innerText(),'原图');
+  const sourcePath=await page.evaluate(()=>window.imageReads.at(-1));assert.ok(sourcePath.startsWith('E:/source/'));
+  await cell.hover();await preview.getByRole('img',{name:'生成结果',exact:true}).waitFor();await page.waitForFunction(()=>document.querySelector('[aria-label="图片预览"] img')?.naturalWidth>0);
+  assert.deepEqual(await previewPixel(),[136,51,68,255]);assert.doesNotMatch(await preview.innerText(),/bust|种子|第 1 轮|01-整图/);
+  assert.equal(await cell.getByRole('button').getAttribute('title'),null,'native text tooltips are replaced by image previews');
+  const captionBox=await preview.locator('header').boundingBox(),imageBox=await preview.locator('img').boundingBox();assert.ok(captionBox.y+captionBox.height<=imageBox.y+1,'preview descriptions appear above the image');
+  const resultPath=await page.evaluate(()=>window.imageReads.at(-1));assert.ok(resultPath.startsWith('E:/output/run-0/'));
+  await page.mouse.move(10,10);await page.evaluate(path=>window.delayedPreviewPath=path,resultPath);
+  await cell.hover();await page.waitForFunction(()=>!!window.releasePreview);
+  const otherCell=page.locator('.jasna-overview-matrix tbody tr').nth(1).locator('td').first();await otherCell.hover();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="图片预览"] img')?.naturalWidth>0);const newestUrl=await preview.locator('img').getAttribute('src');
+  await page.evaluate(()=>{window.delayedPreviewPath=undefined;window.releasePreview();});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await preview.locator('img').getAttribute('src'),newestUrl,'a late image read never replaces the currently hovered result');
+  await page.mouse.move(10,10);await preview.waitFor({state:'detached'});
+  await page.locator('.jasna-overview-matrix td[data-state="failed"]').first().hover();await preview.getByText('模拟推理失败',{exact:true}).waitFor();assert.equal(await preview.locator('img').count(),0,'failed results never substitute an original image');
+  await page.mouse.move(10,10);await page.evaluate(path=>window.failedPreviewPaths=[path],resultPath);await cell.hover();await preview.getByRole('alert').filter({hasText:'模拟图片读取失败'}).waitFor();assert.equal(await preview.locator('img').count(),0);
+  await page.mouse.move(10,10);await page.evaluate(()=>window.failedPreviewPaths=[]);
+  await header.getByRole('button').focus();await preview.getByRole('img',{name:'原图',exact:true}).waitFor();await page.keyboard.press('Escape');await preview.waitFor({state:'detached'});
   await page.getByRole("button", { name: "导出总览图", exact: true }).click();
   const exported = await page.evaluate(async () => await window.exports[0]);
   assert.ok(exported.includes("bust74.png"), "export includes rows outside the current page");
@@ -181,6 +204,10 @@ try {
   const density=await densePage.locator('.jasna-overview-scroll').evaluate(element=>({height:element.clientHeight,scroll:element.scrollHeight}));
   assert.ok(density.scroll<=density.height+1,'all 48 images for two configurations fit without vertical scrolling');
   assert.ok(density.height<260,'configuration rows replace 48 full-height image rows');
+  await densePage.locator('[data-image-header]').last().hover();
+  const edgePreview=densePage.getByRole('tooltip',{name:'图片预览',exact:true});await edgePreview.getByRole('img',{name:'原图',exact:true}).waitFor();
+  const edgeBounds=await edgePreview.boundingBox();assert.ok(edgeBounds.x>=0&&edgeBounds.y>=0&&edgeBounds.x+edgeBounds.width<=2030&&edgeBounds.y+edgeBounds.height<=1100,'image previews stay inside the window near the matrix edge');
+  await densePage.keyboard.press('Escape');await edgePreview.waitFor({state:'detached'});
   if(process.env.JASNA_OVERVIEW_SCREENSHOT)await densePage.screenshot({path:process.env.JASNA_OVERVIEW_SCREENSHOT.replace(/\.png$/,'-48-images.png'),animations:'disabled'});
   await densePage.close();
   const resumed=fixture(28).slice(0,2);
@@ -198,5 +225,5 @@ try {
   await emptyPage.getByText('没有可读取的逐图记录。',{exact:true}).waitFor();
   assert.equal(await emptyPage.getByRole('listbox',{name:'结果列表',exact:true}).getByRole('option').count(),1);
   await emptyPage.close();assert.deepEqual(errors, []);
-  console.log("Jasna overview passed: weighted coverage, variants, missing/failed/excluded/unmarked results, native audit, export, filters, drilldown and narrow layout");
+  console.log("Jasna overview passed: coverage and resume grouping; correct original/result hover images, concise captions above images, rapid switching, missing-file feedback, keyboard/edge placement, export, drilldown and narrow layout");
 } finally { await browser.close(); }

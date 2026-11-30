@@ -60,3 +60,8 @@
 }
 
 .jasna-overview-cell-value { display:block; max-inline-size:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.jasna-overview-image-preview { position:fixed; z-index:18000; pointer-events:none; display:flex; flex-direction:column; box-sizing:border-box; max-block-size:calc(100dvh - 16px); padding:8px; border:1px solid var(--border-strong); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); box-shadow:var(--shadow-md,0 4px 18px #0003); }
+.jasna-overview-image-preview > header { display:grid; gap:4px; margin-block-end:6px; font-size:var(--fs-caption); overflow-wrap:anywhere; }
+.jasna-overview-image-preview > header > strong { font-size:var(--fs-body); }
+.jasna-overview-image-preview [role="alert"] { color:var(--danger); }
+.jasna-overview-image-preview > img, .jasna-overview-preview-loading { display:block; flex:0 1 auto; min-block-size:0; inline-size:100%; block-size:min(280px,50vh); object-fit:contain; background:var(--bg-muted); }
