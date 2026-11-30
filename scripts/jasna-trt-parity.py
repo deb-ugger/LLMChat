@@ -174,6 +174,7 @@ def main():
         if monitor:
             summary=monitor.stop('failed' if failure else 'done')
             summary['detectorInitializations']=summary.get('officialCalls',0);summary['officialCalls']=0
+            save(args.output/'resources/resources.json',summary)
             if record is None:record={'startedAt':started_at,'status':'failed','error':str(failure)}
             elif failure:record.update(status='failed',error=str(failure),endedAt=now())
             record['resources']=summary;save(marker,record)

@@ -43,6 +43,7 @@ class TensorRtContracts(unittest.TestCase):
             def __init__(self,directory):self.directory=directory
             def start(self):
                 if not self.directory.is_absolute():raise AssertionError('relative resource directory')
+                self.directory.mkdir(parents=True,exist_ok=True)
                 return self
             def set_phase(self,value):pass
             def stop(self,status):return {'status':status,'officialCalls':1}
@@ -55,6 +56,7 @@ class TensorRtContracts(unittest.TestCase):
                 record=json.loads(Path('relative/run.json').read_text(encoding='utf-8'))
                 self.assertEqual(record['status'],'failed');self.assertEqual(record['resources']['officialCalls'],0)
                 self.assertEqual(record['resources']['detectorInitializations'],1)
+                self.assertEqual(json.loads(Path('relative/resources/resources.json').read_text(encoding='utf-8')),record['resources'])
             finally:os.chdir(previous)
 
 if __name__=='__main__':unittest.main()
