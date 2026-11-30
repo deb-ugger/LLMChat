@@ -1,5 +1,5 @@
 import type { BenchmarkResult } from "../gameTextBenchmark";
-import type { JasnaComparisonArchive, JasnaComparisonResult, JasnaImageComparison } from "./jasnaImageComparisons";
+import { latestJasnaArchives, type JasnaComparisonArchive, type JasnaComparisonResult, type JasnaImageComparison } from "./jasnaImageComparisons";
 import type { JasnaPixelOutcome } from "./jasnaRegionPixels";
 import type { ImageBenchmarkInput, ImageBenchmarkOutcome } from "./imageBenchmarkHistory";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
@@ -53,7 +53,7 @@ export function jasnaCoverageCell(imageId: string, result: JasnaComparisonResult
 
 export function buildJasnaOverview(archives: readonly JasnaComparisonArchive[], images: readonly JasnaImageComparison[],
   pixels: ReadonlyMap<string, readonly JasnaPixelOutcome[]> = new Map()): JasnaOverview {
-  const ordered = [...archives].sort((a, b) => a.run.round - b.run.round
+  const ordered = latestJasnaArchives(archives).sort((a, b) => a.run.round - b.run.round
     || Number(a.run.performance.benchmark?.batchIndex ?? 0) - Number(b.run.performance.benchmark?.batchIndex ?? 0));
   const columns: JasnaOverviewColumn[] = [];
   const lookup = new Map<string, { archive: JasnaComparisonArchive; rows: Map<string, { sample: ImageBenchmarkInput; outcome?: ImageBenchmarkOutcome }> }>();

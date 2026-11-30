@@ -183,6 +183,16 @@ try {
   assert.ok(density.height<260,'configuration rows replace 48 full-height image rows');
   if(process.env.JASNA_OVERVIEW_SCREENSHOT)await densePage.screenshot({path:process.env.JASNA_OVERVIEW_SCREENSHOT.replace(/\.png$/,'-48-images.png'),animations:'disabled'});
   await densePage.close();
+  const resumed=fixture(28).slice(0,2);
+  resumed[0].run.performance.beginTime='2026-11-30T09:29:44.708Z';
+  resumed[1].run.performance.beginTime='2026-11-30T09:30:50.702Z';
+  const paused={run:{...resumed[0].run,status:'已暂停',translated:0,performance:{...resumed[0].run.performance,taskId:'paused-before-resume',beginTime:'2026-11-30T09:29:18.465Z'}},details:{samples:resumed[0].details.samples,results:{}}};
+  const resumedPage=await open([resumed[1],resumed[0],paused]);
+  assert.equal(await resumedPage.locator('.jasna-overview-matrix tbody tr').count(),2,'the empty pause attempt is not a third configuration row');
+  assert.equal(await resumedPage.locator('.jasna-overview-matrix td').count(),56);
+  assert.equal(await resumedPage.getByRole('listbox',{name:'结果列表',exact:true}).getByRole('option').count(),29);
+  assert.equal(await resumedPage.getByText('任务已暂停',{exact:true}).count(),0);
+  await resumedPage.close();
   const emptyPage=await open(fixture(0));
   assert.equal(await emptyPage.locator('.jasna-overview-matrix tbody tr').count(),7,'configuration summaries remain visible without image records');
   await emptyPage.getByText('没有可读取的逐图记录。',{exact:true}).waitFor();

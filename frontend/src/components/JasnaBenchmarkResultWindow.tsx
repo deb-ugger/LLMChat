@@ -6,6 +6,7 @@ import { gameDuration } from "../gameModelPerformance";
 import { jasnaRepairSummary } from "../jasna";
 import { readImageBenchmarkDetails, type ImageBenchmarkInput } from "../benchmark/imageBenchmarkHistory";
 import { buildJasnaImageComparisons, type JasnaComparisonArchive, type JasnaComparisonResult } from "../benchmark/jasnaImageComparisons";
+import { latestJasnaRuns } from "../benchmark/jasnaRunHistory";
 import { createJasnaRegionComparator, type JasnaPixelOutcome } from "../benchmark/jasnaRegionPixels";
 import { readFileBytes } from "../localDocFile";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
@@ -90,7 +91,7 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   useEffect(()=>{
     let live=true;
     if(!setup.jasnaRuns?.length){setLoadError("缺少测试运行记录");return;}
-    void Promise.all(setup.jasnaRuns.map(async run=>{
+    void Promise.all(latestJasnaRuns(setup.jasnaRuns).map(async run=>{
       try {return {run,details:await readImageBenchmarkDetails(setup.queueId,run.performance.taskId!)};}
       catch(error){return {run,error:"读取结果失败："+String(error)};}
     })).then(value=>{if(live)setArchives(value);});

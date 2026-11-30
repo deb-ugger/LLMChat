@@ -1,4 +1,5 @@
 import { configsForRound, type BenchmarkRoundPlan } from "./benchmark/benchmarkRoundPlan";
+import { latestJasnaRuns } from "./benchmark/jasnaRunHistory";
 import { readImageBenchmarkDetails, saveImageBenchmarkDetails, type ImageBenchmarkInput, type ImageBenchmarkOutcome, type RecordImageBenchmarkOutcome } from "./benchmark/imageBenchmarkHistory";
 import { mosaicWallClock, type MosaicScoreFreeze } from "./benchmark/mosaicScoreInputs";
 import { mosaicBenchmarkScoreSummary, mosaicBenchmarkSteps, type MosaicBenchmarkSetup, type MosaicBenchmarkStep } from "./gameMosaicBenchmark";
@@ -63,7 +64,8 @@ export function groupBenchmarkTasks(results: readonly BenchmarkResult[]) {
     const configs = new Set(runs.map(run => (run.performance.benchmark?.config as { id?: string } | undefined)?.id || run.label));
     const plan = runs.reduce<BenchmarkBatchPlan | undefined>((latest, run) =>
       (run.performance.benchmark?.batchPlan as BenchmarkBatchPlan | undefined) ?? latest, undefined);
-    const latestRuns = plan ? [...new Map(runs.map(run => [run.performance.benchmark?.batchIndex, run])).values()] : runs;
+    const latestRuns = runs[0]?.performance.step==="jasna" ? latestJasnaRuns(runs)
+      : plan ? [...new Map(runs.map(run => [run.performance.benchmark?.batchIndex, run])).values()] : runs;
     const completed = latestRuns.filter(run => run.status === "完成" || run.status === "失败");
     const meta = latestRuns[0]?.performance.benchmark;
     const rounds = plan?.rounds ?? (typeof meta?.rounds === "number" ? meta.rounds : undefined);

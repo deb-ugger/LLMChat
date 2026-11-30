@@ -87,7 +87,7 @@ try{
 
   const entry=`import React,{useEffect}from'react';import{createRoot}from'react-dom/client';import{GameTextBenchmarkHost,openGameTextBenchmark}from'./components/GameTextBenchmarkDialog';
     import{GameAuxiliaryHost,GameAuxiliaryWindow}from'./components/GameAuxWindows';import{currentGameAuxWindow,openBenchmarkReview}from'./gameAuxWindows';window.openResultWindow=openBenchmarkReview;
-    import{isJasnaSchemeWindow,useJasnaSchemeHost}from'./jasnaSchemeConfiguration';import{JasnaSchemeConfigurationWindow}from'./components/JasnaSchemeConfigurationWindow';import{defaultJasnaOptions}from'./jasna';import{benchmarkRunner,useFormalWorkflowActivity}from'./benchmark/benchmarkRunner';import{readGameBenchmarkHistory}from'./gameTextBenchmark';import{readImageBenchmarkDetails}from'./benchmark/imageBenchmarkHistory';window.readTaskDetails=readImageBenchmarkDetails;window.getTaskSnapshot=benchmarkRunner.snapshot;window.startTaskQueue=()=>benchmarkRunner.startQueue();window.readTaskHistory=readGameBenchmarkHistory;import'./styles.css';import'./unityOffline.css';
+    import{isJasnaSchemeWindow,useJasnaSchemeHost}from'./jasnaSchemeConfiguration';import{JasnaSchemeConfigurationWindow}from'./components/JasnaSchemeConfigurationWindow';import{defaultJasnaOptions}from'./jasna';import{benchmarkRunner,useFormalWorkflowActivity}from'./benchmark/benchmarkRunner';import{readGameBenchmarkHistory,groupBenchmarkTasks}from'./gameTextBenchmark';window.groupTaskHistory=groupBenchmarkTasks;window.stopTask=id=>benchmarkRunner.stop(id);window.resumeTask=id=>benchmarkRunner.start(id);import{readImageBenchmarkDetails}from'./benchmark/imageBenchmarkHistory';window.readTaskDetails=readImageBenchmarkDetails;window.getTaskSnapshot=benchmarkRunner.snapshot;window.startTaskQueue=()=>benchmarkRunner.startQueue();window.readTaskHistory=readGameBenchmarkHistory;import'./styles.css';import'./unityOffline.css';
     window.enqueued=[];window.defaultSaved=false;window.fileChoices=window.fixtureSettings?.fileChoices||['E:/extra.png'];window.nativeBatches=[];window.notices=[];window.addEventListener('llmchat:notice',e=>window.notices.push(e.detail));
     window.nativeInvoke=async(cmd,args)=>{if(cmd==='compare_jasna_regions')return args.requests.map(request=>({id:request.id,comparison:{wholeMean:0,regions:request.boxes.map(box=>({width:box[2]-box[0],height:box[3]-box[1],meanAbs:0,changedFrac:0,changed:false}))}}));if(cmd==='read_file_bytes')return new Uint8Array(window.fixtureSettings.pixels).buffer;if(cmd==='run_style_redraw'&&args.profile?.operation==='models')return {directory:'E:/models',models:[{name:'SD 1.5',installed:true,missing:[]}],detectionModels:[]};if(cmd==='run_style_redraw'&&args.profile?.operation==='batch'){const p=args.profile;window.nativeBatches.push(p);if(window.holdNative)await new Promise(resolve=>window.releaseNative=resolve);const items=[];for(const job of p.jobs){args.progress.onmessage('JASNA_ITEM '+JSON.stringify({id:job.id,running:true}));const result={path:p.outputDirectory+'/'+job.id+'.png',paths:[p.outputDirectory+'/'+job.id+'.png'],log:'done',repair:window.fixtureSettings.repair};items.push({id:job.id,...result});args.progress.onmessage('JASNA_ITEM '+JSON.stringify({id:job.id,result}));}return {items};}if(cmd==='run_style_redraw')return {softwareDirectory:'E:/software',environments:{jasna:{executable:'E:/Jasna/jasna.exe',python:'D:/python.exe'}}};if(cmd==='file_stat')return [100,1];return null;};
     function DefaultHost(){useJasnaSchemeHost({load:async()=>({options:{...defaultJasnaOptions,seed:999},config:{executable:'E:/wrong.exe',python:'D:/wrong.exe',outputDirectory:'E:/wrong'}}),save:()=>window.defaultSaved=true});return null;}
@@ -420,5 +420,23 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.nativeBatches.map(batch=>batch.seed)),[111,222],'eligible tests execute in insertion order');
   assert.equal(await page.evaluate(()=>window.getTaskSnapshot().formalJobs[0].state),'unfinished','paused formal tasks never resume automatically');
   assert.deepEqual(errors,[]);await context.close();
-  console.log('Jasna task checks passed: batch archives, source masks and task scheduling; one result entry per task; image-first original/configuration comparisons; read-only configuration details; 60-image pagination/search; reusable canvases and narrow layouts.');
+  ({page,context}=await openFixture(queuedUi,{standalone:true,pixels:core.pixels}));
+  await page.getByRole('button',{name:'配置 Jasna',exact:true}).waitFor();
+  await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'返回配置',exact:true}).click();
+  await page.getByRole('button',{name:'添加任务配置',exact:true}).click();await page.getByRole('button',{name:'加入队列',exact:true}).click();
+  await page.waitForFunction(()=>window.getTaskSnapshot().jobs.length===1);
+  const resumeId=await page.evaluate(()=>{window.holdNative=true;window.startTaskQueue();return window.getTaskSnapshot().jobs[0].id;});
+  await page.waitForFunction(()=>window.nativeBatches.length===1);
+  await page.evaluate(id=>window.stopTask(id),resumeId);await page.evaluate(()=>{window.holdNative=false;window.releaseNative();});
+  await page.waitForFunction(()=>window.getTaskSnapshot().jobs.some(job=>job.status==='已暂停'));
+  const interruptedHistory=await page.evaluate(()=>window.readTaskHistory());assert.equal(interruptedHistory.length,1);assert.equal(interruptedHistory[0].status,'已暂停');
+  await page.evaluate(id=>window.resumeTask(id),resumeId);
+  await page.waitForFunction(()=>window.nativeBatches.length===3&&!window.getTaskSnapshot().running);
+  const resumedHistory=await page.evaluate(async()=>{const records=await window.readTaskHistory();return {records,tasks:window.groupTaskHistory(records)};});
+  assert.equal(resumedHistory.records.length,3,'the original pause archive is retained');
+  assert.equal(resumedHistory.tasks.length,1);assert.equal(resumedHistory.tasks[0].runs.length,2,'a pause/resume does not add a third configuration');
+  assert.equal(resumedHistory.tasks[0].completed,2);assert.equal(resumedHistory.tasks[0].stopped,0);
+  for(const run of resumedHistory.tasks[0].runs){const details=await page.evaluate(run=>window.readTaskDetails(run.performance.benchmark.queueId,run.performance.taskId),run);assert.equal(Object.values(details.results).filter(result=>result.outputs?.length).length,1);}
+  assert.deepEqual(errors,[]);await context.close();
+  console.log('Jasna task checks passed: batch archives, source masks and task scheduling; grouped comparison; actual stop/resume keeps original archives while presenting two logical configurations.');
 }finally{await browser.close();}
