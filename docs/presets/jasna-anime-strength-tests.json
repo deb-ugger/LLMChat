@@ -1,0 +1,83 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "替换图片队列后仅测试3张人物特写、6个标注区域。三组只改变强度；每组独立执行整图优先补检，轮次1，共9次图片处理。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "anime-core-",
+    "images": 3,
+    "regions": 6,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-二次元特写-强度040-补检512",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": { "mode": "hybrid", "padding": 96, "minimumSize": 512, "feather": 32 },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-二次元特写-强度050-补检512",
+      "options": {
+        "steps": 35,
+        "strength": 0.5,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": { "mode": "hybrid", "padding": 96, "minimumSize": 512, "feather": 32 },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "03-二次元特写-强度060-补检512",
+      "options": {
+        "steps": 35,
+        "strength": 0.6,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": { "mode": "hybrid", "padding": 96, "minimumSize": 512, "feather": 32 },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

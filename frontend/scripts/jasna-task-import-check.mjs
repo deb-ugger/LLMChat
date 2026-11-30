@@ -17,6 +17,14 @@ const data={title:manifest.title,project:{root:selection.dataset.replace(/manife
 const selected=await resolveJasnaTaskSamples(selection,async()=>data);
 assert.equal(selected.paths.length,3);assert.equal(selected.regions,6);assert.equal(new Set(selected.paths).size,3);
 assert.ok(selected.paths.every(path=>path.includes('f19ebaa1-403e-559e-87cc-8483d39cf589/images/')));
+const strengthPlan=readFileSync(new URL('../../docs/presets/jasna-anime-strength-tests.json',import.meta.url),'utf8');
+const strengths=readJasnaPresetFile(JSON.parse(strengthPlan));assert.deepEqual(strengths.map(preset=>preset.options.strength),[.4,.5,.6]);
+const strengthSelection=readJasnaSampleSelection(strengthPlan);assert.equal(strengthSelection.rounds,1);
+assert.deepEqual((await resolveJasnaTaskSamples(strengthSelection,async()=>data)).paths,selected.paths);
+const fixedOptions=options=>({...options,strength:undefined});
+for(const preset of strengths){assert.deepEqual(fixedOptions(preset.options),fixedOptions(strengths[0].options));
+  assert.equal(preset.options.steps,35);assert.equal(preset.options.seed,111);assert.equal(preset.options.preprocess.mode,'hybrid');
+  assert.equal(preset.options.preprocess.minimumSize,512);assert.equal(preset.options.cli['--detection-score-threshold'],'0.25');}
 await assert.rejects(resolveJasnaTaskSamples({...selection,images:13},async()=>data),/不一致/);
 await assert.rejects(resolveJasnaTaskSamples({...selection,nameFilter:'not-present'},async()=>data),/没有匹配/);
 assert.equal(readJasnaSampleSelection('{"presets":[]}'),undefined);
