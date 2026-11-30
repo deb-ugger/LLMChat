@@ -24,6 +24,7 @@
 .jasna-overview-matrix thead tr>:first-child { z-index:3; }
 .jasna-overview-matrix tbody th { padding:5px 8px; font-weight:400; }
 .jasna-overview-matrix tbody th>strong { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:var(--fs-caption); font-weight:600; }
+.jasna-overview-matrix[data-expanded="true"] tbody th>strong { white-space:normal; overflow:visible; overflow-wrap:anywhere; text-overflow:clip; }
 .jasna-overview-matrix tbody th>span { display:block; margin-block-start:2px; color:var(--text-muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .jasna-overview-coverage { display:flex; align-items:center; gap:5px; margin-block-start:3px; white-space:nowrap; }
 .jasna-overview-coverage b { flex:none; font-size:16px; font-weight:650; line-height:1.2; }

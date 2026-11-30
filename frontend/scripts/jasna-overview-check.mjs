@@ -220,6 +220,18 @@ try {
   assert.equal(await resumedPage.getByRole('listbox',{name:'结果列表',exact:true}).getByRole('option').count(),29);
   assert.equal(await resumedPage.getByText('任务已暂停',{exact:true}).count(),0);
   await resumedPage.close();
+  const roomyPage=await open(fixture(4).slice(0,3));
+  await roomyPage.waitForFunction(()=>{const table=document.querySelector('.jasna-overview-matrix'),scroll=document.querySelector('.jasna-overview-scroll');return table&&table.getBoundingClientRect().width>scroll.clientWidth*.9;});
+  const roomy=await roomyPage.locator('.jasna-overview-matrix').evaluate(table=>({table:table.getBoundingClientRect().width,available:table.parentElement.clientWidth,
+    name:table.querySelector('tbody th').getBoundingClientRect().width,result:table.querySelector('td').getBoundingClientRect().width}));
+  assert.ok(roomy.name>260&&roomy.result>80,'few-image overview uses spare width for names and results');
+  assert.ok(roomy.table<=roomy.available+1&&roomy.table>=roomy.available-16);
+  await roomyPage.setViewportSize({width:2030,height:1100});
+  await roomyPage.waitForFunction(previous=>document.querySelector('.jasna-overview-matrix td').getBoundingClientRect().width>previous+30,roomy.result);
+  if(process.env.JASNA_ROOMY_VISUAL)console.log('IMAGE:'+(await roomyPage.screenshot({type:'jpeg',quality:40})).toString('base64'));
+  await roomyPage.setViewportSize({width:390,height:780});
+  await roomyPage.waitForFunction(()=>{const scroll=document.querySelector('.jasna-overview-scroll');return scroll.scrollWidth<=scroll.clientWidth+1;});
+  assert.equal(await roomyPage.locator('.jasna-overview-matrix td').count(),12);await roomyPage.close();
   const emptyPage=await open(fixture(0));
   assert.equal(await emptyPage.locator('.jasna-overview-matrix tbody tr').count(),7,'configuration summaries remain visible without image records');
   await emptyPage.getByText('没有可读取的逐图记录。',{exact:true}).waitFor();

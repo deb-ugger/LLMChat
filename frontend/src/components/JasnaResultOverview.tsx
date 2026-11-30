@@ -56,10 +56,10 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
     document.addEventListener("pointerdown",hide,true);document.addEventListener("keydown",key);
     return()=>{window.removeEventListener("scroll",hide,true);window.removeEventListener("resize",hide);window.removeEventListener("blur",hide);document.removeEventListener("pointerdown",hide,true);document.removeEventListener("keydown",key);};
   },[]);
-  const scroll = useRef<HTMLDivElement>(null), [columnsPerBlock, setColumnsPerBlock] = useState(48);
+  const scroll = useRef<HTMLDivElement>(null), [availableWidth, setAvailableWidth] = useState(0);
   useLayoutEffect(() => {
     const element=scroll.current;if(!element)return;
-    const measure=()=>{if(element.clientWidth)setColumnsPerBlock(Math.max(4,Math.min(48,Math.floor((element.clientWidth-222)/30))));};
+    const measure=()=>{if(element.clientWidth)setAvailableWidth(Math.max(0,element.clientWidth-14));};
     measure();const observer=new ResizeObserver(measure);observer.observe(element);return()=>observer.disconnect();
   },[]);
   const [problemFirst, setProblemFirst] = useState(true), [page, setPage] = useState(0), [exporting, setExporting] = useState(false);
@@ -76,6 +76,8 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
     return selected;
   }, [overview.rows, indices, search, filter, problemFirst]);
   const pages = Math.max(1, Math.ceil(rows.length / 48)), currentPage = Math.min(page, pages - 1), shown = rows.slice(currentPage * 48, (currentPage + 1) * 48);
+  const configWidth=Math.min(420,Math.max(220,Math.floor((availableWidth-shown.length*30)/2)));
+  const columnsPerBlock=Math.max(4,Math.min(48,Math.floor((availableWidth-configWidth)/30)));
   useEffect(()=>setHint(undefined),[search,filter,column,problemFirst,currentPage,columnsPerBlock]);
   const blocks=Array.from({length:Math.max(1,Math.ceil(shown.length/columnsPerBlock))},(_,index)=>shown.slice(index*columnsPerBlock,(index+1)*columnsPerBlock));
   const problemImages = overview.rows.filter(row => indices.some(index => row.cells[index].problem)).length;
@@ -114,9 +116,11 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
       <span>格内为改动框 / 总框，列号对应左侧图片序号</span>
       {audit.total > 0 && <span role="status">旧记录核验 {audit.completed}/{audit.total} 张{auditing ? "…" : " · 完成"}</span>}</div>
     <div ref={scroll} className="jasna-overview-scroll" tabIndex={0} aria-label="配置与图片覆盖矩阵">
-      {blocks.map((block,blockIndex)=><table key={blockIndex} className="jasna-overview-matrix" style={{width:220+block.length*30}}>
+      {blocks.map((block,blockIndex)=>{
+        const tableWidth=Math.max(availableWidth,configWidth+block.length*30),imageWidth=block.length?(tableWidth-configWidth)/block.length:30;
+        return <table key={blockIndex} className="jasna-overview-matrix" data-expanded={imageWidth>=56} style={{width:tableWidth}}>
         <caption className="visually-hidden">每行是一项配置，每列是一张图片。点击单元格查看对应图片和问题。</caption>
-        <colgroup><col style={{width:220}}/>{block.map(row=><col key={row.image.id} style={{width:30}}/>)}</colgroup>
+        <colgroup><col style={{width:configWidth}}/>{block.map(row=><col key={row.image.id} style={{width:imageWidth}}/>)}</colgroup>
         <thead><tr><th scope="col">配置 / 图片</th>{block.map(row=>{
           const number=overview.rows.indexOf(row)+1;
           const key="original:"+row.image.id;
@@ -146,7 +150,7 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
             })}
           </tr>;
         })}</tbody>
-      </table>)}
+      </table>;})}
       {!rows.length&&<p className="jasna-overview-empty">{overview.rows.length?"没有符合筛选条件的图片。":"没有可读取的逐图记录。"}</p>}
     </div>
     <footer className="jasna-overview-footer"><div className="jasna-overview-legend"><span data-tone="covered">全部有改动</span><span data-tone="partial">部分或全部未动</span><span data-tone="failed">失败 / 缺失</span><span data-tone="unknown">待验 / 未知 / 无框 / 未入</span></div>
