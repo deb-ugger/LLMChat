@@ -13,7 +13,7 @@ const bundle = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/
     builder.onLoad({ filter: /[\\/]benchmark[\\/]trainingDatasets\.ts$/ }, () => ({ contents: "export const readDatasetCatalog=()=>[];", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]benchmark[\\/]imageSampleSet\.ts$/ }, () => ({ contents: "export const loadAnnotatedSampleSet=async()=>{throw Error('Unexpected dataset read')};", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]jasnaPresets\.ts$/ }, () => ({ contents: "export const jasnaOptionsSignature=options=>JSON.stringify(options);", loader: "ts" }));
-    builder.onLoad({ filter: /[\\/]gameModelPerformance\.ts$/ }, () => ({ contents: "export const measureGameAsync=async(_scope,_kind,run)=>run();", loader: "ts" }));
+    builder.onLoad({ filter: /[\\/]gameModelPerformance\.ts$/ }, () => ({ contents: "export const measureGameAsync=async(_scope,_kind,run)=>run();export const recordBenchmarkMetadata=(...args)=>globalThis.progressFixture.metadata?.push(args);", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]localDocFile\.ts$/ }, () => ({ contents: "export const readFileBytes=async()=>new ArrayBuffer(0);", loader: "ts" }));
   } }] });
 const { runJasnaBenchmark, updateJasnaImageProgress, parseJasnaStartupProgress } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
@@ -145,3 +145,16 @@ assert.match(html,/aria-label="Jasna 准备进度"[^>]*aria-valuenow="50"/);
 assert.doesNotMatch(html,/单张图片进度|无在途模型请求|模型请求占用/,'native startup is not shown as LLM idle time');
 assert.match(render({...preparing,step:'translate',startupProgress:undefined}),/无在途模型请求/,'text task request timings stay visible');
 console.log("Jasna progress checks passed: image identity, crop phases, real sampling, counters, late events and queue rendering");
+
+const resourceSample={version:1,status:'done',samples:3,metrics:{},gpus:[]};
+globalThis.progressFixture={metadata:[],run:async(_runtime,_options,_jobs,_id,_item,_status,onResources)=>{onResources(resourceSample);return {items:[{id:'one',path:'E:/one-result.png'},{id:'two',path:'E:/two-result.png'}],resources:resourceSample};}};
+const measured=await runJasnaBenchmark(inputs,'resource-queue',new AbortController().signal,()=>{})(configuration,{},'resource-scope',()=>{},'resource-run');
+assert.equal(measured.resources,resourceSample);assert.ok(globalThis.progressFixture.metadata.some(args=>args[2].resources===resourceSample));
+const failureResource={...resourceSample,status:'failed'};
+globalThis.progressFixture={metadata:[],run:async(_runtime,_options,_jobs,_id,_item,_status,onResources)=>{onResources(failureResource);throw Error('native failure');}};
+const failedResource=await runJasnaBenchmark(inputs,'failed-resource-queue',new AbortController().signal,()=>{})(configuration,{},'failed-resource-scope',()=>{},'failed-resource-run');
+assert.equal(failedResource.resources,failureResource);assert.equal(failedResource.failed,2);
+assert.ok(globalThis.progressFixture.metadata.some(args=>args[2].resources===failureResource));
+console.log('Jasna resource metadata is archived for completed and failed configurations');
+
+assert.ok(globalThis.progressFixture.metadata.every(args=>args[3]==='failed-resource-run'),'resource metadata is bound to the exact configuration run');

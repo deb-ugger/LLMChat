@@ -279,3 +279,13 @@ body:has(.jasna-help-button:is(:hover,:focus-visible)) .app-tooltip { max-width:
 @media(max-width:420px) { .jasna-resolved-value { grid-column:1; } }
 .jasna-comparison-card .jasna-region-warning { color:var(--warning); }
 .jasna-comparison-card .jasna-region-error { color:var(--danger); }
+
+.jasna-resource-summary { flex:none; margin-block:8px; border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px 10px; }
+.jasna-resource-summary summary { cursor:pointer; font-weight:600; }
+.jasna-resource-scroll { max-block-size:min(50vh,560px); overflow:auto; margin-block:8px; }
+.jasna-resource-summary table { border-collapse:collapse; inline-size:100%; }
+.jasna-resource-summary :is(th,td) { padding:6px 8px; border-block-end:1px solid var(--border); text-align:start; vertical-align:top; font-variant-numeric:tabular-nums; }
+.jasna-resource-summary p { font-size:12px; color:var(--text-muted); margin-block:6px; }
+.jasna-resource-summary td details { min-inline-size:120px; }
+.jasna-resource-summary td details[open] { min-inline-size:540px; }
+.jasna-resource-path { overflow-wrap:anywhere; }

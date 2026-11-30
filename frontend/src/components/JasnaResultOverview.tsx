@@ -10,6 +10,7 @@ import { showAppNotice } from "./AppNotice";
 import { readFileBytes } from "../localDocFile";
 import { getLayoutRect, getLayoutViewport } from "../viewportLayout";
 import "./JasnaResultOverview.css";
+import { JasnaResourceSummary } from "./JasnaResourceSummary";
 
 const nameOf = (path: string) => path.split(/[/\\]/).at(-1) || path;
 type ImageHint={key:string;anchor:HTMLElement;path?:string;original:boolean;issue?:string};
@@ -100,6 +101,7 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
     finally { setExporting(false); }
   }
   return <section className="jasna-overview" aria-label="配置覆盖总览">
+    <JasnaResourceSummary runs={overview.columns.map(item=>({id:item.run.performance.taskId??item.id,label:item.label+" · 第 "+item.run.round+" 轮",resources:item.run.performance.benchmark?.resources,throughput:item.run.performance.benchmark?.throughput}))}/>
     <div className="jasna-overview-controls">
       <label>筛选<select aria-label="总览图片筛选" value={filter} onChange={event => { setFilter(event.target.value);setPage(0); }}>
         <option value="all">全部图片</option><option value="problems">需复核图片</option><option value="unchanged">存在未改动蒙版</option>

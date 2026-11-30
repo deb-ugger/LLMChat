@@ -268,6 +268,11 @@ export function updateBenchmarkWindowPerformance(scope: string, value?: { queue:
   window.dispatchEvent(new Event("llmchat-game-performance"));
 }
 
+export function recordBenchmarkMetadata(scope: string, step: string, value: Record<string, unknown>, taskId: string) {
+  const meter=records(scope)[step];
+  if(meter?.benchmark&&meter.taskId===taskId)Object.assign(meter.benchmark,value);
+}
+
 export function stepPerformance(scope: string, step: string) {
   const queueSuffix = ":benchmark-total";
   const runSuffix = /:benchmark:(?:text|images)$/.exec(scope)?.[0];

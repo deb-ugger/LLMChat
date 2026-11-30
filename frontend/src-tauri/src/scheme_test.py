@@ -80,9 +80,33 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm")
 
 
+_RESOURCE_MONITOR = None
+_RESOURCE_REPORT = None
+_RESOURCE_FINISH_LOCK = threading.Lock()
+_RESOURCE_BATCH = False
+
+
+def resource_phase(phase):
+    monitor=_RESOURCE_MONITOR
+    if monitor is not None:monitor.set_phase(phase)
+
+
+def finish_jasna_resources(status="done"):
+    global _RESOURCE_MONITOR, _RESOURCE_REPORT
+    with _RESOURCE_FINISH_LOCK:
+        if _RESOURCE_REPORT is not None:return _RESOURCE_REPORT
+        if _RESOURCE_MONITOR is None:return None
+        try:_RESOURCE_REPORT=_RESOURCE_MONITOR.stop(status)
+        except Exception as error:_RESOURCE_REPORT={"version":1,"status":"unavailable","samples":0,"metrics":{},"gpus":[],"issues":{"recording":str(error)}}
+        finally:_RESOURCE_MONITOR=None
+        if _RESOURCE_BATCH:emit("status","JASNA_RESOURCES "+json.dumps(_RESOURCE_REPORT,ensure_ascii=True),sys.__stdout__)
+        return _RESOURCE_REPORT
+
+
 def run_jasna_command(command, directory, secrets=(), environment=None, on_line=None, on_tick=None):
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     tail = bytearray()
+    resource_phase("initializing")
     started = time.monotonic()
     next_heartbeat = started + 5
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
@@ -92,6 +116,7 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             buffered = ""
             def deliver(line):
+                if re.match(r"\[\d+/\d+\] Processing ",line) or re.search(r"Sampling:.*\d+%|Restorer loaded",line):resource_phase("processing")
                 for secret in secrets: line = line.replace(secret, "[许可证码]")
                 if line.strip() and not secrets: emit("status", line[-1200:], sys.__stdout__)
                 if on_line and not callback_errors:
@@ -124,6 +149,7 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
         if callback_errors: raise callback_errors[0]
     logs = tail.decode("utf-8", errors="replace")
     for secret in secrets: logs = logs.replace(secret, "[许可证码]")
+    resource_phase("postprocessing")
     return code, logs
 
 
@@ -1825,7 +1851,7 @@ def jasna_delete_scheme_cache(profile):
         (root/("scheme-"+key+".json")).unlink(missing_ok=True)
     return {"removed":len(keys)}
 
-def run(data):
+def run_unmeasured(data):
     profile = data["profile"]
     global JASNA_SCHEMA
     if data.get("jasnaSchema"): JASNA_SCHEMA = json.loads(data["jasnaSchema"])
@@ -1861,6 +1887,8 @@ def run(data):
         if profile.get("operation")=="scheme-image": result=jasna_scheme_image(data)
         elif profile.get("operation")=="scheme-image-batch": result=jasna_scheme_image_batch(profile)
         else: result=process_jasna(profile,data.get("cancelPath"))
+        resources=finish_jasna_resources()
+        if resources is not None:result["resources"]=resources
         emit("result",result)
         return
     image = Image.open(io.BytesIO(base64.b64decode(data["image"], validate=True))).convert("RGBA")
@@ -1875,6 +1903,24 @@ def run(data):
                     "boxes": boxes, "workflowMs": round((time.monotonic()-started)*1000)})
 
 
+def run(data):
+    global _RESOURCE_MONITOR, _RESOURCE_REPORT, _RESOURCE_BATCH
+    _RESOURCE_MONITOR=None;_RESOURCE_REPORT=None
+    profile=data["profile"];operation=profile.get("operation","process")
+    _RESOURCE_BATCH=operation=="batch"
+    enabled=profile.get("engine")=="jasna" and not profile.get("inspect") and operation in ("process","stream","benchmark","batch","image-preview","image-preview-batch","scheme-image","scheme-image-batch")
+    source=data.get("resourceMonitorSource")
+    if enabled and source:
+        try:
+            namespace={"__name__":"jasna_resources"};exec(compile(source,"<jasna_resources>","exec"),namespace)
+            _RESOURCE_MONITOR=namespace["ResourceMonitor"](jasna_state_directory(profile)/"resource-runs"/uuid.uuid4().hex).start()
+        except Exception as error:
+            _RESOURCE_REPORT={"version":1,"status":"unavailable","samples":0,"metrics":{},"gpus":[],"issues":{"initialization":str(error)}}
+            if _RESOURCE_BATCH:emit("status","JASNA_RESOURCES "+json.dumps(_RESOURCE_REPORT,ensure_ascii=True),sys.__stdout__)
+    try:return run_unmeasured(data)
+    finally:finish_jasna_resources("failed" if sys.exc_info()[0] else "done")
+
+
 if __name__ == "__main__":
     request = json.load(sys.stdin)
     cancel_path = request.get("cancelPath")
@@ -1882,6 +1928,7 @@ if __name__ == "__main__":
         def watch_cancel():
             while True:
                 if Path(cancel_path).exists():
+                    finish_jasna_resources("cancelled")
                     emit("error", "方案测试已取消", sys.__stdout__)
                     os._exit(2)
                 time.sleep(.2)

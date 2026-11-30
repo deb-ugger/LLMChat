@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import cliSchema from "./jasnaCliOptions.json";
+import type { JasnaResourceSummary } from "./jasnaResources";
 import type { JasnaPreprocess } from "./jasnaPreprocess";
 import type { JasnaItemProgress } from "./jasnaImageProgress";
 
@@ -28,7 +29,7 @@ export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: num
   const detail=variantIndex===undefined&&report.variants.length>1?`（${report.variants.length} 个变体合计）`:"";
   return (!changed ? `已有框未改动 ${total}/${total}` : changed<total ? `已有框部分改动 ${changed}/${total}` : `已有框有改动 ${changed}/${total}`) + detail + " · 待复核";
 }
-export type JasnaResult = { path: string; contextCrops?: JasnaContextCrop[]; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean };
+export type JasnaResult = { path: string; resources?: JasnaResourceSummary; contextCrops?: JasnaContextCrop[]; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
 export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
   size: number | null; downloadUrl: string | null; downloadPage: string };
@@ -114,13 +115,14 @@ export type JasnaBatchOutcome = Partial<JasnaResult> & { error?: string };
 export type JasnaBatchEvent = { id: string; running?: boolean; progress?: JasnaItemProgress; result?: JasnaBatchOutcome };
 export function processJasnaBatch(config: JasnaConfig, options: JasnaOptions,
   jobs: { id: string; input: string; imageRegions?: number[][]; baseline?: JasnaBatchOutcome; staleDecision?: "start_over" | "skip" }[], promptId: string,
-  onItem: (event: JasnaBatchEvent) => void, onProgress: (message: string) => void) {
+  onItem: (event: JasnaBatchEvent) => void, onProgress: (message: string) => void, onResources?: (value: JasnaResourceSummary) => void) {
   const progress = new Channel<string>();
   progress.onmessage = message => {
     if (message.startsWith("JASNA_ITEM ")) onItem(JSON.parse(message.slice("JASNA_ITEM ".length)) as JasnaBatchEvent);
+    else if(message.startsWith("JASNA_RESOURCES "))onResources?.(JSON.parse(message.slice("JASNA_RESOURCES ".length)) as JasnaResourceSummary);
     else onProgress(message);
   };
-  return invoke<{ items: (JasnaBatchOutcome & { id: string })[] }>("run_style_redraw", {
+  return invoke<{ items: (JasnaBatchOutcome & { id: string })[]; resources?: JasnaResourceSummary }>("run_style_redraw", {
     ...argumentsFor(config), progress,
     profile: { ...config, ...options, jobs, promptId, engine:"jasna", operation:"batch" },
   });
