@@ -4,10 +4,12 @@ Requires numpy and Pillow. Original images, true corruption masks and known-box
 masks are exported separately. No external images or model weights are used.
 """
 import argparse
+import csv
 import hashlib
 import io
 import json
 import shutil
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -108,7 +110,7 @@ def rectangle_mask(size, rectangles):
 
 
 def export_dataset(directory, samples, title):
-    for folder in ("images", "input", "references", "masks", "known-masks"):
+    for folder in ("images", "references", "masks", "known-masks"):
         (directory / folder).mkdir(parents=True, exist_ok=True)
     manifest = {"version": 1, "kind": "llmchat-image-sample-set", "title": title,
                 "purposes": ["mosaic"], "annotationsFile": "annotations.json", "images": []}
@@ -122,7 +124,6 @@ def export_dataset(directory, samples, title):
             raise ValueError("Fixtures unexpectedly duplicate: " + name)
         hashes.add(source_hash)
         for path, contents in ((directory / "images" / (source_hash + ".png"), data),
-                               (directory / "input" / name, data),
                                (directory / "references" / (reference_hash + ".png"), reference),
                                (directory / "masks" / (source_hash + ".png"), sample["mask"]),
                                (directory / "known-masks" / (source_hash + ".png"), sample["knownMask"])):
@@ -133,7 +134,7 @@ def export_dataset(directory, samples, title):
         annotations["samples"][source_hash] = {"provenance": "程序合成的非人物图案；无需外部图片", "mosaic": {
             "state": "present" if sample["boxes"] else "none", "boxes": sample["boxes"], "boxCoverage": "complete"}}
         truth["samples"].append({key: value for key, value in sample.items() if key not in ("bytes", "reference", "mask", "knownMask")}
-                                 | {"sha256": source_hash, "inputPath": "input/" + name,
+                                 | {"sha256": source_hash, "inputPath": "images/" + source_hash + ".png",
                                     "referencePath": "references/" + reference_hash + ".png", "referenceSha256": reference_hash,
                                     "trueMaskPath": "masks/" + source_hash + ".png", "knownMaskPath": "known-masks/" + source_hash + ".png"})
     write_json(directory / "manifest.json", manifest)
@@ -144,7 +145,7 @@ def export_dataset(directory, samples, title):
 
 def validate(directory):
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-    annotations = json.loads((directory / "annotations.json").read_text(encoding="utf-8"))["samples"]
+    annotations = json.loads((directory / manifest["annotationsFile"]).read_text(encoding="utf-8"))["samples"]
     samples = json.loads((directory / "truth.json").read_text(encoding="utf-8"))["samples"]
     by_hash = {sample["sha256"]: sample for sample in samples}
     positives = negatives = boxes = 0
@@ -162,9 +163,10 @@ def validate(directory):
         assert np.array_equal(source[~mask], actual[~mask]), "Changes outside true mask"
         assert not np.any(mask & ~known), "Known boxes do not cover all corruption"
         assert digest((directory / sample["referencePath"]).read_bytes()) == sample["referenceSha256"]
-        regions = annotations[key]["mosaic"]["boxes"]
+        regions = [value["box"] if isinstance(value, dict) else value for value in annotations[key]["mosaic"]["boxes"]]
         for left, top, right, bottom in regions:
             assert 0 <= left < right <= image["width"] and 0 <= top < bottom <= image["height"]
+        assert np.array_equal(np.asarray(rectangle_mask((image["width"], image["height"]), regions)) > 0, mask), "Annotation differs from true mask"
         if sample["negative"]:
             negatives += 1
             assert not regions and not mask.any() and np.array_equal(source, actual)
@@ -173,7 +175,7 @@ def validate(directory):
             assert regions and mask.any() and np.any(source != actual)
         boxes += len(regions)
     return {"images": len(samples), "positives": positives, "negativeControls": negatives, "knownBoxes": boxes,
-            "checks": ["PNG hash", "dimensions", "box bounds", "reference hash", "alpha preserved", "outside-mask unchanged", "negative controls unchanged"]}
+            "checks": ["PNG hash", "dimensions", "box bounds", "annotation equals true mask", "reference hash", "alpha preserved", "outside-mask unchanged", "negative controls unchanged"]}
 
 
 def previews(directory, samples, core):
@@ -203,15 +205,70 @@ def previews(directory, samples, core):
     regions.save(directory / "regions-preview.png")
 
 
+def finalize_dataset(directory):
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    truth = json.loads((directory / "truth.json").read_text(encoding="utf-8"))
+    annotations = {"version": 1, "samples": {}}
+    rows = [["sample", "box", "image_path", "scene", "suggested_part", "corrected_part"]]
+    core_ids = []
+    for sample in truth["samples"]:
+        key = sample["sha256"]
+        sample["inputPath"] = "images/" + key + ".png"
+        # Known comparison boxes may be larger; only actual corruption is truth.
+        annotations["samples"][key] = {"provenance": "程序合成的非人物几何图案；坐标来自打码操作真值", "mosaic": {
+            "state": "none" if sample["negative"] else "present", "boxCoverage": "complete",
+            "boxes": [{"box": box, "part": "other"} for box in sample["trueRectangles"]]}}
+        for box in sample["trueRectangles"]:
+            rows.append([key, json.dumps(box), str(directory / sample["inputPath"]),
+                         "geometric-" + str(sample["case"]), "other", "other"])
+        if sample["blockSize"] == 12 and sample["strength"] == 1:
+            core_ids.append(key)
+    manifest.update(annotationsFile="annotations.work.json", imageStorage="copied")
+    write_json(directory / "manifest.json", manifest)
+    write_json(directory / "annotations.work.json", annotations)
+    write_json(directory / "truth.json", truth)
+    write_json(directory / "subsets.json", {"version": 1, "core6": core_ids})
+    with (directory / "review.csv").open("w", newline="", encoding="utf-8") as stream:
+        csv.writer(stream).writerows(rows)
+    verification = validate(directory)
+    write_json(directory / "verification.json", verification)
+    # These are redundant delivery copies, not clean references or masks.
+    for name in ("input", "core6"):
+        path = (directory / name).resolve()
+        if path.parent != directory or path.is_symlink():
+            raise ValueError("Unexpected duplicate directory: " + str(path))
+        if path.exists():
+            shutil.rmtree(path)
+    (directory / "annotations.json").unlink(missing_ok=True)
+    (directory / "README.md").write_text("""# 非人物几何马赛克数据集
+
+- 单个受管数据集：42张，36张有码、6张无码，42个实际打码区域；所有区域标注为“其他”。
+- `manifest.json` 与 `annotations.work.json` 为程序直接读取的清单和可编辑标注，`review.csv` 保存区域类别。
+- 坐标使用原图像素 `[left, top, right, bottom)`，左上包含，右下不包含。
+- `images/` 为唯一的输入图；`references/` 为6张未打码原图，用作真值，不是备份。
+- `masks/` 是真实打码区域的单通道PNG：白色255为打码，黑色0为背景。无码对照蒙版全黑。
+- 正式标注与 `masks/` 的白色区域完全一致。`known-masks/` 和 `truth.json` 的 `boxes` 是原来的较大对照框，不用作实际区域真值。
+- `truth.json` 为每张输入记录原图、真实蒙版、对照蒙版、格子尺寸、强度和透明背景；`trueRectangles` 为准确区域。
+- `subsets.json` 的 `core6` 列出6张核心图的SHA256，合计7个区域，不另存图片副本。
+- 前两个场景1280×720，其余800×600；格子6或12像素，打码强度1、0.5、0.25；场景4下框和6为低对比度。
+- 画面为纯数学纹理和几何图形，没有人物。场景3至6有透明背景，打码不改变透明通道。
+- `verification.json` 记录标注与蒙版一致、框外像素不变、透明通道不变等校验结果。
+""", encoding="utf-8")
+    return verification
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "dist-portable/image-sample-sets/safe-geometric-mosaic-v1")
+    dataset_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "llmchat:safe-geometric-mosaic-v1:20261130"))
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "dist-portable/training-datasets" / dataset_id)
+    parser.add_argument("--finalize-existing", action="store_true", help="Convert an existing generated dataset without regenerating images")
     parser.add_argument("--seed", type=int, default=20261130)
     args = parser.parse_args();directory = args.output.resolve()
+    if args.finalize_existing:
+        print(json.dumps({"directory": str(directory), **finalize_dataset(directory)}, ensure_ascii=False))
+        return
     if directory.exists() and any(directory.iterdir()):
         parser.error("Output directory is not empty; choose a new directory")
-    if directory.with_suffix(".zip").exists():
-        parser.error("Output ZIP already exists; choose a new directory")
     directory.mkdir(parents=True, exist_ok=True)
     samples = []
     for case, (width, height, boxes) in enumerate(CASES, 1):
@@ -232,27 +289,9 @@ def main():
                         "knownMask": empty, "transparentBackground": case > 2})
     core = [sample for sample in samples if sample["blockSize"] == 12 and sample["strength"] == 1]
     export_dataset(directory, samples, "非人物几何马赛克回归样本 · 42 张")
-    export_dataset(directory / "core6", core, "非人物几何马赛克核心样本 · 6 张 7 框")
     previews(directory, samples, core)
-    verification = {"seed": args.seed, "full": validate(directory), "core6": validate(directory / "core6")}
-    write_json(directory / "verification.json", verification)
-    (directory / "README.md").write_text("""# 非人物几何马赛克样本
-
-- 核心集：`core6/manifest.json`，6 张、7 个已有框；可先按与之前相同的规模比较。
-- 完整集：`manifest.json`，36 张打码样本和6张未打码对照，共42张。
-- 两个数据集均兼容 LLMChat 的图片样本集格式。选择清单加载，或从 `input/`、`core6/input/` 自由添加具名 PNG。
-- `references/` 是未打码原图；`masks/` 是实际施加打码变换的区域；`known-masks/` 是已有框范围；对应关系和参数见 `truth.json`。
-- 画面尺寸：前两个基础场景1280×720，其余800×600。已知框依次为118×112、126×124、107×221、相邻的59×147和60×55、43×72、96×91。
-- 格子尺寸为6或12原图像素，打码强度1、0.5或0.25。同一基础场景使用同一未打码原图，便于控制对照。
-- 场景3至6有透明背景和半透明几何装饰；区域内透明通道保持不变。场景4下框及场景6使用较低对比度纹理。
-- 场景1及场景4上框的实际打码区域小于已有框，用于区分“框画大”和“改动不足”。实际区域使用简单矩形，不借用人物、身体或原始图像的轮廓。
-- 所有内容由数学纹理和几何图形合成，没有人物或外部图像。阴性对照未施加打码，但本身可有规则纹理，用于观察误报。
-- 真值掩模记录变换作用的范围，不表示范围内每个像素一定变化。变化外接边界也不等同于修复覆盖率。
-- 可用于裁剪、回贴、透明通道和差分的客观回归；语义内容不同，检测命中率不能直接等同于其他场景。
-- 自动检查结果见 `verification.json`；全图和区域预览分别为 `preview.png`、`regions-preview.png`。
-""", encoding="utf-8")
-    archive = shutil.make_archive(str(directory), "zip", root_dir=directory.parent, base_dir=directory.name)
-    print(json.dumps({"directory": str(directory), "zip": archive, **verification}, ensure_ascii=False))
+    verification = finalize_dataset(directory)
+    print(json.dumps({"directory": str(directory), **verification}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
