@@ -16,9 +16,10 @@ export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX �
 export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none", cli: { "--output-pattern": "{original}_restored.mp4" },
   fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process" };
 export type JasnaView = "simple" | "advanced" | "expert";
+export type JasnaContextCrop = { rectangle: number[]; regionIndex: number | null; box: number[] | null };
 export type JasnaRegionChange = { index: number; box: number[]; crop?: number[]; pixels: number; changedPixels: number; changedRatio: number; meanAbsoluteDifference: number; meanAbs?: number; changedFrac?: number; state: "changed" | "unchanged" };
 export type JasnaRepairReport = { state: "changed" | "unchanged" | "partial"; changed: number; total: number;
-  baseline?: JasnaRepairReport; smallRegionBaseline?: JasnaRepairReport; gridBaseline?: JasnaRepairReport; attempts?: { threshold?: number | null; regionIndices: number[]; centered?: boolean; kind?: "small-region" | "remosaic-expanded" | "grid-v6"; detector?: string; padding?: number; candidateBoxes?: number[][]; scanMs?: number; expansion?: number; minimumSize?: number; error?: string | null }[]; baselinePreserved?: boolean;
+  baseline?: JasnaRepairReport; smallRegionBaseline?: JasnaRepairReport; gridBaseline?: JasnaRepairReport; remosaicBaseline?: JasnaRepairReport; attempts?: { threshold?: number | null; regionIndices: number[]; centered?: boolean; kind?: "small-region" | "remosaic-expanded" | "grid-v6"; detector?: string; padding?: number; candidateBoxes?: number[][]; contextCrops?: JasnaContextCrop[]; scanMs?: number; expansion?: number; minimumSize?: number; error?: string | null }[]; baselinePreserved?: boolean;
   metricVersion?: "rgb-diff8-v1"; phaseTimings?: { wholeMs?: number; retryMs?: number; lowThresholdMs?: number; smallRegionMs?: number; gridMs?: number };
   variants: { index: number; outsideChangedPixels: number; regions: JasnaRegionChange[] }[] };
 export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: number) {
@@ -27,7 +28,7 @@ export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: num
   const detail=variantIndex===undefined&&report.variants.length>1?`（${report.variants.length} 个变体合计）`:"";
   return (!changed ? `已有框未改动 ${total}/${total}` : changed<total ? `已有框部分改动 ${changed}/${total}` : `已有框有改动 ${changed}/${total}`) + detail + " · 待复核";
 }
-export type JasnaResult = { path: string; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean };
+export type JasnaResult = { path: string; contextCrops?: JasnaContextCrop[]; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
 export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
   size: number | null; downloadUrl: string | null; downloadPage: string };

@@ -1,0 +1,130 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "同一8张有码参考图、16个已有框，1轮，四组共32次处理。01保留现有原尺度512+小区域256+网格v6主流程作回归；02/03/04直接使用原图扫描出的同一候选窗口（扩边96、最小256、融合32）。02不改变输入，03仅在已有蒙版内临时保色重打码8px且关闭重试，04与03首轮完全相同，对通道差>8的像素占比<=1%的弱响应框外扩16px重打码后补检一次。04沿用首轮窗口，不重新扫描候选，不改变裁块尺度；保留此前所有已改动像素、源alpha和其他蒙版。所有组统一v6/0.25、5步、强度0.4、种子111、FreeU开启、1变体。02对03隔离打码效果，03对04隔离重试效果。必须核对contextCrops一致、临时图没有作为修复写回、弱响应进入重试，以及原有像素保留；像素响应不是检出率或画质结论。需要构建含固定窗口功能的程序再导入。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "b12.png",
+    "images": 8,
+    "regions": 16,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-固定窗口-网格主流程回归",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true,
+          "gridRetry": true,
+          "context": "regions"
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-固定窗口-候选原输入",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "grid",
+          "feather": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "03-固定窗口-候选重打码8px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "04-固定窗口-候选重打码8px弱响应外扩16",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

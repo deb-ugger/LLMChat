@@ -465,21 +465,26 @@ def jasna_preprocess_settings(profile):
     if mode not in ("none","tiles","regions","hybrid","remosaic"): raise ValueError("请选择预处理方式")
     value={"mode":mode}
     if mode=="none": return value
+    context=raw.get("context","grid" if mode=="remosaic" else "regions")
+    if context not in ("regions","grid") or context=="grid" and mode not in ("regions","remosaic"):raise ValueError("请选择区域或网格候选上下文")
+    if context=="grid" or mode=="remosaic":value["context"]=context
     defaults={"tileSize":1024,"overlap":128,"padding":96,"minimumSize":512,"feather":32,"mosaicBlockSize":8,"mosaicRetryExpansion":16}
-    bounds={"tileSize":(256,2048),"overlap":(0,1024),"padding":(0,512),"minimumSize":(256,2048),"feather":(0,128),"mosaicBlockSize":(2,128),"mosaicRetryExpansion":(1,128)}
-    keys=("mosaicBlockSize","mosaicRetryExpansion") if mode=="remosaic" else ("tileSize","overlap","feather") if mode=="tiles" else ("padding","minimumSize","feather")
+    bounds={"tileSize":(256,2048),"overlap":(0,1024),"padding":(0,512),"minimumSize":(256,2048),"feather":(0,128),"mosaicBlockSize":(2,128),"mosaicRetryExpansion":(0,128)}
+    keys=("tileSize","overlap","feather") if mode=="tiles" else ("feather",) if context=="grid" else ("padding","minimumSize","feather")
+    if mode=="remosaic":keys=(*keys,"mosaicBlockSize","mosaicRetryExpansion")
     for key in keys:
         try:
             number=float(raw.get(key,defaults[key]))
             if not np.isfinite(number) or not number.is_integer() or not bounds[key][0]<=number<=bounds[key][1]: raise ValueError()
         except (ValueError,TypeError): raise ValueError("预处理 "+key+" 超出允许的整数范围") from None
         value[key]=int(number)
+    if context=="grid":value.update(padding=96,minimumSize=256)
     if mode=="tiles" and (value["overlap"]*2>value["tileSize"] or value["feather"]*2>value["overlap"]):
         raise ValueError("重叠宽度不能超过分块尺寸的一半，融合宽度不能超过重叠宽度的一半")
     if not isinstance(raw.get("smallRegionRetry",False),bool):raise ValueError("小区域补检需为布尔值")
-    if raw.get("smallRegionRetry") and mode in ("regions","hybrid"):value["smallRegionRetry"]=True
+    if raw.get("smallRegionRetry") and context!="grid" and mode in ("regions","hybrid"):value["smallRegionRetry"]=True
     if not isinstance(raw.get("gridRetry",False),bool):raise ValueError("网格补检需为布尔值")
-    if raw.get("gridRetry") and mode in ("regions","hybrid"):value["gridRetry"]=True
+    if raw.get("gridRetry") and context!="grid" and mode in ("regions","hybrid"):value["gridRetry"]=True
     if raw.get("centered") is True and mode=="regions":value["centered"]=True
     return value
 
@@ -489,6 +494,8 @@ def jasna_preprocess_identity(profile):
     if value["mode"]=="none": return None
     value["version"]=(4 if value.get("smallRegionRetry") else 3) if value["mode"]=="hybrid" else (3 if value.get("smallRegionRetry") else 2) if value["mode"]=="regions" else 1
     if value.get("gridRetry"):value["version"]=5 if value["mode"]=="hybrid" else 4
+    if value["mode"]=="regions" and value.get("context")=="grid":value["version"]=5
+    if value["mode"]=="remosaic":value["version"]=2
     if value["mode"] in ("regions","hybrid","remosaic"): value["regions"]=profile.get("imageRegions",[])
     return value
 
@@ -515,7 +522,7 @@ def jasna_preprocess_rectangles(size, settings, regions):
             if result[-1]!=length-tile:result.append(length-tile)
             return result
         return [(x,y,min(x+tile,width),min(y+tile,height)) for y in positions(height) for x in positions(width)]
-    if settings["mode"]!="regions" or not regions:return [(0,0,width,height)]
+    if settings["mode"] not in ("regions","remosaic") or not regions:return [(0,0,width,height)]
     result=[]
     for left,top,right,bottom in jasna_region_boxes(size,regions):
         crop_width=min(width,max(settings["minimumSize"],right-left+2*settings["padding"]))
@@ -539,13 +546,13 @@ def jasna_context_crop(original, rect):
     return Image.fromarray(padded,"RGBA")
 
 
-def jasna_blend_preprocessed(original, rectangles, generated, feather, regions=None):
+def jasna_blend_preprocessed(original, rectangles, generated, feather, regions=None, known_regions=None):
     source=np.asarray(original.convert("RGBA"))
     height,width=source.shape[:2]
     delta=np.zeros((height,width,3),np.float32);weights=np.zeros((height,width),np.float32)
     boxes=jasna_region_boxes(original.size,regions) if regions else []
     known=np.zeros((height,width),bool)
-    for l,t,r,b in boxes:known[t:b,l:r]=True
+    for l,t,r,b in jasna_region_boxes(original.size,known_regions) if known_regions is not None else boxes:known[t:b,l:r]=True
     for index,(rect,path) in enumerate(zip(rectangles,generated)):
         left,top,right,bottom=rect
         with Image.open(path) as image:
@@ -647,7 +654,7 @@ def jasna_output_report(profile, paths):
     known=np.zeros(visible.shape,bool)
     for l,t,r,b in boxes:known[t:b,l:r]=True
     settings=jasna_preprocess_settings(profile)
-    crops=jasna_preprocess_rectangles(original.size,settings,boxes) if boxes and settings["mode"]=="regions" else []
+    crops=jasna_preprocess_rectangles(original.size,settings,boxes) if boxes and settings["mode"] in ("regions","remosaic") and settings.get("context")!="grid" else []
     variants=[];unchanged=True
     for index,path in enumerate(paths):
         with Image.open(path) as output:
@@ -760,6 +767,22 @@ def jasna_grid_candidates(original):
 
 
 
+def jasna_context_plan(original, settings, regions):
+    boxes=jasna_region_boxes(original.size,regions)
+    if settings["mode"]=="remosaic" and not boxes:raise ValueError("蒙版区域重新打码需要已有蒙版，请在源数据集准备蒙版")
+    if settings.get("context")=="grid":
+        candidates=jasna_grid_candidates(original);plan=[]
+        for index,box in enumerate(boxes):
+            for candidate in candidates:
+                if max(box[0],candidate[0])<min(box[2],candidate[2]) and max(box[1],candidate[1])<min(box[3],candidate[3]):
+                    rectangle=jasna_preprocess_rectangles(original.size,{"mode":"regions","padding":96,"minimumSize":256},[candidate])[0]
+                    plan.append({"rectangle":list(rectangle),"regionIndex":index,"box":list(box)})
+        return plan
+    rectangles=jasna_preprocess_rectangles(original.size,settings,regions)
+    localized=settings["mode"] in ("regions","remosaic") and bool(boxes)
+    return [{"rectangle":list(rect),"regionIndex":index if localized else None,"box":list(boxes[index]) if localized else None} for index,rect in enumerate(rectangles)]
+
+
 def jasna_grid_retry_batch(entries, *, on_item=None, on_progress=None):
     """Confirm original-image grid proposals with official v6; preserve all prior RGB changes."""
     outcomes={};pending={};by_id={entry["id"]:entry for entry in entries}
@@ -845,7 +868,7 @@ def jasna_grid_retry_batch(entries, *, on_item=None, on_progress=None):
 
 
 def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
-    """One batch per pass; only untouched masks receive one bounded expansion retry."""
+    """Weak-response retry changes temporary masks, keeping the first pass context windows."""
     state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
     outcomes={};pending={};by_id={entry["id"]:entry for entry in entries}
     def complete(entry,result):
@@ -859,10 +882,10 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
             entry=by_id[identifier]
             if result.get("error"):complete(entry,result);return
             report=jasna_output_report(entry["profile"],result["paths"])
-            remaining=[sorted(row["index"] for row in variant["regions"] if not row["meanAbs"]) for variant in report.get("repair",{}).get("variants",[])]
+            remaining=[sorted(row["index"] for row in variant["regions"] if row["changedFrac"]<=.01) for variant in report.get("repair",{}).get("variants",[])]
             indices=sorted({index for variant in remaining for index in variant})
             base={**result,**report}
-            if not indices:complete(entry,base)
+            if not indices or not jasna_preprocess_settings(entry["profile"])["mosaicRetryExpansion"]:complete(entry,base)
             else:pending[identifier]={"entry":entry,"base":base,"remaining":remaining,"indices":indices}
         jasna_preprocess_batch_once(entries,on_item=first_ready,on_progress=progress("蒙版重新打码"))
         retries=[]
@@ -872,7 +895,11 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
             original=jasna_region_boxes((width,height),entry["profile"].get("imageRegions",[]))
             boxes=[[max(0,l-expansion),max(0,t-expansion),min(width,r+expansion),min(height,b+expansion)]
                    for index,(l,t,r,b) in enumerate(original) if index in item["indices"]]
-            retries.append({**entry,"output":str(root/(str(list(by_id).index(identifier))+".png")),"profile":{**entry["profile"],"imageRegions":boxes}})
+            plan=[crop for crop in item["base"]["contextCrops"] if crop["regionIndex"] in item["indices"]]
+            if not plan:
+                complete(entry,item["base"]);continue
+            item["retryCrops"]=plan
+            retries.append({**entry,"output":str(root/(str(list(by_id).index(identifier))+".png")),"cropPlan":plan,"mosaicRegions":boxes})
         def retry_ready(identifier,result):
             item=pending[identifier];entry=item["entry"];base=item["base"]
             expansion=jasna_preprocess_settings(entry["profile"])["mosaicRetryExpansion"]
@@ -882,7 +909,7 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
                 if result.get("error"):raise RuntimeError(result["error"])
                 if len(result["paths"])!=len(base["paths"]):raise ValueError("重新打码补检的变体数量不一致")
                 for variant,(before,after) in enumerate(zip(base["paths"],result["paths"])):
-                    merged=jasna_merge_retry(entry["input"],before,after,entry["profile"].get("imageRegions",[]),item["remaining"][variant],expansion)
+                    merged=jasna_merge_retry(entry["input"],before,after,entry["profile"].get("imageRegions",[]),item["remaining"][variant],jasna_preprocess_settings(entry["profile"])["feather"])
                     target=Path(before);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
                     staged.append((temporary,target))
                     try:merged.save(temporary,"PNG")
@@ -892,7 +919,8 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
             except Exception as error:final["error"]="外扩重新打码补检失败："+str(error)
             finally:
                 for temporary,_ in staged:temporary.unlink(missing_ok=True)
-            if "repair" in final:final["repair"]["attempts"]=[{"kind":"remosaic-expanded","expansion":expansion,"regionIndices":item["indices"],"error":final.get("error")}]
+            if "repair" in final:final["repair"]={**final["repair"],"remosaicBaseline":base.get("repair"),"baselinePreserved":True,
+                "attempts":[{"kind":"remosaic-expanded","expansion":expansion,"regionIndices":item["indices"],"contextCrops":item["retryCrops"],"error":final.get("error")}]}
             complete(entry,final)
         if retries:jasna_preprocess_batch_once(retries,on_item=retry_ready,on_progress=progress("外扩重新打码补检"))
     return outcomes
@@ -1076,10 +1104,12 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
                 settings=jasna_preprocess_settings(entry["profile"])
                 stat=Path(entry["input"]).stat()
                 with Image.open(entry["input"]) as image: original=ImageOps.exif_transpose(image).convert("RGBA")
+                crop_plan=entry.get("cropPlan")
+                if crop_plan is None:crop_plan=jasna_context_plan(original,settings,entry["profile"].get("imageRegions",[]))
+                rects=[tuple(crop["rectangle"]) for crop in crop_plan]
                 if settings["mode"]=="remosaic":
-                    marked=jasna_remosaic_image(original,entry["profile"].get("imageRegions",[]),settings["mosaicBlockSize"])
+                    marked=jasna_remosaic_image(original,entry.get("mosaicRegions",entry["profile"].get("imageRegions",[])),settings["mosaicBlockSize"])
                     original.close();original=marked
-                rects=jasna_preprocess_rectangles(original.size,settings,entry["profile"].get("imageRegions",[]))
                 if on_progress:on_progress(entry["id"],"正在准备图片",phase="准备裁块")
                 emit("status",Path(entry["input"]).name+" · 预处理 "+str(len(rects))+" 个裁块",sys.__stdout__)
                 names=[]
@@ -1089,7 +1119,7 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
                     try:crop.save(inputs/(name+".png"),"PNG")
                     finally:crop.close()
                     names.append(name)
-                prepared.append({**entry,"settings":settings,"rectangles":rects,"names":names,"sourceStat":(stat.st_size,stat.st_mtime_ns)})
+                prepared.append({**entry,"settings":settings,"rectangles":rects,"cropPlan":crop_plan,"names":names,"sourceStat":(stat.st_size,stat.st_mtime_ns)})
             except Exception as error:complete(entry,{"error":str(error)})
             finally:
                 if original is not None:original.close()
@@ -1133,12 +1163,24 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
                 for variant,target in enumerate(targets):
                     paths=paths_for(entry,variant)
                     if not all(path.is_file() for path in paths):raise RuntimeError("Jasna 未生成全部裁块结果")
-                    regions=entry["profile"].get("imageRegions") if entry["settings"]["mode"]=="regions" else None
-                    blended=jasna_remove_temporary_mosaic(original,inputs/(entry["names"][0]+".png"),paths[0]) if entry["settings"]["mode"]=="remosaic" else jasna_blend_preprocessed(original,entry["rectangles"],paths,entry["settings"].get("feather",0),regions)
+                    regions=[crop["box"] for crop in entry["cropPlan"]] if entry["cropPlan"] and entry["cropPlan"][0]["box"] is not None else None
+                    if entry["settings"]["mode"]=="remosaic":
+                        cleaned=[]
+                        for index,(rect,path) in enumerate(zip(entry["rectangles"],paths)):
+                            context=jasna_context_crop(original,rect)
+                            try:restored=jasna_remove_temporary_mosaic(context,inputs/(entry["names"][index]+".png"),path)
+                            finally:context.close()
+                            temporary_crop=root/("clean-"+entry["names"][index]+"-"+str(variant)+".png")
+                            try:restored.save(temporary_crop,"PNG")
+                            finally:restored.close()
+                            cleaned.append(temporary_crop)
+                        paths=cleaned
+                    blended=jasna_blend_preprocessed(original,entry["rectangles"],paths,entry["settings"].get("feather",0),regions,
+                                                     entry["profile"].get("imageRegions",[]) if regions is not None else None)
                     target.parent.mkdir(parents=True,exist_ok=True);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
                     try:blended.save(temporary,"PNG");temporary.replace(target)
                     finally:temporary.unlink(missing_ok=True)
-                result={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs}
+                result={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs,"contextCrops":entry["cropPlan"]}
             except Exception as failure:result={"error":str(failure),"log":logs}
             finally:
                 if original is not None:original.close()
@@ -1146,6 +1188,9 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
         def publish_ready():
             for entry in prepared:
                 if entry["id"] not in outcomes and ready(entry):finish(entry,"\n".join(tuple(log_lines))[-65536:])
+        for entry in prepared:
+            if not entry["names"]:finish(entry,"网格没有与蒙版相交的候选，保留原内容")
+        if len(outcomes)==len(entries):return outcomes
         code,logs=run_jasna_command(command,Path(first["executable"]).parent,
             environment={**os.environ,"PYTHONUNBUFFERED":"1"},on_line=remember_log,on_tick=publish_ready if on_item else None)
         for result in outcomes.values():result["log"]=logs

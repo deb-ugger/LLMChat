@@ -27,7 +27,7 @@ export function saveJasnaPreset(store: JasnaPresetStore, name: string, options: 
 
 export function jasnaOptionsSignature(options:JasnaOptions) {
   const base={...defaultJasnaOptions,...options,cli:undefined};
-  const preprocess=Object.fromEntries(Object.entries(getJasnaPreprocess(options.preprocess)).map(([key,value])=>[key,key==="mode"||key==="smallRegionRetry"||key==="gridRetry"||String(value).trim()===""?value:Number(value)]));
+  const preprocess=Object.fromEntries(Object.entries(getJasnaPreprocess(options.preprocess)).map(([key,value])=>[key,key==="mode"||key==="context"||key==="smallRegionRetry"||key==="gridRetry"||String(value).trim()===""?value:Number(value)]));
   return JSON.stringify([Object.entries({...base,preprocess}).filter(([,value])=>value!==undefined).sort(([a],[b])=>a.localeCompare(b)),
     jasnaCliFields.map(field=>{const value=jasnaFieldValue(field,options);return [field.flag,(field.type==="integer"||field.type==="number")&&value!==""?Number(value):value];})]);
 }
@@ -60,7 +60,7 @@ function importedOptions(raw: unknown): JasnaOptions {
   if (source.preprocess !== undefined) {
     const value = presetObject(source.preprocess);
     for (const [key, number] of Object.entries(value)) {
-      if (key === "mode") continue;
+      if (key === "mode" || key === "context") continue;
       if (key === "smallRegionRetry" || key === "gridRetry") {
         if (typeof number !== "boolean") throw new Error(key+"需为布尔值");
         continue;

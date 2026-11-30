@@ -58,3 +58,14 @@ assert.ok(data.images.filter(image=>combinedIds.has(image.sourceHash)).every(ima
 assert.deepEqual(combinedPresets.slice(0,2).map(p=>p.options),gridPresets.map(p=>p.options));
 assert.deepEqual(combinedPresets[2].options,{...combinedPresets[0].options,preprocess:{mode:'remosaic',mosaicBlockSize:8,mosaicRetryExpansion:16}});
 console.log('Combined Jasna validation plan: three comparable configurations, eight genuinely annotated inputs, sixteen regions, one round');
+
+const fixedPlan=readFileSync(new URL('../../docs/presets/jasna-fixed-context-remosaic-validation.json',import.meta.url),'utf8');
+const fixedPresets=readJasnaPresetFile(JSON.parse(fixedPlan));assert.equal(fixedPresets.length,4);
+const fixedSelection=readJasnaSampleSelection(fixedPlan);const fixedSamples=await resolveJasnaTaskSamples(fixedSelection,async()=>data);
+assert.equal(fixedSamples.paths.length,8);assert.equal(fixedSamples.regions,16);assert.equal(fixedSelection.rounds,1);
+assert.deepEqual(fixedSamples.paths,combinedSamples.paths);
+assert.deepEqual(fixedPresets[2].options,{...fixedPresets[1].options,preprocess:{...fixedPresets[1].options.preprocess,mode:'remosaic',mosaicBlockSize:8,mosaicRetryExpansion:0}});
+assert.deepEqual(fixedPresets[3].options,{...fixedPresets[2].options,preprocess:{...fixedPresets[2].options.preprocess,mosaicRetryExpansion:16}});
+assert.ok(fixedPresets.slice(1).every(p=>p.options.preprocess.context==='grid'&&p.options.preprocess.feather===32));
+assert.ok(fixedPresets.every(p=>p.options.steps===5&&p.options.strength===.4&&p.options.seed===111&&p.options.cli['--detection-model']==='rfdetr-v6'&&p.options.cli['--detection-score-threshold']==='0.25'));
+console.log('Fixed-context plan: four configurations, eight masked inputs; input pixelation and retry isolated');

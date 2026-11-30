@@ -26,8 +26,8 @@ assert.equal(api.jasnaEffectivePreprocess({mode:'tiles',smallRegionRetry:true}).
 assert.equal(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:{smallRegionRetry:false}}));
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',smallRegionRetry:true}}));
 assert.equal(api.validateJasnaPreprocess({mode:'remosaic'}),undefined);
-assert.deepEqual(api.jasnaEffectivePreprocess({mode:'remosaic'}),{mode:'remosaic',version:1,mosaicBlockSize:8,mosaicRetryExpansion:16});
-for(const value of [{mode:'remosaic',mosaicBlockSize:''},{mode:'remosaic',mosaicBlockSize:1},{mode:'remosaic',mosaicBlockSize:129},{mode:'remosaic',mosaicRetryExpansion:0},{mode:'remosaic',mosaicRetryExpansion:129}])assert.ok(api.validateJasnaPreprocess(value));
+assert.deepEqual(api.jasnaEffectivePreprocess({mode:'remosaic'}),{mode:'remosaic',version:2,context:'grid',padding:96,minimumSize:256,feather:32,mosaicBlockSize:8,mosaicRetryExpansion:16});
+for(const value of [{mode:'remosaic',mosaicBlockSize:''},{mode:'remosaic',mosaicBlockSize:1},{mode:'remosaic',mosaicBlockSize:129},{mode:'remosaic',mosaicRetryExpansion:-1},{mode:'remosaic',mosaicRetryExpansion:129}])assert.ok(api.validateJasnaPreprocess(value));
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'remosaic',mosaicBlockSize:8}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'remosaic',mosaicBlockSize:16}}));
 
 assert.equal(api.validateJasnaPreprocess({mode:'regions',gridRetry:'true'}).key,'gridRetry');
@@ -36,3 +36,10 @@ assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid',gridRetry:true}).versio
 assert.equal(api.jasnaEffectivePreprocess({mode:'remosaic',gridRetry:true}).gridRetry,undefined);
 assert.equal(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:{gridRetry:false}}));
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',gridRetry:true}}));
+
+assert.deepEqual(api.jasnaEffectivePreprocess({mode:'regions',context:'grid'}),{mode:'regions',version:5,context:'grid',padding:96,minimumSize:256,feather:32});
+assert.equal(api.validateJasnaPreprocess({mode:'remosaic',mosaicRetryExpansion:0}),undefined);
+assert.equal(api.validateJasnaPreprocess({mode:'regions',context:'bad'}).key,'context');
+assert.equal(api.validateJasnaPreprocess({mode:'hybrid',context:'grid'}).key,'context');
+assert.equal(api.jasnaEffectivePreprocess({mode:'regions',context:'grid',gridRetry:true,smallRegionRetry:true}).gridRetry,undefined);
+assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',context:'grid'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',context:'regions'}}));
