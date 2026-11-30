@@ -42,6 +42,7 @@ try{
     b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:'export const readDatasetCatalog=()=>window.sourceCatalog??[];'}));
     b.onLoad({filter:/[\\/]benchmark[\\/]imageSampleSet\.ts$/},()=>({loader:'ts',contents:'export async function loadAnnotatedSampleSet(path){window.datasetReads.push(path);return window.sourceDatasets.get(path);}'}));
     b.onLoad({filter:/[\\/]gameModelPerformance\.ts$/},()=>({loader:'ts',contents:'export const measureGameAsync=async(scope,kind,run)=>run();'}));
+    b.onLoad({filter:/[\\/]jasnaPresets\.ts$/},()=>({loader:'ts',contents:'export const jasnaOptionsSignature=options=>JSON.stringify(options);'}));
     b.onLoad({filter:/[\\/]jasna\.ts$/},()=>({loader:'ts',contents:`export const jasnaRepairSummary=r=>'待复核 '+(r.total-r.changed);export const loadJasnaConfig=async()=>window.nativeConfig;export const cancelJasna=async id=>window.cancelled.push(id);
       export async function processJasnaBatch(config,options,jobs,promptId,onItem,progress){window.calls.push({config,options,jobs,promptId});if(window.failNative)throw Error('native failed');const items=[];
       for(const [index,job]of jobs.entries()){onItem({id:job.id,running:true});const paths=Array.from({length:Number(options.cli?.['--sd15-variants']??1)},(_,i)=>config.outputDirectory+'/'+index+'-'+i+'.png');const result=window.failSecond&&index===1?{error:'bad image'}:{path:paths[0],paths,log:'done'};items.push({id:job.id,...result});onItem({id:job.id,result});if(window.abortNative){window.controller.abort();break;}}return {items};}` }));
@@ -243,11 +244,19 @@ try{
   await page.getByRole('button',{name:'更多 ▾',exact:true}).click();await page.getByRole('button',{name:'导入配置单',exact:true}).waitFor({state:'visible'});
   const importFile=readFileSync(new URL('../../docs/presets/jasna-image-tests-v1.json',import.meta.url));
   await page.locator('input[aria-label="测试配置文件"]').setInputFiles({name:'jasna-image-tests-v1.json',mimeType:'application/json',buffer:importFile});
+  await page.getByRole('dialog',{name:'导入 Jasna 配置单',exact:true}).getByRole('button',{name:'保留图片队列',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.game-benchmark-config-list li').length===7);
   assert.equal(await page.evaluate(()=>window.enqueued.length),1,'importing presets does not start or enqueue a task');
   assert.equal(await page.evaluate(()=>localStorage.getItem('llmchat-jasna-presets')),null,'task import does not write global presets');
   await page.getByRole('button',{name:'加入队列',exact:true}).click();
   const importedTask=await page.evaluate(()=>window.enqueued[1]);assert.equal(importedTask.configs.length,7);assert.deepEqual(importedTask.imagePaths,['E:/extra.png']);
+  await page.getByRole('button',{name:'更多 ▾',exact:true}).click();
+  await page.locator('input[aria-label="测试配置文件"]').setInputFiles({name:'jasna-image-tests-v1.json',mimeType:'application/json',buffer:importFile});
+  await page.getByRole('dialog',{name:'导入 Jasna 配置单',exact:true}).getByRole('button',{name:'替换图片队列',exact:true}).click();
+  await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();
+  assert.equal(await page.getByLabel('图片队列',{exact:true}).getByRole('button',{name:/^查看 /}).count(),0,'replacement without a source clears the previous queue');
+  await page.getByRole('button',{name:'添加图片',exact:true}).click();
+  await page.getByRole('button',{name:'返回配置',exact:true}).click();
   assert.deepEqual(importedTask.configs.map(config=>config.jasna.options.preprocess.mode),['none','none','none','regions','regions','regions','tiles']);
   const configName=page.getByRole('textbox',{name:'第 1 项名称',exact:true}),longName='05-局部512-Large025 · 用于检查长名称完整显示和参数摘要的测试配置';
   await configName.fill(longName);assert.equal(await configName.evaluate(element=>element.tagName),'TEXTAREA');
@@ -381,6 +390,7 @@ try{
     const run={...base,label:'失败配置',status:'失败',performance:{...base.performance,taskId:'run',benchmark:{...base.performance.benchmark,queueId:'failed-result'}}};
     return window.openResultWindow({kind:'benchmark-review',queueId:'failed-result',jasnaRuns:[run],step:'jasna',label:'失败记录',itemUnit:'张'});
   },archived[0]);
+  await resultPage.locator('[data-image-name="failed.png"]').getByRole('button').click();
   await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByRole('alert').filter({hasText:'模型处理失败'}).waitFor();
   await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
   assert.equal(await resultPage.locator('.jasna-input-mask-overlay rect').count(),1,'history shows the masks recorded for that run');

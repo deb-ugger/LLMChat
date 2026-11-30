@@ -1090,6 +1090,30 @@ class JasnaBatchContracts(unittest.TestCase):
 
 
 class JasnaPreprocessContracts(unittest.TestCase):
+    def test_hybrid_reuses_whole_result_and_only_runs_missing_crops(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.hybrid_profile(root)
+            cached=root/"whole-result.png"
+            with Image.open(profile["input"]) as original:
+                image=original.convert("RGBA")
+                image.paste((111,90,120,120),(50,50,70,70));image.save(cached)
+            prior=cached.read_bytes()
+            profile["jobs"][0]["baseline"]={"paths":[str(cached)],"log":"previous whole run"}
+            with patch.object(worker,"run_jasna_command",side_effect=self.hybrid_official):result=worker.jasna_batch(profile)["items"][0]
+            self.assertNotIn("error",result);self.assertTrue(result["baselineReused"])
+            self.assertEqual(len(self.commands),1,"only the missing-region crop stage starts official Jasna")
+            self.assertEqual(result["repair"]["baseline"]["changed"],1)
+            self.assertEqual(result["repair"]["attempts"][0]["regionIndices"],[1,2])
+            with Image.open(result["path"]) as image:self.assertEqual(image.getpixel((60,60)),(111,90,120,120))
+            self.assertEqual(cached.read_bytes(),prior,"the earlier configuration archive remains unchanged")
+
+    def test_missing_reused_whole_result_reports_error_without_silent_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.hybrid_profile(root)
+            profile["jobs"][0]["baseline"]={"paths":[str(root/"missing.png")]}
+            with patch.object(worker,"run_jasna_command") as official:result=worker.jasna_batch(profile)["items"][0]
+            official.assert_not_called();self.assertIn("复用的整图结果缺失",result["error"])
+
     def test_current_image_progress_maps_crops_and_hybrid_phases(self):
         for hybrid in (False, True):
             with self.subTest(hybrid=hybrid), tempfile.TemporaryDirectory() as directory:

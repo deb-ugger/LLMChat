@@ -669,7 +669,7 @@ def jasna_hybrid_batch(entries, *, on_item=None, on_progress=None):
                     try:shutil.copy2(source,temporary);temporary.replace(target)
                     finally:temporary.unlink(missing_ok=True)
                 result={"path":str(targets[0]),"paths":[str(path) for path in targets],"log":logs,
-                        **jasna_output_report(entry["profile"],targets)}
+                        "baselineReused":bool(entry["profile"].get("baseline")),**jasna_output_report(entry["profile"],targets)}
                 if "repair" in result:
                     result["repair"].update(baseline=baseline.get("repair"),attempts=attempts,baselinePreserved=True,phaseTimings=timings)
                 if error:result["error"]=error
@@ -694,7 +694,19 @@ def jasna_hybrid_batch(entries, *, on_item=None, on_progress=None):
                            "profile":{**entry["profile"],"preprocess":{"mode":"none"}}} for index,entry in enumerate(entries)]
         def stage_progress(phase):
             return (lambda identifier,detail,**values:on_progress(identifier,detail,**{**values,"phase":phase})) if on_progress else None
-        stage_started=time.monotonic();jasna_preprocess_batch(baseline_entries,on_item=baseline_ready,on_progress=stage_progress("整图处理"))
+        stage_started=time.monotonic();fresh=[]
+        for entry in baseline_entries:
+            saved=entry["profile"].get("baseline")
+            if not saved:
+                fresh.append(entry);continue
+            try:
+                paths=saved.get("paths") or ([saved["path"]] if saved.get("path") else [])
+                if len(paths)!=entry["count"] or not all(Path(path).is_file() for path in paths):
+                    raise ValueError("复用的整图结果缺失，请关闭整图复用后重新运行")
+                if on_progress:on_progress(entry["id"],"使用同任务的相同参数整图结果",phase="整图复用")
+                baseline_ready(entry["id"],{**saved,"paths":paths,"log":"复用整图结果\n"+saved.get("log","")})
+            except Exception as error:baseline_ready(entry["id"],{"error":str(error)})
+        if fresh:jasna_preprocess_batch(fresh,on_item=baseline_ready,on_progress=stage_progress("整图处理"))
         timings["wholeMs"]=round((time.monotonic()-stage_started)*1000)
         # One crop retry at the configured threshold; unresolved regions stay for review.
         phase_entries=[]

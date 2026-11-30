@@ -12,6 +12,7 @@ const bundle = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/
     builder.onLoad({ filter: /[\\/]jasna\.ts$/ }, () => ({ contents: "export const jasnaRepairSummary=()=>'';export const loadJasnaConfig=async()=>globalThis.progressFixture.config;export const cancelJasna=async()=>{};export const processJasnaBatch=(...args)=>globalThis.progressFixture.run(...args);", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]benchmark[\\/]trainingDatasets\.ts$/ }, () => ({ contents: "export const readDatasetCatalog=()=>[];", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]benchmark[\\/]imageSampleSet\.ts$/ }, () => ({ contents: "export const loadAnnotatedSampleSet=async()=>{throw Error('Unexpected dataset read')};", loader: "ts" }));
+    builder.onLoad({ filter: /[\\/]jasnaPresets\.ts$/ }, () => ({ contents: "export const jasnaOptionsSignature=options=>JSON.stringify(options);", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]gameModelPerformance\.ts$/ }, () => ({ contents: "export const measureGameAsync=async(_scope,_kind,run)=>run();", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]localDocFile\.ts$/ }, () => ({ contents: "export const readFileBytes=async()=>new ArrayBuffer(0);", loader: "ts" }));
   } }] });
@@ -71,6 +72,27 @@ globalThis.progressFixture.run = async () => ({ items: [{ id: "one", ...first },
 await runJasnaBenchmark(inputs, "queue", new AbortController().signal, value => summaryReports.push(value))(
   configuration, {}, "scope", () => {}, "summary-only");
 assert.deepEqual(summaryReports.map(value => value.completed), [1, 2], "final summaries also reconcile completed counts");
+const reusableInputs={...inputs,cleanIds:new Set(['two'])};
+const cacheRunner=runJasnaBenchmark(reusableInputs,'same-task',new AbortController().signal,()=>{});
+const batches=[];const reuseRecords=[];
+globalThis.progressFixture.run=async(_runtime,_options,jobs)=>{
+  batches.push(jobs);
+  return {items:jobs.map(job=>({id:job.id,path:'E:/whole/'+job.id+'.png',paths:['E:/whole/'+job.id+'.png'],log:'done',unchanged:true,baselineReused:!!job.baseline}))};
+};
+const whole=structuredClone(configuration);whole.jasna.options.preprocess={mode:'none'};
+const hybrid=structuredClone(configuration);hybrid.jasna.options.preprocess={mode:'hybrid',minimumSize:512,padding:96,feather:32};
+await cacheRunner(whole,{},'scope',()=>{},'whole');
+const reuseResult=await cacheRunner(hybrid,{},'scope',(id,value)=>reuseRecords.push({id,...value}),'reuse');
+assert.ok(batches[1].every(job=>job.baseline?.paths.length===1));assert.match(reuseResult.summary,/整图复用 2 张/);
+assert.match(reuseResult.summary,/执行完成 2 张/);assert.match(reuseResult.summary,/原样输出 2 张/);
+assert.match(reuseResult.summary,/待复核 1 张/);assert.equal(reuseRecords.find(row=>row.id==='two').category,'无码对照保持');
+await cacheRunner({...hybrid,jasna:{...hybrid.jasna,reuseBaseline:false}},{},'scope',()=>{},'independent');
+assert.ok(batches[2].every(job=>!job.baseline),'independent comparison bypasses reuse');
+const changedSeed=structuredClone(hybrid);changedSeed.jasna.options.seed++;
+await cacheRunner(changedSeed,{},'scope',()=>{},'changed-seed');
+assert.ok(batches[3].every(job=>!job.baseline),'parameter changes never reuse an old baseline');
+await runJasnaBenchmark(inputs,'another-task',new AbortController().signal,()=>{})(hybrid,{},'scope',()=>{},'isolated');
+assert.ok(batches[4].every(job=>!job.baseline),'reuse is scoped to one task');
 delete globalThis.progressFixture;
 const dialog = readFileSync(new URL('../src/components/GameTextBenchmarkDialog.tsx', import.meta.url), 'utf8');
 const view = dialog.slice(dialog.indexOf('type BenchmarkDetailRow ='), dialog.indexOf('function BenchmarkRunMeasurements('));

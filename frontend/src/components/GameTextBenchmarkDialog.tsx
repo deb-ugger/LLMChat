@@ -5,6 +5,7 @@ import { BuildSpeedTest } from "./BuildSpeedTest";
 import { JasnaPage } from "./JasnaPage";
 import { defaultJasnaOptions } from "../jasna";
 import { createStandaloneJasnaBenchmark } from "../benchmark/jasnaBenchmark";
+import { readJasnaSampleSelection, resolveJasnaTaskSamples, type JasnaSampleSelection } from "../benchmark/jasnaTaskImport";
 import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkResults } from "./JasnaBenchmarkFields";
 import { JasnaTaskImages } from "./JasnaTaskImages";
 import { writeOutput } from "../appOutput";
@@ -1032,7 +1033,8 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
               : <input aria-label={"第 " + (index + 1) + " 项名称"} value={config.label}
                 onChange={event => update(config.id, previous => ({ ...previous, label: event.target.value }))} />}
           </label>
-        {step === "jasna" && <JasnaBenchmarkConfigFields config={config} scope={(resultQueueId ? "task-" + resultQueueId : "draft") + "-" + config.id} locked={locked} />}
+        {step === "jasna" && <JasnaBenchmarkConfigFields config={config} scope={(resultQueueId ? "task-" + resultQueueId : "draft") + "-" + config.id} locked={locked}
+          onChange={jasna => update(config.id, previous => ({ ...previous, jasna }))} />}
         </div>
         {mosaicStep && config.mosaic && <div className="game-benchmark-toolbar">
           {mosaicStep === "mosaicScreen" && <>
@@ -1524,6 +1526,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const [checking, setChecking] = useState(false);
   const [selectionCount, setSelectionCount] = useState(selectedCount);
   const [adding, setAdding] = useState(false);
+  const [jasnaImport, setJasnaImport] = useState<{ configs: BenchmarkConfig[]; selection?: JasnaSampleSelection }>();
   const draftReadOnly = adding || !!activeJob;
   const planFile = useRef<HTMLInputElement>(null);
   const headerTools = useContext(BenchmarkHeader);
@@ -1538,8 +1541,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
       if (activeJobRef.current) throw new Error("任务运行中，不能导入配置");
       if (step === "jasna") {
         const imported = readJasnaTaskConfigs(raw, current);
-        setConfigs(imported);setExpanded(new Set([imported[0].id]));setSamplePreview({});
-        showAppNotice("已载入 " + imported.length + " 组 Jasna 测试配置，保留当前图片队列");
+        setJasnaImport({ configs: imported, selection: readJasnaSampleSelection(raw) });
         return;
       }
       const requests = readMosaicTaskPlan(raw, textScope, current, mosaicSetup!, models)
@@ -1549,6 +1551,24 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     } catch (error) {
       showAppNotice(error instanceof Error ? error.message : String(error), "error");
     } finally { setAdding(false); }
+  }
+  async function applyJasnaImport(replace: boolean) {
+    if (!jasnaImport || activeJobRef.current) return;
+    setAdding(true);
+    try {
+      const samples = replace && jasnaImport.selection ? await resolveJasnaTaskSamples(jasnaImport.selection) : undefined;
+      if (activeJobRef.current) throw new Error("任务运行中，不能导入配置");
+      if (replace) {
+        const path = jasnaImport.selection?.dataset ?? "";
+        setImagePaths(samples?.paths ?? []);setSampleSetPath(path);writeViewPreference(sampleSetKey, path);
+        setUseSampleSet(!!path);setSampleLimit(0);
+        if (jasnaImport.selection?.rounds) setRounds(String(jasnaImport.selection.rounds));
+      }
+      setConfigs(jasnaImport.configs);setExpanded(new Set([jasnaImport.configs[0].id]));setSamplePreview({});setJasnaImport(undefined);
+      showAppNotice(samples ? `已载入 ${jasnaImport.configs.length} 组配置；${samples.title}：${samples.paths.length} 张、${samples.regions} 个蒙版`
+        : replace ? "已载入配置，旧图片队列已清空，请添加本轮图片" : "已载入配置，保留当前图片队列和轮次");
+    } catch (error) { showAppNotice(error instanceof Error ? error.message : String(error), "error"); }
+    finally { setAdding(false); }
   }
   const totalRounds = Number(rounds);
   const validRounds = Number.isInteger(totalRounds) && totalRounds >= 1 && totalRounds <= 100;
@@ -1663,7 +1683,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
         {step === "translate" && <button type="button" className="unity-btn" disabled={checking || !enabledConfigs.length}
           onClick={() => { morePanel.current?.hidePopover(); void inspect(); }}>检查样本</button>}
         {(step === "jasna" || mosaicSetup) && <button type="button" className="unity-btn" disabled={draftReadOnly}
-          title={step === "jasna" ? "读取 Jasna 参数预设 JSON，替换当前测试配置，保留图片队列和轮次" : "读取 JSON 配置单，按文件顺序加入测试队列"} onClick={() => { morePanel.current?.hidePopover(); planFile.current?.click(); }}>导入配置单</button>}
+          title={step === "jasna" ? "读取 Jasna 配置单，并选择保留或替换图片队列" : "读取 JSON 配置单，按文件顺序加入测试队列"} onClick={() => { morePanel.current?.hidePopover(); planFile.current?.click(); }}>导入配置单</button>}
         {mosaicStep === "mosaicRefine" && <button type="button" className="unity-btn"
           disabled={draftReadOnly || !validRounds || !mosaicSetup}
           title="替换当前工程的复筛配置并保存，保留循环轮次、样本设置和测试记录"
@@ -1703,6 +1723,14 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   </>;
   return <section className={"game-benchmark-game" + (running ? " is-running" : "")}>
     {headerTools && createPortal(toolbar, headerTools)}
+    {jasnaImport && <GameDialog title="导入 Jasna 配置单" disabled={adding} onCancel={() => setJasnaImport(undefined)}
+      description={`将载入 ${jasnaImport.configs.length} 组配置。请选择本轮图片队列的处理方式。`}
+      details={<p>{jasnaImport.selection ? `替换将载入配置单指定的 ${jasnaImport.selection.images ?? "匹配"} 张图片、${jasnaImport.selection.regions ?? "对应"} 个蒙版，排除旧队列图片。来源：${jasnaImport.selection.dataset}`
+        : "配置单未指定图片；替换将清空当前图片队列，需要重新添加。原图片文件和历史结果保留。"}</p>}>
+      <button type="button" className="game-confirm-primary" disabled={adding} onClick={() => void applyJasnaImport(true)}>替换图片队列</button>
+      <button type="button" className="game-confirm-cancel" disabled={adding} onClick={() => void applyJasnaImport(false)}>保留图片队列</button>
+      <button type="button" className="game-confirm-cancel" disabled={adding} onClick={() => setJasnaImport(undefined)}>取消</button>
+    </GameDialog>}
     {browseSampleSet && <ImageSampleSetBrowser path={sampleSetPath} onChoose={chooseSampleSet} onClose={() => setBrowseSampleSet(false)} />}
     {(step === "jasna" || mosaicSetup) && <input ref={planFile} type="file" accept=".json,application/json" aria-label="测试配置文件" hidden onChange={event => {
       const file = event.currentTarget.files?.[0];

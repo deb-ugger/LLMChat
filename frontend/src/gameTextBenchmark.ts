@@ -34,7 +34,7 @@ export type BenchmarkConfig = {
   id: string; label: string; source: string; target: string; enabled?: boolean;
   models: Record<Role, { id: string; lanes: number }>;
   mosaic?: MosaicBenchmarkSetup;
-  jasna?: { options: JasnaOptions; config?: JasnaConfig };
+  jasna?: { options: JasnaOptions; config?: JasnaConfig; reuseBaseline?: boolean };
   imageMode?: OcrMode; imageStrategy?: "staged" | "full"; localLanes?: number; imageConfidence?: number; engines?: UnityEngineChoice[];
   prompts: GamePromptSelection; wrap: GameWrapMode; includeContext: boolean; skipTarget: boolean;
   glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string;

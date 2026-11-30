@@ -6,6 +6,7 @@ import { measureGameAsync } from "../gameModelPerformance";
 import { loadAnnotatedSampleSet, type AnnotatedSampleSet } from "./imageSampleSet";
 import { readDatasetCatalog } from "./trainingDatasets";
 import { jasnaImageDatasetPaths } from "../jasnaImageSources";
+import { jasnaOptionsSignature } from "../jasnaPresets";
 import type { MosaicBox } from "../gameMosaic";
 import type { BenchmarkInput } from "./benchmarkRunner";
 import type { BenchmarkConfig, BenchmarkStepRunner } from "../gameTextBenchmark";
@@ -18,10 +19,11 @@ export function createStandaloneJasnaBenchmark(onMessage: BenchmarkInput["onMess
     getWorkload: () => ({ entries: [], selected: [] }) };
 }
 
-export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, MosaicBox[]>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
+export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, MosaicBox[]>; cleanIds?: ReadonlySet<string>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
 const normalizedPath = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | undefined, imagePaths: readonly string[], limit: number): Promise<JasnaBenchmarkInputs> {
   const images: UnityImage[] = [], paths = new Map<string, string>(), regions = new Map<string, MosaicBox[]>(), readers = new Map<string, JasnaBenchmarkInputs["read"]>(), included = new Set<string>();
+  const cleanIds = new Set<string>();
   const add = (image: UnityImage, path: string, read: JasnaBenchmarkInputs["read"]) => {
     const key = normalizedPath(path);
     if (included.has(key) || limit > 0 && images.length >= limit) return;
@@ -41,6 +43,7 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
     if (selectedPaths.size && !selectedPaths.has(normalizedPath(path))) continue;
     const id=add(image, path, source.read);
     if (id&&image.annotation?.mosaic?.boxes?.length) regions.set(id, structuredClone(image.annotation.mosaic.boxes));
+    if (id&&image.annotation?.mosaic?.state === "none") cleanIds.add(id);
   }
   for (const path of imagePaths) {
     if (included.has(normalizedPath(path)) || limit > 0 && images.length >= limit) continue;
@@ -54,7 +57,7 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
     } finally { bitmap.close(); }
   }
   if (!images.length) throw new Error("请选择测试集或添加可测试的图片");
-  return { images, paths, regions, read: async (image, signal) => {
+  return { images, paths, regions, cleanIds, read: async (image, signal) => {
     const blob = await readers.get(image.id)!(image, signal); signal.throwIfAborted();
     if (await sha256Hex(await blob.arrayBuffer()) !== image.sourceHash) throw new Error("测试图片内容已更换，请重新加入任务：" + image.name);
     return blob;
@@ -63,6 +66,7 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
 
 export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string, signal: AbortSignal, report: (value: UnityProgress) => void,
   onImageProgress?: (value: JasnaImageProgress) => void): BenchmarkStepRunner {
+  const wholeResults = new Map<string, Map<string, JasnaBatchOutcome>>();
   return async (config: BenchmarkConfig, _settings, scope, record, runId) => {
     if (!config.jasna || !runId) throw new Error("缺少 Jasna 任务配置或运行编号");
     const base = config.jasna.config ?? await loadJasnaConfig();
@@ -72,12 +76,14 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     const cli = { ...options.cli };
     for (const flag of ["--working-directory", "--sd15-steps", "--sd15-strength", "--sd15-seed"]) delete cli[flag];
     const execution = { ...options, cli, operation: "process" as const, sameAsInput: false, fileConflict: "overwrite" as const, outdatedProgress: "start_over" as const };
-    const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string; imageRegions?: number[][] }[] = [], finished = new Set<string>();
+    const wholeKey = JSON.stringify([base.executable, base.python, jasnaOptionsSignature({ ...execution, preprocess: { mode: "none" } })]);
+    const reuse = execution.preprocess?.mode === "hybrid" && config.jasna.reuseBaseline !== false ? wholeResults.get(wholeKey) : undefined;
+    const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string; imageRegions?: number[][]; baseline?: JasnaBatchOutcome }[] = [], finished = new Set<string>();
     const startedAt = new Date().toISOString(), started = performance.now();
     const saveArtifact = async (name: string, text: string) => {
       if (isTauri()) await invoke("write_file_bytes", { path: state + "/" + name, contents: Array.from(new TextEncoder().encode(text)) });
     };
-    const manifest = { version: 1, queueId, runId, label: config.label, startedAt, configuration: { ...runtime, ...execution },
+    const manifest = { version: 1, queueId, runId, label: config.label, startedAt, configuration: { ...runtime, ...execution, reuseBaseline: config.jasna.reuseBaseline !== false },
       images: inputs.images.map(image => ({ id: image.id, path: inputs.paths.get(image.id), sha256: image.sourceHash, width: image.width, height: image.height, regions: inputs.regions.get(image.id) ?? [] })) };
     await saveArtifact("run.json", JSON.stringify({ ...manifest, status: "running" }, null, 2));
     let completed = 0;
@@ -102,7 +108,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     };
     for (const image of inputs.images) {
       signal.throwIfAborted();
-      try { await inputs.read(image, signal); jobs.push({ id: image.id, input: inputs.paths.get(image.id)!, imageRegions: inputs.regions.get(image.id) }); }
+      try { await inputs.read(image, signal); jobs.push({ id: image.id, input: inputs.paths.get(image.id)!, imageRegions: inputs.regions.get(image.id), baseline: reuse?.get(image.id) }); }
       catch (error) { signal.throwIfAborted(); const value = { error: String(error) }; outcomes.set(image.id, value); progress(image.id, value); }
     }
     const promptId = crypto.randomUUID(), cancel = () => { void cancelJasna(promptId).catch(error => report({ completed, total: inputs.images.length, detail: "停止 Jasna 失败：" + String(error) })); };
@@ -127,7 +133,9 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       }
     } catch (error) { batchFailure = error; }
     finally { receiving = false; signal.removeEventListener("abort", cancel); }
-    let translated = 0, failed = 0, unchangedRegions = 0;
+    if (!signal.aborted && (!execution.preprocess || execution.preprocess.mode === "none"))
+      wholeResults.set(wholeKey, new Map([...outcomes].filter(([, value]) => !value.error && !value.skipped && !!(value.paths?.length || value.path))));
+    let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reviewImages = 0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);
       if (!result && signal.aborted) continue;
@@ -135,15 +143,28 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       const error = result?.error || (outputs.length ? undefined : String(batchFailure || "Jasna 未返回生成结果"));
       if (error) failed++; else translated++;
       const repair=result?.repair;
+      const clean = inputs.cleanIds?.has(image.id);
+      const review = clean ? result?.unchanged !== true : !!repair || result?.unchanged === true;
+      if (!error) {
+        changedImages += Number(result?.unchanged === false);unchangedImages += Number(result?.unchanged === true);
+        changedRegions += repair?.changed ?? 0;totalRegions += repair?.total ?? 0;reusedWhole += Number(result?.baselineReused === true);
+        reviewImages += Number(review);
+      }
       if (!error && repair) unchangedRegions += repair.total - repair.changed;
-      const reason=repair ? jasnaRepairSummary(repair) : result?.unchanged ? "结果未改动，待复核" : undefined;
-      record?.(image.id, { category: error ? "Jasna 失败" : repair || result?.unchanged ? "Jasna 待复核" : "Jasna 运行完成", status: error ? "失败" : "完成", reason: error || reason,
+      const reason=clean ? result?.unchanged ? "无码对照，原样输出" : "无码对照有像素改动，待复核"
+        : repair ? jasnaRepairSummary(repair) : result?.unchanged ? "结果未改动，待复核" : undefined;
+      record?.(image.id, { category: error ? "Jasna 失败" : review ? "Jasna 待复核" : clean ? "无码对照保持" : "Jasna 运行完成", status: error ? "失败" : "完成", reason: error || reason,
         outputs, inputPath: inputs.paths.get(image.id), seed: options.seed, log: result?.log, repair });
     }
     await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
     await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs: performance.now() - started,
-      status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, results: Object.fromEntries(outcomes) }, null, 2));
+      status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed,
+      outcomeCounts: { changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole }, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
-    return { translated, failed, summary: "Jasna · SD 1.5 · 输入 " + inputs.images.length + " 张" + (unchangedRegions ? " · 未改动框 " + unchangedRegions + " 个待复核" : "") };
+    return { translated, failed, summary: "执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
+      + (totalRegions ? ` · 框内有改动 ${changedRegions}/${totalRegions} 个` : "")
+      + (unchangedRegions ? " · 未改动框 " + unchangedRegions + " 个" : "")
+      + (reviewImages ? " · 待复核 " + reviewImages + " 张" : "")
+      + " · 整图复用 " + reusedWhole + " 张（复用部分不计模型耗时）" };
   };
 }
