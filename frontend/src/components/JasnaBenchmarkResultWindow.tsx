@@ -17,6 +17,8 @@ import type { JasnaView } from "../jasna";
 import { showAppNotice } from "./AppNotice";
 import { JasnaMaskOverlay } from "./JasnaMaskOverlay";
 import { jasnaComparisonLayout } from "./jasnaComparisonLayout";
+import { buildJasnaOverview, recordedJasnaChanges } from "../benchmark/jasnaOverview";
+import { JasnaResultOverview } from "./JasnaResultOverview";
 import "./jasnaBenchmarkFields.css";
 import "../styles/jasna.css";
 
@@ -79,6 +81,10 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
 
 export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkReviewSetup;onClose:()=>void}) {
   const [archives,setArchives]=useState<JasnaComparisonArchive[]>(),[loadError,setLoadError]=useState("");
+  const [resultMode,setResultMode]=useState<"overview"|"compare">("overview");
+  const [focused,setFocused]=useState<{imageId:string;result:JasnaComparisonResult}>();
+  const [audited,setAudited]=useState<Map<string,JasnaPixelOutcome[]>>(()=>new Map());
+  const [auditProgress,setAuditProgress]=useState({completed:0,total:0});
   const [selected,setSelected]=useState<string>(),[search,setSearch]=useState(""),[page,setPage]=useState(0),[showMasks,setShowMasks]=useState(true);
   const [configuration,setConfiguration]=useState<JasnaComparisonResult>(),[view,setView]=useState<JasnaView>("expert"),[tab,setTab]=useState<JasnaTab>("图片");
   useEffect(()=>{
@@ -95,27 +101,47 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   const active=filtered.find(image=>image.id===selected)??filtered[0],activeIndex=filtered.findIndex(image=>image.id===active?.id);
   const compareRegions=useMemo(()=>createJasnaRegionComparator(),[setup.queueId]);
   const [pixelResults,setPixelResults]=useState<{image:typeof active;outcomes:JasnaPixelOutcome[]}>();
+  const overview=useMemo(()=>buildJasnaOverview(archives??[],images,audited),[archives,images,audited]);
   useEffect(()=>{
-    if(!active)return;
+    let live=true;
+    setAudited(new Map());
+    const pending=images.filter(image=>image.results.some(result=>result.path&&result.sample?.boxes?.length&&!recordedJasnaChanges(result)));
+    setAuditProgress({completed:0,total:pending.length});
+    void(async()=>{
+      for(const [index,image] of pending.entries()) {
+        if(!live)break;
+        const outcomes=await compareRegions(image);
+        if(!live)break;
+        setAudited(previous=>new Map(previous).set(image.id,outcomes.filter(outcome=>image.results.some(result=>result.id===outcome.id&&!recordedJasnaChanges(result)))));
+        setAuditProgress({completed:index+1,total:pending.length});
+      }
+    })();
+    return()=>{live=false;};
+  },[images,compareRegions]);
+  useEffect(()=>{
+    if(!active||resultMode!=="compare")return;
     let live=true;
     void compareRegions(active).then(outcomes=>{if(live)setPixelResults({image:active,outcomes});});
     return()=>{live=false;};
-  },[active,compareRegions]);
+  },[active,compareRegions,resultMode]);
   const activePixels=pixelResults&&pixelResults.image===active?pixelResults.outcomes:undefined;
   const grid=useRef<HTMLDivElement>(null),[gridSize,setGridSize]=useState({width:0,height:0});
   useLayoutEffect(()=>{
     const element=grid.current;if(!element)return;
     const measure=()=>{const width=Math.max(0,element.clientWidth-24),height=Math.max(0,element.clientHeight-24);setGridSize(previous=>previous.width===width&&previous.height===height?previous:{width,height});};
     measure();const observer=new ResizeObserver(measure);observer.observe(element);return()=>observer.disconnect();
-  },[active?.id,!!configuration]);
-  const layout=jasnaComparisonLayout(gridSize.width,gridSize.height,1+(active?.results.length??0),active?active.sample.width/active.sample.height:1);
+  },[active?.id,!!configuration,resultMode]);
+  const focusedResult=focused?.imageId===active?.id?focused?.result:undefined;
+  const focusedCell=focusedResult?overview.rows.find(row=>row.image.id===active?.id)?.cells.find(cell=>cell.result.id===focusedResult.id):undefined;
+  const displayedResults=focusedResult?[focusedResult]:active?.results??[];
+  const layout=jasnaComparisonLayout(gridSize.width,gridSize.height,1+displayedResults.length,active?active.sample.width/active.sample.height:1);
   const pages=Math.max(1,Math.ceil(filtered.length/48)),currentPage=Math.min(page,pages-1),shown=filtered.slice(currentPage*48,(currentPage+1)*48);
-  const split=useDatasetListSplit(!!images.length,{storageKey:"llmchat-jasna-result-list-width",defaultWidth:260,minWidth:180,reserveDetail:360,dividerLabel:"调整结果列表宽度",resetTooltip:"拖动调整结果列表宽度；双击恢复260px"});
+  const split=useDatasetListSplit(!!images.length&&resultMode==="compare",{storageKey:"llmchat-jasna-result-list-width",defaultWidth:260,minWidth:180,reserveDetail:360,dividerLabel:"调整结果列表宽度",resetTooltip:"拖动调整结果列表宽度；双击恢复260px"});
   const config=configuration?.run.performance.benchmark?.config as BenchmarkConfig|undefined;
-  const repair=configuration?.outcome?.repair;
+  const repair=configuration?.path?configuration.outcome?.repair:undefined;
   const variant=repair?.variants.find(item=>item.index===(configuration?.outcome?.outputs?.indexOf(configuration.path??"")??0));
   const configurationPixels=activePixels?.find(item=>item.id===configuration?.id)?.comparison?.regions;
-  function select(index:number){const image=filtered[Math.max(0,Math.min(filtered.length-1,index))];if(image){setSelected(image.id);setPage(Math.floor(filtered.indexOf(image)/48));setConfiguration(undefined);}}
+  function select(index:number){const image=filtered[Math.max(0,Math.min(filtered.length-1,index))];if(image){setSelected(image.id);setPage(Math.floor(filtered.indexOf(image)/48));setConfiguration(undefined);setFocused(undefined);}}
   function navigate(event:KeyboardEvent<HTMLDivElement>){
     if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.nativeEvent.isComposing||(event.target as Element).closest("input,textarea,select"))return;
     const direction=["ArrowUp","ArrowLeft","PageUp"].includes(event.key)?-1:["ArrowDown","ArrowRight","PageDown"].includes(event.key)?1:0;
@@ -123,11 +149,18 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
   }
   const configs=new Set(setup.jasnaRuns?.map(run=>(run.performance.benchmark?.config as BenchmarkConfig|undefined)?.id||run.label)).size;
   return <main className="jasna-result-window" aria-label="Jasna 测试结果">
-    <header className="jasna-result-header"><div><strong>{setup.label}</strong><span className="hint">{archives?`${images.length} 张图片 · ${configs} 个配置 · ${new Set(setup.jasnaRuns?.map(run=>run.round)).size} 轮`:""}</span></div><button type="button" className="unity-btn" onClick={onClose}>关闭</button></header>
-    {!archives?<p role={loadError?"alert":"status"}>{loadError||"正在读取结果…"}</p>:!images.length?<div>{archives.filter(item=>item.error).map((item,index)=><p key={index} role="alert">{item.run.label}：{item.error}</p>)}<p className="hint">这次任务没有图片记录。</p></div>:
+    <header className="jasna-result-header"><div><strong>{setup.label}</strong><span className="hint">{archives?`${images.length} 张图片 · ${configs} 个配置 · ${new Set(setup.jasnaRuns?.map(run=>run.round)).size} 轮`:""}</span></div><nav className="jasna-result-tabs" role="tablist" aria-label="结果视图">
+      <button type="button" className="unity-btn" role="tab" aria-selected={resultMode==="overview"} onClick={()=>setResultMode("overview")}>结果总览</button>
+      <button type="button" className="unity-btn" role="tab" aria-selected={resultMode==="compare"} onClick={()=>setResultMode("compare")}>逐图对照</button>
+    </nav><button type="button" className="unity-btn" onClick={onClose}>关闭</button></header>
+    {archives&&<div className="jasna-overview-host" hidden={resultMode!=="overview"}><JasnaResultOverview title={setup.label} overview={overview} audit={auditProgress} onOpen={(image,result)=>{
+      setSearch("");setSelected(image.id);setPage(Math.floor(images.indexOf(image)/48));setConfiguration(undefined);
+      setFocused(result?{imageId:image.id,result}:undefined);setResultMode("compare");
+    }}/></div>}
+    {!archives?<p role={loadError?"alert":"status"}>{loadError||"正在读取结果…"}</p>:resultMode==="overview"?null:!images.length?<div>{archives.filter(item=>item.error).map((item,index)=><p key={index} role="alert">{item.run.label}：{item.error}</p>)}<p className="hint">这次任务没有图片记录。</p></div>:
     <ImageBrowser ref={split.workspaceRef} className="jasna-result-browser" style={{gridTemplateColumns:`${split.width}px 7px minmax(0,1fr)`}} onListKeyDown={navigate} onPreviewKeyDown={navigate}
       getListImage={target=>{const image=images.find(image=>image.id===target.closest<HTMLElement>("[data-result-id]")?.dataset.resultId);return image?.source?async()=>new Blob([await readFileBytes(image.source!)]):undefined;}}
-      list={<><h3>图片 <small>{filtered.length} 张</small></h3><input className="jasna-comparison-search" type="search" aria-label="查找图片" placeholder="查找图片" value={search} onChange={event=>{setSearch(event.target.value);setPage(0);setConfiguration(undefined);}}/>
+      list={<><h3>图片 <small>{filtered.length} 张</small></h3><input className="jasna-comparison-search" type="search" aria-label="查找图片" placeholder="查找图片" value={search} onChange={event=>{setSearch(event.target.value);setPage(0);setConfiguration(undefined);setFocused(undefined);}}/>
         <ul role="listbox" aria-label="测试图片">{shown.map(image=><li key={image.id} role="option" aria-selected={image.id===active?.id} data-result-id={image.id} data-image-name={nameOf(image.sample.file)}>
           <button type="button" onClick={()=>select(filtered.indexOf(image))}><strong>图片 {images.indexOf(image)+1}<span>{image.results.filter(result=>result.path).length}/{image.results.length} 个结果</span></strong><span className="jasna-result-file" title={image.sample.file}>{nameOf(image.sample.file)}</span></button>
         </li>)}</ul>{!filtered.length&&<p className="hint">没有匹配的图片。</p>}
@@ -137,7 +170,11 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
         <button type="button" className="unity-btn" aria-label="上一张" disabled={activeIndex<=0} onClick={()=>select(activeIndex-1)}>‹</button><span>{activeIndex+1} / {filtered.length}</span><button type="button" className="unity-btn" aria-label="下一张" disabled={activeIndex>=filtered.length-1} onClick={()=>select(activeIndex+1)}>›</button>
         <label className="jasna-mask-toggle" data-tooltip="显示当次运行记录的输入蒙版，不能编辑"><input type="checkbox" aria-label="显示输入蒙版" checked={showMasks} onChange={event=>setShowMasks(event.target.checked)}/>输入蒙版</label>
       </div></header>
+      {focusedResult&&<div className="jasna-comparison-focus"><span>当前查看：{focusedResult.run.label} · 第 {focusedResult.run.round} 轮{focusedResult.seed===undefined?"":" · 种子 "+focusedResult.seed}{focusedCell?.problem?" · "+focusedCell.issue:""}</span>
+        <button type="button" className="unity-btn" onClick={()=>{setFocused(undefined);setConfiguration(undefined);}}>显示本图全部配置</button>
+        <button type="button" className="unity-btn" onClick={()=>setResultMode("overview")}>返回总览</button></div>}
       {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="unity-btn" onClick={()=>setConfiguration(undefined)}>返回对照</button></header>
+        {configuration.error&&<p className="jasna-region-error" role="alert">当前图片：{configuration.error}</p>}
         <p>状态 {configuration.run.status} · 整轮耗时 {gameDuration(configuration.run.performance.elapsedMs)} · 完成 {configuration.run.translated}/{configuration.run.selected}</p>
         {repair&&<section aria-label="逐框变化记录"><p>{jasnaRepairSummary(repair,variant?.index)}。像素变化不代表修复完成。meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。</p>
           {variant&&<><table style={{width:"100%",borderSpacing:"12px 6px",textAlign:"left",fontVariantNumeric:"tabular-nums"}}><caption style={{textAlign:"left"}}>当前结果的已有红框</caption><thead><tr><th>框</th><th>可见非零像素</th><th>changedFrac（差 &gt; 8）</th><th>meanAbs</th><th>状态</th></tr></thead>
@@ -154,7 +191,7 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
         {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
       </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
         <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks} onRevealMasks={()=>setShowMasks(true)}/>
-        {active.results.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)} onRevealMasks={()=>setShowMasks(true)}
+        {displayedResults.map(result=><ComparisonPicture key={result.id} title={result.run.label+" · 第 "+result.run.round+" 轮"} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)} onRevealMasks={()=>setShowMasks(true)}
           subtitle={`${result.outcome?.status??result.run.status}${result.seed===undefined?"":" · 种子 "+result.seed} · 整轮 ${gameDuration(result.run.performance.elapsedMs)}`} onParameters={()=>setConfiguration(result)}/>)}
       </div>}
       </section>
