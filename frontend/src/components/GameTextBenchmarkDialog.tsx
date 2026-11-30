@@ -347,6 +347,7 @@ function benchmarkSeconds(ms?: number) {
 }
 
 function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNullable<BenchmarkJob["progress"]>; position: number; unit: "条" | "张" }) {
+  const jasna = progress.step === "jasna";
   const measured = progress.performance;
   const models = Object.values(measured?.models ?? {});
   const outcomes = models.flatMap(model => model.outcomes ? [model.outcomes] : []);
@@ -365,7 +366,7 @@ function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNull
     { label: "本地 OCR", value: benchmarkSeconds(measured?.wallTiming?.ocrMs) },
     { label: "ComfyUI 执行", value: benchmarkSeconds(measured?.timing?.workflowMs) },
     { label: "样本失败", value: progress.failed ? progress.failed + " " + unit : undefined },
-    { label: "无在途模型请求", value: benchmarkSeconds(idle) },
+    { label: "无在途模型请求", value: jasna ? undefined : benchmarkSeconds(idle) },
     { label: "文本请求重试", value: counts(measured?.textRequestRetries) },
   ];
   const tokens = [
@@ -393,7 +394,16 @@ function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNull
         <span>用时 <b>{gameDuration(progress.configElapsedMs ?? progress.elapsedMs)}</b></span>
         {remaining !== undefined && <span title="根据当前整批样本处理速度估算">预计剩余 <b>{gameDuration(remaining)}</b></span>}
       </div>
-      {progress.imageProgress && <section aria-label="单张图片进度">
+      {progress.startupProgress && <section aria-label="Jasna 启动状态">
+        <h4>{progress.startupProgress.stage}</h4>
+        <BenchmarkDetailRows rows={[
+          { label: "状态", value: progress.startupProgress.detail },
+          { label: "准备进度", value: progress.startupProgress.total ? `${progress.startupProgress.current ?? 0} / ${progress.startupProgress.total} ${progress.startupProgress.unit ?? ""}` : undefined },
+        ]} />
+        {progress.startupProgress.total !== undefined && progress.startupProgress.total > 0 && <GameProgressBar label="Jasna 准备进度"
+          value={100 * (progress.startupProgress.current ?? 0) / progress.startupProgress.total} />}
+      </section>}
+      {!progress.startupProgress && progress.imageProgress && <section aria-label="单张图片进度">
         <h4>当前图片 {progress.imageProgress.index} / {progress.imageProgress.total}</h4>
         <BenchmarkDetailRows rows={[
           { label: "文件", value: progress.imageProgress.name },
@@ -414,7 +424,7 @@ function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNull
           { label: "队列位置", value: position },
         ]} />
       </section>
-      <GameFlowPerformance measured={measured} queue />
+      {!jasna && <GameFlowPerformance measured={measured} queue />}
       {requestRows.some(row => row.value !== undefined) && <section>
         <h4>本次请求</h4>
         <BenchmarkDetailRows rows={requestRows} />

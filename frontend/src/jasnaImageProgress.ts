@@ -1,4 +1,16 @@
 export type JasnaItemProgress = { detail: string; phase?: string; part?: number; parts?: number };
+export type JasnaStartupProgress = { stage: string; detail: string; current?: number; total?: number; unit?: string };
+export function parseJasnaStartupProgress(message: string): JasnaStartupProgress | undefined {
+  const detail = message.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").trim();
+  const files = /checked (\d+)\/(\d+) files/i.exec(detail);
+  if (files && Number(files[2]) > 0 && Number(files[1]) <= Number(files[2]))
+    return { stage: "校验官方程序文件", detail: "正在检查安装完整性", current: Number(files[1]), total: Number(files[2]), unit: "文件" };
+  if (/checking the installation/i.test(detail)) return { stage: "校验官方程序文件", detail: "正在检查安装完整性" };
+  if (/installation verified/i.test(detail)) return { stage: "安装校验完成", detail: "等待检测模型初始化" };
+  if (/RF-DETR.*model loaded/i.test(detail)) return { stage: "检测模型已就绪", detail: "等待图像修复模型初始化" };
+  if (/Loaded EMA weights.*SD15|Loading.*SD.?15/i.test(detail)) return { stage: "加载图像修复模型", detail: "SD 1.5 权重初始化中" };
+  if (/Sd15InpaintRestorer loaded/i.test(detail)) return { stage: "图像修复模型已就绪", detail: "等待开始处理图片" };
+}
 export type JasnaImageProgress = JasnaItemProgress & {
   id: string; name: string; index: number; total: number; stage: string;
   step?: number; steps?: number;

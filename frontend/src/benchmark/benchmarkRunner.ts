@@ -17,7 +17,7 @@ import type { UnityEntry, UnityImage, UnityProgress } from "../unityOffline";
 import { formatBenchmarkParameters, type BenchmarkParameter } from "./benchmarkParameters";
 import { prepareJasnaBenchmarkInputs, runJasnaBenchmark } from "./jasnaBenchmark";
 import { loadJasnaConfig } from "../jasna";
-import type { JasnaImageProgress } from "../jasnaImageProgress";
+import type { JasnaImageProgress, JasnaStartupProgress } from "../jasnaImageProgress";
 import type { StepPerformance } from "../gameModelPerformance";
 
 export type BenchmarkTarget = "translate" | "screen" | "jasna" | ImageBenchmarkStep | MosaicBenchmarkStep;
@@ -50,6 +50,7 @@ type BenchmarkProgress = {
   failed: number;
   detail?: string;
   imageProgress?: JasnaImageProgress;
+  startupProgress?: JasnaStartupProgress;
   configId?: string;
   configIndex?: number;
   configCount?: number;
@@ -217,7 +218,8 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
     count = inputs.images.length;
     imageSamples = inputs.images.map(image => benchmarkImageInput(image,undefined,image.selected,inputs.regions.get(image.id)));
     createStepRunner = (context, report) => runJasnaBenchmark(inputs, context.id, context.signal, report,
-      imageProgress => context.report({ imageProgress, sample: imageProgress.name }));
+      imageProgress => context.report({ imageProgress, sample: imageProgress.name, startupProgress: undefined }),
+      startupProgress => context.report({ startupProgress, ...(startupProgress ? { imageProgress: undefined, sample: "" } : {}) }));
   } else if (mosaic) {
     if (!imageSource || configs.some(config => !config.mosaic)) throw new Error("当前工程没有去码测试样本或配置");
     const snapshot: MosaicBenchmarkWorkload = annotated ? {
@@ -388,7 +390,7 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
           context.report({ phase: "execute", label: title + " · 第 " + round + "/" + rounds + " 轮 · " + config.label,
             configId: config.id, configIndex: configs.findIndex(item => item.id === config.id) + 1, configCount: configs.length,
             round, rounds, configElapsedMs: archivedConfigElapsedMs, sampleCurrent: runSamples, sampleTotal: count,
-            sample: "", detail: undefined, imageProgress: undefined, performance: undefined,
+            sample: "", detail: undefined, imageProgress: undefined, startupProgress: undefined, performance: undefined,
             parameters: formatBenchmarkParameters(step, config, { rounds, sampleLimit: archive ? null : limit,
               annotated: !!annotated, mosaicSelection, imageSetup }),
             current: finishedSamples + runSamples,

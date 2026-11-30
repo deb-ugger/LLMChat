@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const bundle = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "ts",
-  contents: 'export {runJasnaBenchmark} from "./benchmark/jasnaBenchmark";export {updateJasnaImageProgress} from "./jasnaImageProgress";' }, bundle: true, write: false,
+  contents: 'export {runJasnaBenchmark} from "./benchmark/jasnaBenchmark";export {updateJasnaImageProgress,parseJasnaStartupProgress} from "./jasnaImageProgress";' }, bundle: true, write: false,
   platform: "node", format: "esm", plugins: [{ name: "progress-contract", setup(builder) {
     builder.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, () => ({ path: "core", namespace: "progress" }));
     builder.onLoad({ filter: /.*/, namespace: "progress" }, () => ({ contents: "export const isTauri=()=>false;export const invoke=async()=>{};" }));
@@ -16,7 +16,7 @@ const bundle = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/
     builder.onLoad({ filter: /[\\/]gameModelPerformance\.ts$/ }, () => ({ contents: "export const measureGameAsync=async(_scope,_kind,run)=>run();", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]localDocFile\.ts$/ }, () => ({ contents: "export const readFileBytes=async()=>new ArrayBuffer(0);", loader: "ts" }));
   } }] });
-const { runJasnaBenchmark, updateJasnaImageProgress } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { runJasnaBenchmark, updateJasnaImageProgress, parseJasnaStartupProgress } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const inputs = { images: [{ id: "one", name: "one.png" }, { id: "two", name: "two.png" }],
   paths: new Map([["one", "E:/one.png"], ["two", "E:/two.png"]]), regions: new Map(), read: async () => new Blob(["image"]) };
 const configuration = { label: "local tiles", jasna: { config: { executable: "E:/Jasna/jasna.exe", python: "D:/python.exe", stateDirectory: "E:/state", outputDirectory: "E:/out" },
@@ -27,12 +27,22 @@ globalThis.progressFixture = { run: async (_runtime, _options, _jobs, _id, item,
   onItem = item; detail = status; started();
   return new Promise(resolve => release = resolve);
 } };
-const reports = [], records = [], imageProgress = [];
+const reports = [], records = [], imageProgress = [], startupProgress = [];
 let settled = false;
-const pending = runJasnaBenchmark(inputs, "queue", new AbortController().signal, value => reports.push({ ...value }), value => imageProgress.push({ ...value }))(
+const pending = runJasnaBenchmark(inputs, "queue", new AbortController().signal, value => reports.push({ ...value }), value => imageProgress.push({ ...value }), value => startupProgress.push(value))(
   configuration, {}, "scope", (id, value) => records.push({ id, ...value }), "run").then(value => { settled = true;return value; });
 await ready;
+assert.equal(startupProgress[0].stage,'读取 Jasna 配置');assert.equal(startupProgress.at(-1).stage,'启动官方 Jasna');
+detail('Jasna: checking the installation...');assert.equal(startupProgress.at(-1).stage,'校验官方程序文件');
+detail('Jasna: checked 10107/17972 files (56.2%)');
+assert.equal(startupProgress.at(-1).current,10107);assert.equal(startupProgress.at(-1).total,17972);
+detail('官方 Jasna 处理中 · 40 秒');assert.equal(startupProgress.at(-1).current,10107,'heartbeat keeps real preparation progress');
+assert.equal(reports.at(-1).completed,0,'initialization never counts as a completed image');
+detail('17:03:40 jasna.mosaic.rfdetr INFO: RF-DETR detection model loaded: E:/models/large.engine');
+assert.equal(startupProgress.at(-1).stage,'检测模型已就绪');
+detail('17:03:50 INFO: Loaded EMA weights into SD15 UNet');assert.equal(startupProgress.at(-1).stage,'加载图像修复模型');
 onItem({ id: "one", running: true });
+assert.equal(startupProgress.at(-1),undefined,'first image replaces startup state');
 assert.equal(reports.at(-1).completed, 0);
 assert.equal(imageProgress.at(-1).name, 'one.png');assert.equal(imageProgress.at(-1).index, 1);
 onItem({ id: 'one', running: true, progress: { phase: '逐框补检', part: 1, parts: 2, detail: 'Sampling: 20%|##        | 7/35 [00:01<00:04, 6.0it/s]' } });
@@ -66,6 +76,12 @@ parsed=updateJasnaImageProgress(parsed,{detail:'No mosaics detected; writing inp
 assert.equal(parsed.stage,'未检出，保存原图');assert.equal(parsed.steps,undefined);
 detail('Sampling: 50%|#####     | 5/10');
 assert.notEqual(imageProgress.at(-1).step,5,'late logs after settlement do not advance image progress');
+const settledStartupCount=startupProgress.length;detail('Jasna: checking the installation...');
+assert.equal(startupProgress.length,settledStartupCount,'late initialization logs are ignored');
+assert.equal(parseJasnaStartupProgress('Jasna: installation verified.').stage,'安装校验完成');
+assert.equal(parseJasnaStartupProgress('Sd15InpaintRestorer loaded from E:/model').stage,'图像修复模型已就绪');
+assert.equal(parseJasnaStartupProgress('[1/12] Processing input.png -> output.png'),undefined);
+assert.equal(parseJasnaStartupProgress('checked 2/0 files'),undefined);
 
 const summaryReports = [];
 globalThis.progressFixture.run = async () => ({ items: [{ id: "one", ...first }, { id: "two", ...first }] });
@@ -98,7 +114,7 @@ const dialog = readFileSync(new URL('../src/components/GameTextBenchmarkDialog.t
 const view = dialog.slice(dialog.indexOf('type BenchmarkDetailRow ='), dialog.indexOf('function BenchmarkRunMeasurements('));
 const ui = await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'tsx',contents:
   `import React from 'react';import{renderToStaticMarkup}from'react-dom/server';import{GameProgressBar}from'./components/GameStepProgress';
-   const gameDuration=value=>String(value);const GameFlowPerformance=()=>null;${view}
+   const gameDuration=value=>String(value);const GameFlowPerformance=()=>React.createElement('div',null,'模型请求占用');${view}
    export const render=progress=>renderToStaticMarkup(<BenchmarkQueueDetails progress={progress} position={1} unit="张"/>);`},
   bundle:true,write:false,platform:'node',format:'cjs'});
 const renderedModule={exports:{}};
@@ -112,4 +128,11 @@ assert.match(html,/aria-label="单张采样进度"[^>]*aria-valuenow="20"/);
 html=render({...queue,imageProgress:{...current,stage:'检测',step:undefined,steps:undefined}});
 assert.match(html,/逐框补检 · 检测/);assert.doesNotMatch(html,/aria-label="单张采样进度"/,'no invented percent without official steps');
 assert.doesNotMatch(render(queue),/aria-label="单张图片进度"/,'other task types keep their existing layout');
+const preparing={...queue,step:'jasna',current:0,percent:0,imageProgress:current,
+  startupProgress:{stage:'校验官方程序文件',detail:'正在检查安装完整性',current:100,total:200,unit:'文件'},
+  performance:{models:{},idleMs:41000,elapsedMs:41000}};
+html=render(preparing);assert.match(html,/校验官方程序文件/);assert.match(html,/100 \/ 200 文件/);
+assert.match(html,/aria-label="Jasna 准备进度"[^>]*aria-valuenow="50"/);
+assert.doesNotMatch(html,/单张图片进度|无在途模型请求|模型请求占用/,'native startup is not shown as LLM idle time');
+assert.match(render({...preparing,step:'translate',startupProgress:undefined}),/无在途模型请求/,'text task request timings stay visible');
 console.log("Jasna progress checks passed: image identity, crop phases, real sampling, counters, late events and queue rendering");
