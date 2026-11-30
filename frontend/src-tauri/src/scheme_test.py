@@ -578,6 +578,28 @@ def jasna_blend_preprocessed(original, rectangles, generated, feather, regions=N
     return Image.fromarray(result,"RGBA")
 
 
+def jasna_preserve_image_alpha(source, paths):
+    """Native Jasna writes RGB; retain source transparency at image publication."""
+    with Image.open(source) as image:original=ImageOps.exif_transpose(image).convert("RGBA")
+    try:
+        before=np.asarray(original)
+        if before[:,:,3].min()==255:return
+        visible=before[:,:,3]>0
+        for path in paths:
+            path=Path(path)
+            with Image.open(path) as generated:
+                result=paste_selected(original,generated,visible)
+                unchanged=np.array_equal(np.asarray(result),np.asarray(generated.convert("RGBA")))
+                metadata={key:generated.info[key] for key in ("icc_profile",) if key in generated.info}
+            try:
+                if unchanged:continue
+                temporary=path.with_name("."+path.name+".alpha-"+uuid.uuid4().hex+".tmp")
+                try:result.save(temporary,"PNG",**metadata);temporary.replace(path)
+                finally:temporary.unlink(missing_ok=True)
+            finally:result.close()
+    finally:original.close()
+
+
 def jasna_output_report(profile, paths):
     """Keep legacy visible changes plus the RGB meanAbs/strict >8 comparator."""
     with Image.open(profile["input"]) as image:original=ImageOps.exif_transpose(image).convert("RGBA")
@@ -846,7 +868,9 @@ def jasna_preview_plan(profile):
 def jasna_preview(profile):
     plan=jasna_preview_plan(profile)
     source,root,args,executable,key,output=(plan[name] for name in ("source","root","args","executable","key","output"))
-    if output.is_file(): return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":"使用已有候选",**jasna_output_report(profile,[output])}
+    if output.is_file():
+        jasna_preserve_image_alpha(source,[output])
+        return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":"使用已有候选",**jasna_output_report(profile,[output])}
     root.mkdir(parents=True,exist_ok=True)
     partial = root / (key + ".partial.png")
     command=[str(executable),"--input",str(source),"--output",str(partial),*args]
@@ -854,6 +878,7 @@ def jasna_preview(profile):
     code,logs = jasna_render_image(profile,source,partial,1) if jasna_preprocess_settings(profile)["mode"]!="none" else run_jasna_command(command,executable.parent)
     if code or not partial.is_file(): raise RuntimeError("官方图片候选生成失败。"+logs[-6000:])
     with Image.open(partial) as image: image.verify()
+    jasna_preserve_image_alpha(source,[partial])
     partial.replace(output)
     jasna_write_preview_index(plan)
     return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":logs,**jasna_output_report(profile,[output])}
@@ -900,6 +925,7 @@ def jasna_preview_batch(profile):
         finally:
             for path in [partial,*expected]: path.unlink(missing_ok=True)
     candidates=[{"seed":seed+index,"path":str(plan["output"]),"cacheKey":plan["key"]} for index,plan in enumerate(plans)]
+    jasna_preserve_image_alpha(plans[0]["source"],[item["path"] for item in candidates])
     return {"path":candidates[0]["path"],"paths":[item["path"] for item in candidates],"candidates":candidates,"generated":len(missing),
             "log":"\n".join(logs)[-65536:] if logs else "使用已有候选",**jasna_output_report(profile,[item["path"] for item in candidates])}
 
@@ -954,6 +980,7 @@ def jasna_publish_batch(plan):
     sources = jasna_variant_paths(Path(batch["output"]), plan["variants"])
     if not all(path.is_file() for path in sources):
         raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
+    if plan["image"]:jasna_preserve_image_alpha(batch["input"],sources)
     targets = jasna_variant_paths(Path(plan["path"]), plan["variants"])
     for source, target in zip(sources, targets):
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1215,6 +1242,7 @@ def process_jasna(profile, cancel_path=None):
             expected=jasna_publish_batch(plan) if plan.get("batch") else jasna_variant_paths(output,plan["variants"])
             paths=[str(path) for path in expected if path.is_file()]
             if len(paths)!=len(expected): raise RuntimeError("官方 Jasna 未生成全部结果，请检查其检测、授权和模型日志")
+            if plan["image"] and not plan.get("batch"):jasna_preserve_image_alpha(source,paths)
             if not plan["image"]: logs = jasna_video_command(profile,source,output,logs)
             jasna_write_manifest(plan,"done")
             jasna_release_batch_input(plan)

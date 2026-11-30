@@ -72,6 +72,82 @@ class SchemeContracts(unittest.TestCase):
             self.assertFalse(value["ready"])
             self.assertIn("模型权重路径", value["missing"])
 
+class JasnaAlphaContracts(unittest.TestCase):
+    def test_native_outputs_preserve_transparency_for_single_batch_and_previews(self):
+        for operation in ("process","batch","image-preview","image-preview-batch"):
+            with self.subTest(operation=operation),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);source=root/"input.png"
+                pixels=np.full((8,12,4),(22,44,66,255),dtype=np.uint8)
+                pixels[:,:,3]=np.tile(np.array([0,1,64,127,254,255],dtype=np.uint8),2)
+                Image.fromarray(pixels).save(source);source_bytes=source.read_bytes()
+                profile={"executable":sys.executable,"input":str(source),"operation":operation,"seed":111,"jobId":"alpha-test",
+                         "stateDirectory":str(root/"state"),"outputDirectory":str(root/"output"),
+                         "cli":{"--sd15-variants":"2"}}
+                if operation=="batch":
+                    second=root/"second.png";second.write_bytes(source_bytes)
+                    profile["jobs"]=[{"id":"one","input":str(source)},{"id":"two","input":str(second)}]
+                def official(command,cwd,**kwargs):
+                    inputs=Path(command[command.index("--input")+1]);output=Path(command[command.index("--output")+1])
+                    files=sorted(inputs.iterdir()) if inputs.is_dir() else [inputs]
+                    count=int(command[command.index("--sd15-variants")+1])
+                    for index,path in enumerate(files):
+                        target=output/path.name if inputs.is_dir() else output
+                        if kwargs.get("on_line"):kwargs["on_line"](f"[{index+1}/{len(files)}] Processing {path.name} -> {target.name}")
+                        for result in worker.jasna_variant_paths(target,count):
+                            with Image.open(path) as image:size=image.size
+                            Image.new("RGB",size,(77,88,99)).save(result)
+                    return 0,"official"
+                with patch.object(worker,"run_jasna_command",side_effect=official),patch.object(worker,"emit"):
+                    result=worker.process_jasna(profile)
+                items=result["items"] if operation=="batch" else [result]
+                self.assertTrue(all("error" not in item for item in items))
+                for item in items:
+                    for path in item["paths"]:
+                        with Image.open(path) as image:after=np.asarray(image.convert("RGBA"))
+                        np.testing.assert_array_equal(after[:,:,3],pixels[:,:,3])
+                        np.testing.assert_array_equal(after[pixels[:,:,3]==0],pixels[pixels[:,:,3]==0])
+                        self.assertTrue(np.all(after[pixels[:,:,3]>0,:3]==[77,88,99]))
+                self.assertEqual(source.read_bytes(),source_bytes)
+                if operation.startswith("image-preview"):
+                    # Old cached RGB candidates can recover alpha without invoking the model.
+                    for path in result["paths"]:
+                        with Image.open(path) as image:rgb=image.convert("RGB")
+                        rgb.save(path);rgb.close()
+                    with patch.object(worker,"run_jasna_command") as process:
+                        cached=worker.process_jasna(profile)
+                    process.assert_not_called()
+                    for path in cached["paths"]:
+                        with Image.open(path) as image:np.testing.assert_array_equal(np.asarray(image)[:,:,3],pixels[:,:,3])
+
+    def test_gray_and_palette_alpha_masks_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for mode in ("LA","P"):
+                with self.subTest(mode=mode):
+                    source=root/(mode+".png");output=root/(mode+"-result.png")
+                    if mode=="LA":image=Image.fromarray(np.array([[[33,0],[44,128],[55,255]]],dtype=np.uint8),"LA")
+                    else:
+                        image=Image.fromarray(np.array([[0,1,2]],dtype=np.uint8),"P")
+                        image.putpalette([20,30,40,50,60,70,80,90,100]+[0]*759);image.info["transparency"]=bytes([0,128,255])
+                    image.save(source)
+                    with Image.open(source) as image:before=np.asarray(image.convert("RGBA"))
+                    Image.new("RGB",(3,1),"red").save(output)
+                    worker.jasna_preserve_image_alpha(source,[output])
+                    with Image.open(output) as image:after=np.asarray(image)
+                    np.testing.assert_array_equal(after[:,:,3],before[:,:,3]);np.testing.assert_array_equal(after[0,0],before[0,0])
+                    self.assertTrue((after[0,1:,:3]==[255,0,0]).all())
+                    first=output.read_bytes();worker.jasna_preserve_image_alpha(source,[output]);self.assertEqual(output.read_bytes(),first)
+
+    def test_opaque_outputs_are_not_reencoded_and_size_mismatch_is_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);source=root/"source.png";output=root/"result.png"
+            Image.new("RGB",(4,3),"white").save(source);Image.new("RGB",(4,3),"red").save(output)
+            first=output.read_bytes();worker.jasna_preserve_image_alpha(source,[output]);self.assertEqual(output.read_bytes(),first)
+            Image.new("RGBA",(3,4),(1,2,3,128)).save(source)
+            with self.assertRaisesRegex(ValueError,"尺寸"):worker.jasna_preserve_image_alpha(source,[output])
+            self.assertEqual(output.read_bytes(),first);self.assertFalse(list(root.glob("*.tmp")))
+
+
 class JasnaContracts(unittest.TestCase):
     def test_scheme_image_keeps_official_result_without_hard_mask_edges(self):
         with tempfile.TemporaryDirectory() as directory:
