@@ -1,0 +1,41 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "独立补漏对照，非自动级联。只选DeepSeek特写的三种打码及一张无码对照，每组4张、6个真值区域，循环1轮。原图346×346，最小裁块512实际受限为整张图；256组的发饰裁块实际为256×256。重点检查发饰检测框，不能把微小色阶变化当作检出。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "deepseek-portrait",
+    "images": 4,
+    "regions": 6,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-DeepSeek发饰-Lada整图对照025",
+      "options": {
+        "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
+        "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
+        "preprocess": { "mode": "none" },
+        "cli": { "--detection-model": "lada-yolo-v4", "--detection-score-threshold": "0.25", "--sd15-variants": "1", "--sd15-freeu": true, "--fp16": true }
+      }
+    },
+    {
+      "name": "02-DeepSeek发饰-v6原裁块对照025",
+      "options": {
+        "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
+        "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
+        "preprocess": { "mode": "regions", "padding": 96, "minimumSize": 512, "feather": 32 },
+        "cli": { "--detection-model": "rfdetr-v6", "--detection-score-threshold": "0.25", "--sd15-variants": "1", "--sd15-freeu": true, "--fp16": true }
+      }
+    },
+    {
+      "name": "03-DeepSeek发饰-v6发饰裁块256025",
+      "options": {
+        "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
+        "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
+        "preprocess": { "mode": "regions", "padding": 96, "minimumSize": 256, "feather": 32 },
+        "cli": { "--detection-model": "rfdetr-v6", "--detection-score-threshold": "0.25", "--sd15-variants": "1", "--sd15-freeu": true, "--fp16": true }
+      }
+    }
+  ]
+}
