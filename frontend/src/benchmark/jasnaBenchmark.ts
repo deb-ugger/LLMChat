@@ -10,6 +10,7 @@ import type { MosaicBox } from "../gameMosaic";
 import type { BenchmarkInput } from "./benchmarkRunner";
 import type { BenchmarkConfig, BenchmarkStepRunner } from "../gameTextBenchmark";
 import type { UnityImage, UnityProgress } from "../unityOffline";
+import { updateJasnaImageProgress, type JasnaImageProgress, type JasnaItemProgress } from "../jasnaImageProgress";
 
 export function createStandaloneJasnaBenchmark(onMessage: BenchmarkInput["onMessage"]): BenchmarkInput {
   return { scope: "jasna-test-tasks", initialPart: "mosaic", models: [], onMessage,
@@ -60,7 +61,8 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
   } };
 }
 
-export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string, signal: AbortSignal, report: (value: UnityProgress) => void): BenchmarkStepRunner {
+export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string, signal: AbortSignal, report: (value: UnityProgress) => void,
+  onImageProgress?: (value: JasnaImageProgress) => void): BenchmarkStepRunner {
   return async (config: BenchmarkConfig, _settings, scope, record, runId) => {
     if (!config.jasna || !runId) throw new Error("缺少 Jasna 任务配置或运行编号");
     const base = config.jasna.config ?? await loadJasnaConfig();
@@ -79,8 +81,23 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       images: inputs.images.map(image => ({ id: image.id, path: inputs.paths.get(image.id), sha256: image.sourceHash, width: image.width, height: image.height, regions: inputs.regions.get(image.id) ?? [] })) };
     await saveArtifact("run.json", JSON.stringify({ ...manifest, status: "running" }, null, 2));
     let completed = 0;
-    const progress = (id: string, result?: JasnaBatchOutcome) => {
+    let active: JasnaImageProgress | undefined;
+    const imageProgress = (id: string, update: JasnaItemProgress) => {
+      const index = inputs.images.findIndex(image => image.id === id);
+      if (index < 0) return;
+      const initial = active?.id === id ? active : { id, name: inputs.images[index].name, index: index + 1,
+        total: inputs.images.length, stage: "检测", detail: "" };
+      active = updateJasnaImageProgress(initial, update);
+      onImageProgress?.(active);
+    };
+    const progress = (id: string, result?: JasnaBatchOutcome, update?: JasnaItemProgress) => {
       if (result && !finished.has(id)) { finished.add(id); completed++; }
+      if (update) imageProgress(id, update);
+      else if (!result) imageProgress(id, { detail: "正在处理图片" });
+      if (result && active?.id === id) {
+        active = { ...active, stage: result.error ? "失败" : "已完成", detail: result.error || "图片处理完成", step: undefined, steps: undefined };
+        onImageProgress?.(active);
+      }
       report({ completed, total: inputs.images.length, detail: inputs.images.find(image => image.id === id)?.name || "Jasna" });
     };
     for (const image of inputs.images) {
@@ -90,22 +107,26 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     }
     const promptId = crypto.randomUUID(), cancel = () => { void cancelJasna(promptId).catch(error => report({ completed, total: inputs.images.length, detail: "停止 Jasna 失败：" + String(error) })); };
     signal.addEventListener("abort", cancel, { once: true });
-    let batchFailure: unknown;
+    let batchFailure: unknown, receiving = true;
     try {
       if (jobs.length) {
         signal.throwIfAborted();
         const summary = await measureGameAsync(scope, "processingMs", () => processJasnaBatch(runtime, execution, jobs, promptId, event => {
-          if (signal.aborted) return;
+          if (signal.aborted || !receiving) return;
           if (event.result) outcomes.set(event.id, event.result);
-          progress(event.id, event.result);
-        }, detail => report({ completed, total: inputs.images.length, detail })));
+          progress(event.id, event.result, event.progress);
+        }, detail => {
+          if (signal.aborted || !receiving) return;
+          if (active && !/^官方 Jasna 处理中|^\[\d+\/\d+\] Processing /.test(detail)) imageProgress(active.id, { detail });
+          report({ completed, total: inputs.images.length, detail });
+        }));
         if (!signal.aborted) for (const { id, ...result } of summary.items) {
           outcomes.set(id, { ...outcomes.get(id), ...result });
           progress(id, result);
         }
       }
     } catch (error) { batchFailure = error; }
-    finally { signal.removeEventListener("abort", cancel); }
+    finally { receiving = false; signal.removeEventListener("abort", cancel); }
     let translated = 0, failed = 0, unchangedRegions = 0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);

@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import cliSchema from "./jasnaCliOptions.json";
 import type { JasnaPreprocess } from "./jasnaPreprocess";
+import type { JasnaItemProgress } from "./jasnaImageProgress";
 
 export type JasnaConfig = { executable: string; python: string; outputDirectory: string; stateDirectory?: string };
 export type JasnaOptions = { steps: number; strength: number; seed: number; model: string; preprocess?:Partial<JasnaPreprocess>;
@@ -109,7 +110,7 @@ export async function processJasna(config: JasnaConfig, input: string, options: 
     profile: { ...config, ...options, ...task, input, promptId, engine: "jasna", operation: options.operation ?? "process" } });
 }
 export type JasnaBatchOutcome = Partial<JasnaResult> & { error?: string };
-export type JasnaBatchEvent = { id: string; running?: boolean; result?: JasnaBatchOutcome };
+export type JasnaBatchEvent = { id: string; running?: boolean; progress?: JasnaItemProgress; result?: JasnaBatchOutcome };
 export function processJasnaBatch(config: JasnaConfig, options: JasnaOptions,
   jobs: { id: string; input: string; imageRegions?: number[][]; staleDecision?: "start_over" | "skip" }[], promptId: string,
   onItem: (event: JasnaBatchEvent) => void, onProgress: (message: string) => void) {

@@ -392,13 +392,24 @@ function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNull
         <span>用时 <b>{gameDuration(progress.configElapsedMs ?? progress.elapsedMs)}</b></span>
         {remaining !== undefined && <span title="根据当前整批样本处理速度估算">预计剩余 <b>{gameDuration(remaining)}</b></span>}
       </div>
+      {progress.imageProgress && <section aria-label="单张图片进度">
+        <h4>当前图片 {progress.imageProgress.index} / {progress.imageProgress.total}</h4>
+        <BenchmarkDetailRows rows={[
+          { label: "文件", value: progress.imageProgress.name },
+          { label: "处理阶段", value: [progress.imageProgress.phase, progress.imageProgress.stage].filter(Boolean).join(" · ") },
+          { label: "裁块", value: progress.imageProgress.parts ? progress.imageProgress.part + " / " + progress.imageProgress.parts : undefined },
+          { label: "采样步数", value: progress.imageProgress.steps ? progress.imageProgress.step + " / " + progress.imageProgress.steps : undefined },
+        ]} />
+        {progress.imageProgress.steps !== undefined && <GameProgressBar label="单张采样进度"
+          value={100 * (progress.imageProgress.step ?? 0) / progress.imageProgress.steps} />}
+      </section>}
       <section>
         <h4>当前位置</h4>
         <BenchmarkDetailRows rows={[
           { label: "阶段", value: phase },
           { label: "轮次", value: progress.round != null && progress.rounds != null ? progress.round + " / " + progress.rounds : undefined },
           { label: "配置序号", value: progress.configIndex != null && progress.configCount != null ? progress.configIndex + " / " + progress.configCount : undefined },
-          { label: "当前样本", value: progress.sample },
+          { label: "当前样本", value: progress.imageProgress ? undefined : progress.sample },
           { label: "队列位置", value: position },
         ]} />
       </section>

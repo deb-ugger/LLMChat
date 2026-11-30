@@ -635,7 +635,7 @@ def jasna_merge_retry(source, baseline, retry, regions, eligible, feather):
     return Image.fromarray(result,"RGBA")
 
 
-def jasna_hybrid_batch(entries, *, on_item=None):
+def jasna_hybrid_batch(entries, *, on_item=None, on_progress=None):
     outcomes={};pending={};timings={};state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="hybrid-",dir=state) as directory:
         root=Path(directory)
@@ -670,7 +670,9 @@ def jasna_hybrid_batch(entries, *, on_item=None):
             else:pending[identifier]={"entry":entry,"paths":result["paths"],"baseline":report,"remaining":remaining,"attempts":[],"log":"整图阶段：\n"+result["log"]}
         baseline_entries=[{**entry,"output":str(root/"baseline"/(str(index)+".png")),
                            "profile":{**entry["profile"],"preprocess":{"mode":"none"}}} for index,entry in enumerate(entries)]
-        stage_started=time.monotonic();jasna_preprocess_batch(baseline_entries,on_item=baseline_ready)
+        def stage_progress(phase):
+            return (lambda identifier,detail,**values:on_progress(identifier,detail,**{**values,"phase":phase})) if on_progress else None
+        stage_started=time.monotonic();jasna_preprocess_batch(baseline_entries,on_item=baseline_ready,on_progress=stage_progress("整图处理"))
         timings["wholeMs"]=round((time.monotonic()-stage_started)*1000)
         # One crop retry at the configured threshold; unresolved regions stay for review.
         phase_entries=[]
@@ -698,13 +700,13 @@ def jasna_hybrid_batch(entries, *, on_item=None):
             except Exception as failure:
                 finish(entry,item["paths"],item["baseline"],item["attempts"],logs,str(failure))
         if phase_entries:
-            stage_started=time.monotonic();jasna_preprocess_batch(phase_entries,on_item=retry_ready)
+            stage_started=time.monotonic();jasna_preprocess_batch(phase_entries,on_item=retry_ready,on_progress=stage_progress("逐框补检"))
             timings["retryMs"]=round((time.monotonic()-stage_started)*1000)
     return outcomes
 
 
-def jasna_preprocess_batch(entries, *, on_item=None):
-    if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="hybrid":return jasna_hybrid_batch(entries,on_item=on_item)
+def jasna_preprocess_batch(entries, *, on_item=None, on_progress=None):
+    if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="hybrid":return jasna_hybrid_batch(entries,on_item=on_item,on_progress=on_progress)
     outcomes={};prepared=[]
     def complete(entry,result):
         outcomes[entry["id"]]=result
@@ -719,6 +721,7 @@ def jasna_preprocess_batch(entries, *, on_item=None):
                 stat=Path(entry["input"]).stat()
                 with Image.open(entry["input"]) as image: original=ImageOps.exif_transpose(image).convert("RGBA")
                 rects=jasna_preprocess_rectangles(original.size,settings,entry["profile"].get("imageRegions",[]))
+                if on_progress:on_progress(entry["id"],"正在准备图片",phase="准备裁块")
                 emit("status",Path(entry["input"]).name+" · 预处理 "+str(len(rects))+" 个裁块",sys.__stdout__)
                 names=[]
                 for index,rect in enumerate(rects):
@@ -737,8 +740,15 @@ def jasna_preprocess_batch(entries, *, on_item=None):
                 index=args.index(flag);del args[index:index+2]
         command=[first["executable"],"--input",str(inputs),"--output",str(outputs),*args,"--output-pattern","{original}.png"]
         if "--log-level" not in command:command+=["--log-level","info"]
-        verified=set();log_lines=[]
+        verified=set();log_lines=[];active=None
+        by_name={name+".png":(entry,index+1) for entry in prepared for index,name in enumerate(entry["names"])}
         def remember_log(line):
+            nonlocal active
+            match=re.match(r"\[\d+/\d+\] Processing (.+?) -> ",line)
+            if match:active=by_name.get(match.group(1))
+            if active and on_progress and line.strip():
+                entry,part=active
+                on_progress(entry["id"],line,phase="处理图片",part=part,parts=len(entry["names"]))
             log_lines.append(line)
             if len(log_lines)>1200:del log_lines[:600]
         def paths_for(entry,variant):
@@ -1019,7 +1029,7 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
         groups.setdefault(key, []).append(entry)
     for (image, suffix, args, saved_root), group in groups.items():
         if image and any(jasna_preprocess_settings(entry["profile"])["mode"]!="none" for entry in group):
-            for entry in group:event(entry,running=True);jasna_write_manifest(entry["plan"],"running")
+            for entry in group:jasna_write_manifest(entry["plan"],"running")
             by_id={entry["id"]:entry for entry in group}
             def completed(identifier,result):
                 entry=by_id[identifier]
@@ -1031,7 +1041,12 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
                     except Exception as error:result["error"]="逐框结果检查失败："+str(error)
                 jasna_write_manifest(entry["plan"],"failed" if result.get("error") else "done")
                 results[identifier]=result;event(entry,result=result)
-            jasna_preprocess_batch([{"id":entry["id"],"input":entry["profile"]["input"],"output":entry["plan"]["path"],"count":entry["plan"]["variants"],"profile":entry["profile"]} for entry in group],on_item=completed)
+            progress_started=set()
+            def item_progress(identifier,detail,**values):
+                if identifier not in progress_started:
+                    progress_started.add(identifier);event(by_id[identifier],running=True)
+                event(by_id[identifier],progress={"detail":detail,**values})
+            jasna_preprocess_batch([{"id":entry["id"],"input":entry["profile"]["input"],"output":entry["plan"]["path"],"count":entry["plan"]["variants"],"profile":entry["profile"]} for entry in group],on_item=completed,on_progress=item_progress)
             continue
         if len(group) == 1:
             single(group[0]); continue
@@ -1098,6 +1113,7 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
                 if active is not None: finish(active)
                 active = by_name[match.group(1)]; item_log = []
                 event(active, running=True)
+            if active is not None and line.strip():event(active,progress={"detail":line,"phase":"整图处理"})
             item_log.append(line)
             if len(item_log) > 1200: del item_log[:600]
         executable = Path(profile["executable"])

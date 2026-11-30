@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 
 const bundle = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "ts",
-  contents: 'export {runJasnaBenchmark} from "./benchmark/jasnaBenchmark";' }, bundle: true, write: false,
+  contents: 'export {runJasnaBenchmark} from "./benchmark/jasnaBenchmark";export {updateJasnaImageProgress} from "./jasnaImageProgress";' }, bundle: true, write: false,
   platform: "node", format: "esm", plugins: [{ name: "progress-contract", setup(builder) {
     builder.onResolve({ filter: /^@tauri-apps\/api\/core$/ }, () => ({ path: "core", namespace: "progress" }));
     builder.onLoad({ filter: /.*/, namespace: "progress" }, () => ({ contents: "export const isTauri=()=>false;export const invoke=async()=>{};" }));
-    builder.onLoad({ filter: /[\\/]jasna\.ts$/ }, () => ({ contents: "export const loadJasnaConfig=async()=>globalThis.progressFixture.config;export const cancelJasna=async()=>{};export const processJasnaBatch=(...args)=>globalThis.progressFixture.run(...args);", loader: "ts" }));
+    builder.onLoad({ filter: /[\\/]jasna\.ts$/ }, () => ({ contents: "export const jasnaRepairSummary=()=>'';export const loadJasnaConfig=async()=>globalThis.progressFixture.config;export const cancelJasna=async()=>{};export const processJasnaBatch=(...args)=>globalThis.progressFixture.run(...args);", loader: "ts" }));
+    builder.onLoad({ filter: /[\\/]benchmark[\\/]trainingDatasets\.ts$/ }, () => ({ contents: "export const readDatasetCatalog=()=>[];", loader: "ts" }));
+    builder.onLoad({ filter: /[\\/]benchmark[\\/]imageSampleSet\.ts$/ }, () => ({ contents: "export const loadAnnotatedSampleSet=async()=>{throw Error('Unexpected dataset read')};", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]gameModelPerformance\.ts$/ }, () => ({ contents: "export const measureGameAsync=async(_scope,_kind,run)=>run();", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]localDocFile\.ts$/ }, () => ({ contents: "export const readFileBytes=async()=>new ArrayBuffer(0);", loader: "ts" }));
   } }] });
-const { runJasnaBenchmark } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { runJasnaBenchmark, updateJasnaImageProgress } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const inputs = { images: [{ id: "one", name: "one.png" }, { id: "two", name: "two.png" }],
   paths: new Map([["one", "E:/one.png"], ["two", "E:/two.png"]]), regions: new Map(), read: async () => new Blob(["image"]) };
 const configuration = { label: "local tiles", jasna: { config: { executable: "E:/Jasna/jasna.exe", python: "D:/python.exe", stateDirectory: "E:/state", outputDirectory: "E:/out" },
@@ -22,13 +26,23 @@ globalThis.progressFixture = { run: async (_runtime, _options, _jobs, _id, item,
   onItem = item; detail = status; started();
   return new Promise(resolve => release = resolve);
 } };
-const reports = [], records = [];
+const reports = [], records = [], imageProgress = [];
 let settled = false;
-const pending = runJasnaBenchmark(inputs, "queue", new AbortController().signal, value => reports.push({ ...value }))(
+const pending = runJasnaBenchmark(inputs, "queue", new AbortController().signal, value => reports.push({ ...value }), value => imageProgress.push({ ...value }))(
   configuration, {}, "scope", (id, value) => records.push({ id, ...value }), "run").then(value => { settled = true;return value; });
 await ready;
 onItem({ id: "one", running: true });
 assert.equal(reports.at(-1).completed, 0);
+assert.equal(imageProgress.at(-1).name, 'one.png');assert.equal(imageProgress.at(-1).index, 1);
+onItem({ id: 'one', running: true, progress: { phase: '逐框补检', part: 1, parts: 2, detail: 'Sampling: 20%|##        | 7/35 [00:01<00:04, 6.0it/s]' } });
+assert.equal(imageProgress.at(-1).step, 7);assert.equal(imageProgress.at(-1).steps, 35);
+assert.equal(imageProgress.at(-1).phase, '逐框补检');assert.equal(imageProgress.at(-1).parts, 2);
+detail('官方 Jasna 处理中 · 5 秒');assert.equal(imageProgress.at(-1).step, 7, 'heartbeat does not erase sampling');
+onItem({ id: 'two', running: true, progress: { phase: '整图处理', detail: '[2/2] Processing 00000001.png -> 00000001.png' } });
+assert.equal(imageProgress.at(-1).name, 'two.png');assert.equal(imageProgress.at(-1).step, undefined);
+assert.equal(imageProgress.at(-1).part, undefined, 'new image clears crop counters');
+onItem({ id: 'one', running: true, progress: { phase: '逐框补检', part: 2, parts: 2, detail: '[2/2] Processing crop.png -> crop.png' } });
+assert.equal(imageProgress.at(-1).step, undefined, 'batch image counters are not sampling counts');
 const first = { path: "E:/out/one.png", paths: ["E:/out/one.png"], log: "one done" };
 onItem({ id: "one", result: first });
 assert.equal(reports.at(-1).completed, 1);assert.equal(reports.at(-1).total, 2);
@@ -44,6 +58,13 @@ release({ items: [{ id: "one", ...first }, { id: "two", ...second }] });
 const result = await pending;
 assert.equal(result.translated, 1);assert.equal(result.failed, 1);assert.equal(records.length, 2);
 assert.ok(reports.every(value => value.completed >= 0 && value.completed <= 2));
+let parsed = updateJasnaImageProgress({ id:'one',name:'one.png',index:1,total:2,stage:'采样',detail:'',step:35,steps:35,phase:'整图处理',part:1,parts:1 },
+  { phase:'逐框补检',detail:'正在准备图片' });
+assert.equal(parsed.step,undefined);assert.equal(parsed.parts,undefined);assert.equal(parsed.stage,'准备图片');
+parsed=updateJasnaImageProgress(parsed,{detail:'No mosaics detected; writing input unchanged'});
+assert.equal(parsed.stage,'未检出，保存原图');assert.equal(parsed.steps,undefined);
+detail('Sampling: 50%|#####     | 5/10');
+assert.notEqual(imageProgress.at(-1).step,5,'late logs after settlement do not advance image progress');
 
 const summaryReports = [];
 globalThis.progressFixture.run = async () => ({ items: [{ id: "one", ...first }, { id: "two", ...first }] });
@@ -51,4 +72,22 @@ await runJasnaBenchmark(inputs, "queue", new AbortController().signal, value => 
   configuration, {}, "scope", () => {}, "summary-only");
 assert.deepEqual(summaryReports.map(value => value.completed), [1, 2], "final summaries also reconcile completed counts");
 delete globalThis.progressFixture;
-console.log("Jasna progress checks passed: intermediate originals, status updates, duplicate events, failures and summary reconciliation");
+const dialog = readFileSync(new URL('../src/components/GameTextBenchmarkDialog.tsx', import.meta.url), 'utf8');
+const view = dialog.slice(dialog.indexOf('type BenchmarkDetailRow ='), dialog.indexOf('function BenchmarkRunMeasurements('));
+const ui = await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'tsx',contents:
+  `import React from 'react';import{renderToStaticMarkup}from'react-dom/server';import{GameProgressBar}from'./components/GameStepProgress';
+   const gameDuration=value=>String(value);const GameFlowPerformance=()=>null;${view}
+   export const render=progress=>renderToStaticMarkup(<BenchmarkQueueDetails progress={progress} position={1} unit="张"/>);`},
+  bundle:true,write:false,platform:'node',format:'cjs'});
+const renderedModule={exports:{}};
+new Function('require','module','exports',ui.outputFiles[0].text)(createRequire(import.meta.url),renderedModule,renderedModule.exports);
+const {render}=renderedModule.exports;
+const queue={current:57,total:96,percent:59,sampleCurrent:9,sampleTotal:48,elapsedMs:91000,phase:'execute',failed:0};
+const current={id:'one',name:'safe-01.png',index:10,total:48,phase:'逐框补检',stage:'采样',part:1,parts:2,step:7,steps:35,detail:''};
+let html=render({...queue,imageProgress:current});
+assert.match(html,/safe-01\.png/);assert.match(html,/当前图片 10 \/ 48/);assert.match(html,/7 \/ 35/);
+assert.match(html,/aria-label="单张采样进度"[^>]*aria-valuenow="20"/);
+html=render({...queue,imageProgress:{...current,stage:'检测',step:undefined,steps:undefined}});
+assert.match(html,/逐框补检 · 检测/);assert.doesNotMatch(html,/aria-label="单张采样进度"/,'no invented percent without official steps');
+assert.doesNotMatch(render(queue),/aria-label="单张图片进度"/,'other task types keep their existing layout');
+console.log("Jasna progress checks passed: image identity, crop phases, real sampling, counters, late events and queue rendering");

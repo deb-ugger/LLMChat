@@ -677,6 +677,21 @@ def model_checks(engine_filter=None):
     if failures: raise RuntimeError("Model checks failed: " + ", ".join(failures))
 
 class JasnaBatchContracts(unittest.TestCase):
+    def test_folder_logs_report_current_original_before_completion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile=self.profile(Path(directory),["one.png","two.png"])
+            with patch.object(worker,"run_jasna_command",side_effect=self.fake([])):result=worker.jasna_batch(profile)
+            self.assertTrue(all("error" not in item for item in result["items"]))
+            events=[json.loads(call.args[1].removeprefix("JASNA_ITEM ")) for call in self.events.call_args_list
+                    if str(call.args[1]).startswith("JASNA_ITEM ")]
+            for identifier in ("job-0","job-1"):
+                progress=next(index for index,item in enumerate(events) if item["id"]==identifier and item.get("progress"))
+                complete=next(index for index,item in enumerate(events) if item["id"]==identifier and "result" in item)
+                self.assertLess(progress,complete)
+                self.assertEqual(events[progress]["progress"]["phase"],"整图处理")
+                self.assertEqual(sum(item["id"]==identifier and item.get("running",False) for item in events),1)
+                self.assertFalse(events[progress].get("running"),"status updates must not restart existing item timers")
+
     def setUp(self):
         quiet=patch.object(worker,"emit");self.events=quiet.start();self.addCleanup(quiet.stop)
 
@@ -999,6 +1014,37 @@ class JasnaBatchContracts(unittest.TestCase):
 
 
 class JasnaPreprocessContracts(unittest.TestCase):
+    def test_current_image_progress_maps_crops_and_hybrid_phases(self):
+        for hybrid in (False, True):
+            with self.subTest(hybrid=hybrid), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);profile=self.hybrid_profile(root)
+                if not hybrid:profile["preprocess"]["mode"]="regions"
+                second=root/"second.png";second.write_bytes(Path(profile["input"]).read_bytes())
+                profile["jobs"].append({"id":"two","input":str(second),"imageRegions":profile["imageRegions"]})
+                observed=[];starts=[]
+                def official(command,cwd,**kwargs):
+                    inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                    files=sorted(inputs.iterdir())
+                    for index,path in enumerate(files):
+                        kwargs["on_line"](f"[{index+1}/{len(files)}] Processing {path.name} -> {path.name}")
+                        kwargs["on_line"]("Sampling: 20%|##        | 7/35 [00:01<00:04, 6.0it/s]")
+                        with Image.open(path) as image:image.save(outputs/path.name)
+                        if kwargs.get("on_tick"):kwargs["on_tick"]()
+                    return 0,"done"
+                def emitted(kind,value,*args):
+                    if str(value).startswith("JASNA_ITEM "):
+                        event=json.loads(value.removeprefix("JASNA_ITEM "))
+                        if event.get("progress"):observed.append(event)
+                        if event.get("running"):starts.append(event["id"])
+                with patch.object(worker,"run_jasna_command",side_effect=official),patch.object(worker,"emit",side_effect=emitted):
+                    result=worker.jasna_batch(profile)
+                self.assertTrue(all("error" not in item for item in result["items"]))
+                sampling=[item for item in observed if item["progress"]["detail"].startswith("Sampling:")]
+                self.assertEqual({item["id"] for item in sampling},{"one","two"})
+                self.assertEqual(sorted(starts),["one","two"],"each original starts its timer only once")
+                self.assertEqual({item["progress"]["parts"] for item in sampling},{1,3} if hybrid else {3})
+                if hybrid:self.assertEqual({item["progress"]["phase"] for item in sampling},{"整图处理","逐框补检"})
+
     def setUp(self):
         quiet=patch.object(worker,"emit");self.events=quiet.start();self.addCleanup(quiet.stop)
         self.commands=[]
