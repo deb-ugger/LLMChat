@@ -564,9 +564,17 @@ fn open_game_window(webview: tauri::Webview, label: &str, title: &str, width: f6
         return Err("只能从主窗口打开游戏翻译窗口".into());
     }
     let app = window.app_handle();
+    let owner = if label == GAME_BENCHMARK_REVIEW_WINDOW {
+        app.get_webview_window(BENCHMARK_WINDOW)
+            .map(|parent| parent.as_ref().window())
+            .unwrap_or_else(|| window.clone())
+    } else { window.clone() };
+    let stage = |step: &str| {
+        let _ = runtime_log("game-window-open-stage", &format!("window={label}; stage={step}"));
+    };
     let center = |child: &tauri::WebviewWindow| -> Result<(), String> {
-        let location = window.outer_position().map_err(|error| error.to_string())?;
-        let main = window.outer_size().map_err(|error| error.to_string())?;
+        let location = owner.outer_position().map_err(|error| error.to_string())?;
+        let main = owner.outer_size().map_err(|error| error.to_string())?;
         let size = child.outer_size().map_err(|error| error.to_string())?;
         child.set_position(tauri::PhysicalPosition::new(
             location.x + (main.width as i32 - size.width as i32) / 2,
@@ -574,13 +582,23 @@ fn open_game_window(webview: tauri::Webview, label: &str, title: &str, width: f6
         )).map_err(|error| error.to_string())
     };
     if let Some(existing) = app.get_webview_window(label) {
+        stage("reuse-show");
+        existing.show().map_err(|error| error.to_string())?;
+        stage("reuse-unminimize");
         existing.unminimize().map_err(|error| error.to_string())?;
-        if label == BENCHMARK_WINDOW { center(&existing)?; }
+        stage("reuse-position");
+        if label == BENCHMARK_WINDOW ||
+            label == GAME_BENCHMARK_REVIEW_WINDOW && !existing.is_maximized().map_err(|error| error.to_string())? {
+            center(&existing)?;
+        }
+        stage("reuse-focus");
         existing.set_focus().map_err(|error| error.to_string())?;
+        stage("reuse-complete");
         return Ok(false);
     }
     let profile = WEBVIEW_DIRECTORY.get().ok_or("窗口数据目录尚未初始化")?;
     let auxiliary_chrome = label != "main";
+    stage("create");
     let child = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::default())
         .title(title)
         .decorations(!auxiliary_chrome)
@@ -590,9 +608,13 @@ fn open_game_window(webview: tauri::Webview, label: &str, title: &str, width: f6
         .visible(false)
         .data_directory(profile.clone())
         .build().map_err(|error| error.to_string())?;
+    stage("create-position");
     center(&child)?;
+    stage("create-show");
     child.show().map_err(|error| error.to_string())?;
+    stage("create-focus");
     child.set_focus().map_err(|error| error.to_string())?;
+    stage("create-complete");
     Ok(true)
 }
 
