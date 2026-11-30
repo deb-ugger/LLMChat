@@ -11,10 +11,13 @@ const errors=[];
 const imageScopes=new Set(['common','image','folder']);
 const nonImageFlags=new Set(JSON.parse(readFileSync(new URL('../src/jasnaCliOptions.json',import.meta.url),'utf8')).filter(field=>!imageScopes.has(field.scope)).map(field=>field.flag));
 async function checkImageConfiguration(surface){
+  const levelStyles=new Map();
   for(const [level,expected] of [['简洁',['预处理','图片']],['高级',['预处理','检测','图片']],['专家',['预处理','模型','检测','图片']]]){
     await surface.getByRole('button',{name:level,exact:true}).click();
     assert.deepEqual(await surface.getByRole('tablist',{name:'参数分类',exact:true}).getByRole('tab').allTextContents(),expected,'image-only categories at '+level);
+    for(const button of await surface.locator('.jasna-view-level[aria-pressed="false"]').all())levelStyles.set(await button.getAttribute('data-level'),await button.evaluate(element=>getComputedStyle(element).borderRadius));
   }
+  assert.equal(new Set(levelStyles.values()).size,3,'all three display levels have distinct unselected shapes');
   const tabs=await surface.getByRole('tablist',{name:'参数分类',exact:true}).getByRole('tab').allTextContents();
   const processingFields=[];
   for(const name of tabs){await surface.getByRole('tab',{name,exact:true}).click();
@@ -275,7 +278,7 @@ try{
   assert.deepEqual(errors,[]);await context.close();
   realQueue=true;
   const queuedUi=await build(uiOptions);
-  ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels,deviceScaleFactor:1.25,repair:{state:'partial',changed:1,total:2,variants:[{index:0,outsideChangedPixels:0,regions:[{index:0,box:[1,1,10,10],pixels:81,changedPixels:1,changedRatio:1/81,meanAbsoluteDifference:.1,meanAbs:.1,changedFrac:.0123,state:'changed'},{index:1,box:[20,20,30,30],pixels:100,changedPixels:0,changedRatio:0,meanAbsoluteDifference:0,meanAbs:0,changedFrac:0,state:'unchanged'}]}]}}));
+  ({page,context}=await openFixture(queuedUi,{standalone:true,fileChoices:['E:/first.png','E:/second.png'],pixels:core.pixels,deviceScaleFactor:1.25,repair:{state:'partial',changed:1,total:2,phaseTimings:{wholeMs:120500,retryMs:45200,lowThresholdMs:0,smallRegionMs:150,gridMs:270,remosaicMs:390},variants:[{index:0,outsideChangedPixels:0,regions:[{index:0,box:[1,1,10,10],pixels:81,changedPixels:1,changedRatio:1/81,meanAbsoluteDifference:.1,meanAbs:.1,changedFrac:.0123,state:'changed'},{index:1,box:[20,20,30,30],pixels:100,changedPixels:0,changedRatio:0,meanAbsoluteDifference:0,meanAbs:0,changedFrac:0,state:'unchanged'}]}]}}));
   await page.getByRole('button',{name:'编辑图片队列',exact:true}).click();await page.getByRole('button',{name:'添加图片',exact:true}).click();await page.getByRole('button',{name:'返回配置',exact:true}).click();
   await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
   await page.getByRole('button',{name:'添加任务配置',exact:true}).click();
@@ -362,15 +365,63 @@ try{
   await resultPage.getByRole('button',{name:'配置',exact:true}).first().click();
   const report=resultPage.getByRole('region',{name:'逐框变化记录',exact:true});await report.waitFor();
   assert.equal(await report.getByRole('row').count(),3);await report.getByText('未改动 · 待复核',{exact:true}).waitFor();
-  assert.ok((await report.innerText()).includes('像素变化不代表修复完成'));
+  const detail=resultPage.getByRole('region',{name:'配置与耗时',exact:true});
+  assert.equal(await report.locator('.jasna-comparison-outcome-stats > div').count(),4);
+  assert.equal(await report.getByRole('table',{name:'当前结果的已有红框',exact:true}).count(),1);
+  const metrics=report.locator('.jasna-comparison-metrics-note');assert.equal(await metrics.evaluate(element=>element.open),false);
+  await metrics.locator('summary').click();assert.ok((await report.innerText()).includes('像素变化不代表修复完成'));await metrics.locator('summary').click();
+  for(const text of ['整图 120.50 秒','逐框 45.20 秒','低阈值 0.00 秒','小区域补检 0.15 秒','网格候选 0.27 秒','重新打码 0.39 秒'])assert.ok((await report.locator('.jasna-comparison-outcome-foot').innerText()).includes(text),'all recorded phases remain visible: '+text);
+  assert.equal(await detail.getByRole('separator',{name:'历史配置',exact:true}).count(),1);
+  const savedView=await resultPage.evaluate(()=>localStorage.getItem('llmchat-jasna-view'));await checkImageConfiguration(detail);
+  assert.equal(await resultPage.evaluate(()=>localStorage.getItem('llmchat-jasna-view')),savedView,'read-only display changes do not modify saved preferences');
   assert.ok((await report.innerText()).includes('changedFrac（差 > 8）'));
   assert.ok((await report.innerText()).includes('1.230%'));
+  const log=detail.locator('.jasna-comparison-log');await log.locator('summary').click();assert.ok((await log.innerText()).includes('done'));await log.locator('summary').click();
+  for(const width of [1180,390]){
+    await resultPage.setViewportSize({width,height:800});
+    assert.ok(await detail.evaluate(element=>element.scrollWidth<=element.clientWidth+1),'configuration detail stays bounded at '+width);
+    assert.ok(await detail.locator('.jasna-comparison-history').evaluate(element=>element.getBoundingClientRect().height>=element.scrollHeight-1),'historical fields retain their full height at '+width);
+    assert.ok(await log.evaluate(element=>element.getBoundingClientRect().top>=element.previousElementSibling.getBoundingClientRect().bottom),'logs stay below the configuration at '+width);
+  }
+  await resultPage.setViewportSize({width:1180,height:900});
+  if(process.env.JASNA_DETAIL_VISUAL){
+    await detail.evaluate(element=>element.scrollTop=0);await resultPage.mouse.move(0,0);
+    const shot=await resultPage.screenshot({type:'jpeg',quality:40});
+    const preview=await resultPage.evaluate(async url=>{const img=new Image();img.src=url;await img.decode();const canvas=document.createElement('canvas');canvas.width=1180;canvas.height=Math.round(img.height*1180/img.width);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.65);},'data:image/jpeg;base64,'+shot.toString('base64'));
+    console.log('IMAGE:'+preview.split(',')[1]);
+  }
   if(process.env.JASNA_REGION_VISUAL)console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:45})).toString('base64'));
   await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();
   if(process.env.JASNA_RESULT_VISUAL){console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));await resultPage.evaluate(()=>document.documentElement.dataset.theme='ink');console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:40})).toString('base64'));}
   if(process.env.JASNA_COMPARISON_VISUAL)console.log('IMAGE:'+(await resultPage.screenshot({type:'jpeg',quality:45})).toString('base64'));
   for(const width of [640,390]){await resultPage.setViewportSize({width,height:800});assert.ok(await resultPage.locator('.jasna-result-window').evaluate(element=>element.scrollWidth<=element.clientWidth+1));}
   await resultPage.setViewportSize({width:1180,height:800});
+  await page.evaluate(({base,sample})=>{
+    const queueId='detail-cases';localStorage.setItem('llmchat-benchmark-images:'+queueId,JSON.stringify([sample]));
+    const runs=[0,1,2].map(index=>({...base,label:index===0?'无逐框明细的历史配置名称'.repeat(8):index===1?'缺少配置快照':'多框记录',round:1,performance:{...base.performance,taskId:'detail-'+index,benchmark:{...base.performance.benchmark,queueId,batchIndex:index,config:index!==1?base.performance.benchmark.config:undefined}}}));
+    runs.forEach((run,index)=>localStorage.setItem('llmchat-benchmark-images:'+queueId+':'+run.performance.taskId,JSON.stringify({0:{status:'完成',inputPath:'E:/original.png',outputs:['E:/generated/detail-'+index+'.png'],seed:111,log:index===0?'旧记录处理日志':undefined,
+      repair:index===0?{state:'unchanged',changed:0,total:2,variants:[],phaseTimings:{wholeMs:120500,retryMs:0,smallRegionMs:150,gridMs:270,remosaicMs:390}}:index===2?{state:'unchanged',changed:0,total:30,variants:[{index:0,outsideChangedPixels:0,regions:Array.from({length:30},(_,index)=>({index,box:[index,0,index+1,1],pixels:1,changedPixels:0,changedFrac:0,meanAbs:0,state:'unchanged'}))}]}:undefined}})));
+    return window.openResultWindow({kind:'benchmark-review',queueId,jasnaRuns:runs,step:'jasna',label:'详情边界记录',itemUnit:'张'});
+  },{base:archived[0],sample:artifacts.samples[0]});
+  await resultPage.getByText('详情边界记录',{exact:true}).waitFor();await resultList.getByRole('option').nth(1).getByRole('button').click();
+  await comparisonCards.nth(1).getByRole('button',{name:'配置',exact:true}).click();
+  assert.equal(await report.getByRole('table').count(),0,'legacy records without a variant do not show an empty table');
+  assert.equal(await report.locator('.jasna-comparison-outcome-stats > div').count(),4);
+  assert.ok((await report.innerText()).includes('本条记录没有逐框表'));
+  for(const text of ['整图 120.50 秒','逐框 0.00 秒','小区域补检 0.15 秒','网格候选 0.27 秒','重新打码 0.39 秒'])assert.ok((await report.innerText()).includes(text),'phase timings survive missing per-region details: '+text);
+  assert.ok(await detail.evaluate(element=>element.scrollWidth<=element.clientWidth+1),'long configuration names remain bounded');
+  await log.locator('summary').click();assert.ok((await log.innerText()).includes('旧记录处理日志'));
+  await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();await comparisonCards.nth(2).getByRole('button',{name:'配置',exact:true}).click();
+  assert.equal(await report.locator('.jasna-comparison-outcome-stats > div').count(),3,'records without repair metrics keep the three run stats');
+  await detail.getByRole('region',{name:'历史配置',exact:true}).getByText('这条记录没有配置快照。',{exact:true}).waitFor();
+  assert.equal(await detail.locator('.jasna-comparison-log').count(),0);
+  await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();
+  await comparisonCards.nth(3).getByRole('button',{name:'配置',exact:true}).click();assert.equal(await report.getByRole('row').count(),31);
+  const regionTable=report.locator('.jasna-comparison-table-wrap');
+  assert.ok(await regionTable.evaluate(element=>element.scrollHeight>element.clientHeight),'large region tables have their own bounded scroll area');
+  await regionTable.evaluate(element=>element.scrollTop=150);
+  assert.ok(await regionTable.evaluate(element=>Math.abs(element.querySelector('thead').getBoundingClientRect().top-element.getBoundingClientRect().top)>100&&Math.abs(element.querySelector('thead th').getBoundingClientRect().top-element.getBoundingClientRect().top)<3),'column headers stay visible while scrolling region rows');
+  await resultPage.getByRole('button',{name:'返回对照',exact:true}).click();
   await page.evaluate(base=>{
     const samples=Array.from({length:60},(_,i)=>({id:'many-'+i,file:'photo-'+String(i+1).padStart(2,'0')+'.png',width:960,height:640,sourceHash:'hash-'+i,category:'测试',checked:true}));
     localStorage.setItem('llmchat-benchmark-images:many-images',JSON.stringify(samples));

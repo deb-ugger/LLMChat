@@ -160,8 +160,8 @@ try {
   assert.equal(await overviewBack.evaluate(element=>getComputedStyle(element).borderTopWidth),'0px');
   await page.getByRole('button',{name:'配置',exact:true}).click();
   const comparisonBack=page.getByRole('button',{name:'返回对照',exact:true});
-  assert.equal(await comparisonBack.innerText(),'','comparison return uses an icon');
-  assert.equal(await comparisonBack.evaluate(element=>getComputedStyle(element).borderTopWidth),'0px');
+  assert.equal(await comparisonBack.innerText(),'返回对照','comparison return pairs its icon with an explicit destination');
+  assert.equal(await comparisonBack.evaluate(element=>getComputedStyle(element).borderTopWidth),'1px');
   assert.notEqual(await overviewBack.locator('svg').innerHTML(),await comparisonBack.locator('svg').innerHTML(),'the two destinations use different icon shapes');
   await comparisonBack.click();
   assert.equal(await page.locator('.jasna-comparison-grid > article').count(),2,'returning from configuration preserves the selected comparison');

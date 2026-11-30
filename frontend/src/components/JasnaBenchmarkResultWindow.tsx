@@ -144,6 +144,10 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
   const config=configuration?.run.performance.benchmark?.config as BenchmarkConfig|undefined;
   const repair=configuration?.path?configuration.outcome?.repair:undefined;
   const variant=repair?.variants.find(item=>item.index===(configuration?.outcome?.outputs?.indexOf(configuration.path??"")??0));
+  const phaseTimings=repair?.phaseTimings;
+  const phaseSummary=phaseTimings?[["整图",phaseTimings.wholeMs],["逐框",phaseTimings.retryMs],["低阈值",phaseTimings.lowThresholdMs],
+    ["小区域补检",phaseTimings.smallRegionMs],["网格候选",phaseTimings.gridMs],["重新打码",phaseTimings.remosaicMs]]
+    .filter(([,value])=>value!==undefined).map(([label,value])=>label+" "+(Number(value)/1000).toFixed(2)+" 秒").join(" · "):"";
   const configurationPixels=activePixels?.find(item=>item.id===configuration?.id)?.comparison?.regions;
   function select(index:number){const image=filtered[Math.max(0,Math.min(filtered.length-1,index))];if(image){setSelected(image.id);setPage(Math.floor(filtered.indexOf(image)/48));setConfiguration(undefined);setFocused(undefined);}}
   function navigate(event:KeyboardEvent<HTMLDivElement>){
@@ -207,7 +211,7 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
             {repair&&<div><dt>本图改动</dt><dd>{jasnaRepairSummary(repair,variant?.index)}</dd></div>}
           </dl>
           {repair&&variant&&<><p className="jasna-comparison-outcome-caption">当前结果的已有红框</p>
-            <div className="jasna-comparison-table-wrap"><table className="jasna-region-table">
+            <div className="jasna-comparison-table-wrap"><table className="jasna-region-table" aria-label="当前结果的已有红框">
               <thead><tr><th scope="col">框</th><th scope="col">可见非零像素</th><th scope="col">changedFrac（差 &gt; 8）</th><th scope="col">meanAbs</th><th scope="col">状态</th></tr></thead>
               <tbody>{variant.regions.map(region=>{
                 const measured=configurationPixels?.[region.index],fraction=measured?.changedFrac??region.changedFrac,mean=measured?.meanAbs??region.meanAbs;
@@ -216,12 +220,12 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
                   <td>{fraction===undefined?"未记录":(fraction?(fraction*100).toPrecision(4):"0")+"%"}</td><td>{mean===undefined?"未记录":mean?mean.toPrecision(6):"0"}</td>
                   <td data-tone={changed?"changed":"unchanged"}>{changed?"有改动 · 待复核":"未改动 · 待复核"}</td></tr>;
               })}</tbody>
-            </table></div>
-            <p className="hint jasna-comparison-outcome-foot">框外改动 {variant.outsideChangedPixels} 像素（包含融合过渡带）。{repair.phaseTimings&&[["整图",repair.phaseTimings.wholeMs],["逐框",repair.phaseTimings.retryMs],["低阈值",repair.phaseTimings.lowThresholdMs]].filter(([,value])=>value!==undefined).map(([label,value])=>label+" "+(Number(value)/1000).toFixed(2)+" 秒").join(" · ")}</p></>}
+            </table></div></>}
+          {(variant||phaseSummary)&&<p className="hint jasna-comparison-outcome-foot">{[variant?"框外改动 "+variant.outsideChangedPixels+" 像素（包含融合过渡带）":"",phaseSummary].filter(Boolean).join(" · ")}</p>}
           {repair&&!variant&&<p className="hint">本条记录没有逐框表。像素变化不代表修复完成。</p>}
           {repair&&<details className="jasna-comparison-metrics-note"><summary>指标含义</summary><p>meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。像素变化不代表修复完成。</p></details>}
         </section>
-        <div className="jasna-comparison-configuration-split" role="separator"><span>历史配置</span></div>
+        <div className="jasna-comparison-configuration-split" role="separator" aria-label="历史配置"><span>历史配置</span></div>
         <section className="jasna-comparison-history" aria-label="历史配置">
           {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
         </section>
