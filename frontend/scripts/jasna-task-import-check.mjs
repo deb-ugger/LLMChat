@@ -3,10 +3,10 @@ import {build} from 'esbuild';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const bundle=await build({stdin:{resolveDir:fileURLToPath(new URL('../src/',import.meta.url)),loader:'ts',
-  contents:'export * from "./benchmark/jasnaTaskImport";export {readJasnaPresetFile} from "./jasnaPresets";'},bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'dataset-fixture',setup(b){
+  contents:'export * from "./benchmark/jasnaTaskImport";export {readJasnaPresetFile,jasnaOptionsSignature} from "./jasnaPresets";'},bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'dataset-fixture',setup(b){
     b.onLoad({filter:/[\\/]imageSampleSet\.ts$/},()=>({contents:'export const loadAnnotatedSampleSet=async()=>{throw Error("Unexpected IPC")};',loader:'ts'}));
   }}]});
-const {readJasnaSampleSelection,resolveJasnaTaskSamples,readJasnaPresetFile}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {readJasnaSampleSelection,resolveJasnaTaskSamples,readJasnaPresetFile,jasnaOptionsSignature}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 const plan=readFileSync(new URL('../../docs/presets/jasna-reference-girls-detection-tests.json',import.meta.url),'utf8');
 const selection=readJasnaSampleSelection(plan);
 const presets=readJasnaPresetFile(JSON.parse(plan));assert.equal(presets.length,3);assert.ok(presets.every(preset=>preset.name.includes('AI娘参考图')));
@@ -69,3 +69,22 @@ assert.deepEqual(fixedPresets[3].options,{...fixedPresets[2].options,preprocess:
 assert.ok(fixedPresets.slice(1).every(p=>p.options.preprocess.context==='grid'&&p.options.preprocess.feather===32));
 assert.ok(fixedPresets.every(p=>p.options.steps===5&&p.options.strength===.4&&p.options.seed===111&&p.options.cli['--detection-model']==='rfdetr-v6'&&p.options.cli['--detection-score-threshold']==='0.25'));
 console.log('Fixed-context plan: four configurations, eight masked inputs; input pixelation and retry isolated');
+
+const batchPlan=readFileSync(new URL('../../docs/presets/jasna-detection-batch-validation.json',import.meta.url),'utf8');
+const batchPresets=readJasnaPresetFile(JSON.parse(batchPlan));assert.equal(batchPresets.length,13);
+const batchSelection=readJasnaSampleSelection(batchPlan);const batchSamples=await resolveJasnaTaskSamples(batchSelection,async()=>data);
+assert.equal(batchSamples.paths.length,24);assert.equal(batchSamples.regions,48);assert.equal(batchSelection.rounds,1);
+const batchIds=new Set(batchSamples.paths.map(path=>path.split('/').at(-1).slice(0,-4)));
+const batchImages=data.images.filter(image=>batchIds.has(image.sourceHash));
+assert.ok(batchImages.every(image=>image.annotation.mosaic.boxes.length===2),'All inputs require existing true masks');
+for(const suffix of ['b12.png','b08.png','b12-s050.png'])assert.equal(batchImages.filter(image=>image.file.endsWith(suffix)).length,8);
+assert.equal(new Set(batchPresets.map(p=>jasnaOptionsSignature(p.options))).size,13,'No equivalent configurations repeated');
+assert.deepEqual(batchPresets.slice(3,7).map(p=>p.options.preprocess.mosaicBlockSize),[4,8,12,16]);
+assert.deepEqual(batchPresets.slice(7,9).map(p=>p.options.preprocess.mosaicRetryExpansion),[16,32]);
+assert.deepEqual(batchPresets.slice(9).map(p=>p.options.cli['--detection-model']),['lada-yolo-v4','lada-yolo-v4','rfdetr-v6-large','rfdetr-v6-large']);
+for(const index of [3,5,6])assert.deepEqual(batchPresets[index].options,{...batchPresets[4].options,preprocess:{...batchPresets[4].options.preprocess,mosaicBlockSize:batchPresets[index].options.preprocess.mosaicBlockSize}});
+for(const index of [7,8])assert.deepEqual(batchPresets[index].options,{...batchPresets[4].options,preprocess:{...batchPresets[4].options.preprocess,mosaicRetryExpansion:batchPresets[index].options.preprocess.mosaicRetryExpansion}});
+for(const index of [9,11])assert.deepEqual({...batchPresets[index].options,cli:{...batchPresets[index].options.cli,'--detection-model':'rfdetr-v6'}},batchPresets[1].options);
+for(const index of [10,12])assert.deepEqual({...batchPresets[index].options,cli:{...batchPresets[index].options.cli,'--detection-model':'rfdetr-v6'}},batchPresets[4].options);
+assert.ok(batchPresets.every(p=>p.options.steps===5&&p.options.strength===.4&&p.options.seed===111&&p.options.cli['--detection-score-threshold']==='0.25'&&p.options.cli['--sd15-variants']==='1'));
+console.log('Batch validation: 13 distinct configurations, 24 masked images/48 boxes, 8 samples per difficulty, paired controls');

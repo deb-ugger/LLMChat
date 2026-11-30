@@ -1,0 +1,389 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "一次导入13组，24张有码样本、48个已有框、1轮，共312次图片处理。文件名包含-b：8张原12px强马赛克回归、8张8px格子、8张12px半强度图；无蒙版的8张无码对照不纳入。01原流程回归；02候选原输入单独对照；03已有框最小256独立对照，用于分辨无候选与检测器未响应；04–07固定候选窗口，重打码4/8/12/16px且关闭重试；08–09仅把8px打码的弱响应外扩改为16/32；10–13为Lada与Large的候选原输入/8px打码成对对照。除03已有框窗口与01主流程外，其余均从未修改的原图扫描同一候选窗口（扩边96、最小256、融合32），打码或外扩不重新选择窗口。统一5步、强度0.4、种子111、阈值0.25、FreeU开启、1变体。模型使用已安装v6、Lada、Large，不下载新模型，不降低阈值。按样本类型分别统计非零改动、changedFrac(任一RGB通道差>8)及候选覆盖；重点核对8px/半强度漏处理、弱响应是否实际重试、已改动像素/alpha/框外过渡带保护。312是图片处理次数，不含阶段内部额外裁块和重试数。02尚不是候选优先加自动兜底的新实现，01/03分别作为完整流程与已有框裁块对照。像素响应不是检出率或修复质量。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "-b",
+    "images": 24,
+    "regions": 48,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-批量-v6原流程回归",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true,
+          "gridRetry": true,
+          "context": "regions"
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-批量-v6候选原输入",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "grid",
+          "feather": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "03-批量-v6已有框256",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "04-批量-v6重打码4px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 4,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "05-批量-v6重打码8px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "06-批量-v6重打码12px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 12,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "07-批量-v6重打码16px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 16,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "08-批量-v6重打码8px弱响应外扩16",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "09-批量-v6重打码8px弱响应外扩32",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "10-批量-Lada候选原输入",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "grid",
+          "feather": 32
+        },
+        "cli": {
+          "--detection-model": "lada-yolo-v4",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "11-批量-Lada重打码8px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "lada-yolo-v4",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "12-批量-Large候选原输入",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "grid",
+          "feather": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "13-批量-Large重打码8px不重试",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "grid",
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6-large",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}
