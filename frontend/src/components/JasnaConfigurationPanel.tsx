@@ -265,7 +265,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       return <section className="jasna-official-section">
         <p className="jasna-model-note">仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。</p>
         {renderGroup("图片预处理",<>
-          {renderSelect("预处理方式","整图优先补检先用当前检测参数处理整图，仅对未改动框逐框补检，再以 0.15 阈值复检剩余框；已有改动像素保留。无已有框时只处理整图。",settings.mode,
+          {renderSelect("预处理方式","整图先按当前检测参数处理，再仅对未改动框逐框补检一次，仍未改动则待复核；已有改动像素保留。无已有框时只处理整图。",settings.mode,
             [["none","原生整图"],["tiles","重叠分块"],["regions","现有区域局部补修"],["hybrid","整图优先补检"]],mode=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),mode:mode as typeof settings.mode}})))}
           <div className="jasna-fields">{jasnaPreprocessKeys(settings).map(key=>{
             const field=jasnaPreprocessFields[key],bounds=jasnaPreprocessBounds(key,settings),errorKey="preprocess."+key;

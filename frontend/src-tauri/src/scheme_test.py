@@ -483,7 +483,7 @@ def jasna_preprocess_settings(profile):
 def jasna_preprocess_identity(profile):
     value=jasna_preprocess_settings(profile)
     if value["mode"]=="none": return None
-    value["version"]=2 if value["mode"] in ("regions","hybrid") else 1
+    value["version"]=3 if value["mode"]=="hybrid" else 2 if value["mode"]=="regions" else 1
     if value["mode"] in ("regions","hybrid"): value["regions"]=profile.get("imageRegions",[])
     return value
 
@@ -672,43 +672,34 @@ def jasna_hybrid_batch(entries, *, on_item=None):
                            "profile":{**entry["profile"],"preprocess":{"mode":"none"}}} for index,entry in enumerate(entries)]
         stage_started=time.monotonic();jasna_preprocess_batch(baseline_entries,on_item=baseline_ready)
         timings["wholeMs"]=round((time.monotonic()-stage_started)*1000)
-        # One retry at the configured threshold, then at 0.15; no size escalation.
-        for phase,threshold in enumerate((None,.15),1):
-            phase_entries=[];current={}
-            for identifier,item in list(pending.items()):
-                entry=item["entry"];value=jasna_values(entry["profile"]).get("--detection-score-threshold")
-                if threshold is not None and value is not None and float(value)<=threshold:
-                    finish(entry,item["paths"],item["baseline"],item["attempts"],item["log"]);del pending[identifier];continue
-                indices=sorted({index for variant in item["remaining"] for index in variant})
-                cli={**entry["profile"].get("cli",{})}
-                if threshold is not None:cli["--detection-score-threshold"]=str(threshold)
-                item["attempts"].append({"threshold":threshold if threshold is not None else float(value) if value is not None else None,"regionIndices":indices,"centered":phase==2})
-                emit("status",Path(entry["input"]).name+" · 逐框补检 "+str(phase)+"，仅处理框 "+", ".join(str(i+1) for i in indices),sys.__stdout__)
-                profile={**entry["profile"],"cli":cli,"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions","centered":phase==2},
-                         "imageRegions":[entry["profile"]["imageRegions"][index] for index in indices]}
-                current[identifier]=item
-                phase_entries.append({**entry,"profile":profile,"output":str(root/("retry-"+str(phase))/(str(len(phase_entries))+".png"))})
-            if not phase_entries:continue
-            def retry_ready(identifier,result):
-                item=current[identifier];entry=item["entry"];logs=item["log"]+"\n逐框补检 "+str(phase)+"：\n"+result.get("log","")
-                if result.get("error"):
-                    finish(entry,item["paths"],item["baseline"],item["attempts"],logs,"逐框补检失败，保留此前结果："+result["error"])
-                    pending.pop(identifier,None);return
-                paths=[]
-                try:
-                    for variant,(base,retry) in enumerate(zip(item["paths"],result["paths"])):
-                        target=root/("merged-"+str(phase))/(str(list(by_id).index(identifier))+"-"+str(variant)+".png");target.parent.mkdir(parents=True,exist_ok=True)
-                        merged=jasna_merge_retry(entry["input"],base,retry,entry["profile"].get("imageRegions",[]),item["remaining"][variant],
-                                                 jasna_preprocess_settings(entry["profile"])["feather"])
-                        merged.save(target,"PNG");merged.close();paths.append(str(target))
-                    report=jasna_output_report(entry["profile"],paths);remaining=missing(report)
-                    if phase==2 or not any(remaining):
-                        finish(entry,paths,item["baseline"],item["attempts"],logs);pending.pop(identifier,None)
-                    else:item.update(paths=paths,remaining=remaining,log=logs)
-                except Exception as failure:
-                    finish(entry,item["paths"],item["baseline"],item["attempts"],logs,str(failure));pending.pop(identifier,None)
+        # One crop retry at the configured threshold; unresolved regions stay for review.
+        phase_entries=[]
+        for identifier,item in pending.items():
+            entry=item["entry"];value=jasna_values(entry["profile"]).get("--detection-score-threshold")
+            indices=sorted({index for variant in item["remaining"] for index in variant})
+            item["attempts"].append({"threshold":float(value) if value is not None else None,"regionIndices":indices,"centered":False})
+            emit("status",Path(entry["input"]).name+" · 逐框补检，仅处理框 "+", ".join(str(i+1) for i in indices),sys.__stdout__)
+            profile={**entry["profile"],"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions","centered":False},
+                     "imageRegions":[entry["profile"]["imageRegions"][index] for index in indices]}
+            phase_entries.append({**entry,"profile":profile,"output":str(root/"retry"/(str(len(phase_entries))+".png"))})
+        def retry_ready(identifier,result):
+            item=pending[identifier];entry=item["entry"];logs=item["log"]+"\n逐框补检：\n"+result.get("log","")
+            if result.get("error"):
+                finish(entry,item["paths"],item["baseline"],item["attempts"],logs,"逐框补检失败，保留此前结果："+result["error"])
+                return
+            paths=[]
+            try:
+                for variant,(base,retry) in enumerate(zip(item["paths"],result["paths"])):
+                    target=root/"merged"/(str(list(by_id).index(identifier))+"-"+str(variant)+".png");target.parent.mkdir(parents=True,exist_ok=True)
+                    merged=jasna_merge_retry(entry["input"],base,retry,entry["profile"].get("imageRegions",[]),item["remaining"][variant],
+                                             jasna_preprocess_settings(entry["profile"])["feather"])
+                    merged.save(target,"PNG");merged.close();paths.append(str(target))
+                finish(entry,paths,item["baseline"],item["attempts"],logs)
+            except Exception as failure:
+                finish(entry,item["paths"],item["baseline"],item["attempts"],logs,str(failure))
+        if phase_entries:
             stage_started=time.monotonic();jasna_preprocess_batch(phase_entries,on_item=retry_ready)
-            timings["lowThresholdMs" if phase==2 else "retryMs"]=round((time.monotonic()-stage_started)*1000)
+            timings["retryMs"]=round((time.monotonic()-stage_started)*1000)
     return outcomes
 
 

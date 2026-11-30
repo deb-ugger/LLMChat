@@ -1028,7 +1028,7 @@ class JasnaPreprocessContracts(unittest.TestCase):
     def hybrid_official(self,command,cwd,**kwargs):
         self.commands.append(command)
         inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
-        files=sorted(inputs.iterdir());threshold=float(command[command.index("--detection-score-threshold")+1])
+        files=sorted(inputs.iterdir())
         for index,path in enumerate(files):
             with Image.open(path) as image:
                 result=image.convert("RGBA")
@@ -1037,7 +1037,7 @@ class JasnaPreprocessContracts(unittest.TestCase):
                         for x in range(50,70):result.putpixel((x,y),(111,90,120,120))
                     result.putpixel((5,5),(77,88,99,120))
                 elif index==0:
-                    result=Image.new("RGBA",image.size,(180,160,140,120) if threshold==.15 else (140,120,100,120))
+                    result=Image.new("RGBA",image.size,(140,120,100,120))
                 result.save(outputs/path.name)
         return 0,"official"
     def test_hybrid_retries_only_missing_regions_and_preserves_baseline(self):
@@ -1045,34 +1045,34 @@ class JasnaPreprocessContracts(unittest.TestCase):
             root=Path(directory);profile=self.hybrid_profile(root)
             with patch.object(worker,"run_jasna_command",side_effect=self.hybrid_official):result=worker.process_jasna(profile)["items"][0]
             self.assertNotIn("error",result)
-            self.assertEqual(len(self.commands),3)
-            self.assertEqual([float(command[command.index("--detection-score-threshold")+1]) for command in self.commands],[.25,.25,.15])
+            self.assertEqual(len(self.commands),2)
+            self.assertEqual([float(command[command.index("--detection-score-threshold")+1]) for command in self.commands],[.25,.25])
             for command in self.commands:
                 self.assertEqual(command[command.index("--sd15-steps")+1],"35")
                 self.assertEqual(command[command.index("--sd15-strength")+1],"0.6")
                 self.assertEqual(command[command.index("--sd15-seed")+1],"111")
             report=result["repair"]
-            self.assertEqual([attempt["regionIndices"] for attempt in report["attempts"]],[[1,2],[2]])
-            self.assertEqual([attempt["centered"] for attempt in report["attempts"]],[False,True])
-            self.assertEqual(set(report["phaseTimings"]),{"wholeMs","retryMs","lowThresholdMs"})
-            self.assertEqual(report["baseline"]["changed"],1);self.assertEqual(report["changed"],3)
+            self.assertEqual([attempt["regionIndices"] for attempt in report["attempts"]],[[1,2]])
+            self.assertEqual([attempt["centered"] for attempt in report["attempts"]],[False])
+            self.assertEqual(set(report["phaseTimings"]),{"wholeMs","retryMs"})
+            self.assertEqual(report["baseline"]["changed"],1);self.assertEqual(report["changed"],2)
             pixels=np.asarray(Image.open(result["path"]))
             self.assertEqual(tuple(pixels[60,60]),(111,90,120,120))
             self.assertEqual(tuple(pixels[5,5]),(77,88,99,120))
             self.assertEqual(tuple(pixels[110,160]),(140,120,100,120))
-            self.assertEqual(tuple(pixels[210,310]),(180,160,140,120))
-    def test_hybrid_lower_threshold_failure_keeps_previous_outputs(self):
+            self.assertEqual(tuple(pixels[210,310]),(22,44,66,120))
+    def test_hybrid_retry_failure_keeps_whole_image_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.hybrid_profile(root)
             def official(command,cwd,**kwargs):
-                if command[command.index("--detection-score-threshold")+1]=="0.15":return 1,"official failed"
+                if self.commands:return 1,"official failed"
                 return self.hybrid_official(command,cwd,**kwargs)
             with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.process_jasna(profile)["items"][0]
             self.assertIn("保留此前结果",result["error"])
             self.assertTrue(Path(result["path"]).is_file())
-            self.assertEqual(result["repair"]["changed"],2)
+            self.assertEqual(result["repair"]["changed"],1)
             self.assertEqual(tuple(np.asarray(Image.open(result["path"]))[60,60]),(111,90,120,120))
-    def test_hybrid_does_not_raise_an_already_lower_threshold(self):
+    def test_hybrid_keeps_the_configured_threshold_for_one_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.hybrid_profile(root);profile["cli"]["--detection-score-threshold"]="0.10"
             with patch.object(worker,"run_jasna_command",side_effect=self.hybrid_official):result=worker.process_jasna(profile)["items"][0]

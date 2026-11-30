@@ -45,4 +45,9 @@ for(const field of ['steps','strength','seed'])assert.equal(hybrid[0].options[fi
 assert.deepEqual(hybrid[0].options.cli,nextPresets[1].options.cli);
 
 assert.match(jasnaRepairSummary({state:'changed',changed:1,total:1,variants:[{index:0,regions:[{changedPixels:0,meanAbs:.1,changedFrac:0}]}]},0),/有改动 1\/1/);
-assert.equal(jasnaEffectivePreprocess({mode:'hybrid'}).version,2);
+assert.equal(jasnaEffectivePreprocess({mode:'hybrid'}).version,3);
+
+const currentPresets=JSON.parse(readFileSync(new URL('../../docs/presets/jasna-image-tests-v4.json',import.meta.url),'utf8')).presets;
+assert.equal(currentPresets.length,1);assert.equal(currentPresets[0].options.preprocess.mode,'hybrid');
+assert.equal(currentPresets[0].options.cli['--detection-score-threshold'],'0.25');assert.equal(currentPresets[0].options.steps,35);assert.equal(currentPresets[0].options.strength,.6);
+assert.ok(!currentPresets[0].name.includes('015'));

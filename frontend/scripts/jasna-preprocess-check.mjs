@@ -17,4 +17,4 @@ assert.equal(api.validateJasnaPreprocess({mode:'hybrid',minimumSize:512}),undefi
 assert.deepEqual(api.jasnaPreprocessKeys(api.getJasnaPreprocess({mode:'hybrid'})),['padding','minimumSize','feather']);
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'hybrid'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}));
 
-assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid'}).version,2);
+assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid'}).version,3);
