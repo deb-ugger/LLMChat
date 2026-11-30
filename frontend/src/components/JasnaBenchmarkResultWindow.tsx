@@ -80,7 +80,7 @@ function ComparisonPicture({title,path,sample,error,subtitle,showMasks,original=
   </article>;
 }
 
-export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkReviewSetup;onClose:()=>void}) {
+export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSetup;onClose:()=>void}) {
   const [archives,setArchives]=useState<JasnaComparisonArchive[]>(),[loadError,setLoadError]=useState("");
   const [focused,setFocused]=useState<{imageId:string;result:JasnaComparisonResult}>();
   const [audited,setAudited]=useState<Map<string,JasnaPixelOutcome[]>>(()=>new Map());
@@ -154,14 +154,17 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
     }
   }
   const configs=new Set(setup.jasnaRuns?.map(run=>(run.performance.benchmark?.config as BenchmarkConfig|undefined)?.id||run.label)).size;
+  function showOverview(){setSelected(undefined);setConfiguration(undefined);setFocused(undefined);}
+  const overviewButton=<button type="button" className="jasna-result-nav-icon jasna-result-nav-overview" aria-label="返回总览" data-tooltip="返回结果总览" onClick={showOverview}>
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+  </button>;
   return <main className="jasna-result-window" aria-label="Jasna 测试结果">
-    <header className="jasna-result-header"><div><strong>{setup.label}</strong><span className="hint">{archives?`${images.length} 张图片 · ${configs} 个配置 · ${new Set(setup.jasnaRuns?.map(run=>run.round)).size} 轮`:""}</span></div><button type="button" className="unity-btn" onClick={onClose}>关闭</button></header>
     {!archives?<p role={loadError?"alert":"status"}>{loadError||"正在读取结果…"}</p>:
     <ImageBrowser ref={split.workspaceRef} className="jasna-result-browser" style={{gridTemplateColumns:`${split.width}px 7px minmax(0,1fr)`}} onListKeyDown={navigate} onPreviewKeyDown={resultMode==="compare"?navigate:undefined}
       getListImage={target=>{const image=images.find(image=>image.id===target.closest<HTMLElement>("[data-result-id]")?.dataset.resultId);return image?.source?async()=>new Blob([await readFileBytes(image.source!)]):undefined;}}
-      list={<><h3>结果 <small>{filtered.length} 张</small></h3><input className="jasna-comparison-search" type="search" aria-label="查找图片" placeholder="查找图片" value={search} onChange={event=>{setSearch(event.target.value);setPage(0);setConfiguration(undefined);setFocused(undefined);}}/>
+      list={<><header className="jasna-result-summary"><h3>{setup.label}</h3><span className="hint">{images.length} 张图片 · {configs} 个配置 · {new Set(setup.jasnaRuns?.map(run=>run.round)).size} 轮</span></header><input className="jasna-comparison-search" type="search" aria-label="查找图片" placeholder="查找图片" value={search} onChange={event=>{setSearch(event.target.value);setPage(0);setConfiguration(undefined);setFocused(undefined);}}/>
         <ul role="listbox" aria-label="结果列表"><li role="option" aria-selected={resultMode==="overview"} data-result-overview="">
-          <button type="button" onClick={()=>{setSelected(undefined);setConfiguration(undefined);setFocused(undefined);}}><strong>结果总览<span>{configs} 个配置</span></strong></button>
+          <button type="button" onClick={showOverview}><strong>结果总览<span>{configs} 个配置</span></strong></button>
         </li>{shown.map(image=><li key={image.id} role="option" aria-selected={resultMode==="compare"&&image.id===active?.id} data-result-id={image.id} data-image-name={nameOf(image.sample.file)}>
           <button type="button" onClick={()=>select(filtered.indexOf(image))}><strong className="jasna-result-file" title={image.sample.file}>{nameOf(image.sample.file)}</strong><span>图片 {images.indexOf(image)+1} · {image.results.filter(result=>result.path).length}/{image.results.length} 个结果</span></button>
         </li>)}</ul>{!filtered.length&&<p className="hint">没有匹配的图片。</p>}
@@ -171,13 +174,15 @@ export function JasnaBenchmarkResultWindow({setup,onClose}:{setup:GameBenchmarkR
       <div className="jasna-overview-host" hidden={resultMode!=="overview"}><JasnaResultOverview title={setup.label} search={search} overview={overview} audit={auditProgress} onOpen={(image,result)=>{
         select(filtered.indexOf(image));setFocused(result?{imageId:image.id,result}:undefined);
       }}/></div>
-      {resultMode==="compare"&&<><header className="jasna-comparison-toolbar"><strong title={active?.sample.file}>图片 {active?images.indexOf(active)+1:0} · {active&&nameOf(active.sample.file)}</strong><div>
+      {resultMode==="compare"&&<><header className="jasna-comparison-toolbar">{!focusedResult&&overviewButton}<strong title={active?.sample.file}>图片 {active?images.indexOf(active)+1:0} · {active&&nameOf(active.sample.file)}</strong><div>
         <button type="button" className="unity-btn" aria-label="上一张" disabled={activeIndex<=0} onClick={()=>select(activeIndex-1)}>‹</button><span>{activeIndex+1} / {filtered.length}</span><button type="button" className="unity-btn" aria-label="下一张" disabled={activeIndex>=filtered.length-1} onClick={()=>select(activeIndex+1)}>›</button>
         <label className="jasna-mask-toggle" data-tooltip="显示当次运行记录的输入蒙版，不能编辑"><input type="checkbox" aria-label="显示输入蒙版" checked={showMasks} onChange={event=>setShowMasks(event.target.checked)}/>输入蒙版</label>
       </div></header>
-      {focusedResult&&<div className="jasna-comparison-focus"><span>当前查看：{focusedResult.run.label} · 第 {focusedResult.run.round} 轮{focusedResult.seed===undefined?"":" · 种子 "+focusedResult.seed}{focusedCell?.problem?" · "+focusedCell.issue:""}</span>
+      {focusedResult&&<div className="jasna-comparison-focus">{overviewButton}<span>当前查看：{focusedResult.run.label} · 第 {focusedResult.run.round} 轮{focusedResult.seed===undefined?"":" · 种子 "+focusedResult.seed}{focusedCell?.problem?" · "+focusedCell.issue:""}</span>
         <button type="button" className="unity-btn" onClick={()=>{setFocused(undefined);setConfiguration(undefined);}}>显示本图全部配置</button></div>}
-      {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="unity-btn" onClick={()=>setConfiguration(undefined)}>返回对照</button></header>
+      {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="jasna-result-nav-icon jasna-result-nav-comparison" aria-label="返回对照" data-tooltip="返回图片对照" onClick={()=>setConfiguration(undefined)}>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 4-5 5 5 5M4 9h11a5 5 0 0 1 0 10h-3"/></svg>
+      </button></header>
         {configuration.error&&<p className="jasna-region-error" role="alert">当前图片：{configuration.error}</p>}
         <p>状态 {configuration.run.status} · 整轮耗时 {gameDuration(configuration.run.performance.elapsedMs)} · 完成 {configuration.run.translated}/{configuration.run.selected}</p>
         {repair&&<section aria-label="逐框变化记录"><p>{jasnaRepairSummary(repair,variant?.index)}。像素变化不代表修复完成。meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。</p>

@@ -39,7 +39,7 @@ export function numericError(field: JasnaNumericField, text: string) {
   return "";
 }
 const parameterTabs=(view:JasnaView,imageOnly=false)=>jasnaTabs.filter(name=>
-  (!imageOnly||name!=="放大"&&(name!=="模型"||view==="expert"))&&(view!=="simple"||name!=="检测"));
+  (!imageOnly||["预处理","检测","图片"].includes(name)||name==="模型"&&view==="expert")&&(view!=="simple"||name!=="检测"));
 export function createJasnaParameterControls(props: JasnaConfigurationProps) {
   const {options,view,readOnly=false,models,loaded=false,checkingModels=false,modelError=""} = props;
   const tab=parameterTabs(view,props.imageOnly).includes(props.tab)?props.tab:"图片";
@@ -291,6 +291,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     }
     if (tab === "模型") return <section className="jasna-official-section">
       {renderGroup("计算精度", renderFields(["--fp16"]))}
+      {props.imageOnly&&renderGroup("设备与性能",renderFields(["--device","--batch-size"]))}
       {renderTypeBlock("video", <>
       <div className="jasna-model-choices" role="radiogroup" aria-label="模型类型">
         <button type="button" role="radio" className="jasna-model-choice" aria-checked={options.model === "basicvsrpp"} disabled={busy} data-tooltip=""
@@ -311,6 +312,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     </section>;
     if (tab === "检测") return <section className="jasna-official-section">
       {renderGroup("检测模型与阈值", renderFields(jasnaDetectionFields.filter(flag => cliField(flag).scope === "common")))}
+      {props.imageOnly&&renderFields(["--detection-model-path"])}
       {renderTypeBlock("video", renderFields(jasnaDetectionFields.filter(flag => cliField(flag).scope === "video")), "视频跟踪")}
     </section>;
     if (tab === "放大") return <section className="jasna-official-section">

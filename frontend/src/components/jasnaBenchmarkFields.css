@@ -69,12 +69,15 @@
 .jasna-task-mask-status { color:var(--text-muted); font-size:var(--fs-caption); }
 
 .jasna-result-window { display:flex; flex-direction:column; min-block-size:0; min-inline-size:0; block-size:100%; padding:12px; gap:12px; background:var(--bg-panel); }
-.jasna-result-header { display:flex; align-items:start; gap:12px; flex:none; }
-.jasna-result-header > div { flex:1; min-inline-size:0; display:grid; gap:4px; }
-.jasna-result-header strong { overflow-wrap:anywhere; }
 .jasna-result-browser { display:grid; flex:1; min-block-size:0; min-inline-size:0; border:1px solid var(--border); border-radius:var(--radius-sm); overflow:hidden; }
 .jasna-result-browser > .image-browser-list { display:flex; flex-direction:column; min-inline-size:0; overflow:hidden; }
-.jasna-result-browser h3 { flex:none; margin:0; padding:12px; border-block-end:1px solid var(--border); font-size:var(--fs-body); }
+.jasna-result-summary { flex:none; display:grid; gap:5px; padding:12px; border-block-end:1px solid var(--border); overflow-wrap:anywhere; }
+.jasna-result-summary h3 { margin:0; font-size:var(--fs-body); }
+.jasna-result-nav-icon { display:inline-flex; flex:none; align-items:center; justify-content:center; inline-size:40px; block-size:40px; padding:6px; border:0; border-radius:var(--radius-sm); background:transparent; box-shadow:none; cursor:pointer; }
+.jasna-result-nav-overview { color:var(--signal); }
+.jasna-result-nav-comparison { color:var(--text); }
+.jasna-result-nav-icon:hover { background:var(--bg-hover); }
+.jasna-result-nav-icon:focus-visible { outline:2px solid var(--signal); outline-offset:2px; }
 .jasna-result-browser ul { list-style:none; margin:0; padding:6px; overflow:auto; min-block-size:0; }
 .jasna-result-browser li > button { display:grid; gap:6px; inline-size:100%; min-inline-size:0; padding:10px; text-align:start; background:transparent; color:var(--text); border:1px solid transparent; border-radius:var(--radius-sm); font:inherit; cursor:pointer; }
 .jasna-result-browser li[aria-selected="true"] > button { border-color:var(--accent); background:var(--bg-hover); }

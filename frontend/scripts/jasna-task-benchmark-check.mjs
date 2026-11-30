@@ -11,14 +11,22 @@ const errors=[];
 const imageScopes=new Set(['common','image','folder']);
 const nonImageFlags=new Set(JSON.parse(readFileSync(new URL('../src/jasnaCliOptions.json',import.meta.url),'utf8')).filter(field=>!imageScopes.has(field.scope)).map(field=>field.flag));
 async function checkImageConfiguration(surface){
-  assert.equal(await surface.getByRole('tab',{name:'放大',exact:true}).count(),0);
+  for(const [level,expected] of [['简洁',['预处理','图片']],['高级',['预处理','检测','图片']],['专家',['预处理','模型','检测','图片']]]){
+    await surface.getByRole('button',{name:level,exact:true}).click();
+    assert.deepEqual(await surface.getByRole('tablist',{name:'参数分类',exact:true}).getByRole('tab').allTextContents(),expected,'image-only categories at '+level);
+  }
   const tabs=await surface.getByRole('tablist',{name:'参数分类',exact:true}).getByRole('tab').allTextContents();
+  const processingFields=[];
   for(const name of tabs){await surface.getByRole('tab',{name,exact:true}).click();
     const fields=await surface.locator('[data-cli]').evaluateAll(nodes=>nodes.map(node=>node.dataset.cli));
+    processingFields.push(...fields);
     assert.ok(fields.every(flag=>!nonImageFlags.has(flag)),'image configurations exclude video, streaming and benchmark parameters in '+name);
     assert.equal(await surface.locator('.jasna-type-block-video').count(),0);
     assert.equal(await surface.getByRole('radiogroup',{name:'模型类型',exact:true}).count(),0);
+    for(const label of ['输出位置','文件冲突','队列完成后','检查模型','官方模型管理'])assert.equal(await surface.getByText(label,{exact:true}).count(),0,'unused task controls stay hidden: '+label);
   }
+  for(const flag of ['--output-pattern','--post-export-action','--post-export-command','--log-level','--no-progress'])assert.ok(!processingFields.includes(flag),'unused task flags stay hidden: '+flag);
+  for(const flag of ['--fp16','--device','--batch-size','--detection-model-path'])assert.ok(processingFields.includes(flag),'image processing configuration remains accessible: '+flag);
   await surface.getByRole('tab',{name:'图片',exact:true}).click();
 }
 async function openFixture(bundle,settings={}){
@@ -41,7 +49,7 @@ try{
     b.onLoad({filter:/[\\/]localDocFile\.ts$/},()=>({loader:'ts',contents:'export async function readFileBytes(path){const bytes=window.files.get(path);if(!bytes)throw Error("missing "+path);return bytes;}' }));
     b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:'export const readDatasetCatalog=()=>window.sourceCatalog??[];'}));
     b.onLoad({filter:/[\\/]benchmark[\\/]imageSampleSet\.ts$/},()=>({loader:'ts',contents:'export async function loadAnnotatedSampleSet(path){window.datasetReads.push(path);return window.sourceDatasets.get(path);}'}));
-    b.onLoad({filter:/[\\/]gameModelPerformance\.ts$/},()=>({loader:'ts',contents:'export const measureGameAsync=async(scope,kind,run)=>run();'}));
+    b.onLoad({filter:/[\\/]gameModelPerformance\.ts$/},()=>({loader:'ts',contents:'export const measureGameAsync=async(scope,kind,run)=>run();export const recordBenchmarkMetadata=()=>{};'}));
     b.onLoad({filter:/[\\/]jasnaPresets\.ts$/},()=>({loader:'ts',contents:'export const jasnaOptionsSignature=options=>JSON.stringify(options);'}));
     b.onLoad({filter:/[\\/]jasna\.ts$/},()=>({loader:'ts',contents:`export const jasnaRepairSummary=r=>'待复核 '+(r.total-r.changed);export const loadJasnaConfig=async()=>window.nativeConfig;export const cancelJasna=async id=>window.cancelled.push(id);
       export async function processJasnaBatch(config,options,jobs,promptId,onItem,progress){window.calls.push({config,options,jobs,promptId});if(window.failNative)throw Error('native failed');const items=[];
@@ -330,6 +338,9 @@ try{
   assert.deepEqual(await comparisonCards.evaluateAll(cards=>cards.map(card=>card.dataset.kind)),['original','generated','generated','generated','generated']);
   assert.deepEqual(await comparisonCards.locator('header strong').allTextContents(),['原图','配置 1 · 第 1 轮','配置 2 · 第 1 轮','配置 1 · 第 2 轮','配置 2 · 第 2 轮']);
   const resultGeometry=await resultPage.locator('.jasna-result-browser').evaluate(element=>{const list=element.querySelector('.image-browser-list').getBoundingClientRect(),preview=element.querySelector('.jasna-comparison-content').getBoundingClientRect();return {list:{x:list.x,y:list.y,width:list.width},preview:{x:preview.x,y:preview.y,width:preview.width,bottom:preview.bottom},height:innerHeight};});
+  assert.equal(await resultPage.getByRole('button',{name:'关闭',exact:true}).count(),0,'native titlebar provides window closing');
+  assert.ok(await resultPage.locator('.jasna-result-summary').innerText(),'task title and totals are merged into the list header');
+  assert.ok(await resultPage.locator('.jasna-result-browser').evaluate(element=>element.getBoundingClientRect().top-document.querySelector('.jasna-result-window').getBoundingClientRect().top<20),'comparison uses the freed top space');
   assert.ok(resultGeometry.list.width>=180&&resultGeometry.preview.x>resultGeometry.list.x+resultGeometry.list.width,'the result list and canvas occupy separate columns');
   assert.ok(resultGeometry.preview.bottom<=resultGeometry.height+1,'the image canvas remains inside the window');
   await resultPage.getByRole('button',{name:'下一张',exact:true}).click();await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 2/).waitFor();
