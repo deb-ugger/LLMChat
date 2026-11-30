@@ -68,7 +68,7 @@ def main():
     # Labels are attached solely for scoring after every prediction has been persisted without GT.
     truth={sample['sha256']:sample['trueRectangles'] for sample in samples}
     methods={}
-    for method,key in [('whole','whole'),('autoGrid','grid'),('autoTiles512','tiles512'),('autoUnion','predictions'),('autoComponents','componentPredictions')]:
+    for method,key in [('whole','whole'),('autoGrid','grid'),('autoTiles512','tiles512'),('autoUnion','rawPredictions'),('autoEdgeFiltered','predictions'),('autoComponents','componentPredictions')]:
         rows=[{'name':row['name'],'sha256':row['sha256'],'truth':truth[row['sha256']],'predictions':row[key]} for row in predictions]
         methods[method]=details(api,rows)
     assert methods['whole']['strictIoU03']==baseline['rows']['whole']['strictIoU03']

@@ -59,4 +59,20 @@ class AutomaticContracts(unittest.TestCase):
         self.assertEqual({tuple(p['box']) for p in split},{(0,0,30,40),(60,60,90,90),(150,150,180,180)})
         self.assertTrue(all('truth' not in p and 'regionIndex' not in p for p in split))
 
+    def test_crop_edge_duplicates_are_suppressed_but_internal_detail_is_kept(self):
+        full={'box':[484,562,544,624],'score':.92,'class':1,'maskNonempty':True}
+        part={'box':[483,559,512,627],'score':.52,'class':1,'maskNonempty':True}
+        edge=api.mark_window_edges(part,[0,384,512,896],(864,1152));self.assertTrue(edge['clippedAtWindowEdge'])
+        kept,removed=api.suppress_clipped_duplicates([full,edge]);self.assertEqual(kept,[full]);self.assertEqual(len(removed),1)
+        internal={**part,'clippedAtWindowEdge':False}
+        self.assertEqual(api.suppress_clipped_duplicates([full,internal])[0],[full,internal])
+
+    def test_true_image_border_and_high_score_or_other_class_are_not_suppressed(self):
+        parent={'box':[0,0,100,100],'score':.9,'class':1,'maskNonempty':True}
+        row={'box':[0,0,30,30],'score':.5,'class':1,'maskNonempty':True}
+        original_edge=api.mark_window_edges(row,[0,0,512,512],(512,512));self.assertFalse(original_edge['clippedAtWindowEdge'])
+        for change in [{'score':.85},{'class':0},{'box':[90,90,120,120]}]:
+            candidate={**row,'clippedAtWindowEdge':True,**change}
+            self.assertEqual(api.suppress_clipped_duplicates([parent,candidate])[0],[parent,candidate])
+
 if __name__=='__main__':unittest.main()

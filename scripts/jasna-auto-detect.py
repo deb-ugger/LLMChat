@@ -65,6 +65,27 @@ def split_predictions(predictions,whole):
     remaining=[row for row in whole if not any(metrics.overlap(row['box'],box)>.5 for box in parents)]
     return metrics.combined_predictions(remaining+refined)
 
+def mark_window_edges(prediction,rectangle,size):
+    l,t,r,b=rectangle;width,height=size;x,y,right,bottom=prediction['box']
+    clipped=any(internal and abs(edge-value)<=2 for internal,edge,value in
+        [(l>0,l,x),(t>0,t,y),(r<width,r,right),(b<height,b,bottom)])
+    return {**prediction,'window':list(rectangle),'clippedAtWindowEdge':clipped}
+
+def suppress_clipped_duplicates(predictions):
+    """Discard low-score crop fragments only when a non-clipped same-class box covers them."""
+    kept=[];removed=[]
+    for row in predictions:
+        support=None;l,t,r,b=row['box'];area=max(0,r-l)*max(0,b-t)
+        if row.get('clippedAtWindowEdge') and area:
+            for other in predictions:
+                if other.get('clippedAtWindowEdge') or other['class']!=row['class'] or other['score']<row['score']+.1:continue
+                x,y,right,bottom=other['box']
+                fraction=max(0,min(r,right)-max(l,x))*max(0,min(b,bottom)-max(t,y))/area
+                if fraction>=.85:support={'box':other['box'],'score':other['score'],'fraction':fraction};break
+        if support:removed.append({**row,'supportedBy':support})
+        else:kept.append(row)
+    return kept,removed
+
 def detect_automatic(image,detector,whole=None,on_window=None):
     started=time.perf_counter();calls=int(whole is None);whole=detector.detect(image) if whole is None else whole
     plans=automatic_windows(image);grid=[];tiles=[];all_predictions=[]
@@ -72,14 +93,15 @@ def detect_automatic(image,detector,whole=None,on_window=None):
         rect=plan['rectangle']
         if rect==[0,0,*image.size]:predictions=whole;plan['reusedWhole']=True
         else:
-            with image.crop(tuple(rect)) as crop:predictions=[translate(row,rect) for row in detector.detect(crop)]
+            with image.crop(tuple(rect)) as crop:predictions=[mark_window_edges(translate(row,rect),rect,image.size) for row in detector.detect(crop)]
             calls+=1;all_predictions.extend(predictions)
         plan['predictions']=predictions
         if 'grid' in plan['sources']:grid.extend(predictions)
         if 'tiles512' in plan['sources']:tiles.extend(predictions)
         if on_window:on_window(index+1,len(plans),rect)
+    raw=metrics.combined_predictions(whole+all_predictions);filtered,removed=suppress_clipped_duplicates(raw)
     return {'whole':whole,'grid':metrics.combined_predictions(grid),'tiles512':metrics.combined_predictions(tiles),
-            'predictions':metrics.combined_predictions(whole+all_predictions),
+            'rawPredictions':raw,'predictions':filtered,'suppressedClipped':removed,
             'componentPredictions':split_predictions(all_predictions,whole),
             'windows':plans,'inferenceCalls':calls,'seconds':time.perf_counter()-started}
 
