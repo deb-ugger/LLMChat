@@ -1,0 +1,74 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "两组各16张、16个真值框、1轮，共32张处理。两组均先原尺度512和小区域256，第二组再加网格候选→官方v6确认（阈值0.25、扩边96、最小裁块256）。仅补仍弱响应且与候选相交的已有框，保留此前所有改动和其他区域。重点核对DeepSeek与Claude整图面部能否补上；8张无码对照不得误改。像素响应不是检出率或修复质量。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "ref-detect-",
+    "images": 16,
+    "regions": 16,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-网格补检-原尺度512加小区域256",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true,
+          "gridRetry": false
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-网格补检-追加候选v6确认",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true,
+          "gridRetry": true
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

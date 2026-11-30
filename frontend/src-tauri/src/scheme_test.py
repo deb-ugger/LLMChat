@@ -478,6 +478,8 @@ def jasna_preprocess_settings(profile):
         raise ValueError("重叠宽度不能超过分块尺寸的一半，融合宽度不能超过重叠宽度的一半")
     if not isinstance(raw.get("smallRegionRetry",False),bool):raise ValueError("小区域补检需为布尔值")
     if raw.get("smallRegionRetry") and mode in ("regions","hybrid"):value["smallRegionRetry"]=True
+    if not isinstance(raw.get("gridRetry",False),bool):raise ValueError("网格补检需为布尔值")
+    if raw.get("gridRetry") and mode in ("regions","hybrid"):value["gridRetry"]=True
     if raw.get("centered") is True and mode=="regions":value["centered"]=True
     return value
 
@@ -486,6 +488,7 @@ def jasna_preprocess_identity(profile):
     value=jasna_preprocess_settings(profile)
     if value["mode"]=="none": return None
     value["version"]=(4 if value.get("smallRegionRetry") else 3) if value["mode"]=="hybrid" else (3 if value.get("smallRegionRetry") else 2) if value["mode"]=="regions" else 1
+    if value.get("gridRetry"):value["version"]=5 if value["mode"]=="hybrid" else 4
     if value["mode"] in ("regions","hybrid","remosaic"): value["regions"]=profile.get("imageRegions",[])
     return value
 
@@ -691,6 +694,154 @@ def jasna_merge_retry(source, baseline, retry, regions, eligible, feather):
     apply=allowed&(~known|core)&~changed_before&changed_after&(original[:,:,3]>0)
     result=before.copy();result[:,:,:3][apply]=after[apply];result[:,:,3]=original[:,:,3]
     return Image.fromarray(result,"RGBA")
+
+
+def jasna_grid_candidates(original):
+    """Pixel-grid proposals equivalent to frontend scanMosaicPixels; not confirmed detections."""
+    pixels=np.asarray(original.convert("RGBA"));height,width=pixels.shape[:2]
+    rgb=pixels[:,:,:3].astype(np.int16);alpha=pixels[:,:,3]
+    across=np.abs(rgb[:,1:]-rgb[:,:-1]).sum(axis=2).astype(np.float64)/3
+    across[(alpha[:,1:]<64)|(alpha[:,:-1]<64)]=0
+    down=np.abs(rgb[1:]-rgb[:-1]).sum(axis=2).astype(np.float64)/3
+    down[(alpha[1:]<64)|(alpha[:-1]<64)]=0
+    boxes=[]
+    passes=(
+        dict(tile=64,minimum=48,stride=32,sample=4,first=4,last=24,tolerance=0,strong=10,mean=14,contrast=10,ratio=3.2),
+        dict(tile=32,minimum=24,stride=8,sample=2,first=3,last=14,tolerance=2,strong=4,mean=6,contrast=4,ratio=2.9))
+    def total(edges,p):
+        maximum=float(edges.max())
+        return float(np.cumsum(edges)[-1]) if np.count_nonzero(edges>=p["strong"])>=3 and maximum>=p["mean"] and maximum>=p["ratio"]*max(3,float(edges.min())) else 0.
+    def periodic(edges,amount,period,p):
+        for phase in range(period):
+            values=edges[phase::period];count=len(values)
+            if count<3 or np.count_nonzero(values>=p["strong"])*4<count*3:continue
+            subtotal=float(np.cumsum(values)[-1]);mean=subtotal/count
+            if mean<p["mean"]:continue
+            elsewhere=(amount-subtotal)/(len(edges)-count)
+            if mean-elsewhere>=p["contrast"] and mean/max(3,elsewhere)>=p["ratio"]:return True
+        return False
+    for p in passes:
+        if min(width,height)<p["minimum"]:continue
+        size=min(p["tile"],width,height);edge_count=size-1;step=p["sample"];samples=(size+step-1)//step
+        stride=min(size//2,p["stride"])
+        xs=list(range(0,width-size,stride))+[width-size]
+        ys=list(range(0,height-size,stride))+[height-size]
+        previous=-size;horizontal=np.zeros(width-1,np.float64)
+        for y in ys:
+            shift=(y-previous)/step
+            if previous>=0 and shift.is_integer() and shift*2<samples:
+                for row in range(previous,y,step):horizontal-=across[row];horizontal+=across[row+size]
+            else:
+                horizontal.fill(0)
+                for offset in range(0,size,step):horizontal+=across[y+offset]
+            previous=y;strip=horizontal/samples
+            for x in xs:
+                if p["tolerance"] and any(l<=x and t<=y and r>=x+size and b>=y+size for l,t,r,b in boxes):continue
+                edges=strip[x:x+edge_count];amount=total(edges,p)
+                if not amount:continue
+                vertical=None;vertical_total=0.
+                for period in range(p["first"],p["last"]+1):
+                    if not periodic(edges,amount,period,p):continue
+                    if vertical is None:
+                        vertical=np.zeros(edge_count,np.float64)
+                        for offset in range(0,size,step):vertical+=down[y:y+edge_count,x+offset]
+                        vertical/=samples;vertical_total=total(vertical,p)
+                    if not vertical_total:break
+                    if any(periodic(vertical,vertical_total,other,p) for other in range(max(p["first"],period-p["tolerance"]),min(p["last"],period+p["tolerance"])+1)):
+                        candidate=[x,y,x+size,y+size];index=0
+                        while index<len(boxes):
+                            l,t,r,b=boxes[index]
+                            if l<candidate[2] and r>candidate[0] and t<candidate[3] and b>candidate[1]:
+                                candidate=[min(l,candidate[0]),min(t,candidate[1]),max(r,candidate[2]),max(b,candidate[3])]
+                                boxes.pop(index);index=0
+                            else:index+=1
+                        boxes.append(candidate);break
+    return boxes
+
+
+
+def jasna_grid_retry_batch(entries, *, on_item=None, on_progress=None):
+    """Confirm original-image grid proposals with official v6; preserve all prior RGB changes."""
+    outcomes={};pending={};by_id={entry["id"]:entry for entry in entries}
+    def complete(identifier,result):
+        outcomes[identifier]=result
+        if on_item:on_item(identifier,result)
+    def baseline_ready(identifier,result):
+        if result.get("error"):complete(identifier,result);return
+        entry=by_id[identifier];profile=entry["profile"]
+        if not jasna_preprocess_settings(profile).get("gridRetry"):complete(identifier,result);return
+        try:
+            report=jasna_output_report(profile,result["paths"])
+            if result.get("repair") and report.get("repair"):report["repair"]={**result["repair"],**report["repair"]}
+            result={**result,**report}
+            remaining=[[row["index"] for row in variant["regions"] if row["changedFrac"]<=.01]
+                       for variant in report.get("repair",{}).get("variants",[])]
+            weak=sorted({index for variant in remaining for index in variant})
+            if not weak:complete(identifier,result);return
+            if on_progress:on_progress(identifier,"扫描原图网格候选",phase="网格候选扫描")
+            started=time.monotonic()
+            with Image.open(entry["input"]) as image:original=ImageOps.exif_transpose(image).convert("RGBA")
+            try:
+                boxes=jasna_region_boxes(original.size,profile.get("imageRegions",[]))
+                candidates=jasna_grid_candidates(original)
+            finally:original.close()
+            def intersects(a,b):return max(a[0],b[0])<min(a[2],b[2]) and max(a[1],b[1])<min(a[3],b[3])
+            candidates=[candidate for candidate in candidates if any(intersects(candidate,boxes[index]) for index in weak)]
+            eligible={index for index in weak if any(intersects(candidate,boxes[index]) for candidate in candidates)}
+            remaining=[[index for index in variant if index in eligible] for variant in remaining]
+            if not candidates:
+                complete(identifier,{**result,"log":result.get("log","")+"\n网格未发现与弱响应框相交的候选，保持待复核"})
+                return
+            pending[identifier]={"entry":entry,"base":result,"report":report,"remaining":remaining,"indices":sorted(eligible),
+                                 "candidates":candidates,"scanMs":round((time.monotonic()-started)*1000)}
+        except Exception as error:complete(identifier,{**result,"error":"网格候选扫描失败："+str(error)})
+    baseline_entries=[{**entry,"profile":{**entry["profile"],"preprocess":{**entry["profile"].get("preprocess",{}),"gridRetry":False}}} for entry in entries]
+    jasna_preprocess_batch(baseline_entries,on_item=baseline_ready,on_progress=on_progress)
+    if not pending:return outcomes
+    state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="grid-retry-",dir=state) as directory:
+        root=Path(directory);retries=[]
+        for identifier,item in pending.items():
+            entry=item["entry"];profile=entry["profile"]
+            retries.append({**entry,"output":str(root/(str(len(retries))+".png")),"profile":{**profile,
+                "cli":{**{key:value for key,value in profile.get("cli",{}).items() if key!="--detection-model-path"},"--detection-model":"rfdetr-v6","--detection-score-threshold":"0.25"},
+                "preprocess":{**profile["preprocess"],"mode":"regions","minimumSize":256,"padding":96,
+                              "centered":False,"smallRegionRetry":False,"gridRetry":False},
+                "imageRegions":item["candidates"]}})
+            emit("status",Path(entry["input"]).name+" · 网格v6补检，候选 "+str(len(item["candidates"]))+" 个，框 "+", ".join(str(i+1) for i in item["indices"]),sys.__stdout__)
+        started=time.monotonic()
+        def retry_ready(identifier,result):
+            item=pending[identifier];entry=item["entry"];base=item["base"]
+            final={**base,"log":base.get("log","")+"\n网格候选→官方v6确认补检：\n"+result.get("log","")}
+            attempt={"kind":"grid-v6","detector":"rfdetr-v6","threshold":.25,"minimumSize":256,"padding":96,
+                     "regionIndices":item["indices"],"candidateBoxes":item["candidates"],"scanMs":item["scanMs"],"error":result.get("error")}
+            staged=[]
+            try:
+                if result.get("error"):raise RuntimeError(result["error"])
+                if len(result["paths"])!=len(base["paths"]):raise ValueError("网格补检结果变体数量不一致")
+                for variant,(before,after) in enumerate(zip(base["paths"],result["paths"])):
+                    merged=jasna_merge_retry(entry["input"],before,after,entry["profile"].get("imageRegions",[]),item["remaining"][variant],
+                                             jasna_preprocess_settings(entry["profile"])["feather"])
+                    target=Path(before);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
+                    staged.append((temporary,target))
+                    try:merged.save(temporary,"PNG")
+                    finally:merged.close()
+                for temporary,target in staged:temporary.replace(target)
+                final.update(jasna_output_report(entry["profile"],base["paths"]))
+            except Exception as error:
+                final["error"]="网格v6补检失败，保留此前结果："+str(error);attempt["error"]=str(error)
+            finally:
+                for temporary,_ in staged:temporary.unlink(missing_ok=True)
+            previous=base.get("repair",{})
+            if "repair" in final:
+                final["repair"]={**previous,**final["repair"],"attempts":[*previous.get("attempts",[]),attempt],
+                                 "gridBaseline":item["report"].get("repair"),"baselinePreserved":True,
+                                 "phaseTimings":{**previous.get("phaseTimings",{}),"gridMs":round((time.monotonic()-started)*1000)}}
+            complete(identifier,final)
+        def progress(identifier,detail,**values):
+            if on_progress:on_progress(identifier,detail,**{**values,"phase":"网格v6补检"})
+        jasna_preprocess_batch_once(retries,on_item=retry_ready,on_progress=progress)
+    return outcomes
 
 
 def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
@@ -900,6 +1051,8 @@ def jasna_small_region_batch(entries, *, on_item=None, on_progress=None):
 
 
 def jasna_preprocess_batch(entries, *, on_item=None, on_progress=None):
+    if any(jasna_preprocess_settings(entry["profile"]).get("gridRetry") for entry in entries):
+        return jasna_grid_retry_batch(entries,on_item=on_item,on_progress=on_progress)
     if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="remosaic":
         return jasna_remosaic_batch(entries,on_item=on_item,on_progress=on_progress)
     if any(jasna_preprocess_settings(entry["profile"]).get("smallRegionRetry") for entry in entries):

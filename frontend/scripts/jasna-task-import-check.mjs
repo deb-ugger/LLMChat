@@ -39,3 +39,10 @@ const retrySelection=readJasnaSampleSelection(retryPlan);const retrySamples=awai
 assert.equal(retrySamples.paths.length,16);assert.equal(retrySamples.regions,16);assert.equal(retrySelection.rounds,1);
 assert.deepEqual({...retryPresets[0].options,preprocess:{...retryPresets[0].options.preprocess,smallRegionRetry:true}},retryPresets[1].options);
 assert.equal(retryPresets[0].options.preprocess.minimumSize,512);assert.equal(retryPresets[0].options.preprocess.smallRegionRetry,false);
+
+const gridPlan=readFileSync(new URL('../../docs/presets/jasna-grid-retry-validation.json',import.meta.url),'utf8');
+const gridPresets=readJasnaPresetFile(JSON.parse(gridPlan));assert.equal(gridPresets.length,2);
+const gridSelection=readJasnaSampleSelection(gridPlan);const gridSamples=await resolveJasnaTaskSamples(gridSelection,async()=>data);
+assert.equal(gridSamples.paths.length,16);assert.equal(gridSamples.regions,16);assert.equal(gridSelection.rounds,1);
+assert.ok(gridPresets.every(p=>p.options.preprocess.smallRegionRetry===true));
+assert.deepEqual({...gridPresets[0].options,preprocess:{...gridPresets[0].options.preprocess,gridRetry:true}},gridPresets[1].options);

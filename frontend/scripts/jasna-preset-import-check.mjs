@@ -34,7 +34,7 @@ const validWrites=writes.length;
 for(const change of [options=>options.seed=4294967296,options=>options.seed=-1,options=>options.steps=4,options=>options.strength=.8,
   options=>options.cli['--detection-score-threshold']='1.1',options=>options.cli['--sd15-freeu']='true',
   options=>options.cli['--sd15-variants']='9',options=>options.cli['--bad-flag']=true,
-  options=>options.preprocess={mode:'tiles',tileSize:512,overlap:300},options=>options.preprocess={mode:'regions',minimumSize:0},options=>options.preprocess={mode:'regions',smallRegionRetry:"true"}]){
+  options=>options.preprocess={mode:'tiles',tileSize:512,overlap:300},options=>options.preprocess={mode:'regions',minimumSize:0},options=>options.preprocess={mode:'regions',smallRegionRetry:"true"},options=>options.preprocess={mode:'regions',gridRetry:"true"}]){
   const invalid=structuredClone(file);change(invalid.presets.at(-1).options);
   assert.throws(()=>api.importJasnaPresets(invalid,empty),/第 7 个预设/);assert.equal(writes.length,validWrites,'no partial import');
 }

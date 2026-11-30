@@ -280,6 +280,9 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
           {(settings.mode==="regions"||settings.mode==="hybrid")&&renderSelect("小区域256补检",
             "先按原尺度处理，仅对最长边不超过96像素、通道差大于8的变化像素占比不超过1%的已有框，再用最小256裁块补检一次。保留此前已改动像素和其他标注区域；仍无明显响应则待复核。尺寸规则不区分饰物种类。",
             String(settings.smallRegionRetry),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),smallRegionRetry:value==="true"}})))}
+          {(settings.mode==="regions"||settings.mode==="hybrid")&&renderSelect("网格候选v6补检",
+            "在原尺度和小区域补检之后，扫描原图网格纹理。仅对仍弱响应且与候选相交的已有框，用扩边96、最小256的候选窗口交给官方v6（阈值0.25）确认和处理一次。保留所有此前已改动像素及其他标注区域；没有候选或仍无改动则待复核。网格纹理本身不代表检出。",
+            String(settings.gridRetry),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),gridRetry:value==="true"}})))}
         </>)}
       </section>;
     }

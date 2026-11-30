@@ -1089,6 +1089,103 @@ class JasnaBatchContracts(unittest.TestCase):
             self.assertFalse(any(call.args[1].startswith("JASNA_ITEM ") for call in self.events.call_args_list))
 
 
+class JasnaGridContracts(unittest.TestCase):
+    def setUp(self):
+        quiet=patch.object(worker,"emit");quiet.start();self.addCleanup(quiet.stop)
+
+    def test_grid_rejects_flat_and_transparent_pixels_but_finds_periodic_edges(self):
+        yy,xx=np.indices((96,96));pixels=np.zeros((96,96,4),np.uint8);pixels[:,:,3]=255
+        pixels[:,:,:3]=np.stack([((xx//8+yy//8)%2)*180+30,((xx//8)%2)*150+50,((yy//8)%2)*150+50],axis=2)
+        self.assertTrue(worker.jasna_grid_candidates(Image.fromarray(pixels,"RGBA")))
+        pixels[:,:,3]=0
+        self.assertEqual(worker.jasna_grid_candidates(Image.fromarray(pixels,"RGBA")),[])
+        self.assertEqual(worker.jasna_grid_candidates(Image.new("RGB",(160,120),(100,110,120))),[])
+
+    def fixture(self, root, count=2):
+        source=root/"source.png";Image.new("RGBA",(640,480),(20,40,60,120)).save(source)
+        boxes=[[300,120,421,195],[450,120,490,160],[100,300,220,375]]
+        profile={"input":str(source),"stateDirectory":str(root/"state"),"imageRegions":boxes,
+                 "preprocess":{"mode":"regions","minimumSize":512,"padding":96,"feather":32,"smallRegionRetry":True,"gridRetry":True},
+                 "cli":{"--detection-model":"rfdetr-v6-large","--detection-score-threshold":"0.4","--detection-model-path":"custom-large.onnx"}}
+        return {"id":"one","input":str(source),"output":str(root/"out.png"),"count":count,"profile":profile}
+
+    def test_grid_uses_candidates_after_small_stage_and_preserves_pixels_per_variant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);entry=self.fixture(root);calls=[];baselines=[];complete=[];progress=[]
+            proposal=[296,104,424,216]
+            def native(entries,**kwargs):
+                calls.append(entries);current=entries[0];paths=worker.jasna_variant_paths(Path(current["output"]),2)
+                for variant,path in enumerate(paths):
+                    path.parent.mkdir(parents=True,exist_ok=True)
+                    with Image.open(entry["input"]) as source:picture=source.copy()
+                    if len(calls)==1:
+                        picture.paste((90,70,60,120),(450,120,490,160));picture.putpixel((310,130),(21,40,60,120))
+                        picture.putpixel((5,5),(99,40,60,120))
+                        if variant==1:picture.paste((90,70,60,120),(300,120,421,195))
+                        baselines.append(np.asarray(picture).copy())
+                    else:picture.paste((180,100,80,255),(0,0,640,480))
+                    picture.save(path)
+                if kwargs.get("on_progress"):kwargs["on_progress"]("one","sample",part=1,parts=1)
+                result={"path":str(paths[0]),"paths":[str(path) for path in paths],"log":"mock"}
+                kwargs["on_item"]("one",result);return {"one":result}
+            with patch.object(worker,"jasna_preprocess_batch_once",side_effect=native),patch.object(worker,"jasna_grid_candidates",return_value=[proposal,[10,10,42,42]]):
+                result=worker.jasna_preprocess_batch([entry],on_item=lambda *args:complete.append(args),on_progress=lambda *args,**values:progress.append(values))["one"]
+            self.assertNotIn("error",result);self.assertEqual(len(calls),2);self.assertEqual(len(complete),1)
+            self.assertFalse(calls[0][0]["profile"]["preprocess"]["gridRetry"])
+            self.assertTrue(calls[0][0]["profile"]["preprocess"]["smallRegionRetry"])
+            retry=calls[1][0]["profile"]
+            self.assertEqual(retry["imageRegions"],[proposal]);self.assertEqual(retry["preprocess"]["minimumSize"],256)
+            self.assertEqual(retry["preprocess"]["padding"],96);self.assertFalse(retry["preprocess"]["gridRetry"])
+            self.assertFalse(retry["preprocess"]["smallRegionRetry"]);self.assertEqual(retry["cli"]["--detection-model"],"rfdetr-v6")
+            self.assertEqual(retry["cli"]["--detection-score-threshold"],"0.25");self.assertNotIn("--detection-model-path",retry["cli"])
+            self.assertEqual(result["repair"]["attempts"][-1]["regionIndices"],[0]);self.assertEqual(progress[-1]["phase"],"网格v6补检")
+            for index,path in enumerate(result["paths"]):
+                after=np.array(Image.open(path));before=baselines[index];changed=np.any(before[:,:,:3]!=[20,40,60],axis=2)
+                np.testing.assert_array_equal(after[changed],before[changed])
+                np.testing.assert_array_equal(after[300:375,100:220],before[300:375,100:220])
+                self.assertTrue(np.all(after[:,:,3]==120));self.assertEqual(tuple(after[0,0]),(20,40,60,120))
+                if index==0:self.assertEqual(tuple(after[150,350]),(180,100,80,120))
+
+    def test_no_candidate_or_no_known_region_never_forces_a_crop(self):
+        for known in (True,False):
+            with self.subTest(known=known),tempfile.TemporaryDirectory() as directory:
+                entry=self.fixture(Path(directory),1);entry["profile"]["preprocess"]["smallRegionRetry"]=False
+                if not known:entry["profile"]["imageRegions"]=[]
+                def native(entries,**kwargs):
+                    Path(entry["output"]).write_bytes(Path(entry["input"]).read_bytes())
+                    result={"path":entry["output"],"paths":[entry["output"]],"log":"base"}
+                    kwargs["on_item"]("one",result);return {"one":result}
+                with patch.object(worker,"jasna_preprocess_batch_once",side_effect=native) as run:
+                    result=worker.jasna_preprocess_batch([entry])["one"]
+                self.assertNotIn("error",result);self.assertEqual(run.call_count,1)
+                self.assertTrue(result.get("unchanged",True));self.assertNotIn("attempts",result.get("repair",{}))
+
+    def test_failed_grid_confirmation_keeps_baseline_and_reports_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            entry=self.fixture(Path(directory),1);entry["profile"]["preprocess"]["smallRegionRetry"]=False;calls=[];complete=[]
+            def native(entries,**kwargs):
+                calls.append(entries)
+                if len(calls)==1:
+                    Path(entry["output"]).write_bytes(Path(entry["input"]).read_bytes())
+                    result={"path":entry["output"],"paths":[entry["output"]],"log":"base"}
+                else:result={"error":"v6 failure"}
+                kwargs["on_item"]("one",result);return {"one":result}
+            with patch.object(worker,"jasna_preprocess_batch_once",side_effect=native),patch.object(worker,"jasna_grid_candidates",return_value=[[296,104,424,216]]):
+                result=worker.jasna_preprocess_batch([entry],on_item=lambda *args:complete.append(args))["one"]
+            self.assertIn("保留此前结果",result["error"]);self.assertEqual(len(complete),1)
+            self.assertEqual(Path(result["path"]).read_bytes(),Path(entry["input"]).read_bytes())
+            self.assertEqual(result["repair"]["attempts"][-1]["kind"],"grid-v6")
+
+    def test_grid_identity_is_opt_in_and_validates_boolean(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile=self.fixture(Path(directory))["profile"]
+            enabled=worker.jasna_preprocess_identity(profile)
+            disabled=worker.jasna_preprocess_identity({**profile,"preprocess":{**profile["preprocess"],"gridRetry":False}})
+            self.assertEqual(enabled["version"],4);self.assertNotEqual(enabled,disabled)
+            with self.assertRaisesRegex(ValueError,"布尔"):
+                worker.jasna_preprocess_settings({**profile,"preprocess":{**profile["preprocess"],"gridRetry":"true"}})
+
+
 class JasnaPreprocessContracts(unittest.TestCase):
     def remosaic_profile(self,root):
         profile=self.profile(root,"remosaic")

@@ -87,3 +87,15 @@ ONNX文件的名称、输入输出张量和YOLO类别来自本机模型元数据
 node frontend/scripts/jasna-grid-assist-eval.mjs tmp/my-assist-eval
 & 'D:/anaconda3/envs/llmchat-schemes-py313/python.exe' -X utf8 -B scripts/jasna-detect-assist-eval.py --output tmp/my-assist-eval --baseline-report tmp/codex-jasna-reference-girls-20261130/report.json
 ```
+
+## 网格候选接入补检
+
+`预处理 → 网格候选v6补检` 默认关闭，适用于「现有区域局部补修」和「整图优先补检」。先完成原尺度及已启用的小区域256，再检查已有框中 `changedFrac <= 0.01` 的弱响应区域。任务worker扫描原图，保留与这些框相交的网格候选；使用候选自己的窗口（扩边96、最小256），不是再按原红框裁一次。
+
+网格算法在Python任务端复现前端 `scanMosaicPixels` 的两级扫描、透明像素排除、周期阈值及候选合并，不增加Node运行依赖。与辅助评估的18张参考样本逐项比较候选坐标；网格只负责提名，不直接作为确认后的马赛克蒙版。
+
+候选由官方 `rfdetr-v6`、阈值0.25检测并处理；不继承其他检测器的自定义权重路径，重绘步数、强度、种子等保持原配置。仅运行一次追加批次，不叠加降低阈值或扩大分块。没有候选时不启动追加Jasna，未检出或仍弱响应则继续待复核。
+
+每个变体分别确定可回贴的弱响应框，复用保护合并：保留所有此前已改动的RGB像素、源alpha，以及非补检的其他标注区域；只允许目标框及原融合宽度的过渡带发生新增变化。失败明确报告并保留已有输出。报告保存候选框、对应原框索引、检测模型和阈值、扫描和追加阶段耗时及补检前指标。
+
+开启时区域模式缓存版本为4、混合模式为5，身份包含 `gridRetry: true`；关闭时沿用旧版本。`docs/presets/jasna-grid-retry-validation.json` 为两组各16张、1轮的验证单：两组都保留小区域256，第二组才追加网格v6。重点核对DeepSeek整图面部121×75、Claude整图面部112×52；同时检查16张的原有RGB改动保留、8张无码对照、其他标注框和过渡带外像素。
