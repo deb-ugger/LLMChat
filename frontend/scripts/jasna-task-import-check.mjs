@@ -46,3 +46,15 @@ const gridSelection=readJasnaSampleSelection(gridPlan);const gridSamples=await r
 assert.equal(gridSamples.paths.length,16);assert.equal(gridSamples.regions,16);assert.equal(gridSelection.rounds,1);
 assert.ok(gridPresets.every(p=>p.options.preprocess.smallRegionRetry===true));
 assert.deepEqual({...gridPresets[0].options,preprocess:{...gridPresets[0].options.preprocess,gridRetry:true}},gridPresets[1].options);
+
+const combinedPlan=readFileSync(new URL('../../docs/presets/jasna-grid-remosaic-validation.json',import.meta.url),'utf8');
+const combinedPresets=readJasnaPresetFile(JSON.parse(combinedPlan));assert.equal(combinedPresets.length,3);
+const combinedSelection=readJasnaSampleSelection(combinedPlan);
+const combinedSamples=await resolveJasnaTaskSamples(combinedSelection,async()=>data);
+assert.equal(combinedSamples.paths.length,8);assert.equal(combinedSamples.regions,16);assert.equal(combinedSelection.rounds,1);
+const combinedIds=new Set(combinedSamples.paths.map(path=>path.split('/').at(-1).slice(0,-4)));
+assert.equal(data.images.filter(image=>combinedIds.has(image.sourceHash)).length,8);
+assert.ok(data.images.filter(image=>combinedIds.has(image.sourceHash)).every(image=>image.annotation.mosaic.boxes.length>0),'Every remosaic input must have a real mask; clean controls are not assigned invented masks');
+assert.deepEqual(combinedPresets.slice(0,2).map(p=>p.options),gridPresets.map(p=>p.options));
+assert.deepEqual(combinedPresets[2].options,{...combinedPresets[0].options,preprocess:{mode:'remosaic',mosaicBlockSize:8,mosaicRetryExpansion:16}});
+console.log('Combined Jasna validation plan: three comparable configurations, eight genuinely annotated inputs, sixteen regions, one round');

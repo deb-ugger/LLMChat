@@ -1,0 +1,101 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "三组共用8张强马赛克参考图、16个已有框，1轮，共24次图片处理。仅选文件名包含b12.png的有码样本；8张无码对照因无蒙版不进入本单，仍使用上一份网格验证单核对。第一组原尺度512加小区域256，第二组再加网格候选v6确认，第三组独立使用蒙版保色重新打码（8px）及未改动区域外扩16px批量重试一次，不与区域裁块或网格补检叠加。统一v6、阈值0.25、5步、强度0.4、种子111、FreeU开启、1变体，重点比较DeepSeek和Claude整图面部及已处理框。重打码是临时输入，不应计为修复；必须同时看原框内像素响应、原图保持和实际画面，不把响应率当检出率或画质结论。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "b12.png",
+    "images": 8,
+    "regions": 16,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-联合验证-原尺度512加小区域256",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true,
+          "gridRetry": false
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-联合验证-追加网格v6确认",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true,
+          "gridRetry": true
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "03-联合验证-蒙版重打码8px外扩16px",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}
