@@ -123,7 +123,7 @@ def main():
     parser.add_argument('--installation',type=Path,default=Path('E:/jasna-windows-nvidia-0.12.4'))
     parser.add_argument('--cached',type=Path,default=ROOT/'tmp/codex-jasna-auto-detect-20261201')
     parser.add_argument('--dataset',type=Path,default=ROOT/'dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589')
-    args=parser.parse_args();args.output.mkdir(parents=True,exist_ok=True)
+    args=parser.parse_args();args.output=args.output.resolve();args.output.mkdir(parents=True,exist_ok=True)
     marker=args.output/('smoke.json' if args.smoke_only else 'run.json')
     if marker.exists():parser.error('Choose a fresh run directory')
     api=load('auto',ROOT/'scripts/jasna-auto-detect.py');evaluation=load('eval',ROOT/'scripts/jasna-auto-detect-eval.py')
@@ -173,6 +173,7 @@ def main():
         if detector:detector.close()
         if monitor:
             summary=monitor.stop('failed' if failure else 'done')
+            summary['detectorInitializations']=summary.get('officialCalls',0);summary['officialCalls']=0
             if record is None:record={'startedAt':started_at,'status':'failed','error':str(failure)}
             elif failure:record.update(status='failed',error=str(failure),endedAt=now())
             record['resources']=summary;save(marker,record)

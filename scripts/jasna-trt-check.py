@@ -3,6 +3,11 @@ import ctypes as C
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+import tempfile
+import os
+import json
+from types import SimpleNamespace
 import numpy as np
 import torch
 
@@ -32,5 +37,24 @@ class TensorRtContracts(unittest.TestCase):
         boxes=torch.tensor([[.5,.5,.5,.5]],dtype=torch.float16);logits=torch.tensor([[-2,-9,-9]],dtype=torch.float16);masks=torch.ones((1,4,4),dtype=torch.float16)
         result,audit=api.decode_gpu(torch,boxes,logits,masks,(100,100),lambda *args:[])
         self.assertEqual(result,[]);self.assertLess(audit[0]['maxScore'],.25);self.assertEqual(audit[0]['maskPixels'],16)
+
+    def test_relative_resource_path_and_failed_start_are_reported_without_cli_calls(self):
+        class Monitor:
+            def __init__(self,directory):self.directory=directory
+            def start(self):
+                if not self.directory.is_absolute():raise AssertionError('relative resource directory')
+                return self
+            def set_phase(self,value):pass
+            def stop(self,status):return {'status':status,'officialCalls':1}
+        def load(name,path):return SimpleNamespace(ResourceMonitor=Monitor) if name=='resources' else SimpleNamespace(mask_components=None)
+        with tempfile.TemporaryDirectory() as directory:
+            previous=os.getcwd();os.chdir(directory)
+            try:
+                with patch.object(api.sys,'argv',['probe','--output','relative']),patch.object(api,'load',side_effect=load),patch.object(api,'InstalledTensorRtDetector',side_effect=RuntimeError('intentional startup failure')):
+                    with self.assertRaisesRegex(RuntimeError,'intentional startup failure'):api.main()
+                record=json.loads(Path('relative/run.json').read_text(encoding='utf-8'))
+                self.assertEqual(record['status'],'failed');self.assertEqual(record['resources']['officialCalls'],0)
+                self.assertEqual(record['resources']['detectorInitializations'],1)
+            finally:os.chdir(previous)
 
 if __name__=='__main__':unittest.main()
