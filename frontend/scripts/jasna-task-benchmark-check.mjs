@@ -336,7 +336,12 @@ try{
   const resultList=resultPage.getByRole('listbox',{name:'结果列表',exact:true});assert.equal(await resultList.getByRole('option').count(),3);
   const comparisonCards=resultPage.locator('.jasna-comparison-grid > article');assert.equal(await comparisonCards.count(),5,'each image has one original and all four configuration/round results');
   assert.deepEqual(await comparisonCards.evaluateAll(cards=>cards.map(card=>card.dataset.kind)),['original','generated','generated','generated','generated']);
-  assert.deepEqual(await comparisonCards.locator('header strong').allTextContents(),['原图','配置 1 · 第 1 轮','配置 2 · 第 1 轮','配置 1 · 第 2 轮','配置 2 · 第 2 轮']);
+  assert.deepEqual(await comparisonCards.locator('header strong').allTextContents(),['原图','配置 1','配置 2','配置 1','配置 2']);
+  assert.match(await comparisonCards.nth(1).locator('footer').innerText(),/第 1 轮/);
+  assert.match(await comparisonCards.nth(3).locator('footer').innerText(),/第 2 轮/);
+  assert.equal(await comparisonCards.getByText('完成',{exact:true}).count(),0,'completed cards omit the redundant success state');
+  assert.equal(await comparisonCards.getByText('蒙版区域均有像素改动',{exact:true}).count(),0);
+  assert.equal(await original.locator('header strong').evaluate(element=>getComputedStyle(element).fontSize),'12px');
   const resultGeometry=await resultPage.locator('.jasna-result-browser').evaluate(element=>{const list=element.querySelector('.image-browser-list').getBoundingClientRect(),preview=element.querySelector('.jasna-comparison-content').getBoundingClientRect();return {list:{x:list.x,y:list.y,width:list.width},preview:{x:preview.x,y:preview.y,width:preview.width,bottom:preview.bottom},height:innerHeight};});
   assert.equal(await resultPage.getByRole('button',{name:'关闭',exact:true}).count(),0,'native titlebar provides window closing');
   assert.ok(await resultPage.locator('.jasna-result-summary').innerText(),'task title and totals are merged into the list header');
@@ -378,22 +383,68 @@ try{
   await resultPage.getByRole('button',{name:'下一页图片',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),13);
   await resultPage.getByRole('searchbox',{name:'查找图片',exact:true}).fill('photo-60');assert.equal(await resultList.getByRole('option').count(),2);await resultList.getByRole('option').nth(1).getByRole('button').click();
   await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 60/).waitFor();assert.equal(await comparisonCards.count(),8,'only the selected image and its configurations are mounted');
+  await resultPage.getByRole('combobox',{name:'每行图片数量',exact:true}).selectOption('2');
   const smallCardHeight=await original.evaluate(element=>element.getBoundingClientRect().height);
   await resultPage.setViewportSize({width:2032,height:1078});
   await resultPage.waitForFunction(small=>document.querySelector('.jasna-comparison-card').getBoundingClientRect().height>small+50,smallCardHeight);
-  assert.ok(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>element.scrollHeight<=element.clientHeight+2),'a maximized window uses its height for the entire comparison grid');
+  assert.ok(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>element.scrollHeight>element.clientHeight),'extra rows scroll while pictures retain their minimum size');
   await resultPage.waitForFunction(()=>document.querySelectorAll('.jasna-comparison-card .image-canvas-stage > img').length===8);
   await resultPage.waitForFunction(()=>[...document.querySelectorAll('.jasna-comparison-card')].every(card=>{const frame=card.querySelector('.image-canvas-viewer-frame').getBoundingClientRect(),img=card.querySelector('.image-canvas-stage > img').getBoundingClientRect();return img.width<=frame.width+2&&img.height<=frame.height+2&&Math.max(img.width/frame.width,img.height/frame.height)>.85;}));
   const fitting=await resultPage.locator('.jasna-comparison-card').evaluateAll(cards=>cards.map(card=>{
     const outer=card.getBoundingClientRect(),frame=card.querySelector('.image-canvas-viewer-frame').getBoundingClientRect(),image=card.querySelector('.image-canvas-stage > img').getBoundingClientRect();
-    return {inside:frame.left>=outer.left&&frame.right<=outer.right+1&&frame.bottom<=outer.bottom,fill:Math.max(image.width/frame.width,image.height/frame.height)};
-  }));assert.ok(fitting.every(item=>item.inside&&item.fill>.85),'all canvases remain bounded and fit their available space at 125% display scaling');
+    return {inside:frame.left>=outer.left&&frame.right<=outer.right+1&&frame.bottom<=outer.bottom,fill:Math.max(image.width/frame.width,image.height/frame.height),short:Math.min(image.width,image.height)};
+  }));assert.ok(fitting.every(item=>item.inside&&item.fill>.85&&item.short>=240),'all images stay readable, bounded and fitted at 125% display scaling');
+  assert.equal(await comparisonCards.locator('footer').getByText(/种子/).count(),0,'common seeds are shown once in the top toolbar');
+  assert.equal(await resultPage.locator('.jasna-comparison-toolbar').getByText('种子 111',{exact:true}).count(),1);
+  const columnChoice=resultPage.getByRole('combobox',{name:'每行图片数量',exact:true});
+  await columnChoice.selectOption('0');
+  const beforeColumnChange=await original.boundingBox();await columnChoice.selectOption('2');
+  await resultPage.waitForFunction(width=>document.querySelector('.jasna-comparison-card').getBoundingClientRect().width>width+50,beforeColumnChange.width);
+  assert.equal(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length),2);
+  await columnChoice.selectOption('1');assert.equal(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length),1);
+  await resultPage.setViewportSize({width:900,height:800});
+  await resultPage.waitForFunction(()=>document.querySelector('[aria-label="每行图片数量"]').options.length===2);
+  assert.ok((await columnChoice.locator('option').allTextContents()).every(label=>label==='自动'||Number.parseInt(label)<=1),'narrow windows limit the row count');
+  await resultPage.setViewportSize({width:2032,height:1078});await columnChoice.selectOption('0');
   assert.ok(await resultPage.locator('.jasna-comparison-grid').evaluate(element=>element.getBoundingClientRect().bottom<=innerHeight+1));
   if(process.env.JASNA_ADAPTIVE_VISUAL){
     const capture=await resultPage.screenshot({type:'jpeg',quality:40});
     const preview=await resultPage.evaluate(async url=>{const img=new Image();img.src=url;await img.decode();const canvas=document.createElement('canvas');canvas.width=Math.round(img.width/2);canvas.height=Math.round(img.height/2);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.65);},'data:image/jpeg;base64,'+capture.toString('base64'));
     console.log('IMAGE:'+preview.split(',')[1]);
   }
+  await resultPage.setViewportSize({width:2540,height:1100});
+  await resultPage.evaluate(async()=>{
+    const canvas=document.createElement('canvas');canvas.width=400;canvas.height=1100;const paint=canvas.getContext('2d');
+    paint.fillStyle='#f2ede3';paint.fillRect(0,0,400,1100);paint.fillStyle='#547d79';paint.fillRect(100,160,200,780);paint.fillStyle='#e5b870';paint.fillRect(130,300,140,20);paint.fillRect(130,700,140,20);
+    window.fixtureSettings.pixels=Array.from(new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))).arrayBuffer()));
+    const invoke=window.nativeInvoke;window.nativeInvoke=(command,args)=>command==='compare_jasna_regions'?Promise.resolve(args.requests.map(request=>({id:request.id,comparison:{wholeMean:1,regions:request.boxes.map((box,index)=>({width:box[2]-box[0],height:box[3]-box[1],meanAbs:index===0?1:0,changedFrac:index===0?.5:0,changed:index===0}))}}))):invoke(command,args);
+  });
+  await page.evaluate(base=>{
+    const sample={id:'portrait',file:'portrait.png',width:400,height:1100,sourceHash:'portrait',category:'测试',checked:true,boxes:[[130,300,270,320],[130,700,270,720]]};
+    localStorage.setItem('llmchat-benchmark-images:portrait-images',JSON.stringify([sample]));
+    const runs=Array.from({length:13},(_,index)=>({...base,label:String(index+1).padStart(2,'0')+'-竖图重绘对照参数配置',round:1,performance:{...base.performance,taskId:'portrait-'+index,benchmark:{...base.performance.benchmark,queueId:'portrait-images',batchIndex:index}}}));
+    runs.forEach(run=>localStorage.setItem('llmchat-benchmark-images:portrait-images:'+run.performance.taskId,JSON.stringify({0:{status:'完成',inputPath:'E:/original/portrait.png',outputs:['E:/generated/'+run.performance.taskId+'.png'],seed:111}})));
+    return window.openResultWindow({kind:'benchmark-review',queueId:'portrait-images',jasnaRuns:runs,step:'jasna',label:'竖图对照',itemUnit:'张'});
+  },archived[0]);
+  await resultPage.getByText('竖图对照',{exact:true}).waitFor();await resultPage.locator('[data-image-name="portrait.png"]').getByRole('button').click();
+  await columnChoice.selectOption('5');
+  await resultPage.waitForFunction(()=>document.querySelectorAll('.jasna-comparison-card .image-canvas-stage > img').length===14);
+  await resultPage.waitForFunction(()=>[...document.querySelectorAll('.jasna-comparison-card .image-canvas-stage > img')].every(image=>Math.min(image.getBoundingClientRect().width,image.getBoundingClientRect().height)>=240));
+  assert.equal(await comparisonCards.count(),14);
+  await comparisonCards.nth(1).locator('.jasna-comparison-masks button[data-unchanged="true"]').waitFor();
+  assert.equal(await comparisonCards.getByText(/存在未检测到的蒙版区域|蒙版区域均有像素改动/).count(),0,'mask changes are marked only on their location buttons');
+  assert.equal(await comparisonCards.nth(1).getByRole('button',{name:'蒙版 1',exact:true}).count(),1,'changed regions omit the redundant success label');
+  const maskButton=original.locator('.jasna-comparison-masks button').first();
+  const maskGeometry=await maskButton.evaluate(button=>{const nav=button.closest('nav'),frame=nav.parentElement.getBoundingClientRect(),rect=nav.getBoundingClientRect();return {inside:nav.parentElement.classList.contains('image-canvas-viewer-frame'),top:rect.top-frame.top,right:frame.right-rect.right,height:button.getBoundingClientRect().height};});
+  assert.ok(maskGeometry.inside&&maskGeometry.top<12&&maskGeometry.right<12&&maskGeometry.height<=28,'small mask buttons overlay the upper-right canvas corner: '+JSON.stringify(maskGeometry));
+  await maskButton.click();assert.equal(await maskButton.getAttribute('aria-pressed'),'true','overlay controls still locate the mask');
+  await columnChoice.selectOption('0');await resultPage.mouse.move(0,0);
+  if(process.env.JASNA_COMPACT_VISUAL){
+    const capture=await resultPage.screenshot({type:'jpeg',quality:40});
+    const preview=await resultPage.evaluate(async url=>{const img=new Image();img.src=url;await img.decode();const canvas=document.createElement('canvas');canvas.width=1270;canvas.height=Math.round(img.height*1270/img.width);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);return canvas.toDataURL('image/jpeg',.6);},'data:image/jpeg;base64,'+capture.toString('base64'));
+    console.log('IMAGE:'+preview.split(',')[1]);
+  }
+  await resultPage.evaluate(pixels=>window.fixtureSettings.pixels=pixels,core.pixels);
   await resultPage.setViewportSize({width:1180,height:800});
   await page.evaluate(base=>{
     localStorage.setItem('llmchat-benchmark-images:failed-result',JSON.stringify([{id:'failed',file:'failed.png',width:960,height:640,sourceHash:'failed',category:'测试',checked:true,boxes:[[50,60,170,200]]}]));

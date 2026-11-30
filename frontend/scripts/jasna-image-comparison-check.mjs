@@ -22,8 +22,12 @@ const failed={run:run('failed',3),details:{samples:[image('one')],results:{0:{st
 assert.equal(buildJasnaImageComparisons([a,failed])[0].results.at(-1).error,'推理失败');
 assert.equal(buildJasnaImageComparisons([a,failed])[1].results.at(-1).error,'本次配置没有这张图片的结果');
 const expanded=jasnaComparisonLayout(2200,1100,8,4/3);
-assert.equal(expanded.columns,4);assert.ok(expanded.height>500);assert.ok(Math.abs(expanded.height*2+12-1100)<2);
-const compact=jasnaComparisonLayout(850,600,8,4/3);assert.ok(compact.height>=300);assert.ok(compact.columns<=3);
+assert.equal(expanded.columns,3);assert.ok(expanded.height>600);
+assert.equal(jasnaComparisonLayout(2200,1100,8,4/3,2).columns,2);
+assert.ok(jasnaComparisonLayout(2200,1100,8,4/3,2).height>expanded.height,'fewer columns enlarge each image');
+const compact=jasnaComparisonLayout(850,600,8,4/3,5);assert.ok(compact.height>=472);assert.equal(compact.columns,2,'minimum card width caps manual columns');
+const portrait=jasnaComparisonLayout(2200,650,14,.35,5);
+assert.equal(portrait.columns,5);assert.ok(portrait.height>800,'portrait cards scroll instead of shrinking the subject to fit every row');
 assert.equal(jasnaComparisonLayout(300,600,8,1).columns,1);
 console.log('Jasna image comparison checks passed: image identity, reordered archives, rounds/configuration order, variants/seeds, failure placeholders and immutable metadata.');
 

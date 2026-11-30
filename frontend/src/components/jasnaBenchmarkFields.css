@@ -95,23 +95,29 @@
 .jasna-comparison-toolbar > strong { flex:1; font-size:var(--fs-body); overflow-wrap:anywhere; }
 .jasna-comparison-toolbar > div { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .jasna-comparison-toolbar button { padding:5px 9px; }
+.jasna-comparison-seed { font-size:var(--fs-caption); color:var(--text-muted); font-variant-numeric:tabular-nums; }
+.jasna-comparison-columns { display:inline-flex; align-items:center; gap:5px; font-size:var(--fs-caption); }
+.jasna-comparison-columns select { padding:4px 6px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-panel); color:var(--text); font:inherit; }
 .jasna-comparison-search { margin:8px; padding:7px 9px; min-inline-size:0; color:var(--text); background:var(--bg-panel); border:1px solid var(--border); border-radius:var(--radius-sm); font:inherit; }
 .jasna-comparison-pagination { display:flex; justify-content:center; align-items:center; gap:10px; padding:8px; margin-block-start:auto; border-block-start:1px solid var(--border); }
 .jasna-comparison-grid { display:grid; flex:1; align-content:start; gap:12px; padding:12px; overflow:auto; min-block-size:0; }
 .jasna-comparison-card { display:flex; flex-direction:column; block-size:100%; min-block-size:0; min-inline-size:0; border:1px solid var(--border); border-radius:var(--radius-sm); overflow:hidden; contain:layout paint; }
-.jasna-comparison-card > .image-canvas-viewer-frame { flex:1 1 0; inline-size:100%; block-size:0; overflow:hidden; isolation:isolate; }
+.jasna-comparison-card > .image-canvas-viewer-frame { position:relative; flex:1 1 0; inline-size:100%; block-size:0; overflow:hidden; isolation:isolate; }
 .jasna-comparison-card .jasna-result-canvas { position:relative; inline-size:100%; max-inline-size:100%; max-block-size:100%; }
 .jasna-comparison-card[data-kind="original"] { border-color:var(--accent); }
-.jasna-comparison-card > header { display:flex; align-items:start; flex:none; min-block-size:72px; gap:8px; padding:10px; border-block-end:1px solid var(--border); }
+.jasna-comparison-card > header { display:flex; align-items:center; flex:none; min-block-size:42px; gap:8px; padding:7px 10px; border-block-end:1px solid var(--border); }
 .jasna-comparison-card > header > div { display:grid; flex:1; gap:4px; min-inline-size:0; overflow-wrap:anywhere; }
-.jasna-comparison-card > header strong { font-size:var(--fs-body); }
-.jasna-comparison-card > header button { flex:none; }
-.jasna-comparison-masks { display:flex; flex:none; flex-wrap:wrap; gap:6px; padding:6px 10px; max-block-size:84px; overflow:auto; border-block-end:1px solid var(--border); }
-.jasna-comparison-masks .unity-btn { padding:3px 7px; font-size:var(--fs-caption); }
+.jasna-comparison-card > header strong { font-size:var(--fs-caption); font-weight:600; line-height:1.45; }
+.jasna-comparison-card > header button { flex:none; padding:4px 8px; font-size:var(--fs-caption); }
+.jasna-comparison-masks { position:absolute; z-index:3; inset-block-start:8px; inset-inline-end:8px; display:flex; justify-content:flex-end; flex-wrap:wrap; gap:4px; max-inline-size:calc(100% - 16px); max-block-size:64px; overflow:auto; }
+.jasna-comparison-masks .unity-btn { padding:2px 6px; block-size:24px; min-block-size:24px; font-size:11px; background:var(--bg-panel); }
+.jasna-comparison-masks .unity-btn[data-unchanged="true"] { color:var(--warning,var(--signal)); }
 .jasna-comparison-masks .unity-btn[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-soft); }
 .jasna-comparison-card > footer { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:6px; border-block-start:1px solid var(--border); }
+.jasna-comparison-zoom { display:flex; align-items:center; gap:4px; }
+.jasna-comparison-metadata { flex:1 1 auto; font-size:11px; line-height:1.4; color:var(--text-muted); text-align:center; font-variant-numeric:tabular-nums; }
 .jasna-comparison-card > footer button { padding:4px 7px; font-size:var(--fs-caption); }
-.jasna-comparison-card > footer button:last-child { margin-inline-start:auto; }
+.jasna-comparison-card > footer > button:last-child { margin-inline-start:auto; }
 .jasna-comparison-configuration { overflow:auto; padding:12px; min-block-size:0; }
 .jasna-comparison-configuration > header { display:flex; justify-content:space-between; align-items:start; flex-wrap:wrap; gap:8px; }
 .jasna-comparison-configuration pre { white-space:pre-wrap; overflow-wrap:anywhere; }
