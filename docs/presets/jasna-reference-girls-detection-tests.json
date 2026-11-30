@@ -2,16 +2,16 @@
   "format": "llmchat-jasna-presets",
   "version": 1,
   "sampleSelection": {
-    "note": "检测优先兼容对照：6张新特征匹配打码图及6张无码对照，共12张、7个区域。分别比较Lada整图、v6已知区域512和Large局部对照；官方程序仍包含重绘，真正检出率以独立ONNX评估为准。",
+    "note": "直接使用用户参考图：GPT、DeepSeek、Grok、Claude，各全身和特写；8张12像素打码图及8张无码对照，共16张、16个区域。导入时选择替换图片队列。",
     "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
-    "nameFilter": "anime-detect-",
-    "images": 12,
-    "regions": 7,
+    "nameFilter": "ref-detect-",
+    "images": 16,
+    "regions": 16,
     "rounds": 1
   },
   "presets": [
     {
-      "name": "01-检测优先-Lada整图025",
+      "name": "01-AI娘参考图-Lada整图025",
       "options": {
         "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
         "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
@@ -20,7 +20,7 @@
       }
     },
     {
-      "name": "02-检测优先-v6局部512025",
+      "name": "02-AI娘参考图-v6局部512025",
       "options": {
         "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
         "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
@@ -29,7 +29,7 @@
       }
     },
     {
-      "name": "03-检测对照-Large局部512025",
+      "name": "03-AI娘参考图-Large局部512025",
       "options": {
         "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
         "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",

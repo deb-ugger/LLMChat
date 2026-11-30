@@ -194,14 +194,19 @@ def main():
     parser.add_argument("--models", nargs="+", choices=list(MODELS), default=list(MODELS))
     parser.add_argument("--model-directory", type=Path, default=Path("E:/jasna-windows-nvidia-0.12.4/model_weights"))
     parser.add_argument("--threshold", type=float, default=.25);parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=project / "tmp/codex-jasna-detection-20261130")
+    parser.add_argument("--output", type=Path, default=project / "tmp/codex-jasna-reference-girls-20261130")
+    parser.add_argument("--subset", default="detection", help="Named SHA256 list from subsets.json")
     args = parser.parse_args()
     if not 0 <= args.threshold <= 1 or args.threads < 1:parser.error("Invalid threshold or CPU thread count")
     args.output.mkdir(parents=True, exist_ok=True)
     if (args.output / "report.json").exists():parser.error("Report already exists; choose a new output directory")
     truth = json.loads((args.dataset / "truth.json").read_text(encoding="utf-8"))["samples"]
-    samples = [sample for sample in truth if sample["name"].startswith(("anime-core-", "anime-detect-"))
-               or sample["negative"] and sample["case"].startswith("portrait-")]
+    subsets = json.loads((args.dataset / "subsets.json").read_text(encoding="utf-8"))
+    selected = subsets.get(args.subset)
+    if not isinstance(selected, list) or not selected or not all(isinstance(key, str) for key in selected):parser.error("Choose an existing named subset from subsets.json")
+    selected_hashes = set(selected)
+    samples = [sample for sample in truth if sample["sha256"] in selected_hashes]
+    if len(samples) != len(selected_hashes):parser.error("Subset contains missing sample hashes")
     if not samples:parser.error("No safe detection fixtures selected")
     probe = {sample["case"]: sample["trueRectangles"] for sample in truth if sample["trueRectangles"]}
     spec = importlib.util.spec_from_file_location("worker", project / "frontend/src-tauri/src/scheme_test.py")
