@@ -114,6 +114,29 @@ await cacheRunner(changedSeed,{},'scope',()=>{},'changed-seed');
 assert.ok(batches[3].every(job=>!job.baseline),'parameter changes never reuse an old baseline');
 await runJasnaBenchmark(inputs,'another-task',new AbortController().signal,()=>{})(hybrid,{},'scope',()=>{},'isolated');
 assert.ok(batches[4].every(job=>!job.baseline),'reuse is scoped to one task');
+const regionRunner=runJasnaBenchmark(inputs,'region-task',new AbortController().signal,()=>{});
+const regional=structuredClone(configuration);regional.jasna.options.preprocess={mode:'regions',context:'regions',padding:96,minimumSize:256,feather:32};
+const fallback=structuredClone(regional);fallback.jasna.options.preprocess.remosaicFallback=true;
+fallback.jasna.options.preprocess.mosaicBlockSize=8;fallback.jasna.options.preprocess.fallbackExpansion=0;
+const regionBatches=[];
+globalThis.progressFixture.run=async(_runtime,_options,jobs)=>{
+  regionBatches.push(jobs);
+  return {items:jobs.map(job=>({id:job.id,path:'E:/final.png',paths:['E:/final.png'],contextCrops:[],log:'done',
+    regionBaselineReused:!!job.baseline,regionBaseline:{path:'E:/immutable.png',paths:['E:/immutable.png'],contextCrops:[],log:'first'}}))};
+};
+await regionRunner(regional,{},'scope',()=>{},'region-raw');
+await regionRunner(fallback,{},'scope',()=>{},'region-fallback');
+assert.ok(regionBatches[1].every(job=>job.baseline?.path==='E:/immutable.png'),'only immutable first pass is reused, never merged results');
+const expanded=structuredClone(fallback);expanded.jasna.options.preprocess.fallbackExpansion=32;expanded.jasna.options.preprocess.mosaicBlockSize=12;
+await regionRunner(expanded,{},'scope',()=>{},'region-expanded');
+assert.ok(regionBatches[2].every(job=>job.baseline),'retry-only settings share the same original pass');
+for(const change of [{steps:25},{strength:.4},{seed:112},{preprocess:{...fallback.jasna.options.preprocess,minimumSize:512}},{cli:{'--sd15-freeu':false}}]) {
+  await regionRunner({...fallback,jasna:{...fallback.jasna,options:{...fallback.jasna.options,...change}}},{},'scope',()=>{},'region-changed');
+  assert.ok(regionBatches.at(-1).every(job=>!job.baseline),'sampling/context/model options cannot reuse a different first pass');
+}
+await regionRunner({...fallback,jasna:{...fallback.jasna,reuseBaseline:false}},{},'scope',()=>{},'region-independent');
+assert.ok(regionBatches.at(-1).every(job=>!job.baseline));
+
 delete globalThis.progressFixture;
 const dialog = readFileSync(new URL('../src/components/GameTextBenchmarkDialog.tsx', import.meta.url), 'utf8');
 const view = dialog.slice(dialog.indexOf('type BenchmarkDetailRow ='), dialog.indexOf('function BenchmarkRunMeasurements('));

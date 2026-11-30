@@ -1,0 +1,248 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "note": "画质先用4角色人物特写：12px强格和半强度各4张，共8图16已有框。另对全32图做官方ONNX检测独立评估，8张无码对照不重打码。原图优先，只对弱响应框重打码8px、外扩0；不改变检测模型、阈值或窗口。01低步数对照，02–06参数组合，07与03完全相同验证同任务首轮复用、像素一致和耗时。像素响应不是检出率或画质。"
+  },
+  "presets": [
+    {
+      "name": "01-画质对照-5步-强度0.4-FreeU开",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-画质对照-25步-强度0.4-FreeU开",
+      "options": {
+        "steps": 25,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "03-画质对照-35步-强度0.4-FreeU开",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "04-画质对照-25步-强度0.6-FreeU开",
+      "options": {
+        "steps": 25,
+        "strength": 0.6,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "05-画质对照-35步-强度0.6-FreeU开",
+      "options": {
+        "steps": 35,
+        "strength": 0.6,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "06-画质对照-35步-强度0.4-FreeU关",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": false,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "07-同参首轮复用核验-35步-强度0.4",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

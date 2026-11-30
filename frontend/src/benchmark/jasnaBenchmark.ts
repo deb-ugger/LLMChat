@@ -68,6 +68,7 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
 export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string, signal: AbortSignal, report: (value: UnityProgress) => void,
   onImageProgress?: (value: JasnaImageProgress) => void, onStartupProgress?: (value: JasnaStartupProgress | undefined) => void): BenchmarkStepRunner {
   const wholeResults = new Map<string, Map<string, JasnaBatchOutcome>>();
+  const regionResults = new Map<string, Map<string, JasnaBatchOutcome>>();
   return async (config: BenchmarkConfig, _settings, scope, record, runId) => {
     if (!config.jasna || !runId) throw new Error("缺少 Jasna 任务配置或运行编号");
     let startup: JasnaStartupProgress | undefined;
@@ -81,7 +82,12 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     for (const flag of ["--working-directory", "--sd15-steps", "--sd15-strength", "--sd15-seed"]) delete cli[flag];
     const execution = { ...options, cli, operation: "process" as const, sameAsInput: false, fileConflict: "overwrite" as const, outdatedProgress: "start_over" as const };
     const wholeKey = JSON.stringify([base.executable, base.python, jasnaOptionsSignature({ ...execution, preprocess: { mode: "none" } })]);
-    const reuse = execution.preprocess?.mode === "hybrid" && config.jasna.reuseBaseline !== false ? wholeResults.get(wholeKey) : undefined;
+    const prep=execution.preprocess;
+    const regionKey=JSON.stringify([base.executable,base.python,jasnaOptionsSignature({...execution,preprocess:{mode:"regions",context:"regions",
+      padding:prep?.padding??96,minimumSize:prep?.minimumSize??512,feather:prep?.feather??32}}),
+      inputs.images.map(image=>[image.id,image.sourceHash,inputs.regions.get(image.id)])]);
+    const plainRegions=prep?.mode==="regions"&&prep.context!=="grid"&&!prep.smallRegionRetry&&!prep.gridRetry;
+    const reuse=config.jasna.reuseBaseline===false?undefined:prep?.mode==="hybrid"?wholeResults.get(wholeKey):plainRegions&&prep.remosaicFallback?regionResults.get(regionKey):undefined;
     const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string; imageRegions?: number[][]; baseline?: JasnaBatchOutcome }[] = [], finished = new Set<string>();
     const startedAt = new Date().toISOString(), started = performance.now();
     const saveArtifact = async (name: string, text: string) => {
@@ -151,7 +157,13 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     finally { receiving = false; startupProgress(undefined); signal.removeEventListener("abort", cancel); }
     if (!signal.aborted && (!execution.preprocess || execution.preprocess.mode === "none"))
       wholeResults.set(wholeKey, new Map([...outcomes].filter(([, value]) => !value.error && !value.skipped && !!(value.paths?.length || value.path))));
-    let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reviewImages = 0, smallRegionRetries = 0, gridRetryRegions = 0, remosaicFallbackRegions = 0;
+    if(!signal.aborted&&plainRegions) {
+      const saved=regionResults.get(regionKey)??new Map<string,JasnaBatchOutcome>();
+      for(const [id,result] of outcomes)if(!result.error&&!result.skipped&&result.paths?.length&&result.contextCrops)
+        saved.set(id,result.regionBaseline??result);
+      regionResults.set(regionKey,saved);
+    }
+    let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reusedRegions=0, reviewImages = 0, smallRegionRetries = 0, gridRetryRegions = 0, remosaicFallbackRegions = 0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);
       if (!result && signal.aborted) continue;
@@ -167,6 +179,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       if (!error) {
         changedImages += Number(result?.unchanged === false);unchangedImages += Number(result?.unchanged === true);
         changedRegions += repair?.changed ?? 0;totalRegions += repair?.total ?? 0;reusedWhole += Number(result?.baselineReused === true);
+        reusedRegions+=Number(result?.regionBaselineReused===true);
         reviewImages += Number(review);
       }
       if (!error && repair) unchangedRegions += repair.total - repair.changed;
@@ -181,7 +194,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
     await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs, throughput,
       status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, resources,
-      outcomeCounts: { changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
+      outcomeCounts: { changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, reusedRegions, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
     return { translated, failed, resources, throughput, summary: "执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
       + (totalRegions ? ` · 框内有改动 ${changedRegions}/${totalRegions} 个` : "")
@@ -189,6 +202,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       + (smallRegionRetries ? " · 小区域256补检 " + smallRegionRetries + " 框" : "")
       + (gridRetryRegions ? " · 网格v6补检 " + gridRetryRegions + " 框" : "")
       + (remosaicFallbackRegions ? " · 已有框重打码补检 " + remosaicFallbackRegions + " 框" : "")
+      + (reusedRegions ? " · 已有框首轮复用 " + reusedRegions + " 张（复用部分不计模型耗时）" : "")
       + (reviewImages ? " · 待复核 " + reviewImages + " 张" : "")
       + " · 整图复用 " + reusedWhole + " 张（复用部分不计模型耗时）" };
   };

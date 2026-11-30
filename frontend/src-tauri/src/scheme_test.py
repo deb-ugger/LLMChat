@@ -919,10 +919,33 @@ def jasna_remosaic_batch(entries, *, original_first=False, on_item=None, on_prog
             remaining=[sorted(row["index"] for row in variant["regions"] if row["changedFrac"]<=.01) for variant in report.get("repair",{}).get("variants",[])]
             indices=sorted({index for variant in remaining for index in variant})
             base={**result,**report}
+            if original_first and indices:
+                # Keep an immutable first pass: final outputs are replaced by retry merging.
+                saved_root=state/"region-baselines";saved_root.mkdir(exist_ok=True)
+                saved=[]
+                for index,path in enumerate(base["paths"]):
+                    target=saved_root/(str(list(by_id).index(identifier))+f"-{index}.png")
+                    shutil.copy2(path,target);saved.append(str(target))
+                base["regionBaseline"]={"path":saved[0],"paths":saved,"contextCrops":base["contextCrops"],"log":base.get("log","")}
             if not indices or (not original_first and not jasna_preprocess_settings(entry["profile"])["mosaicRetryExpansion"]):complete(entry,base)
             else:pending[identifier]={"entry":entry,"base":base,"remaining":remaining,"indices":indices}
         initial=[{**entry,"profile":{**entry["profile"],"preprocess":{**entry["profile"]["preprocess"],"remosaicFallback":False}}} for entry in entries] if original_first else entries
-        jasna_preprocess_batch_once(initial,on_item=first_ready,on_progress=progress("已有框原图处理" if original_first else "蒙版重新打码"))
+        fresh=[]
+        for entry in initial:
+            saved=entry["profile"].get("baseline") if original_first else None
+            if not saved:fresh.append(entry);continue
+            try:
+                paths=saved.get("paths") or ([saved["path"]] if saved.get("path") else [])
+                if len(paths)!=entry["count"] or not all(Path(path).is_file() for path in paths) or "contextCrops" not in saved:
+                    raise ValueError("复用的已有框首轮结果缺失，请关闭结果复用后重新运行")
+                targets=jasna_variant_paths(Path(entry["output"]),entry["count"])
+                for path,target in zip(paths,targets):
+                    target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,target)
+                if on_progress:on_progress(entry["id"],"使用同任务相同参数的已有框首轮结果",phase="已有框首轮复用")
+                first_ready(entry["id"],{"path":str(targets[0]),"paths":[str(path) for path in targets],"contextCrops":saved["contextCrops"],
+                    "regionBaselineReused":True,"log":"复用已有框首轮结果\n"+saved.get("log","")})
+            except Exception as error:complete(entry,{"error":str(error)})
+        if fresh:jasna_preprocess_batch_once(fresh,on_item=first_ready,on_progress=progress("已有框原图处理" if original_first else "蒙版重新打码"))
         retries=[]
         for identifier,item in pending.items():
             entry=item["entry"];settings=jasna_preprocess_settings(entry["profile"]);expansion=settings["fallbackExpansion"] if original_first else settings["mosaicRetryExpansion"]

@@ -1337,6 +1337,27 @@ class JasnaPreprocessContracts(unittest.TestCase):
                     for path in result["paths"]:np.testing.assert_array_equal(np.asarray(Image.open(path)),original)
                     self.assertEqual(result["repair"]["attempts"][0]["kind"],"region-remosaic")
 
+    def test_known_fallback_reuses_immutable_first_pass_without_reloading_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.known_fallback_profile(root);calls=[]
+            original=np.asarray(Image.open(profile["input"])).copy()
+            def official(command,cwd,**kwargs):
+                calls.append(command);inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                for path in inputs.iterdir():
+                    with Image.open(path) as image:
+                        for target in worker.jasna_variant_paths(outputs/path.name,2):image.save(target)
+                return 0,"unchanged"
+            with patch.object(worker,"run_jasna_command",side_effect=official):first=worker.jasna_batch(profile)["items"][0]
+            self.assertEqual(len(calls),2);saved=first["regionBaseline"];snapshots=[Path(path).read_bytes() for path in saved["paths"]]
+            other={**profile,"stateDirectory":str(root/"other-state"),"outputDirectory":str(root/"other-results"),"baseline":saved}
+            with patch.object(worker,"run_jasna_command",side_effect=official):second=worker.jasna_batch(other)["items"][0]
+            self.assertNotIn("error",second);self.assertTrue(second["regionBaselineReused"]);self.assertEqual(len(calls),3)
+            self.assertEqual([Path(path).read_bytes() for path in saved["paths"]],snapshots)
+            for path in second["paths"]:np.testing.assert_array_equal(np.asarray(Image.open(path)),original)
+            missing={**other,"stateDirectory":str(root/"missing-state"),"baseline":{**saved,"paths":[str(root/"absent.png")]*2}}
+            with patch.object(worker,"run_jasna_command") as run:result=worker.jasna_batch(missing)["items"][0]
+            run.assert_not_called();self.assertIn("首轮结果缺失",result["error"])
+
     def test_known_fallback_identity_and_conflicting_modes(self):
         with tempfile.TemporaryDirectory() as directory:
             profile=self.known_fallback_profile(Path(directory));identity=worker.jasna_preprocess_identity(profile)
