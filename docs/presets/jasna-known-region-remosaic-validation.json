@@ -1,0 +1,312 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "一次导入9组，24张有码参考图、48个已有框、1轮，共216次图片处理；含12px强格、8px格子、半强度各8张，不纳入无蒙版对照。所有组都使用已有框上下文、扩边96、最小256、融合32，不依赖网格候选，必须检查上轮12个无候选半强度框是否确实生成窗口。01原输入基线；02–03从原图对所有框独立重打码8/12px作同窗对照，关闭第二轮重试；04–09先处理原输入，仅对changedFrac<=1%的弱框（任一RGB通道差严格>8的像素占比）用原图临时打码8/12px，再按外扩0/16/32补检一次。弱框外扩0是不扩蒙版，仍补检；窗口完全沿用首轮，保留所有此前改动、其他蒙版与alpha。统一官方v6/阈值0.25、5步、强度0.4、种子111、FreeU开启、1变体；不切模型、不降阈值、不扩大检测窗口。逐类核对源文件、contextCrops全框覆盖、fallbackBaseline、region-remosaic记录、先前像素保留和资源平均/峰值；像素响应不是检出率或画质结论。原图优先分支为新增功能，需构建更新后导入。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "-b",
+    "images": 24,
+    "regions": 48,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-已有框补检-256原输入基线",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": false
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-已有框补检-同窗全框重打码8px",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "03-已有框补检-同窗全框重打码12px",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "remosaic",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "mosaicBlockSize": 12,
+          "mosaicRetryExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "04-已有框补检-原图优先弱框8px外扩0",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "05-已有框补检-原图优先弱框8px外扩16",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "06-已有框补检-原图优先弱框8px外扩32",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "07-已有框补检-原图优先弱框12px外扩0",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 12,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "08-已有框补检-原图优先弱框12px外扩16",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 12,
+          "fallbackExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "09-已有框补检-原图优先弱框12px外扩32",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 12,
+          "fallbackExpansion": 32
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

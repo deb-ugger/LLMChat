@@ -266,10 +266,13 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
         <p className="jasna-model-note">{settings.mode==="remosaic"?"按选定上下文裁块，对已有蒙版制作保色方块马赛克再检测重绘。弱响应可外扩蒙版重试一次，窗口不变；临时打码不计为修复。":"仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。"}</p>
         {renderGroup("图片预处理",<>
           {renderSelect("预处理方式",settings.mode==="remosaic"?"需要已有蒙版。网格上下文从未重新打码的原图扫描；先按选定窗口裁块再检测。弱响应按任一RGB通道差大于8的像素占比不超过1%判定。外扩只改变临时蒙版，沿用首轮窗口；两轮都从原图制作输入，保留已有改动。":"整图先按当前检测参数处理，再仅对未改动框逐框补检一次，仍未改动则待复核；已有改动像素保留。无已有框时只处理整图。",settings.mode,
-            [["none","原生整图"],["tiles","重叠分块"],["regions","现有区域局部补修"],["hybrid","整图优先补检"],["remosaic","蒙版区域重新打码"]],mode=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),mode:mode as typeof settings.mode,context:mode==="remosaic"?"grid":"regions"}})))}
+            [["none","原生整图"],["tiles","重叠分块"],["regions","现有区域局部补修"],["hybrid","整图优先补检"],["remosaic","蒙版区域重新打码"]],mode=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),mode:mode as typeof settings.mode,remosaicFallback:false,context:mode==="remosaic"?"grid":"regions"}})))}
           {(settings.mode==="regions"||settings.mode==="remosaic")&&renderSelect("裁块上下文",
             "网格候选从原图扫描，窗口固定扩边96、最小256；没有相交候选时保留原内容。已有框上下文按区域扩边和最小裁块设置裁剪。相同上下文可对照原输入与重新打码输入。",
-            settings.context,[["regions","已有框窗口"],["grid","网格候选窗口"]],context=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),context:context as typeof settings.context,smallRegionRetry:false,gridRetry:false}})))}
+            settings.context,[["regions","已有框窗口"],["grid","网格候选窗口"]],context=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),context:context as typeof settings.context,remosaicFallback:false,smallRegionRetry:false,gridRetry:false}})))}
+          {settings.mode==="regions"&&settings.context==="regions"&&renderSelect("弱框重打码补检",
+            "先按已有框窗口处理原图，仅对通道差大于8的像素占比不超过1%的弱响应框，使用同一窗口从原图临时打码补检一次。没有网格候选也会检查已有框。0外扩表示不扩大蒙版，仍补检；保留此前所有改动、透明通道和其他蒙版。此模式不叠加小区域或网格补检。",
+            String(settings.remosaicFallback),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),remosaicFallback:value==="true",smallRegionRetry:false,gridRetry:false}})))}
           <div className="jasna-fields">{jasnaPreprocessKeys(settings).map(key=>{
             const field=jasnaPreprocessFields[key],bounds=jasnaPreprocessBounds(key,settings),errorKey="preprocess."+key;
             return <label className="jasna-field" key={key}>{renderLabel({flag:"preprocess."+key,label:field.label,type:"integer",default:Number(settings[key]),group:"预处理",scope:"image",description:field.help,min:bounds.min,max:bounds.max})}
@@ -280,10 +283,10 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
                   setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),[key]:Math.min(bounds.max,Math.max(bounds.min,number))}}));}}/>
               {cliErrors[errorKey]&&<small className="jasna-field-error" role="alert">{cliErrors[errorKey]}</small>}</label>;
           })}</div>
-          {(settings.mode==="regions"&&settings.context==="regions"||settings.mode==="hybrid")&&renderSelect("小区域256补检",
+          {(settings.mode==="regions"&&settings.context==="regions"&&!settings.remosaicFallback||settings.mode==="hybrid")&&renderSelect("小区域256补检",
             "先按原尺度处理，仅对最长边不超过96像素、通道差大于8的变化像素占比不超过1%的已有框，再用最小256裁块补检一次。保留此前已改动像素和其他标注区域；仍无明显响应则待复核。尺寸规则不区分饰物种类。",
             String(settings.smallRegionRetry),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),smallRegionRetry:value==="true"}})))}
-          {(settings.mode==="regions"&&settings.context==="regions"||settings.mode==="hybrid")&&renderSelect("网格候选v6补检",
+          {(settings.mode==="regions"&&settings.context==="regions"&&!settings.remosaicFallback||settings.mode==="hybrid")&&renderSelect("网格候选v6补检",
             "在原尺度和小区域补检之后，扫描原图网格纹理。仅对仍弱响应且与候选相交的已有框，用扩边96、最小256的候选窗口交给官方v6（阈值0.25）确认和处理一次。保留所有此前已改动像素及其他标注区域；没有候选或仍无改动则待复核。网格纹理本身不代表检出。",
             String(settings.gridRetry),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),gridRetry:value==="true"}})))}
         </>)}

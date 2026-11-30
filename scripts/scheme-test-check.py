@@ -1271,6 +1271,81 @@ class JasnaPreprocessContracts(unittest.TestCase):
             native.assert_not_called();self.assertNotIn("error",result);self.assertTrue(result["unchanged"])
             self.assertEqual(result["contextCrops"],[]);self.assertNotIn("attempts",result["repair"])
 
+    def known_fallback_profile(self,root,expansion=0):
+        profile=self.fixed_context_profile(root,"regions",0)
+        profile["preprocess"].update(context="regions",padding=96,minimumSize=256,remosaicFallback=True,fallbackExpansion=expansion)
+        return profile
+
+    def test_known_fallback_checks_no_grid_regions_and_preserves_each_variant(self):
+        for expansion in (0,16):
+            with self.subTest(expansion=expansion),tempfile.TemporaryDirectory() as directory:
+                profile=self.known_fallback_profile(Path(directory),expansion);original=np.asarray(Image.open(profile["input"])).copy()
+                rects=[(12,12,268,268),(62,12,318,268)];calls=[];staged=[];completed=[]
+                def official(command,cwd,**kwargs):
+                    calls.append(command);inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1]);files=sorted(inputs.iterdir());self.assertEqual(len(files),2 if len(calls)==1 else 1)
+                    for part,path in enumerate(files):
+                        rect=rects[part] if len(calls)==1 else rects[0];l,t,r,b=rect
+                        with Image.open(path) as image:staged.append(np.asarray(image).copy())
+                        if len(calls)==1:np.testing.assert_array_equal(staged[-1],original[t:b,l:r])
+                        for variant,target in enumerate(worker.jasna_variant_paths(outputs/path.name,2)):
+                            picture=Image.fromarray(original[t:b,l:r].copy(),"RGBA")
+                            if len(calls)==1:
+                                if part==0:
+                                    pixel=original[124,124].copy();pixel[0]+=1;picture.putpixel((124-l,124-t),tuple(pixel))
+                                    if variant==1:picture.paste((201,202,203,120),(120-l,120-t,128-l,128-t))
+                                else:picture.paste((101,102,103,120),(176-l,126-t,184-l,134-t))
+                            else:picture.paste((230,140,90,255),(0,0,r-l,b-t))
+                            picture.save(target)
+                    return 0,"official"
+                with patch.object(worker,"jasna_grid_candidates",side_effect=AssertionError("Known masks must not be gated by grid")) as grid,patch.object(worker,"run_jasna_command",side_effect=official):
+                    result=worker.jasna_batch(profile,on_item=lambda event:completed.append(event) if event.get("result") else None)["items"][0]
+                grid.assert_not_called();self.assertNotIn("error",result);self.assertEqual(len(calls),2);self.assertEqual(len(completed),1)
+                attempt=result["repair"]["attempts"][0];self.assertEqual(attempt["kind"],"region-remosaic");self.assertEqual(attempt["regionIndices"],[0]);self.assertEqual(attempt["expansion"],expansion)
+                self.assertEqual(attempt["contextCrops"],[result["contextCrops"][0]])
+                baseline=result["repair"]["fallbackBaseline"]["variants"][0]["regions"][0]
+                self.assertGreater(baseline["meanAbs"],0);self.assertEqual(baseline["changedFrac"],0)
+                self.assertEqual(staged[0].shape,staged[-1].shape);self.assertTrue(np.any(staged[-1]!=original[12:268,12:268]))
+                for variant,path in enumerate(result["paths"]):
+                    after=np.asarray(Image.open(path));np.testing.assert_array_equal(after[:,:,3],original[:,:,3]);np.testing.assert_array_equal(after[125,125],original[125,125])
+                    expected=original[120:160,170:210].copy();expected[6:14,6:14]=[101,102,103,120]
+                    np.testing.assert_array_equal(after[120:160,170:210],expected)
+                    if variant==0:
+                        self.assertEqual(int(after[124,124,0]),int(original[124,124,0])+1);self.assertEqual(tuple(after[140,140,:3]),(230,140,90))
+                    else:np.testing.assert_array_equal(after[140,140],original[140,140])
+
+    def test_known_fallback_skips_strong_results_and_keeps_raw_results_on_failure(self):
+        for fail in (False,True):
+            with self.subTest(fail=fail),tempfile.TemporaryDirectory() as directory:
+                profile=self.known_fallback_profile(Path(directory));original=np.asarray(Image.open(profile["input"])).copy();calls=[]
+                def official(command,cwd,**kwargs):
+                    calls.append(command)
+                    if len(calls)>1:return 1,"fallback failed"
+                    inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                    for part,path in enumerate(sorted(inputs.iterdir())):
+                        l=12 if part==0 else 62
+                        with Image.open(path) as image:
+                            for target in worker.jasna_variant_paths(outputs/path.name,2):
+                                picture=image.copy()
+                                if not fail:
+                                    x=120 if part==0 else 176;y=120 if part==0 else 126;picture.paste((201,202,203,120),(x-l,y-12,x-l+8,y-12+8))
+                                picture.save(target)
+                    return 0,"raw"
+                with patch.object(worker,"run_jasna_command",side_effect=official),patch.object(worker,"jasna_grid_candidates",side_effect=AssertionError("no grid gate")):
+                    result=worker.jasna_batch(profile)["items"][0]
+                self.assertEqual(len(calls),2 if fail else 1);self.assertEqual("error" in result,fail)
+                if fail:
+                    for path in result["paths"]:np.testing.assert_array_equal(np.asarray(Image.open(path)),original)
+                    self.assertEqual(result["repair"]["attempts"][0]["kind"],"region-remosaic")
+
+    def test_known_fallback_identity_and_conflicting_modes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile=self.known_fallback_profile(Path(directory));identity=worker.jasna_preprocess_identity(profile)
+            self.assertEqual(identity["version"],6);self.assertEqual(identity["fallbackExpansion"],0)
+            raw={**profile,"preprocess":{**profile["preprocess"],"remosaicFallback":False}}
+            self.assertEqual(worker.jasna_preprocess_identity(raw)["version"],2)
+            for change in ({"context":"grid"},{"mode":"remosaic"},{"gridRetry":True},{"smallRegionRetry":True},{"remosaicFallback":"true"},{"fallbackExpansion":129}):
+                with self.subTest(change=change),self.assertRaises(ValueError):worker.jasna_preprocess_settings({**profile,"preprocess":{**profile["preprocess"],**change}})
+
     def remosaic_profile(self,root):
         profile=self.profile(root,"remosaic")
         y,x=np.indices((300,400));pixels=np.stack(((x*3)%256,(y*5)%256,((x+y)*7)%256,np.full_like(x,120)),axis=2).astype(np.uint8)

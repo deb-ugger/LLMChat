@@ -151,7 +151,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     finally { receiving = false; startupProgress(undefined); signal.removeEventListener("abort", cancel); }
     if (!signal.aborted && (!execution.preprocess || execution.preprocess.mode === "none"))
       wholeResults.set(wholeKey, new Map([...outcomes].filter(([, value]) => !value.error && !value.skipped && !!(value.paths?.length || value.path))));
-    let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reviewImages = 0, smallRegionRetries = 0, gridRetryRegions = 0;
+    let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reviewImages = 0, smallRegionRetries = 0, gridRetryRegions = 0, remosaicFallbackRegions = 0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);
       if (!result && signal.aborted) continue;
@@ -161,6 +161,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       const repair=result?.repair;
       smallRegionRetries += repair?.attempts?.filter(attempt=>attempt.kind==="small-region").reduce((sum,attempt)=>sum+attempt.regionIndices.length,0) ?? 0;
       gridRetryRegions += repair?.attempts?.filter(attempt=>attempt.kind==="grid-v6").reduce((sum,attempt)=>sum+attempt.regionIndices.length,0) ?? 0;
+      remosaicFallbackRegions += repair?.attempts?.filter(attempt=>attempt.kind==="region-remosaic").reduce((sum,attempt)=>sum+attempt.regionIndices.length,0) ?? 0;
       const clean = inputs.cleanIds?.has(image.id);
       const review = clean ? result?.unchanged !== true : !!repair || result?.unchanged === true;
       if (!error) {
@@ -180,13 +181,14 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
     await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs, throughput,
       status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, resources,
-      outcomeCounts: { changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, smallRegionRetries, gridRetryRegions }, results: Object.fromEntries(outcomes) }, null, 2));
+      outcomeCounts: { changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
     return { translated, failed, resources, throughput, summary: "执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
       + (totalRegions ? ` · 框内有改动 ${changedRegions}/${totalRegions} 个` : "")
       + (unchangedRegions ? " · 未改动框 " + unchangedRegions + " 个" : "")
       + (smallRegionRetries ? " · 小区域256补检 " + smallRegionRetries + " 框" : "")
       + (gridRetryRegions ? " · 网格v6补检 " + gridRetryRegions + " 框" : "")
+      + (remosaicFallbackRegions ? " · 已有框重打码补检 " + remosaicFallbackRegions + " 框" : "")
       + (reviewImages ? " · 待复核 " + reviewImages + " 张" : "")
       + " · 整图复用 " + reusedWhole + " 张（复用部分不计模型耗时）" };
   };

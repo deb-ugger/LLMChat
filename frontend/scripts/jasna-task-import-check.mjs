@@ -88,3 +88,15 @@ for(const index of [9,11])assert.deepEqual({...batchPresets[index].options,cli:{
 for(const index of [10,12])assert.deepEqual({...batchPresets[index].options,cli:{...batchPresets[index].options.cli,'--detection-model':'rfdetr-v6'}},batchPresets[4].options);
 assert.ok(batchPresets.every(p=>p.options.steps===5&&p.options.strength===.4&&p.options.seed===111&&p.options.cli['--detection-score-threshold']==='0.25'&&p.options.cli['--sd15-variants']==='1'));
 console.log('Batch validation: 13 distinct configurations, 24 masked images/48 boxes, 8 samples per difficulty, paired controls');
+
+const knownPlan=readFileSync(new URL('../../docs/presets/jasna-known-region-remosaic-validation.json',import.meta.url),'utf8');
+const knownPresets=readJasnaPresetFile(JSON.parse(knownPlan));assert.equal(knownPresets.length,9);
+const knownSelection=readJasnaSampleSelection(knownPlan);const knownSamples=await resolveJasnaTaskSamples(knownSelection,async()=>data);
+assert.equal(knownSamples.paths.length,24);assert.equal(knownSamples.regions,48);assert.equal(knownSelection.rounds,1);assert.deepEqual(knownSamples.paths,batchSamples.paths);
+assert.equal(new Set(knownPresets.map(p=>jasnaOptionsSignature(p.options))).size,9);
+assert.ok(knownPresets.every(p=>p.options.preprocess.context==='regions'&&p.options.preprocess.minimumSize===256&&p.options.preprocess.padding===96&&p.options.preprocess.feather===32));
+assert.ok(knownPresets.every(p=>p.options.steps===5&&p.options.strength===.4&&p.options.seed===111&&p.options.cli['--detection-model']==='rfdetr-v6'&&p.options.cli['--detection-score-threshold']==='0.25'));
+assert.deepEqual(knownPresets.slice(1,3).map(p=>[p.options.preprocess.mode,p.options.preprocess.mosaicBlockSize,p.options.preprocess.mosaicRetryExpansion]),[['remosaic',8,0],['remosaic',12,0]]);
+assert.deepEqual(knownPresets.slice(3).map(p=>[p.options.preprocess.mosaicBlockSize,p.options.preprocess.fallbackExpansion]),[[8,0],[8,16],[8,32],[12,0],[12,16],[12,32]]);
+for(const preset of knownPresets.slice(3))assert.deepEqual(preset.options,{...knownPresets[0].options,preprocess:{...knownPresets[0].options.preprocess,remosaicFallback:true,mosaicBlockSize:preset.options.preprocess.mosaicBlockSize,fallbackExpansion:preset.options.preprocess.fallbackExpansion}});
+console.log('Known-region validation: nine distinct configurations, all 24 masked images/48 boxes, no candidate gate');

@@ -493,11 +493,18 @@ def jasna_preprocess_settings(profile):
     if mode=="none": return value
     context=raw.get("context","grid" if mode=="remosaic" else "regions")
     if context not in ("regions","grid") or context=="grid" and mode not in ("regions","remosaic"):raise ValueError("请选择区域或网格候选上下文")
+    fallback=raw.get("remosaicFallback",False)
+    if not isinstance(fallback,bool):raise ValueError("弱框重打码补检需为布尔值")
+    if fallback:
+        if mode!="regions" or context!="regions" or raw.get("smallRegionRetry") or raw.get("gridRetry"):
+            raise ValueError("弱框重打码补检使用已有框窗口，不能叠加小区域或网格补检")
+        value["remosaicFallback"]=True
     if context=="grid" or mode=="remosaic":value["context"]=context
-    defaults={"tileSize":1024,"overlap":128,"padding":96,"minimumSize":512,"feather":32,"mosaicBlockSize":8,"mosaicRetryExpansion":16}
-    bounds={"tileSize":(256,2048),"overlap":(0,1024),"padding":(0,512),"minimumSize":(256,2048),"feather":(0,128),"mosaicBlockSize":(2,128),"mosaicRetryExpansion":(0,128)}
+    defaults={"tileSize":1024,"overlap":128,"padding":96,"minimumSize":512,"feather":32,"mosaicBlockSize":8,"mosaicRetryExpansion":16,"fallbackExpansion":0}
+    bounds={"tileSize":(256,2048),"overlap":(0,1024),"padding":(0,512),"minimumSize":(256,2048),"feather":(0,128),"mosaicBlockSize":(2,128),"mosaicRetryExpansion":(0,128),"fallbackExpansion":(0,128)}
     keys=("tileSize","overlap","feather") if mode=="tiles" else ("feather",) if context=="grid" else ("padding","minimumSize","feather")
     if mode=="remosaic":keys=(*keys,"mosaicBlockSize","mosaicRetryExpansion")
+    if fallback:keys=(*keys,"mosaicBlockSize","fallbackExpansion")
     for key in keys:
         try:
             number=float(raw.get(key,defaults[key]))
@@ -522,6 +529,7 @@ def jasna_preprocess_identity(profile):
     if value.get("gridRetry"):value["version"]=5 if value["mode"]=="hybrid" else 4
     if value["mode"]=="regions" and value.get("context")=="grid":value["version"]=5
     if value["mode"]=="remosaic":value["version"]=2
+    if value.get("remosaicFallback"):value["version"]=6
     if value["mode"] in ("regions","hybrid","remosaic"): value["regions"]=profile.get("imageRegions",[])
     return value
 
@@ -893,7 +901,7 @@ def jasna_grid_retry_batch(entries, *, on_item=None, on_progress=None):
     return outcomes
 
 
-def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
+def jasna_remosaic_batch(entries, *, original_first=False, on_item=None, on_progress=None):
     """Weak-response retry changes temporary masks, keeping the first pass context windows."""
     state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
     outcomes={};pending={};by_id={entry["id"]:entry for entry in entries}
@@ -911,12 +919,13 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
             remaining=[sorted(row["index"] for row in variant["regions"] if row["changedFrac"]<=.01) for variant in report.get("repair",{}).get("variants",[])]
             indices=sorted({index for variant in remaining for index in variant})
             base={**result,**report}
-            if not indices or not jasna_preprocess_settings(entry["profile"])["mosaicRetryExpansion"]:complete(entry,base)
+            if not indices or (not original_first and not jasna_preprocess_settings(entry["profile"])["mosaicRetryExpansion"]):complete(entry,base)
             else:pending[identifier]={"entry":entry,"base":base,"remaining":remaining,"indices":indices}
-        jasna_preprocess_batch_once(entries,on_item=first_ready,on_progress=progress("蒙版重新打码"))
+        initial=[{**entry,"profile":{**entry["profile"],"preprocess":{**entry["profile"]["preprocess"],"remosaicFallback":False}}} for entry in entries] if original_first else entries
+        jasna_preprocess_batch_once(initial,on_item=first_ready,on_progress=progress("已有框原图处理" if original_first else "蒙版重新打码"))
         retries=[]
         for identifier,item in pending.items():
-            entry=item["entry"];settings=jasna_preprocess_settings(entry["profile"]);expansion=settings["mosaicRetryExpansion"]
+            entry=item["entry"];settings=jasna_preprocess_settings(entry["profile"]);expansion=settings["fallbackExpansion"] if original_first else settings["mosaicRetryExpansion"]
             with Image.open(entry["input"]) as image:width,height=ImageOps.exif_transpose(image).size
             original=jasna_region_boxes((width,height),entry["profile"].get("imageRegions",[]))
             boxes=[[max(0,l-expansion),max(0,t-expansion),min(width,r+expansion),min(height,b+expansion)]
@@ -925,11 +934,15 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
             if not plan:
                 complete(entry,item["base"]);continue
             item["retryCrops"]=plan
-            retries.append({**entry,"output":str(root/(str(list(by_id).index(identifier))+".png")),"cropPlan":plan,"mosaicRegions":boxes})
+            retry_profile={**entry["profile"],"preprocess":{**entry["profile"]["preprocess"],"mode":"remosaic","context":"regions",
+                "remosaicFallback":False,"smallRegionRetry":False,"gridRetry":False,"mosaicRetryExpansion":0}} if original_first else entry["profile"]
+            retries.append({**entry,"profile":retry_profile,"output":str(root/(str(list(by_id).index(identifier))+".png")),"cropPlan":plan,"mosaicRegions":boxes})
+        retry_started=time.monotonic()
         def retry_ready(identifier,result):
-            item=pending[identifier];entry=item["entry"];base=item["base"]
-            expansion=jasna_preprocess_settings(entry["profile"])["mosaicRetryExpansion"]
-            final={**base,"log":base.get("log","")+"\n外扩重新打码补检：\n"+result.get("log","")}
+            item=pending[identifier];entry=item["entry"];base=item["base"];settings=jasna_preprocess_settings(entry["profile"])
+            expansion=settings["fallbackExpansion"] if original_first else settings["mosaicRetryExpansion"]
+            stage="已有框弱响应重打码补检" if original_first else "外扩重新打码补检"
+            final={**base,"log":base.get("log","")+"\n"+stage+"：\n"+result.get("log","")}
             staged=[]
             try:
                 if result.get("error"):raise RuntimeError(result["error"])
@@ -942,13 +955,14 @@ def jasna_remosaic_batch(entries, *, on_item=None, on_progress=None):
                     finally:merged.close()
                 for temporary,target in staged:temporary.replace(target)
                 final.update(jasna_output_report(entry["profile"],base["paths"]))
-            except Exception as error:final["error"]="外扩重新打码补检失败："+str(error)
+            except Exception as error:final["error"]=stage+"失败，保留此前结果："+str(error)
             finally:
                 for temporary,_ in staged:temporary.unlink(missing_ok=True)
-            if "repair" in final:final["repair"]={**final["repair"],"remosaicBaseline":base.get("repair"),"baselinePreserved":True,
-                "attempts":[{"kind":"remosaic-expanded","expansion":expansion,"regionIndices":item["indices"],"contextCrops":item["retryCrops"],"error":final.get("error")}]}
+            if "repair" in final:final["repair"]={**final["repair"],("fallbackBaseline" if original_first else "remosaicBaseline"):base.get("repair"),"baselinePreserved":True,
+                "phaseTimings":{**base.get("repair",{}).get("phaseTimings",{}),"remosaicMs":round((time.monotonic()-retry_started)*1000)},
+                "attempts":[{"kind":"region-remosaic" if original_first else "remosaic-expanded","blockSize":settings["mosaicBlockSize"],"expansion":expansion,"regionIndices":item["indices"],"contextCrops":item["retryCrops"],"error":final.get("error")}]}
             complete(entry,final)
-        if retries:jasna_preprocess_batch_once(retries,on_item=retry_ready,on_progress=progress("外扩重新打码补检"))
+        if retries:jasna_preprocess_batch_once(retries,on_item=retry_ready,on_progress=progress("已有框弱响应重打码补检" if original_first else "外扩重新打码补检"))
     return outcomes
 
 
@@ -1105,6 +1119,8 @@ def jasna_small_region_batch(entries, *, on_item=None, on_progress=None):
 
 
 def jasna_preprocess_batch(entries, *, on_item=None, on_progress=None):
+    if any(jasna_preprocess_settings(entry["profile"]).get("remosaicFallback") for entry in entries):
+        return jasna_remosaic_batch(entries,original_first=True,on_item=on_item,on_progress=on_progress)
     if any(jasna_preprocess_settings(entry["profile"]).get("gridRetry") for entry in entries):
         return jasna_grid_retry_batch(entries,on_item=on_item,on_progress=on_progress)
     if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="remosaic":

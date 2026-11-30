@@ -43,3 +43,10 @@ assert.equal(api.validateJasnaPreprocess({mode:'regions',context:'bad'}).key,'co
 assert.equal(api.validateJasnaPreprocess({mode:'hybrid',context:'grid'}).key,'context');
 assert.equal(api.jasnaEffectivePreprocess({mode:'regions',context:'grid',gridRetry:true,smallRegionRetry:true}).gridRetry,undefined);
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',context:'grid'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',context:'regions'}}));
+
+const fallback={mode:'regions',context:'regions',padding:96,minimumSize:256,feather:32,remosaicFallback:true,mosaicBlockSize:8,fallbackExpansion:0};
+assert.equal(api.validateJasnaPreprocess(fallback),undefined);
+assert.deepEqual(api.jasnaEffectivePreprocess(fallback),{mode:'regions',version:6,remosaicFallback:true,padding:96,minimumSize:256,feather:32,mosaicBlockSize:8,fallbackExpansion:0});
+for(const change of [{context:'grid'},{mode:'remosaic'},{gridRetry:true},{smallRegionRetry:true},{remosaicFallback:'true'},{fallbackExpansion:129}])assert.ok(api.validateJasnaPreprocess({...fallback,...change}));
+assert.equal(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:{remosaicFallback:false}}));
+assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:fallback}),api.jasnaOptionsSignature({...options,preprocess:{...fallback,fallbackExpansion:16}}));
