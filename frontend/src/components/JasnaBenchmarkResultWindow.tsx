@@ -187,24 +187,45 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
       </div></header>
       {focusedResult&&<div className="jasna-comparison-focus">{overviewButton}<span>当前查看：{focusedResult.run.label}{focusedCell?.problem?" · "+focusedCell.issue:""}</span>
         <button type="button" className="unity-btn" onClick={()=>{setFocused(undefined);setConfiguration(undefined);}}>显示本图全部配置</button></div>}
-      {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时"><header><strong>{configuration.run.label} · 第 {configuration.run.round} 轮</strong><button type="button" className="jasna-result-nav-icon jasna-result-nav-comparison" aria-label="返回对照" data-tooltip="返回图片对照" onClick={()=>setConfiguration(undefined)}>
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 4-5 5 5 5M4 9h11a5 5 0 0 1 0 10h-3"/></svg>
-      </button></header>
-        {configuration.error&&<p className="jasna-region-error" role="alert">当前图片：{configuration.error}</p>}
-        <p>状态 {configuration.run.status} · 整轮耗时 {gameDuration(configuration.run.performance.elapsedMs)} · 完成 {configuration.run.translated}/{configuration.run.selected}</p>
-        {repair&&<section aria-label="逐框变化记录"><p>{jasnaRepairSummary(repair,variant?.index)}。像素变化不代表修复完成。meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。</p>
-          {variant&&<><table style={{width:"100%",borderSpacing:"12px 6px",textAlign:"left",fontVariantNumeric:"tabular-nums"}}><caption style={{textAlign:"left"}}>当前结果的已有红框</caption><thead><tr><th>框</th><th>可见非零像素</th><th>changedFrac（差 &gt; 8）</th><th>meanAbs</th><th>状态</th></tr></thead>
-            <tbody>{variant.regions.map(region=>{
-              const measured=configurationPixels?.[region.index],fraction=measured?.changedFrac??region.changedFrac,mean=measured?.meanAbs??region.meanAbs;
-              const changed=mean===undefined?region.state!=="unchanged":mean!==0||(fraction??0)!==0;
-              return <tr key={region.index}><td title={"原框："+region.box.join(", ")+(region.crop?"；裁块："+region.crop.join(", "):"")}>{region.index+1}</td><td>{region.changedPixels}/{region.pixels}</td>
-              <td>{fraction===undefined?"未记录":(fraction?(fraction*100).toPrecision(4):"0")+"%"}</td><td>{mean===undefined?"未记录":mean?mean.toPrecision(6):"0"}</td><td>{changed?"有改动 · 待复核":"未改动 · 待复核"}</td></tr>;
-            })}</tbody></table>
-            <p className="hint">框外改动 {variant.outsideChangedPixels} 像素（包含融合过渡带）。</p></>}
-          {repair.phaseTimings&&<p className="hint">整批阶段耗时：{[["整图",repair.phaseTimings.wholeMs],["逐框",repair.phaseTimings.retryMs],["低阈值",repair.phaseTimings.lowThresholdMs]].filter(([,value])=>value!==undefined).map(([label,value])=>label+" "+(Number(value)/1000).toFixed(2)+" 秒").join(" · ")}</p>}
-        </section>}
-        {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
-        {configuration.outcome?.log&&<details><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
+      {configuration?<section className="jasna-comparison-configuration" aria-label="配置与耗时">
+        <header className="jasna-comparison-configuration-head">
+          <div className="jasna-comparison-configuration-title">
+            <h2 title={configuration.run.label}>{configuration.run.label}</h2>
+            <span className="hint">第 {configuration.run.round} 轮</span>
+          </div>
+          <button type="button" className="jasna-comparison-configuration-back" aria-label="返回对照" data-tooltip="返回图片对照" onClick={()=>setConfiguration(undefined)}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><rect x="4" y="5" width="7" height="14" rx="1.5"/><rect x="13" y="5" width="7" height="14" rx="1.5"/></svg>
+            <span>返回对照</span>
+          </button>
+        </header>
+        <section className="jasna-comparison-outcome" aria-label="逐框变化记录">
+          {configuration.error&&<p className="jasna-region-error" role="alert">当前图片：{configuration.error}</p>}
+          <dl className="jasna-comparison-outcome-stats">
+            <div><dt>状态</dt><dd>{configuration.run.status}</dd></div>
+            <div><dt>整轮耗时</dt><dd>{gameDuration(configuration.run.performance.elapsedMs)}</dd></div>
+            <div><dt>完成</dt><dd>{configuration.run.translated}/{configuration.run.selected}</dd></div>
+            {repair&&<div><dt>本图改动</dt><dd>{jasnaRepairSummary(repair,variant?.index)}</dd></div>}
+          </dl>
+          {repair&&variant&&<><p className="jasna-comparison-outcome-caption">当前结果的已有红框</p>
+            <div className="jasna-comparison-table-wrap"><table className="jasna-region-table">
+              <thead><tr><th scope="col">框</th><th scope="col">可见非零像素</th><th scope="col">changedFrac（差 &gt; 8）</th><th scope="col">meanAbs</th><th scope="col">状态</th></tr></thead>
+              <tbody>{variant.regions.map(region=>{
+                const measured=configurationPixels?.[region.index],fraction=measured?.changedFrac??region.changedFrac,mean=measured?.meanAbs??region.meanAbs;
+                const changed=mean===undefined?region.state!=="unchanged":mean!==0||(fraction??0)!==0;
+                return <tr key={region.index} data-changed={changed?"true":"false"}><th scope="row" title={"原框："+region.box.join(", ")+(region.crop?"；裁块："+region.crop.join(", "):"")}>{region.index+1}</th><td>{region.changedPixels}/{region.pixels}</td>
+                  <td>{fraction===undefined?"未记录":(fraction?(fraction*100).toPrecision(4):"0")+"%"}</td><td>{mean===undefined?"未记录":mean?mean.toPrecision(6):"0"}</td>
+                  <td data-tone={changed?"changed":"unchanged"}>{changed?"有改动 · 待复核":"未改动 · 待复核"}</td></tr>;
+              })}</tbody>
+            </table></div>
+            <p className="hint jasna-comparison-outcome-foot">框外改动 {variant.outsideChangedPixels} 像素（包含融合过渡带）。{repair.phaseTimings&&[["整图",repair.phaseTimings.wholeMs],["逐框",repair.phaseTimings.retryMs],["低阈值",repair.phaseTimings.lowThresholdMs]].filter(([,value])=>value!==undefined).map(([label,value])=>label+" "+(Number(value)/1000).toFixed(2)+" 秒").join(" · ")}</p></>}
+          {repair&&!variant&&<p className="hint">本条记录没有逐框表。像素变化不代表修复完成。</p>}
+          {repair&&<details className="jasna-comparison-metrics-note"><summary>指标含义</summary><p>meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。像素变化不代表修复完成。</p></details>}
+        </section>
+        <div className="jasna-comparison-configuration-split" role="separator"><span>历史配置</span></div>
+        <section className="jasna-comparison-history" aria-label="历史配置">
+          {config?.jasna?<JasnaConfigurationPanel options={config.jasna.options} config={config.jasna.config} imageOnly readOnly view={view} tab={tab} setView={setView} setTab={setTab}/>:<p className="hint">这条记录没有配置快照。</p>}
+        </section>
+        {configuration.outcome?.log&&<details className="jasna-comparison-log"><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
       </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
         <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks} onRevealMasks={()=>setShowMasks(true)}/>
         {displayedResults.map(result=><ComparisonPicture key={result.id} title={result.run.label} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)} onRevealMasks={()=>setShowMasks(true)} status={result.outcome?.status??result.run.status}

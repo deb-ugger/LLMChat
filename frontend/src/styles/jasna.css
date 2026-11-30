@@ -147,8 +147,16 @@
 .jasna-preset-bar label { display:flex; align-items:center; gap:6px; }
 .jasna-preset-bar select { width:180px; }
 .jasna-preset-bar>input { width:160px; }
-.jasna-view-bar { display:flex; align-items:center; gap:5px; margin:6px 0; }
-.jasna-view-bar .unity-btn[aria-pressed=true], .jasna-candidates .unity-btn[aria-pressed=true] { background:var(--text); color:var(--bg-panel); }
+.jasna-view-bar { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:6px 0; padding:3px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-muted); }
+.jasna-view-level { min-block-size:28px; padding:4px 11px; border:1px solid transparent; background:transparent; color:var(--text); font:inherit; font-size:var(--fs-caption); line-height:1.2; cursor:pointer; }
+.jasna-view-level:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
+.jasna-view-level[data-level="simple"] { border-radius:999px; border-color:color-mix(in srgb,var(--border-strong) 65%,transparent); background:color-mix(in srgb,var(--bg-panel) 60%,transparent); }
+.jasna-view-level[data-level="simple"][aria-pressed="true"] { border-color:var(--border-strong); background:var(--bg-panel); box-shadow:0 1px 0 color-mix(in srgb,var(--text) 6%,transparent); font-weight:600; }
+.jasna-view-level[data-level="advanced"] { border-radius:var(--radius-sm); border-color:var(--border); background:transparent; }
+.jasna-view-level[data-level="advanced"][aria-pressed="true"] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,var(--bg-panel)); color:var(--accent); font-weight:600; }
+.jasna-view-level[data-level="expert"] { border-radius:2px; border-color:color-mix(in srgb,var(--text) 18%,var(--border)); font-family:var(--font-mono,ui-monospace,Consolas,monospace); letter-spacing:.02em; }
+.jasna-view-level[data-level="expert"][aria-pressed="true"] { border-color:var(--text); background:var(--text); color:var(--bg-panel); }
+.jasna-candidates .unity-btn[aria-pressed=true] { background:var(--text); color:var(--bg-panel); }
 .jasna-decision-backdrop, .jasna-image-backdrop { position:fixed; inset:0; z-index:11000; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,.45); }
 .jasna-decision { width:min(480px,100%); max-height:90vh; overflow:auto; padding:20px; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--bg-panel); color:var(--text); }
 .jasna-decision h3 { margin:0; }
