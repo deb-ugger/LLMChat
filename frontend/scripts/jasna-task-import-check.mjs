@@ -32,3 +32,10 @@ assert.equal(readJasnaSampleSelection('{"presets":[]}'),undefined);
 for(const patch of [{rounds:0},{rounds:101},{images:1.5},{regions:-1},{nameFilter:''},{dataset:'E:/wrong.json'}])
   assert.throws(()=>readJasnaSampleSelection(JSON.stringify({sampleSelection:{...selection,...patch}})),/无效/);
 console.log('Jasna task import checks passed: exact reference-character subset, 16 images/regions and invalid selection rejection');
+
+const retryPlan=readFileSync(new URL('../../docs/presets/jasna-small-region-retry-validation.json',import.meta.url),'utf8');
+const retryPresets=readJasnaPresetFile(JSON.parse(retryPlan));assert.equal(retryPresets.length,2);
+const retrySelection=readJasnaSampleSelection(retryPlan);const retrySamples=await resolveJasnaTaskSamples(retrySelection,async()=>data);
+assert.equal(retrySamples.paths.length,16);assert.equal(retrySamples.regions,16);assert.equal(retrySelection.rounds,1);
+assert.deepEqual({...retryPresets[0].options,preprocess:{...retryPresets[0].options.preprocess,smallRegionRetry:true}},retryPresets[1].options);
+assert.equal(retryPresets[0].options.preprocess.minimumSize,512);assert.equal(retryPresets[0].options.preprocess.smallRegionRetry,false);

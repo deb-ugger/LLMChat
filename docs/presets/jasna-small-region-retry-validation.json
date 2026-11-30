@@ -1,0 +1,72 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "16张原参考样本：8张强马赛克、8张无码对照，共16个真值框，1轮。两组仅小区域256补检开关不同。先原尺度512，仅对最长边≤96、RGB通道差>8的像素占比≤1%的已有框追加256；保护已改动像素及其他区域。检查发饰是否增加有效响应，并确认其他框像素与基线一致。像素变化不代表检出或修复完成，正式程序需包含此补检功能。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "ref-detect-",
+    "images": 16,
+    "regions": 16,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-小区域补检-原尺度512基线",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": false
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "02-小区域补检-原尺度512追加256",
+      "options": {
+        "steps": 5,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "padding": 96,
+          "minimumSize": 512,
+          "feather": 32,
+          "smallRegionRetry": true
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": true,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

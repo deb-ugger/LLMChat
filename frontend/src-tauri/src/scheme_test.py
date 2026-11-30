@@ -476,6 +476,8 @@ def jasna_preprocess_settings(profile):
         value[key]=int(number)
     if mode=="tiles" and (value["overlap"]*2>value["tileSize"] or value["feather"]*2>value["overlap"]):
         raise ValueError("重叠宽度不能超过分块尺寸的一半，融合宽度不能超过重叠宽度的一半")
+    if not isinstance(raw.get("smallRegionRetry",False),bool):raise ValueError("小区域补检需为布尔值")
+    if raw.get("smallRegionRetry") and mode in ("regions","hybrid"):value["smallRegionRetry"]=True
     if raw.get("centered") is True and mode=="regions":value["centered"]=True
     return value
 
@@ -483,7 +485,7 @@ def jasna_preprocess_settings(profile):
 def jasna_preprocess_identity(profile):
     value=jasna_preprocess_settings(profile)
     if value["mode"]=="none": return None
-    value["version"]=3 if value["mode"]=="hybrid" else 2 if value["mode"]=="regions" else 1
+    value["version"]=(4 if value.get("smallRegionRetry") else 3) if value["mode"]=="hybrid" else (3 if value.get("smallRegionRetry") else 2) if value["mode"]=="regions" else 1
     if value["mode"] in ("regions","hybrid"): value["regions"]=profile.get("imageRegions",[])
     return value
 
@@ -715,7 +717,7 @@ def jasna_hybrid_batch(entries, *, on_item=None, on_progress=None):
             indices=sorted({index for variant in item["remaining"] for index in variant})
             item["attempts"].append({"threshold":float(value) if value is not None else None,"regionIndices":indices,"centered":False})
             emit("status",Path(entry["input"]).name+" · 逐框补检，仅处理框 "+", ".join(str(i+1) for i in indices),sys.__stdout__)
-            profile={**entry["profile"],"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions","centered":False},
+            profile={**entry["profile"],"preprocess":{**entry["profile"].get("preprocess",{}),"mode":"regions","centered":False,"smallRegionRetry":False},
                      "imageRegions":[entry["profile"]["imageRegions"][index] for index in indices]}
             phase_entries.append({**entry,"profile":profile,"output":str(root/"retry"/(str(len(phase_entries))+".png"))})
         def retry_ready(identifier,result):
@@ -739,7 +741,83 @@ def jasna_hybrid_batch(entries, *, on_item=None, on_progress=None):
     return outcomes
 
 
+def jasna_small_region_batch(entries, *, on_item=None, on_progress=None):
+    """Append one smaller-context attempt for weak small regions, never replacing prior changes."""
+    outcomes={};pending={};by_id={entry["id"]:entry for entry in entries}
+    def complete(identifier,result):
+        outcomes[identifier]=result
+        if on_item:on_item(identifier,result)
+    def baseline_ready(identifier,result):
+        if result.get("error"):complete(identifier,result);return
+        entry=by_id[identifier];profile=entry["profile"];settings=jasna_preprocess_settings(profile)
+        try:
+            paths=result["paths"];report=jasna_output_report(profile,paths)
+            with Image.open(entry["input"]) as image:size=ImageOps.exif_transpose(image).size
+            boxes=jasna_region_boxes(size,profile.get("imageRegions",[]))
+            normal=jasna_preprocess_rectangles(size,{**settings,"mode":"regions"},boxes)
+            smaller=jasna_preprocess_rectangles(size,{**settings,"mode":"regions","minimumSize":256},boxes)
+            remaining=[[row["index"] for row in variant["regions"]
+                        if max(boxes[row["index"]][2]-boxes[row["index"]][0],boxes[row["index"]][3]-boxes[row["index"]][1])<=96
+                        and row["changedFrac"]<=.01 and normal[row["index"]]!=smaller[row["index"]]]
+                       for variant in report.get("repair",{}).get("variants",[])]
+            indices=sorted({index for variant in remaining for index in variant}) if settings.get("smallRegionRetry") else []
+            if not indices:
+                if result.get("repair") and report.get("repair"):report["repair"]={**result["repair"],**report["repair"]}
+                complete(identifier,{**result,**report});return
+            pending[identifier]={"entry":entry,"base":result,"report":report,"remaining":remaining,"indices":indices}
+        except Exception as error:complete(identifier,{**result,"error":str(error)})
+    jasna_preprocess_batch_once(entries,on_item=baseline_ready,on_progress=on_progress)
+    if not pending:return outcomes
+    state=jasna_state_directory(entries[0]["profile"]);state.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="small-region-",dir=state) as directory:
+        root=Path(directory);retry_entries=[]
+        for identifier,item in pending.items():
+            entry=item["entry"];profile=entry["profile"]
+            retry_entries.append({**entry,"output":str(root/(str(len(retry_entries))+".png")),"profile":{**profile,
+                "preprocess":{**profile["preprocess"],"mode":"regions","minimumSize":256,"smallRegionRetry":False},
+                "imageRegions":[profile["imageRegions"][index] for index in item["indices"]]}})
+            emit("status",Path(entry["input"]).name+" · 小区域256补检，框 "+", ".join(str(index+1) for index in item["indices"]),sys.__stdout__)
+        started=time.monotonic()
+        def retry_ready(identifier,result):
+            item=pending[identifier];entry=item["entry"];base=item["base"];paths=base["paths"]
+            final={**base,"log":base.get("log","")+"\n小区域256补检：\n"+result.get("log","")}
+            attempt={"kind":"small-region","minimumSize":256,"regionIndices":item["indices"],"error":result.get("error")}
+            staged=[]
+            try:
+                if result.get("error"):raise RuntimeError(result["error"])
+                if len(result["paths"])!=len(paths):raise ValueError("小区域补检结果变体数量不一致")
+                for variant,(before,after) in enumerate(zip(paths,result["paths"])):
+                    merged=jasna_merge_retry(entry["input"],before,after,entry["profile"].get("imageRegions",[]),item["remaining"][variant],
+                                             jasna_preprocess_settings(entry["profile"])["feather"])
+                    target=Path(before);temporary=target.with_name("."+target.name+"."+uuid.uuid4().hex+".tmp")
+                    staged.append((temporary,target))
+                    try:merged.save(temporary,"PNG")
+                    finally:merged.close()
+                for temporary,target in staged:temporary.replace(target)
+                final.update(jasna_output_report(entry["profile"],paths))
+            except Exception as error:
+                final["error"]="小区域补检失败，保留此前结果："+str(error);attempt["error"]=str(error)
+            finally:
+                for temporary,target in staged:temporary.unlink(missing_ok=True)
+            previous=base.get("repair",{})
+            if "repair" in final:
+                final["repair"]={**previous,**final["repair"],"attempts":[*previous.get("attempts",[]),attempt],
+                                 "smallRegionBaseline":item["report"].get("repair"),"baselinePreserved":True,
+                                 "phaseTimings":{**previous.get("phaseTimings",{}),"smallRegionMs":round((time.monotonic()-started)*1000)}}
+            complete(identifier,final)
+        def progress(identifier,detail,**values):
+            if on_progress:on_progress(identifier,detail,**{**values,"phase":"小区域256补检"})
+        jasna_preprocess_batch_once(retry_entries,on_item=retry_ready,on_progress=progress)
+    return outcomes
+
+
 def jasna_preprocess_batch(entries, *, on_item=None, on_progress=None):
+    if any(jasna_preprocess_settings(entry["profile"]).get("smallRegionRetry") for entry in entries):
+        return jasna_small_region_batch(entries,on_item=on_item,on_progress=on_progress)
+    return jasna_preprocess_batch_once(entries,on_item=on_item,on_progress=on_progress)
+
+
+def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
     if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="hybrid":return jasna_hybrid_batch(entries,on_item=on_item,on_progress=on_progress)
     outcomes={};prepared=[]
     def complete(entry,result):

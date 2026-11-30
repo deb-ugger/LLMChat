@@ -18,3 +18,10 @@ assert.deepEqual(api.jasnaPreprocessKeys(api.getJasnaPreprocess({mode:'hybrid'})
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'hybrid'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}));
 
 assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid'}).version,3);
+
+assert.equal(api.validateJasnaPreprocess({mode:'regions',smallRegionRetry:'true'}).key,'smallRegionRetry');
+assert.deepEqual(api.jasnaEffectivePreprocess({mode:'regions',smallRegionRetry:true}),{mode:'regions',version:3,smallRegionRetry:true,padding:96,minimumSize:512,feather:32});
+assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid',smallRegionRetry:true}).version,4);
+assert.equal(api.jasnaEffectivePreprocess({mode:'tiles',smallRegionRetry:true}).smallRegionRetry,undefined);
+assert.equal(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:{smallRegionRetry:false}}));
+assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',smallRegionRetry:true}}));

@@ -1090,6 +1090,91 @@ class JasnaBatchContracts(unittest.TestCase):
 
 
 class JasnaPreprocessContracts(unittest.TestCase):
+    def test_small_region_retry_preserves_scale_pixels_alpha_and_variant_eligibility(self):
+        for mode in ("regions","hybrid"):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);source=root/"source.png";Image.new("RGBA",(640,640),(20,40,60,120)).save(source)
+                boxes=[[100,100,140,140],[160,100,200,140],[300,100,430,230],[100,300,140,340]]
+                profile={"input":str(source),"stateDirectory":str(root/"state"),"imageRegions":boxes,
+                         "preprocess":{"mode":mode,"minimumSize":512,"padding":96,"feather":32,"smallRegionRetry":True}}
+                entry={"id":"one","input":str(source),"output":str(root/"result.png"),"count":2,"profile":profile}
+                calls=[];completed=[];progress=[];baseline=[]
+                def native(entries,**kwargs):
+                    calls.append(entries)
+                    current=entries[0];paths=worker.jasna_variant_paths(Path(current["output"]),2)
+                    for variant,path in enumerate(paths):
+                        path.parent.mkdir(parents=True,exist_ok=True)
+                        with Image.open(source) as image:picture=image.copy()
+                        if len(calls)==1:
+                            picture.paste((90,70,60,120),(160,100,200,140)) # strong small, never retried
+                            picture.putpixel((100,100),(21,40,60,120)) # weak pixel must survive
+                            if variant==1:picture.paste((90,70,60,120),(100,100,140,140))
+                            baseline.append(np.array(picture))
+                        else:picture.paste((180,100,80,255),(0,0,640,640))
+                        picture.save(path)
+                    if kwargs.get("on_progress"):kwargs["on_progress"]("one","sample",part=1,parts=1)
+                    value={"path":str(paths[0]),"paths":[str(path) for path in paths],"log":"mock"}
+                    kwargs["on_item"]("one",value);return {"one":value}
+                with patch.object(worker,"jasna_preprocess_batch_once",side_effect=native):
+                    result=worker.jasna_preprocess_batch([entry],on_item=lambda *args:completed.append(args),on_progress=lambda *args,**kw:progress.append(kw))["one"]
+                self.assertNotIn("error",result);self.assertEqual(len(completed),1)
+                self.assertEqual(calls[0][0]["profile"]["preprocess"]["minimumSize"],512)
+                retry=calls[1][0]["profile"];self.assertEqual(retry["imageRegions"],[boxes[0],boxes[3]])
+                self.assertEqual(retry["preprocess"]["minimumSize"],256);self.assertFalse(retry["preprocess"]["smallRegionRetry"])
+                self.assertEqual(result["repair"]["attempts"][-1]["regionIndices"],[0,3])
+                self.assertEqual(progress[-1]["phase"],"小区域256补检")
+                for variant,path in enumerate(result["paths"]):
+                    after=np.array(Image.open(path));before=baseline[variant]
+                    changed=np.any(before[:,:,:3]!=[20,40,60],axis=2)
+                    np.testing.assert_array_equal(after[changed],before[changed])
+                    np.testing.assert_array_equal(after[100:230,300:430],before[100:230,300:430]) # large unchanged
+                    self.assertEqual(tuple(after[0,0]),(20,40,60,120));self.assertTrue(np.all(after[:,:,3]==120))
+                    self.assertEqual(tuple(after[320,120]),(180,100,80,120))
+                self.assertNotEqual(worker.jasna_preprocess_identity(profile),worker.jasna_preprocess_identity({**profile,"preprocess":{**profile["preprocess"],"smallRegionRetry":False}}))
+
+    def test_small_retry_skips_equal_crops_and_reports_retry_failure_once(self):
+        for size,fail in (((200,200),False),((640,640),True)):
+            with self.subTest(size=size),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);source=root/"source.png";Image.new("RGB",size,(20,40,60)).save(source)
+                profile={"input":str(source),"stateDirectory":str(root/"state"),"imageRegions":[[50,50,70,70]],
+                         "preprocess":{"mode":"regions","minimumSize":512,"padding":96,"feather":32,"smallRegionRetry":True}}
+                entry={"id":"one","input":str(source),"output":str(root/"out.png"),"count":1,"profile":profile};calls=[];events=[]
+                def native(entries,**kwargs):
+                    calls.append(entries);current=entries[0]
+                    if len(calls)>1:value={"error":"mock failure"}
+                    else:
+                        Path(current["output"]).write_bytes(source.read_bytes())
+                        value={"paths":[current["output"]],"path":current["output"],"log":"base"}
+                    kwargs["on_item"]("one",value);return {"one":value}
+                with patch.object(worker,"jasna_preprocess_batch_once",side_effect=native):
+                    result=worker.jasna_preprocess_batch([entry],on_item=lambda *args:events.append(args))["one"]
+                self.assertEqual(len(events),1);self.assertEqual(len(calls),2 if fail else 1)
+                self.assertEqual(Path(result["path"]).read_bytes(),source.read_bytes())
+                if fail:self.assertIn("保留此前结果",result["error"])
+
+    def test_small_retry_real_crop_dispatch_and_completion(self):
+        for mode in ("regions","hybrid"):
+            with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);profile=self.hybrid_profile(root)
+                Image.new("RGBA",(640,640),(22,44,66,120)).save(profile["input"])
+                profile["preprocess"].update(mode=mode,minimumSize=512,smallRegionRetry=True)
+                profile["imageRegions"]=[[100,100,140,140],[300,100,430,230]]
+                profile["jobs"][0]["imageRegions"]=profile["imageRegions"]
+                sizes=[]
+                def official(command,cwd,**kwargs):
+                    inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1]);current=[]
+                    for path in sorted(inputs.iterdir()):
+                        with Image.open(path) as image:
+                            current.append(image.size);result=image.convert("RGB")
+                            if image.width==256:result.paste((180,100,80),(0,0,*image.size))
+                            result.save(outputs/path.name)
+                    sizes.append(current);return 0,"mock official"
+                with patch.object(worker,"run_jasna_command",side_effect=official):result=worker.jasna_batch(profile)["items"][0]
+                self.assertNotIn("error",result);self.assertEqual(sizes,([[(640,640)]] if mode=="hybrid" else [])+[[(512,512),(512,512)],[(256,256)]])
+                self.assertEqual(result["repair"]["attempts"][-1]["kind"],"small-region")
+                self.assertEqual(result["repair"]["variants"][0]["regions"][1]["changedFrac"],0)
+
+
     def test_hybrid_reuses_whole_result_and_only_runs_missing_crops(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.hybrid_profile(root)

@@ -277,6 +277,9 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
                   setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),[key]:Math.min(bounds.max,Math.max(bounds.min,number))}}));}}/>
               {cliErrors[errorKey]&&<small className="jasna-field-error" role="alert">{cliErrors[errorKey]}</small>}</label>;
           })}</div>
+          {(settings.mode==="regions"||settings.mode==="hybrid")&&renderSelect("小区域256补检",
+            "先按原尺度处理，仅对最长边不超过96像素、通道差大于8的变化像素占比不超过1%的已有框，再用最小256裁块补检一次。保留此前已改动像素和其他标注区域；仍无明显响应则待复核。尺寸规则不区分饰物种类。",
+            String(settings.smallRegionRetry),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),smallRegionRetry:value==="true"}})))}
         </>)}
       </section>;
     }
