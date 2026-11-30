@@ -37,6 +37,15 @@ class DetectionContracts(unittest.TestCase):
         self.assertEqual(len(result), 1);self.assertEqual(result[0]["class"], 1)
         np.testing.assert_allclose(result[0]["box"], [128, 64, 192, 96]);self.assertTrue(result[0]["maskNonempty"])
 
+    def test_optional_component_decoder_does_not_change_official_boxes_or_scores(self):
+        boxes=np.array([[.5,.5,.2,.4]]);logits=np.array([[2,-9,-9]]);masks=np.ones((1,4,4));calls=[]
+        plain=module.decode_rfdetr(boxes,logits,masks,(100,80),.25)
+        def components(mask,size,box):calls.append((mask,size,box));return [{'box':[41,25,59,55]}]
+        extra=module.decode_rfdetr(boxes,logits,masks,(100,80),.25,components)
+        self.assertEqual({k:v for k,v in extra[0].items() if k!='components'},plain[0])
+        self.assertEqual(extra[0]['components'],[{'box':[41,25,59,55]}]);self.assertEqual(len(calls),1)
+        np.testing.assert_array_equal(calls[0][0],masks[0]);self.assertEqual(calls[0][1],(100,80))
+
     def test_effective_masks_and_negative_false_positives_are_separate(self):
         rows = [{"truth": [[0, 0, 10, 10]], "predictions": [{"box": [0, 0, 10, 10], "score": .9, "maskNonempty": True}]},
                 {"truth": [], "predictions": [{"box": [0, 0, 10, 10], "score": .9, "maskNonempty": False}]}]

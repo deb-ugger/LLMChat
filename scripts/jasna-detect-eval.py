@@ -97,7 +97,7 @@ def region_box_coverage(rows):
             "minimumRegionCoverage": .5, "minimumPredictionPurity": .3, "metric": "bounding-box coverage, not segmentation coverage", "rows": details}
 
 
-def decode_rfdetr(boxes, logits, masks, size, threshold):
+def decode_rfdetr(boxes, logits, masks, size, threshold, component_decoder=None):
     width, height = size
     probabilities = 1 / (1 + np.exp(-np.clip(logits, -60, 60)))
     # Jasna v0.12.4 selects the top 16 flattened query/class entries, without a class filter.
@@ -109,7 +109,9 @@ def decode_rfdetr(boxes, logits, masks, size, threshold):
         x, y, w, h = [float(value) for value in boxes[query]]
         box = [(x - w / 2) * width, (y - h / 2) * height, (x + w / 2) * width, (y + h / 2) * height]
         if box[2] <= box[0] or box[3] <= box[1]:continue
-        rows.append({"box": box, "score": score, "class": label, "maskNonempty": bool(np.any(masks[query] > 0))})
+        row={"box": box, "score": score, "class": label, "maskNonempty": bool(np.any(masks[query] > 0))}
+        if component_decoder is not None:row["components"]=component_decoder(masks[query],size,box)
+        rows.append(row)
     return rows
 
 
@@ -136,9 +138,10 @@ def decode_yolo(prediction, proto, size, gain, left, top, threshold):
 
 
 class Detector:
-    def __init__(self, name, directory, threshold, threads):
+    def __init__(self, name, directory, threshold, threads, component_decoder=None):
         import onnxruntime as ort
         self.name, self.threshold = name, threshold
+        self.component_decoder=component_decoder
         options = ort.SessionOptions();options.intra_op_num_threads = threads;options.inter_op_num_threads = 1
         options.log_severity_level = 3
         self.path = directory / MODELS[name]
@@ -154,7 +157,7 @@ class Detector:
             pixels = (pixels - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
             tensor = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None])
             boxes, logits, masks = self.session.run(["dets", "labels", "masks"], {self.input.name: tensor})
-            return decode_rfdetr(boxes[0], logits[0], masks[0], image.size, self.threshold)
+            return decode_rfdetr(boxes[0], logits[0], masks[0], image.size, self.threshold,self.component_decoder)
         width, height = image.size;gain = min(640 / width, 640 / height)
         rw, rh = round(width * gain), round(height * gain);left, top = (640 - rw) // 2, (640 - rh) // 2
         resized = cv2.resize(rgb, (rw, rh), interpolation=cv2.INTER_LINEAR)
