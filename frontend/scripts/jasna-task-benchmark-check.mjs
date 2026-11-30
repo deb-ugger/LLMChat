@@ -314,9 +314,9 @@ try{
   const resultReady=page.waitForEvent('popup');await record.getByRole('button',{name:'查看结果',exact:true}).click();
   const resultPage=await resultReady;resultPage.on('pageerror',error=>errors.push(error.message));await resultPage.waitForLoadState();await resultPage.evaluate(pixels=>window.fixtureSettings={pixels},core.pixels);
   await resultPage.addScriptTag({content:queuedUi.outputFiles.find(file=>file.path.endsWith('.js')).text});
-  await resultPage.getByRole('tab',{name:'逐图对照',exact:true}).click();
+  await resultPage.getByRole('listbox',{name:'结果列表',exact:true}).getByRole('option').nth(1).getByRole('button').click();
   const original=resultPage.getByRole('article',{name:'原图',exact:true});await original.locator('.image-canvas-stage > img').waitFor({state:'visible'});
-  const resultList=resultPage.getByRole('listbox',{name:'测试图片',exact:true});assert.equal(await resultList.getByRole('option').count(),2);
+  const resultList=resultPage.getByRole('listbox',{name:'结果列表',exact:true});assert.equal(await resultList.getByRole('option').count(),3);
   const comparisonCards=resultPage.locator('.jasna-comparison-grid > article');assert.equal(await comparisonCards.count(),5,'each image has one original and all four configuration/round results');
   assert.deepEqual(await comparisonCards.evaluateAll(cards=>cards.map(card=>card.dataset.kind)),['original','generated','generated','generated','generated']);
   assert.deepEqual(await comparisonCards.locator('header strong').allTextContents(),['原图','配置 1 · 第 1 轮','配置 2 · 第 1 轮','配置 1 · 第 2 轮','配置 2 · 第 2 轮']);
@@ -353,10 +353,10 @@ try{
     runs.forEach(run=>localStorage.setItem('llmchat-benchmark-images:many-images:'+run.performance.taskId,JSON.stringify(Object.fromEntries(samples.map((sample,i)=>[i,{category:'完成',status:'完成',inputPath:'E:/original/'+sample.file,outputs:['E:/generated/'+run.label+'/'+sample.file],seed:111}])))));
     return window.openResultWindow({kind:'benchmark-review',queueId:'many-images',jasnaRuns:runs,step:'jasna',label:'多图对照',itemUnit:'张'});
   },archived[0]);
-  await resultPage.getByText('多图对照',{exact:true}).waitFor();await resultPage.waitForFunction(()=>document.querySelectorAll('[role="listbox"][aria-label="测试图片"] [role="option"]').length===48);
+  await resultPage.getByText('多图对照',{exact:true}).waitFor();await resultPage.waitForFunction(()=>document.querySelectorAll('[role="listbox"][aria-label="结果列表"] [role="option"]').length===49);
   assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'the batch result window is reused');
-  await resultPage.getByRole('button',{name:'下一页图片',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),12);
-  await resultPage.getByRole('searchbox',{name:'查找图片',exact:true}).fill('photo-60');assert.equal(await resultList.getByRole('option').count(),1);await resultList.getByRole('option').getByRole('button').click();
+  await resultPage.getByRole('button',{name:'下一页图片',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),13);
+  await resultPage.getByRole('searchbox',{name:'查找图片',exact:true}).fill('photo-60');assert.equal(await resultList.getByRole('option').count(),2);await resultList.getByRole('option').nth(1).getByRole('button').click();
   await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 60/).waitFor();assert.equal(await comparisonCards.count(),8,'only the selected image and its configurations are mounted');
   const smallCardHeight=await original.evaluate(element=>element.getBoundingClientRect().height);
   await resultPage.setViewportSize({width:2032,height:1078});
