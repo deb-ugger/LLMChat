@@ -1,0 +1,41 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "note": "检测优先兼容对照：6张新特征匹配打码图及6张无码对照，共12张、7个区域。分别比较Lada整图、v6已知区域512和Large局部对照；官方程序仍包含重绘，真正检出率以独立ONNX评估为准。",
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "nameFilter": "anime-detect-",
+    "images": 12,
+    "regions": 7,
+    "rounds": 1
+  },
+  "presets": [
+    {
+      "name": "01-检测优先-Lada整图025",
+      "options": {
+        "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
+        "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
+        "preprocess": { "mode": "none" },
+        "cli": { "--detection-model": "lada-yolo-v4", "--detection-score-threshold": "0.25", "--sd15-variants": "1", "--sd15-freeu": true, "--fp16": true }
+      }
+    },
+    {
+      "name": "02-检测优先-v6局部512025",
+      "options": {
+        "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
+        "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
+        "preprocess": { "mode": "regions", "padding": 96, "minimumSize": 512, "feather": 32 },
+        "cli": { "--detection-model": "rfdetr-v6", "--detection-score-threshold": "0.25", "--sd15-variants": "1", "--sd15-freeu": true, "--fp16": true }
+      }
+    },
+    {
+      "name": "03-检测对照-Large局部512025",
+      "options": {
+        "steps": 5, "strength": 0.4, "seed": 111, "model": "basicvsrpp", "secondary": "none",
+        "operation": "process", "fileConflict": "auto_rename", "outdatedProgress": "ask", "sameAsInput": false, "decoder": "auto",
+        "preprocess": { "mode": "regions", "padding": 96, "minimumSize": 512, "feather": 32 },
+        "cli": { "--detection-model": "rfdetr-v6-large", "--detection-score-threshold": "0.25", "--sd15-variants": "1", "--sd15-freeu": true, "--fp16": true }
+      }
+    }
+  ]
+}
