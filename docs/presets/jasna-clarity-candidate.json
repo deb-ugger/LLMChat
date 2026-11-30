@@ -1,0 +1,47 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "sampleSelection": {
+    "dataset": "E:/Cursor Project/LLMChat/dist-portable/training-datasets/f19ebaa1-403e-559e-87cc-8483d39cf589/manifest.json",
+    "note": "已对24张非露骨参考图、48已有框验证；35步缓解5步时整体模糊，FreeU关闭。画面更锐利但五官和轮廓可能偏离干净参考，MAE与边缘误差未改善，不作为准确还原或未知图检出率提升的证据，不覆盖原配置。已有框原图优先，弱框重打码8px/外扩0；沿用首轮窗口，保留先前改动。",
+    "images": 24,
+    "regions": 48,
+    "nameFilter": "-b"
+  },
+  "presets": [
+    {
+      "name": "已有框清晰度对照-35步-强度0.4-FreeU关",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "ask",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "regions",
+          "context": "regions",
+          "padding": 96,
+          "minimumSize": 256,
+          "feather": 32,
+          "smallRegionRetry": false,
+          "gridRetry": false,
+          "remosaicFallback": true,
+          "mosaicBlockSize": 8,
+          "fallbackExpansion": 0
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": "0.25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": false,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}
