@@ -34,3 +34,15 @@
 裁边规则使用归档预测离线重放，未追加模型推理；3个碎片被去重，全部27个原匹配保留。定位连通块消融无新增匹配：剩余6个重叠未匹配均为相邻标注共用一个输出框，且6对GT边缘直接接触，模型掩膜也没有满足分裂条件的多个连通块。不能据此强行按GT拆分或认定为完全漏检。
 
 最终12px、8px、半强度严格匹配分别为13/16、12/16、2/16，框覆盖分别为16/16、15/16、1/16。512窗口相对网格增加DeepSeek半强度全身发饰的部分匹配，IoU约0.315但框覆盖不足50%；半强度依然是主要盲区。32张和8张无码对照的结果不足以保证其他素材的误报率，不接入默认修复流程，不改用户参数或补做清晰度扫描。
+
+## 官方缓存TensorRT路径的小样本核对
+
+`scripts/jasna-trt-parity.py`读取安装包的公开v6 FP16缓存引擎、TensorRT Python绑定及 `resize_normalize.fatbin`，不加载或解密任何修复模型。使用官方CUDA融合resize/normalize内核、图像批次4及FP16 sigmoid/Top16后处理；启动时核对内核参数ABI及常色归一化。不编译引擎、不安装依赖、不修改官方目录。
+
+验证固定7张非露骨代表：DeepSeek全身/特写8px、全身/特写半强度、Grok全身半强度，以及DeepSeek/Grok两张全身无码对照。仅复用上一轮自动生成的窗口，不用GT选择裁块；CPU预测直接读旧档，GPU只跑代表子集。全部预测先落盘，再按GT评分。另记录全部200个原始查询的分数、框、正分割像素数和Top16入选状态，阈值保持0.25，低分查询只作离线诊断。资源均值/峰值保存在运行目录 `resources` 中。
+
+该工具验证安装包GPU推理核心，不代表已验证官方GUI、完整文件队列或默认修复路径。需要Windows、Python3.13和可用CUDA PyTorch；不满足时直接报告错误。
+
+```powershell
+& 'D:/anaconda3/envs/llmchat-schemes-py313/python.exe' -X utf8 -B scripts/jasna-trt-parity.py --output tmp/new-safe-trt-parity
+```
