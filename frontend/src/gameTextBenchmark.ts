@@ -61,6 +61,10 @@ export function groupBenchmarkTasks(results: readonly BenchmarkResult[]) {
     const runs = records.sort((left, right) => left.round - right.round ||
       (left.performance.beginTime || "").localeCompare(right.performance.beginTime || ""));
     const firstTime = runs[0].performance.beginTime || runs[0].performance.endedAt || "";
+    const endedTime = runs.reduce((latest, run) => (run.performance.endedAt || "") > latest ? run.performance.endedAt! : latest, "");
+    // Count every archived execution attempt, including replaced resume attempts.
+    // The history reader already consolidates cumulative snapshots by taskId.
+    const elapsedMs = runs.reduce((total, run) => total + run.performance.elapsedMs, 0);
     const configs = new Set(runs.map(run => (run.performance.benchmark?.config as { id?: string } | undefined)?.id || run.label));
     const plan = runs.reduce<BenchmarkBatchPlan | undefined>((latest, run) =>
       (run.performance.benchmark?.batchPlan as BenchmarkBatchPlan | undefined) ?? latest, undefined);
@@ -75,7 +79,7 @@ export function groupBenchmarkTasks(results: readonly BenchmarkResult[]) {
     const sampleSource = sampleRecord ?? runs.find(run => run.performance.benchmark?.imageDetails);
     const continuation = plan && completed.length < plan.rounds * plan.configs.length && sampleSource?.performance.taskId
       ? { plan, completed, sampleSource, reuse: !!sampleRecord } : undefined;
-    return { id, runs: latestRuns, firstTime, completed: completed.length, planned: rounds !== undefined && configCount !== undefined, continuation,
+    return { id, runs: latestRuns, firstTime, endedTime, elapsedMs, completed: completed.length, planned: rounds !== undefined && configCount !== undefined, continuation,
       rounds: rounds ?? new Set(runs.map(run => run.round)).size, configs: configCount ?? configs.size,
       failed: latestRuns.filter(run => run.status === "失败" || run.failed > 0).length,
       stopped: latestRuns.filter(run => run.status === "已中止" || run.status === "已暂停").length };

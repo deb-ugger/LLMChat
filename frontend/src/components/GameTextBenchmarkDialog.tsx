@@ -391,7 +391,7 @@ function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNull
       <GameProgressBar label="整批测试进度" value={progress.percent ?? undefined} />
       <div className="game-benchmark-progress-meta">
         {progress.sampleCurrent != null && progress.sampleTotal != null && <span>本配置 <b>{progress.sampleCurrent}/{progress.sampleTotal}</b></span>}
-        <span>用时 <b>{gameDuration(progress.configElapsedMs ?? progress.elapsedMs)}</b></span>
+        <span>总用时 <b>{gameDuration(progress.elapsedMs)}</b></span>
         {remaining !== undefined && <span title="根据当前整批样本处理速度估算">预计剩余 <b>{gameDuration(remaining)}</b></span>}
       </div>
       {progress.startupProgress && <section aria-label="Jasna 启动状态">
@@ -1166,7 +1166,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
           {differs && <span className="game-benchmark-difference-label">跨轮差异</span>}
           {modified && <span className="game-benchmark-draft-label">未保存</span>}
           {activeProgress ? <span>样本 {activeProgress.sampleCurrent ?? activeProgress.current}/{activeProgress.sampleTotal ?? activeProgress.total}
-            {" · 用时 " + gameDuration(activeProgress.configElapsedMs ?? activeProgress.elapsedMs)}
+            {" · 本配置用时 " + gameDuration(activeProgress.configElapsedMs ?? activeProgress.elapsedMs)}
             {activeProgress.failed > 0 && " · 失败 " + activeProgress.failed}</span>
             : <span>上次 {lastRun ? gameDuration(lastRun.performance.elapsedMs) + " · " + lastRun.translated + "/" + lastRun.selected : "—"}</span>}
           {!locked && <span>{started ? "改完点保存，本轮未开始的配置生效" : "改完点保存，下次打开沿用配置"}</span>}
@@ -1291,7 +1291,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
       const run = task.runs[0].performance;
       if (!matchesBenchmarkRecordStep(recordStep, archivedBenchmarkStep(formal ? formalRecordStep(run) : run.step))) return false;
       if (recordRange !== "all") {
-        const time = Date.parse(task.firstTime);
+        const time = Date.parse(task.endedTime || task.firstTime);
         if (!(time >= firstDay.getTime() && time < nextDay.getTime())) return false;
       }
       return matchesBenchmarkRecordStatus(task, recordStatus);
@@ -1299,8 +1299,8 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
   }, [tasks, formal, recordStep, recordStatus, recordRange, dayStart]);
   const taskDays = useMemo(() => {
     const days = new Map<string, { date: Date | null; records: typeof tasks }>();
-    for (const task of [...filteredTasks].sort((left, right) => (Date.parse(right.firstTime) || 0) - (Date.parse(left.firstTime) || 0))) {
-      const date = new Date(task.firstTime);
+    for (const task of [...filteredTasks].sort((left, right) => (Date.parse(right.endedTime || right.firstTime) || 0) - (Date.parse(left.endedTime || left.firstTime) || 0))) {
+      const date = new Date(task.endedTime || task.firstTime);
       const day = Number.isNaN(date.getTime()) ? null : date;
       const key = day ? day.toDateString() : "";
       let group = days.get(key);
@@ -1390,12 +1390,13 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
            <span>{task.rounds} 轮</span>
            <span>{task.configs} 个配置</span>
            <span>{first.selected} {sampleUnit}</span>
+           <span>总用时 {gameDuration(task.elapsedMs)}</span>
          </span>
        </span>
        <span className="game-benchmark-record-result">
          <strong>{task.completed}/{total}</strong>
          <span className="game-benchmark-record-meta">
-           {date && <time dateTime={task.firstTime}>{new Date(task.firstTime).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" })}</time>}
+           {task.endedTime ? <time dateTime={task.endedTime} title="结果产生时间">{new Date(task.endedTime).toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time> : <span>结果时间未记录</span>}
            {canCompare || taskStep === "jasna" ? <span className={taskStep === "jasna" ? "jasna-record-result-link" : "game-benchmark-record-compare"}>
              {date && taskStep !== "jasna" && " · "}<button type="button" className={taskStep === "jasna"?"jasna-record-result-button":undefined} onClick={event => { event.preventDefault();event.stopPropagation();openComparison(); }}>{taskStep === "jasna" ? "查看结果" : "打开对照"}</button>
            </span> : <span>{date && " · "}{incomplete ? "已停止" : "查看记录"}</span>}

@@ -132,8 +132,8 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
           const initializing = parseJasnaStartupProgress(detail);
           if (initializing) startupProgress(initializing);
           else if (!/^官方 Jasna 处理中|^\[\d+\/\d+\] Processing /.test(detail)) {
-            if (startup) startupProgress({ ...startup, detail: detail.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").trim().slice(0, 240) });
-            else if (active) imageProgress(active.id, { detail });
+            // Unrecognized diagnostic lines remain in the raw log, not the startup status.
+            if (!startup && active) imageProgress(active.id, { detail });
           }
           report({ completed, total: inputs.images.length, detail });
         }));
