@@ -263,10 +263,10 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     if(tab==="预处理") {
       const settings=getJasnaPreprocess(options.preprocess);
       return <section className="jasna-official-section">
-        <p className="jasna-model-note">仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。</p>
+        <p className="jasna-model-note">{settings.mode==="remosaic"?"按已有蒙版制作保色方块马赛克，再由 Jasna 检测重绘；无改动区域外扩补检一次。仅修改临时输入，未识别时保留原内容，不把重新打码计为修复。":"仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。"}</p>
         {renderGroup("图片预处理",<>
-          {renderSelect("预处理方式","整图先按当前检测参数处理，再仅对未改动框逐框补检一次，仍未改动则待复核；已有改动像素保留。无已有框时只处理整图。",settings.mode,
-            [["none","原生整图"],["tiles","重叠分块"],["regions","现有区域局部补修"],["hybrid","整图优先补检"]],mode=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),mode:mode as typeof settings.mode}})))}
+          {renderSelect("预处理方式",settings.mode==="remosaic"?"需要已有蒙版。先对蒙版区域做保色方块像素化；没有重绘改动的区域再外扩、重新打码并补检一次。每轮都使用原图，不叠加降质；不使用高反差棋盘格。是否补检按实际输出像素判断，不是模型检测置信度。":"整图先按当前检测参数处理，再仅对未改动框逐框补检一次，仍未改动则待复核；已有改动像素保留。无已有框时只处理整图。",settings.mode,
+            [["none","原生整图"],["tiles","重叠分块"],["regions","现有区域局部补修"],["hybrid","整图优先补检"],["remosaic","蒙版区域重新打码"]],mode=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),mode:mode as typeof settings.mode}})))}
           <div className="jasna-fields">{jasnaPreprocessKeys(settings).map(key=>{
             const field=jasnaPreprocessFields[key],bounds=jasnaPreprocessBounds(key,settings),errorKey="preprocess."+key;
             return <label className="jasna-field" key={key}>{renderLabel({flag:"preprocess."+key,label:field.label,type:"integer",default:Number(settings[key]),group:"预处理",scope:"image",description:field.help,min:bounds.min,max:bounds.max})}

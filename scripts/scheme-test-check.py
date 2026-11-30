@@ -1090,6 +1090,130 @@ class JasnaBatchContracts(unittest.TestCase):
 
 
 class JasnaPreprocessContracts(unittest.TestCase):
+    def remosaic_profile(self,root):
+        profile=self.profile(root,"remosaic")
+        y,x=np.indices((300,400));pixels=np.stack(((x*3)%256,(y*5)%256,((x+y)*7)%256,np.full_like(x,120)),axis=2).astype(np.uint8)
+        pixels[55,45,3]=0
+        Image.fromarray(pixels,"RGBA").save(profile["input"])
+        profile.update(operation="batch",imageRegions=[[40,50,104,114],[180,160,220,200]])
+        profile["preprocess"].update(mosaicBlockSize=8,mosaicRetryExpansion=16)
+        profile["jobs"]=[{"id":"one","input":profile["input"]}]
+        return profile
+
+    def test_remosaic_is_colour_averaged_and_limited_to_masks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile=self.remosaic_profile(Path(directory));before=Path(profile["input"]).read_bytes()
+            with Image.open(profile["input"]) as original:
+                result=worker.jasna_remosaic_image(original,profile["imageRegions"],8)
+                try:
+                    source=np.array(original);pixels=np.array(result);known=np.zeros(source.shape[:2],bool)
+                    for l,t,r,b in profile["imageRegions"]:known[t:b,l:r]=True
+                    np.testing.assert_array_equal(pixels[~known],source[~known]);np.testing.assert_array_equal(pixels[:,:,3],source[:,:,3])
+                    self.assertTrue(np.any(pixels[known,:3]!=source[known,:3]))
+                    block=pixels[50:58,40:48,:3];self.assertTrue(np.all(block==block[0,0]));np.testing.assert_allclose(block[0,0],source[50:58,40:48,:3].mean(axis=(0,1)),atol=1)
+                finally:result.close()
+            self.assertEqual(Path(profile["input"]).read_bytes(),before)
+
+    def test_remosaic_undetected_outputs_restore_original_after_one_expansion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.remosaic_profile(root);original=Path(profile["input"]).read_bytes();commands=[]
+            def untouched(command,cwd,**kwargs):
+                commands.append(command);inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                for path in inputs.iterdir():
+                    with Image.open(path) as image:
+                        for target in worker.jasna_variant_paths(outputs/path.name,2):image.save(target)
+                return 0,"No mosaics detected"
+            with patch.object(worker,"run_jasna_command",side_effect=untouched):result=worker.process_jasna(profile)["items"][0]
+            self.assertNotIn("error",result);self.assertEqual(len(commands),2);self.assertTrue(result["unchanged"]);self.assertEqual(result["repair"]["changed"],0)
+            for path in result["paths"]:
+                with Image.open(path) as output,Image.open(profile["input"]) as source:np.testing.assert_array_equal(np.array(output),np.array(source))
+            self.assertEqual(Path(profile["input"]).read_bytes(),original)
+            self.assertEqual(list((root/"state").glob("preprocess-*")),[]);self.assertEqual(list((root/"state").glob("remosaic-*")),[])
+
+    def test_remosaic_batches_retry_only_missing_regions_and_preserve_first_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.remosaic_profile(root);second=root/"second.png";second.write_bytes(Path(profile["input"]).read_bytes());profile["jobs"].append({"id":"two","input":str(second)})
+            calls=[];staged=[];completed=[]
+            def official(command,cwd,**kwargs):
+                calls.append(command);inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1]);files=sorted(inputs.iterdir());self.assertEqual(len(files),2)
+                for path in files:
+                    with Image.open(path) as image:
+                        staged.append(np.array(image));
+                        for variant,target in enumerate(worker.jasna_variant_paths(outputs/path.name,2)):
+                            result=image.copy()
+                            if len(calls)==1:
+                                result.putpixel((46,56),(201,202,203,255))
+                                if variant==1:result.putpixel((185,165),(101,102,103,255))
+                            else:
+                                result.putpixel((46,56),(9,9,9,255));result.putpixel((185,165),(231,232,233,255));result.putpixel((170,150),(200,190,180,255))
+                            result.save(target);result.close()
+                return 0,"official"
+            with patch.object(worker,"run_jasna_command",side_effect=official):
+                result=worker.jasna_batch(profile,on_item=lambda event:completed.append(event) if event.get("result") else None)
+            self.assertEqual(len(calls),2);self.assertEqual(len(completed),2);self.assertTrue(all("error" not in item for item in result["items"]))
+            with Image.open(profile["input"]) as source:before=np.array(source)
+            self.assertEqual(np.any(staged[2][:,:,:3]!=before[:,:,:3],axis=2).nonzero()[1].min(),164)
+            for item in result["items"]:
+                for variant,path in enumerate(item["paths"]):
+                    with Image.open(path) as image:pixels=np.array(image)
+                    np.testing.assert_array_equal(pixels[:,:,3],before[:,:,3]);np.testing.assert_array_equal(pixels[56,46,:3],[201,202,203])
+                    np.testing.assert_array_equal(pixels[165,185,:3],[231,232,233] if variant==0 else [101,102,103])
+                    np.testing.assert_array_equal(pixels[150,170,:3],[200,190,180] if variant==0 else before[150,170,:3])
+                    self.assertEqual(item["repair"]["attempts"][0]["regionIndices"],[1])
+
+    def test_remosaic_requires_masks_and_tracks_block_expansion_and_geometry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.remosaic_profile(root);base=worker.jasna_preprocess_identity(profile)
+            for changed in [{"imageRegions":[[41,50,104,114]]},{"preprocess":{**profile["preprocess"],"mosaicBlockSize":16}},{"preprocess":{**profile["preprocess"],"mosaicRetryExpansion":8}}]:self.assertNotEqual(base,worker.jasna_preprocess_identity({**profile,**changed}))
+            for value in [{"mosaicBlockSize":1},{"mosaicBlockSize":129},{"mosaicRetryExpansion":0},{"mosaicRetryExpansion":129}]:
+                with self.assertRaises(ValueError):worker.jasna_preprocess_settings({"preprocess":{"mode":"remosaic",**value}})
+            profile["imageRegions"]=[]
+            with patch.object(worker,"run_jasna_command") as native:result=worker.process_jasna(profile)["items"][0]
+            self.assertIn("已有蒙版",result["error"]);native.assert_not_called()
+
+    def test_remosaic_skips_unneeded_retry_and_keeps_baseline_if_retry_fails(self):
+        for retry_failure in (False,True):
+            with self.subTest(retry_failure=retry_failure),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory);profile=self.remosaic_profile(root);calls=[]
+                def native(command,cwd,**kwargs):
+                    calls.append(command)
+                    if len(calls)>1:return 1,"retry failed"
+                    inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                    for path in inputs.iterdir():
+                        with Image.open(path) as source:
+                            for target in worker.jasna_variant_paths(outputs/path.name,2):
+                                result=source.copy();result.putpixel((46,56),(201,202,203,255))
+                                if not retry_failure:result.putpixel((185,165),(101,102,103,255))
+                                result.save(target);result.close()
+                    return 0,"baseline"
+                with patch.object(worker,"run_jasna_command",side_effect=native):result=worker.process_jasna(profile)["items"][0]
+                self.assertEqual(len(calls),2 if retry_failure else 1)
+                self.assertEqual("error" in result,retry_failure)
+                for path in result["paths"]:
+                    with Image.open(path) as image:self.assertEqual(image.getpixel((46,56)),(201,202,203,120))
+                self.assertEqual(list((root/"state").glob("preprocess-*")),[]);self.assertEqual(list((root/"state").glob("remosaic-*")),[])
+
+    def test_remosaic_scheme_batch_forwards_masks_and_does_not_leave_artificial_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);profile=self.remosaic_profile(root);profile["cli"]["--sd15-variants"]="1"
+            uploads=root/"state/scheme-uploads";uploads.mkdir(parents=True);jobs=[];commands=[]
+            for index,box in enumerate(([20,20,40,40],[350,250,370,270])):
+                path=uploads/(str(index)+".bin");path.write_bytes(Path(profile["input"]).read_bytes());jobs.append({"id":str(index),"input":str(path),"regions":[{"box":box}]})
+            profile.update(operation="scheme-image-batch",jobs=jobs)
+            def native(command,cwd,**kwargs):
+                commands.append(command);inputs=Path(command[command.index("--input")+1]);outputs=Path(command[command.index("--output")+1])
+                for path in inputs.iterdir():
+                    with Image.open(path) as image:image.save(outputs/path.name)
+                return 0,"No mosaics detected"
+            with patch.object(worker,"run_jasna_command",side_effect=native):result=worker.jasna_scheme_image_batch(profile)
+            self.assertEqual(len(commands),2);self.assertTrue(all("error" not in item for item in result["items"]))
+            self.assertNotEqual(result["items"][0]["cacheKey"],result["items"][1]["cacheKey"])
+            events=[json.loads(call.args[1].removeprefix("JASNA_SCHEME_ITEM ")) for call in self.events.call_args_list if str(call.args[1]).startswith("JASNA_SCHEME_ITEM ")]
+            images=[event["result"]["image"] for event in events if "result" in event]
+            self.assertEqual(len(images),2)
+            for data in images:
+                with Image.open(io.BytesIO(worker.base64.b64decode(data))) as image,Image.open(profile["input"]) as original:np.testing.assert_array_equal(np.array(image),np.array(original))
+
     def test_small_region_retry_preserves_scale_pixels_alpha_and_variant_eligibility(self):
         for mode in ("regions","hybrid"):
             with self.subTest(mode=mode),tempfile.TemporaryDirectory() as directory:

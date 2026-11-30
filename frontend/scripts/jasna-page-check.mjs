@@ -252,6 +252,12 @@ try{
   await tab('预处理');assert.equal(await page.getByRole('combobox',{name:'预处理方式',exact:true}).inputValue(),'tiles');
   assert.equal(await field('分块尺寸').inputValue(),'1024');assert.equal(await field('重叠宽度').inputValue(),'128');
   await tab('图片');assert.equal(await field('种子').inputValue(),'111');
+  await tab('预处理');await page.getByRole('combobox',{name:'预处理方式',exact:true}).selectOption('remosaic');
+  assert.equal(await field('马赛克块大小').inputValue(),'8');assert.equal(await field('补检外扩').inputValue(),'16');
+  await field('马赛克块大小').fill('');await field('马赛克块大小').press('Tab');assert.equal(await field('马赛克块大小').inputValue(),'');assert.equal(await field('马赛克块大小').getAttribute('aria-invalid'),'true');
+  await field('马赛克块大小').fill('999');assert.equal(await field('马赛克块大小').inputValue(),'999');await field('马赛克块大小').press('Tab');assert.equal(await field('马赛克块大小').inputValue(),'128');
+  await field('补检外扩').fill('0');await field('补检外扩').press('Tab');assert.equal(await field('补检外扩').inputValue(),'1');
+  await field('马赛克块大小').fill('8');await field('马赛克块大小').press('Tab');await field('补检外扩').fill('16');await field('补检外扩').press('Tab');
   assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.notices.filter(notice=>notice.kind==='error')),[]);
   console.log('Jasna checks passed: shared editable/read-only parameter forms; independent configuration windows and cross-window apply/preset actions; persistent output history with per-variant seeds and file menus; official tabs and detail levels; presets; hover hints and numeric limits; splitter; typed batch dispatch; candidates; stale decisions; cancellation; themes and narrow layouts.');
 }finally{await browser.close();}

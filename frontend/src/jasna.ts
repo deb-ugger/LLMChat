@@ -18,7 +18,7 @@ export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed
 export type JasnaView = "simple" | "advanced" | "expert";
 export type JasnaRegionChange = { index: number; box: number[]; crop?: number[]; pixels: number; changedPixels: number; changedRatio: number; meanAbsoluteDifference: number; meanAbs?: number; changedFrac?: number; state: "changed" | "unchanged" };
 export type JasnaRepairReport = { state: "changed" | "unchanged" | "partial"; changed: number; total: number;
-  baseline?: JasnaRepairReport; smallRegionBaseline?: JasnaRepairReport; attempts?: { threshold?: number | null; regionIndices: number[]; centered?: boolean; kind?: "small-region"; minimumSize?: number; error?: string | null }[]; baselinePreserved?: boolean;
+  baseline?: JasnaRepairReport; smallRegionBaseline?: JasnaRepairReport; attempts?: { threshold?: number | null; regionIndices: number[]; centered?: boolean; kind?: "small-region" | "remosaic-expanded"; expansion?: number; minimumSize?: number; error?: string | null }[]; baselinePreserved?: boolean;
   metricVersion?: "rgb-diff8-v1"; phaseTimings?: { wholeMs?: number; retryMs?: number; lowThresholdMs?: number; smallRegionMs?: number };
   variants: { index: number; outsideChangedPixels: number; regions: JasnaRegionChange[] }[] };
 export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: number) {

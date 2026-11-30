@@ -25,3 +25,7 @@ assert.equal(api.jasnaEffectivePreprocess({mode:'hybrid',smallRegionRetry:true})
 assert.equal(api.jasnaEffectivePreprocess({mode:'tiles',smallRegionRetry:true}).smallRegionRetry,undefined);
 assert.equal(api.jasnaOptionsSignature(options),api.jasnaOptionsSignature({...options,preprocess:{smallRegionRetry:false}}));
 assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'regions'}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'regions',smallRegionRetry:true}}));
+assert.equal(api.validateJasnaPreprocess({mode:'remosaic'}),undefined);
+assert.deepEqual(api.jasnaEffectivePreprocess({mode:'remosaic'}),{mode:'remosaic',version:1,mosaicBlockSize:8,mosaicRetryExpansion:16});
+for(const value of [{mode:'remosaic',mosaicBlockSize:''},{mode:'remosaic',mosaicBlockSize:1},{mode:'remosaic',mosaicBlockSize:129},{mode:'remosaic',mosaicRetryExpansion:0},{mode:'remosaic',mosaicRetryExpansion:129}])assert.ok(api.validateJasnaPreprocess(value));
+assert.notEqual(api.jasnaOptionsSignature({...options,preprocess:{mode:'remosaic',mosaicBlockSize:8}}),api.jasnaOptionsSignature({...options,preprocess:{mode:'remosaic',mosaicBlockSize:16}}));

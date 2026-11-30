@@ -43,4 +43,7 @@ assert.throws(()=>api.importJasnaPresets({format:file.format,version:1,presets:[
 const numericChoice=structuredClone(file);numericChoice.presets[0].options.cli['--ltx-overlap']='17';
 // The stored CLI values are strings, including numeric dropdown choices.
 assert.doesNotThrow(()=>api.importJasnaPresets(numericChoice,empty));
+const remosaic=structuredClone(file);remosaic.presets[0].options.preprocess={mode:'remosaic',mosaicBlockSize:8,mosaicRetryExpansion:16};
+const importedMosaic=api.importJasnaPresets(remosaic,empty);assert.equal(importedMosaic.store.presets[0].options.preprocess.mode,'remosaic');
+remosaic.presets[0].options.preprocess.mosaicBlockSize=129;assert.throws(()=>api.importJasnaPresets(remosaic,empty),/预处理参数无效/);
 console.log('Jasna preset import checks passed: seven image/preprocessing presets, bounds, atomic validation, conflict rename, repeat import and preserved selection.');
