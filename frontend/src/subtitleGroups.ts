@@ -196,10 +196,10 @@ export function buildGroupTranslatePayload(
   const text = sources.map((s, i) => `[${i + 1}] ${s}`).join("\n");
   const prompt =
     `${basePrompt.trim()}\n\n` +
-    `The numbered lines below are ONE spoken utterance split across subtitle cues. ` +
+    `The ${n} numbered lines below are ONE spoken utterance split across subtitle cues. ` +
     `Translate them as a coherent whole for the target language, then split the translation ` +
-    `back into subtitle lines (same order, similar relative length). ` +
-    `Output only the translated lines, each on its own line. ` +
-    `Do not include numbers, labels, quotes, or explanations. Return exactly ${n} lines.`;
+    `back into exactly ${n} subtitle lines (same order, similar relative length). ` +
+    `Output ONLY the ${n} translated lines, each on its own line. ` +
+    `Do not include numbers, labels, quotes, or explanations.`;
   return { text, prompt };
 }
