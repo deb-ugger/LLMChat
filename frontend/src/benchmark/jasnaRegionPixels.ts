@@ -1,3 +1,4 @@
+import { isDetectionPreview } from "./jasnaOverview";
 import { invoke } from "@tauri-apps/api/core";
 import type { JasnaImageComparison } from "./jasnaImageComparisons";
 
@@ -13,7 +14,7 @@ export function createJasnaRegionComparator(
 ) {
   const cache=new Map<string,Promise<JasnaPixelOutcome[]>>();
   return (image:JasnaImageComparison) => {
-    const requests:JasnaPixelRequest[]=image.results.filter(result=>result.path&&(result.sample??image.sample).boxes?.length)
+    const requests:JasnaPixelRequest[]=image.results.filter(result=>!isDetectionPreview(result.outcome)&&result.path&&(result.sample??image.sample).boxes?.length)
       .map(result=>({id:result.id,source:image.source??"",output:result.path!,boxes:(result.sample??image.sample).boxes!}));
     const key=JSON.stringify(requests);
     let pending=cache.get(key);

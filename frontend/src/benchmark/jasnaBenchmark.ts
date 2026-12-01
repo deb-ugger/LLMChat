@@ -1,6 +1,6 @@
 import { loadJasnaConfig, processJasnaBatch, cancelJasna, jasnaRepairSummary, type JasnaConfig, type JasnaBatchOutcome } from "../jasna";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { readFileBytes } from "../localDocFile";
+import { readFileBytes, fileStat } from "../localDocFile";
 import { sha256Hex } from "../fileFingerprint";
 import { measureGameAsync, recordBenchmarkMetadata } from "../gameModelPerformance";
 import { loadAnnotatedSampleSet, type AnnotatedSampleSet } from "./imageSampleSet";
@@ -20,7 +20,7 @@ export function createStandaloneJasnaBenchmark(onMessage: BenchmarkInput["onMess
     getWorkload: () => ({ entries: [], selected: [] }) };
 }
 
-export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, MosaicBox[]>; cleanIds?: ReadonlySet<string>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
+export type JasnaBenchmarkInputs = { images: UnityImage[]; paths: Map<string, string>; regions: Map<string, MosaicBox[]>; cleanIds?: ReadonlySet<string>; verify?: (image: UnityImage, signal: AbortSignal) => Promise<void>; read: (image: UnityImage, signal: AbortSignal) => Promise<Blob> };
 const normalizedPath = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | undefined, imagePaths: readonly string[], limit: number): Promise<JasnaBenchmarkInputs> {
   const images: UnityImage[] = [], paths = new Map<string, string>(), regions = new Map<string, MosaicBox[]>(), readers = new Map<string, JasnaBenchmarkInputs["read"]>(), included = new Set<string>();
@@ -58,11 +58,21 @@ export async function prepareJasnaBenchmarkInputs(dataset: AnnotatedSampleSet | 
     } finally { bitmap.close(); }
   }
   if (!images.length) throw new Error("请选择测试集或添加可测试的图片");
-  return { images, paths, regions, cleanIds, read: async (image, signal) => {
+  const read: JasnaBenchmarkInputs["read"] = async (image, signal) => {
     const blob = await readers.get(image.id)!(image, signal); signal.throwIfAborted();
     if (await sha256Hex(await blob.arrayBuffer()) !== image.sourceHash) throw new Error("测试图片内容已更换，请重新加入任务：" + image.name);
     return blob;
-  } };
+  };
+  const verified = new Map<string, Awaited<ReturnType<typeof fileStat>>>();
+  async function verify(image: UnityImage, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const stat = await fileStat(paths.get(image.id)!);
+    const previous = verified.get(image.id);
+    if (previous && stat.lastModified && previous.size === stat.size && previous.lastModified === stat.lastModified) return;
+    await read(image, signal);
+    verified.set(image.id, stat);
+  }
+  return { images, paths, regions, cleanIds, read, verify };
 }
 
 export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string, signal: AbortSignal, report: (value: UnityProgress) => void,
@@ -122,7 +132,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     for (const [index, image] of inputs.images.entries()) {
       signal.throwIfAborted();
       startupProgress({ stage: "校验输入图片", detail: image.name, current: index, total: inputs.images.length, unit: "张" });
-      try { await inputs.read(image, signal); jobs.push({ id: image.id, input: inputs.paths.get(image.id)!, imageRegions: inputs.regions.get(image.id), baseline: reuse?.get(image.id) }); }
+      try { await (inputs.verify ?? inputs.read)(image, signal); jobs.push({ id: image.id, input: inputs.paths.get(image.id)!, imageRegions: inputs.regions.get(image.id), baseline: reuse?.get(image.id) }); }
       catch (error) { signal.throwIfAborted(); const value = { error: String(error) }; outcomes.set(image.id, value); progress(image.id, value); }
     }
     let resources:JasnaResourceSummary|undefined;
@@ -176,7 +186,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
         detectionImages++;detectionBoxes+=result.detection?.finalCount??0;detectionAdded+=result.detection?.addedCount??0;
         const d=result.detection;
         if(d?.maskGuided){maskTargets+=d.targetTotal??0;maskMatched+=d.matchedTargets??0;maskRemosaic+=d.remosaicHits??0;maskExpanded+=d.expandedHits??0;}
-        record?.(image.id,{category:d?.maskGuided?'Jasna 蒙版检测':'Jasna 检测完成',status:"完成",reason:d?.maskGuided?`蒙版目标 ${d.matchedTargets}/${d.targetTotal} · 重打码 ${d.remosaicHits} · 外扩 ${d.expandedHits} · 未识别 ${d.unresolved} · 定位待复核 ${d.localizationReview??0}`:`仅检测 ${d?.finalCount??0} 框 · 小查询新增 ${d?.addedCount??0} 框 · 待复核`,
+        record?.(image.id,{detectionOnly:true,detection:d,category:d?.maskGuided?'Jasna 蒙版检测':'Jasna 检测完成',status:"完成",reason:d?.maskGuided?`蒙版目标 ${d.matchedTargets}/${d.targetTotal} · 重打码 ${d.remosaicHits} · 外扩 ${d.expandedHits} · 未识别 ${d.unresolved} · 定位待复核 ${d.localizationReview??0}`:`仅检测 ${d?.finalCount??0} 框 · 小查询新增 ${d?.addedCount??0} 框 · 待复核`,
           outputs,inputPath:inputs.paths.get(image.id),seed:options.seed,log:result.log});
         continue;
       }

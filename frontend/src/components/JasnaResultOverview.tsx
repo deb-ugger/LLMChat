@@ -135,17 +135,17 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
           const item=overview.columns[index],summary=overview.summaries[index];
           return <tr key={item.id} data-config-id={item.id}>
             <th scope="row"><strong title={item.label}>{item.label}</strong>
-              <div className="jasna-overview-coverage"><b>{jasnaSummaryCoverage(summary)}</b><meter min={0} max={Math.max(1,summary.total)} value={summary.covered}
-                aria-label={jasnaOverviewColumnLabel(item)+" 蒙版覆盖率"} aria-valuetext={jasnaSummaryCoverage(summary)}/><span title={summary.covered+"/"+summary.total+" 框有改动 · "+summary.problems+" 项需复核"}>{summary.covered}/{summary.total} 框 · 复核 {summary.problems}</span></div>
+              {item.detectionOnly?<span>仅检测 · {summary.outputs}/{summary.expected} 张 · 复核 {summary.problems}</span>:<div className="jasna-overview-coverage"><b>{jasnaSummaryCoverage(summary)}</b><meter min={0} max={Math.max(1,summary.total)} value={summary.covered}
+                aria-label={jasnaOverviewColumnLabel(item)+" 蒙版覆盖率"} aria-valuetext={jasnaSummaryCoverage(summary)}/><span title={summary.covered+"/"+summary.total+" 框有改动 · "+summary.problems+" 项需复核"}>{summary.covered}/{summary.total} 框 · 复核 {summary.problems}</span></div>}
               <span title={jasnaOverviewColumnLabel(item)+" · 整轮 "+gameDuration(item.run.performance.elapsedMs)}>第 {item.run.round} 轮 · {item.seed===undefined?"变体 "+(item.variant+1):"种子 "+item.seed} · 整轮 {gameDuration(item.run.performance.elapsedMs)}</span>
               {(item.archiveError||item.run.status!=="完成")&&<span className="jasna-overview-error" title={item.archiveError}>{item.archiveError?"记录读取失败":"任务"+item.run.status}</span>}
             </th>
             {block.map(row=>{
               const cell=row.cells[index],measured=["covered","partial","unchanged"].includes(cell.state);
               const label=nameOf(row.image.sample.file)+" · "+jasnaOverviewColumnLabel(item)+" · "+jasnaCoverageLabels[cell.state]+(measured?" "+jasnaCoveragePercent(cell.covered,cell.total)+"（"+cell.covered+"/"+cell.total+" 框）":"")+" · "+cell.issue;
-              const short=({failed:"失败",missing:"缺失",skipped:"跳过",pending:"待验",unverified:"未知",unmarked:"无框",excluded:"未入"} as Record<string,string>)[cell.state];
+              const short=cell.state==="detection"?cell.issue:({failed:"失败",missing:"缺失",skipped:"跳过",pending:"待验",unverified:"未知",unmarked:"无框",excluded:"未入"} as Record<string,string>)[cell.state];
               const key=item.id+":"+row.image.id;
-              const preview=(anchor:HTMLElement)=>setHint({key,anchor,path:cell.result.path,original:false,issue:cell.problem?cell.issue:undefined});
+              const preview=(anchor:HTMLElement)=>setHint({key,anchor,path:cell.result.path,original:false,issue:cell.problem||cell.state==="detection"?cell.issue:undefined});
               return <td key={row.image.id} data-image-id={row.image.id} data-state={cell.state} onPointerEnter={event=>{if(event.pointerType!=="touch"&&!event.buttons)preview(event.currentTarget);}} onPointerLeave={()=>setHint(undefined)}><button type="button" data-tooltip="" disabled={cell.state==="excluded"} aria-label={label}
                 aria-describedby={hint?.key===key?previewId:undefined} onFocus={event=>{if(event.currentTarget.matches(":focus-visible"))preview(event.currentTarget);}} onBlur={()=>setHint(undefined)}
                 onClick={()=>{setHint(undefined);onOpen(row.image,cell.result);}}><span className="jasna-overview-cell-value">{measured?cell.covered+"/"+cell.total:short}</span></button></td>;

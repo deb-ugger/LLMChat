@@ -18,15 +18,15 @@ import type { JasnaView } from "../jasna";
 import { showAppNotice } from "./AppNotice";
 import { JasnaMaskOverlay } from "./JasnaMaskOverlay";
 import { jasnaComparisonLayout } from "./jasnaComparisonLayout";
-import { buildJasnaOverview, recordedJasnaChanges } from "../benchmark/jasnaOverview";
+import { detectionSummary, isDetectionPreview, buildJasnaOverview, recordedJasnaChanges } from "../benchmark/jasnaOverview";
 import { JasnaResultOverview } from "./JasnaResultOverview";
 import "./jasnaBenchmarkFields.css";
 import "../styles/jasna.css";
 
 const nameOf=(path:string)=>path.split(/[/\\]/).at(-1)||path;
 
-function ComparisonPicture({title,path,sample,error,metadata,status,showMasks,original=false,pixels,onParameters,onRevealMasks}:{
-  title:string;path?:string;sample:ImageBenchmarkInput;error?:string;metadata?:string;status?:string;showMasks:boolean;original?:boolean;pixels?:JasnaPixelOutcome;onParameters?:()=>void;onRevealMasks:()=>void;
+function ComparisonPicture({title,path,sample,error,metadata,status,detection,showMasks,original=false,pixels,onParameters,onRevealMasks}:{
+  title:string;path?:string;sample:ImageBenchmarkInput;error?:string;metadata?:string;status?:string;detection?:string;showMasks:boolean;original?:boolean;pixels?:JasnaPixelOutcome;onParameters?:()=>void;onRevealMasks:()=>void;
 }) {
   const [picture,setPicture]=useState<{url:string;width:number;height:number}>(),[loadError,setLoadError]=useState("");
   const [selectedMask,setSelectedMask]=useState<number>();
@@ -43,8 +43,8 @@ function ComparisonPicture({title,path,sample,error,metadata,status,showMasks,or
   },[path]);
   const canvas=useImageCanvasScroll({width:picture?.width??sample.width,height:picture?.height??sample.height,src:picture?.url,fitMax:8,maxZoom:8,fitInsetX:16,fitInsetY:16,resetKey:path});
   return <article className="jasna-comparison-card" aria-label={title} data-kind={original?"original":"generated"}>
-    <header><div><strong>{title}</strong>{status&&status!=="完成"&&<span className="jasna-result-state">{status}</span>}
-      {!original&&path&&!!sample.boxes?.length&&(pixels?.error||!pixels)&&<span className={"hint"+(pixels?.error?" jasna-region-error":"")} role={pixels?.error?"alert":"status"}>
+    <header><div><strong>{title}</strong>{detection&&<span className="hint">{detection}</span>}{status&&status!=="完成"&&<span className="jasna-result-state">{status}</span>}
+      {!original&&!detection&&path&&!!sample.boxes?.length&&(pixels?.error||!pixels)&&<span className={"hint"+(pixels?.error?" jasna-region-error":"")} role={pixels?.error?"alert":"status"}>
         {pixels?.error?"蒙版对照失败："+pixels.error:"正在逐框比较…"}
       </span>}
     </div>
@@ -107,15 +107,19 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
   useEffect(()=>{
     let live=true;
     setAudited(new Map());
-    const pending=images.filter(image=>image.results.some(result=>result.path&&result.sample?.boxes?.length&&!recordedJasnaChanges(result)));
+    const pending=images.filter(image=>image.results.some(result=>!isDetectionPreview(result.outcome)&&result.path&&result.sample?.boxes?.length&&!recordedJasnaChanges(result)));
     setAuditProgress({completed:0,total:pending.length});
     void(async()=>{
+      const batch=new Map<string,JasnaPixelOutcome[]>();
       for(const [index,image] of pending.entries()) {
         if(!live)break;
         const outcomes=await compareRegions(image);
         if(!live)break;
-        setAudited(previous=>new Map(previous).set(image.id,outcomes.filter(outcome=>image.results.some(result=>result.id===outcome.id&&!recordedJasnaChanges(result)))));
-        setAuditProgress({completed:index+1,total:pending.length});
+        batch.set(image.id,outcomes.filter(outcome=>image.results.some(result=>result.id===outcome.id&&!recordedJasnaChanges(result))));
+        if(batch.size%12===0 || index+1===pending.length){
+          setAudited(new Map(batch));
+          setAuditProgress({completed:index+1,total:pending.length});
+        }
       }
     })();
     return()=>{live=false;};
@@ -208,6 +212,7 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
             <div><dt>状态</dt><dd>{configuration.run.status}</dd></div>
             <div><dt>整轮耗时</dt><dd>{gameDuration(configuration.run.performance.elapsedMs)}</dd></div>
             <div><dt>完成</dt><dd>{configuration.run.translated}/{configuration.run.selected}</dd></div>
+            {configuration.outcome&&isDetectionPreview(configuration.outcome)&&<div><dt>检测结果</dt><dd>{detectionSummary(configuration.outcome)}</dd></div>}
             {repair&&<div><dt>本图改动</dt><dd>{jasnaRepairSummary(repair,variant?.index)}</dd></div>}
           </dl>
           {repair&&variant&&<><p className="jasna-comparison-outcome-caption">当前结果的已有红框</p>
@@ -232,7 +237,7 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
         {configuration.outcome?.log&&<details className="jasna-comparison-log"><summary>处理日志</summary><pre>{configuration.outcome.log}</pre></details>}
       </section>:active&&<div ref={grid} className="jasna-comparison-grid" style={{gridTemplateColumns:`repeat(${layout.columns},minmax(0,1fr))`,gridAutoRows:layout.height+"px"}}>
         <ComparisonPicture title="原图" original path={active.source} sample={active.sample} showMasks={showMasks} onRevealMasks={()=>setShowMasks(true)}/>
-        {displayedResults.map(result=><ComparisonPicture key={result.id} title={result.run.label} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)} onRevealMasks={()=>setShowMasks(true)} status={result.outcome?.status??result.run.status}
+        {displayedResults.map(result=><ComparisonPicture key={result.id} title={result.run.label} path={result.path} sample={result.sample??active.sample} error={result.error} showMasks={showMasks} pixels={activePixels?.find(value=>value.id===result.id)} onRevealMasks={()=>setShowMasks(true)} detection={result.outcome&&isDetectionPreview(result.outcome)?detectionSummary(result.outcome):undefined} status={result.outcome?.status??result.run.status}
           metadata={`第 ${result.run.round} 轮 · ${gameDuration(result.run.performance.elapsedMs)}${commonSeed!==undefined||result.seed===undefined?"":" · 种子 "+result.seed}`} onParameters={()=>setConfiguration(result)}/>)}
       </div>}
       </>}

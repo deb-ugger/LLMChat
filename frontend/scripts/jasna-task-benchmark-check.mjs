@@ -49,7 +49,7 @@ try{
     b.onLoad({filter:/.*/,namespace:'artifact-fixture'},()=>({loader:'js',contents:'export const isTauri=()=>true;export const invoke=async(cmd,args)=>{window.fileWrites.push({cmd,...args});};'}));
     b.onResolve({filter:/^@techstark\/opencv-js$/},()=>({path:"opencv",namespace:"opencv-fixture"}));
     b.onLoad({filter:/.*/,namespace:"opencv-fixture"},()=>({loader:"js",contents:"export default {};"}));
-    b.onLoad({filter:/[\\/]localDocFile\.ts$/},()=>({loader:'ts',contents:'export async function readFileBytes(path){const bytes=window.files.get(path);if(!bytes)throw Error("missing "+path);return bytes;}' }));
+    b.onLoad({filter:/[\\/]localDocFile\.ts$/},()=>({loader:'ts',contents:'export async function fileStat(path){return {size:window.files.get(path)?.byteLength,lastModified:window.mtime??1};}export async function readFileBytes(path){window.readCount=(window.readCount??0)+1;const bytes=window.files.get(path);if(!bytes)throw Error("missing "+path);return bytes;}' }));
     b.onLoad({filter:/[\\/]benchmark[\\/]trainingDatasets\.ts$/},()=>({loader:'ts',contents:'export const readDatasetCatalog=()=>window.sourceCatalog??[];'}));
     b.onLoad({filter:/[\\/]benchmark[\\/]imageSampleSet\.ts$/},()=>({loader:'ts',contents:'export async function loadAnnotatedSampleSet(path){window.datasetReads.push(path);return window.sourceDatasets.get(path);}'}));
     b.onLoad({filter:/[\\/]gameModelPerformance\.ts$/},()=>({loader:'ts',contents:'export const measureGameAsync=async(scope,kind,run)=>run();export const recordBenchmarkMetadata=()=>{};'}));
@@ -73,6 +73,18 @@ try{
     const recoveredRegions=[...recovered.regions.values()];window.sourceCatalog=[];
     let changed=false;window.files.set('E:/extra.png',new Uint8Array([1,2]).buffer);try{await input.read(input.images[1],new AbortController().signal);}catch(error){changed=error.message.includes('内容已更换');}window.files.set('E:/extra.png',bytes);
     window.nativeConfig={executable:'E:/Jasna/jasna.exe',python:'D:/python.exe',stateDirectory:'E:/state',outputDirectory:'E:/user-output'};
+    const verifySignal=new AbortController().signal;
+    await input.verify(input.images[1],verifySignal);
+    const reads=window.readCount;
+    await input.verify(input.images[1],verifySignal);
+    if(window.readCount!==reads)throw Error("未变输入被重复读取");
+    window.mtime=2;
+    const changedBytes=new Uint8Array(bytes.slice(0));changedBytes[0]^=255;
+    window.files.set('E:/extra.png',changedBytes.buffer);
+    let detected=false;
+    try{await input.verify(input.images[1],verifySignal);}catch(e){detected=String(e).includes('内容已更换');}
+    if(!detected)throw Error("未识别同大小图片替换");
+    window.files.set('E:/extra.png',bytes);
     const config={id:'one',label:'A',jasna:{options:{steps:30,strength:.5,seed:111,model:'basicvsrpp',secondary:'none',sameAsInput:true,cli:{'--sd15-variants':'2','--sd15-seed':'7','--working-directory':'D:/shared'}}}};
     const outcomes=[];window.controller=new AbortController();const run=window.tasks.runJasnaBenchmark(input,'queue-one',window.controller.signal,()=>{});
     const first=await run(config,{},'scope',(id,result)=>outcomes.push({id,...result}),'run-one');
@@ -96,6 +108,7 @@ try{
   assert.notEqual(core.calls[0].config.stateDirectory,core.calls[1].config.stateDirectory);assert.match(core.calls[0].config.outputDirectory,/test-tasks\/queue-one\/run-one\/results$/);
   assert.equal(core.calls[1].options.seed,222);assert.equal(core.failures.failed,1);assert.ok(core.aborted);assert.equal(core.partial,1);assert.equal(core.cancelled,1);assert.equal(core.standalone.selected,0);await context.close();
 
+  if(process.env.JASNA_INPUT_CHECK_ONLY){console.log("Jasna input identity, changed-file rejection and batch execution passed.");await browser.close();process.exit(0);}
   const entry=`import React,{useEffect}from'react';import{createRoot}from'react-dom/client';import{GameTextBenchmarkHost,openGameTextBenchmark}from'./components/GameTextBenchmarkDialog';
     import{GameAuxiliaryHost,GameAuxiliaryWindow}from'./components/GameAuxWindows';import{currentGameAuxWindow,openBenchmarkReview}from'./gameAuxWindows';window.openResultWindow=openBenchmarkReview;
     import{isJasnaSchemeWindow,useJasnaSchemeHost}from'./jasnaSchemeConfiguration';import{JasnaSchemeConfigurationWindow}from'./components/JasnaSchemeConfigurationWindow';import{defaultJasnaOptions}from'./jasna';import{benchmarkRunner,useFormalWorkflowActivity}from'./benchmark/benchmarkRunner';import{readGameBenchmarkHistory,groupBenchmarkTasks}from'./gameTextBenchmark';window.groupTaskHistory=groupBenchmarkTasks;window.stopTask=id=>benchmarkRunner.stop(id);window.resumeTask=id=>benchmarkRunner.start(id);import{readImageBenchmarkDetails}from'./benchmark/imageBenchmarkHistory';window.readTaskDetails=readImageBenchmarkDetails;window.getTaskSnapshot=benchmarkRunner.snapshot;window.startTaskQueue=()=>benchmarkRunner.startQueue();window.readTaskHistory=readGameBenchmarkHistory;import'./styles.css';import'./unityOffline.css';

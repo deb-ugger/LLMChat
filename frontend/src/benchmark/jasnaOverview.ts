@@ -4,14 +4,14 @@ import type { JasnaPixelOutcome } from "./jasnaRegionPixels";
 import type { ImageBenchmarkInput, ImageBenchmarkOutcome } from "./imageBenchmarkHistory";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
 
-export type JasnaCoverageState = "covered" | "partial" | "unchanged" | "failed" | "missing" | "skipped" | "pending" | "unverified" | "unmarked" | "excluded";
+export type JasnaCoverageState = "detection" | "covered" | "partial" | "unchanged" | "failed" | "missing" | "skipped" | "pending" | "unverified" | "unmarked" | "excluded";
 export const jasnaCoverageLabels: Record<JasnaCoverageState, string> = {
-  covered: "全部有改动", partial: "部分未动", unchanged: "全部未动", failed: "生成失败", missing: "缺少结果",
+  detection: "仅检测", covered: "全部有改动", partial: "部分未动", unchanged: "全部未动", failed: "生成失败", missing: "缺少结果",
   skipped: "已跳过", pending: "待核验", unverified: "无法核验", unmarked: "无蒙版", excluded: "未纳入",
 };
 export type JasnaCoverageCell = { imageId: string; result: JasnaComparisonResult; state: JasnaCoverageState;
   covered: number; total: number; verified: number; unchanged: number[]; issue: string; problem: boolean };
-export type JasnaOverviewColumn = { id: string; label: string; run: BenchmarkResult; variant: number; seed?: number; archiveError?: string };
+export type JasnaOverviewColumn = { id: string; label: string; run: BenchmarkResult; variant: number; seed?: number; detectionOnly?: boolean; archiveError?: string };
 export type JasnaOverviewRow = { image: JasnaImageComparison; cells: JasnaCoverageCell[]; problems: number };
 export type JasnaCoverageSummary = { covered: number; total: number; verified: number; expected: number; outputs: number;
   problems: number; pending: number; unavailable: number; failed: number; missing: number };
@@ -38,6 +38,11 @@ export function jasnaCoverageCell(imageId: string, result: JasnaComparisonResult
   if (result.outcome?.status === "失败") return { ...base, state: "failed", issue: result.outcome.reason || result.error || "生成失败", problem: true };
   if (!result.path) return { ...base, state: result.outcome?.status === "跳过" ? "skipped" : "missing",
     issue: result.outcome?.reason || result.error || "没有生成结果", problem: true };
+  if (result.outcome && isDetectionPreview(result.outcome)) {
+    const d = result.outcome.detection;
+    return { ...base, total: 0, state: "detection", issue: detectionSummary(result.outcome),
+      problem: !d || !!d.unresolved || !!d.localizationReview };
+  }
   if (!total) return { ...base, state: "unmarked", issue: "没有输入蒙版，不能计算蒙版覆盖率" };
   if (pixels?.error) return { ...base, state: "unverified", issue: pixels.error, problem: true };
   if (pixels?.comparison && pixels.comparison.regions.length !== total)
@@ -61,22 +66,24 @@ export function buildJasnaOverview(archives: readonly JasnaComparisonArchive[], 
     const config = archive.run.performance.benchmark?.config as BenchmarkConfig | undefined;
     const planned = Number(config?.jasna?.options.cli?.["--sd15-variants"] ?? 1);
     const actual = Math.max(1, ...Object.values(archive.details?.results ?? {}).map(result => result.outputs?.length ?? 0));
-    const variants = Math.max(actual, Number.isInteger(planned) && planned >= 1 && planned <= 8 ? planned : 1);
+    const detectionOnly = ["detect","mask-detect"].includes(config?.jasna?.options.detectionMode ?? "") || Object.values(archive.details?.results ?? {}).some(isDetectionPreview);
+    const variants = detectionOnly ? 1 : Math.max(actual, Number.isInteger(planned) && planned >= 1 && planned <= 8 ? planned : 1);
     const rows = new Map<string, { sample: ImageBenchmarkInput; outcome?: ImageBenchmarkOutcome }>();
     archive.details?.samples.forEach((sample, sampleIndex) => rows.set(sampleKey(sample), { sample, outcome: archive.details!.results[sampleIndex] }));
     for (let variant = 0; variant < variants; variant++) {
       const id = (archive.run.performance.taskId ?? index) + ":" + variant;
       const seed = config?.jasna?.options.seed;
-      columns.push({ id, label: archive.run.label, run: archive.run, variant, seed: seed === undefined ? undefined : seed + variant, archiveError: archive.error });
+      columns.push({ id, detectionOnly, label: archive.run.label, run: archive.run, variant, seed: seed === undefined ? undefined : seed + variant, archiveError: archive.error });
       lookup.set(id, { archive, rows });
     }
   });
   const rows = images.map(image => {
     const measurements = new Map(pixels.get(image.id)?.map(value => [value.id, value]));
+    const resultsById = new Map(image.results.map(result => [result.id, result]));
     const cells = columns.map(column => {
       const { archive, rows } = lookup.get(column.id)!;
       const own = rows.get(image.id);
-      const result = image.results.find(result => result.id === column.id) ?? { id: column.id, run: column.run, sample: own?.sample,
+      const result = resultsById.get(column.id) ?? { id: column.id, run: column.run, sample: own?.sample,
         outcome: own?.outcome, seed: column.seed, error: "缺少第 " + (column.variant + 1) + " 个变体结果" };
       return jasnaCoverageCell(image.id, result, measurements.get(column.id), archive.details ? undefined : archive.error || "缺少逐图记录", !!archive.details && !own);
     });
@@ -103,7 +110,7 @@ export function jasnaSummaryCoverage(summary: JasnaCoverageSummary) {
 export const jasnaOverviewColumnLabel = (column: JasnaOverviewColumn) => column.label + " · 第 " + column.run.round + " 轮"
   + (column.seed === undefined ? " · 变体 " + (column.variant + 1) : " · 种子 " + column.seed);
 const escape = (value: string | number) => String(value).replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[character]!));
-const colors: Record<JasnaCoverageState, string> = { covered: "#e3f0e9", partial: "#fff0d5", unchanged: "#ffe1bd", failed: "#f9ddd9",
+const colors: Record<JasnaCoverageState, string> = { detection: "#e7e9ed", covered: "#e3f0e9", partial: "#fff0d5", unchanged: "#ffe1bd", failed: "#f9ddd9",
   missing: "#f9ddd9", skipped: "#f4e7df", pending: "#eceef1", unverified: "#e7e9ed", unmarked: "#f3f2ee", excluded: "#f6f5f1" };
 
 export function renderJasnaOverviewSvg(title: string, overview: JasnaOverview, rows = overview.rows, indices = overview.columns.map((_, index) => index)): string {
@@ -118,7 +125,7 @@ export function renderJasnaOverviewSvg(title: string, overview: JasnaOverview, r
   indices.forEach((index, position) => {
     const column = overview.columns[index], summary = overview.summaries[index], x = left + position * columnWidth;
     parts.push(`<g><title>${escape(jasnaOverviewColumnLabel(column))}</title>`, text(x + 8, 109, shorten(column.label, 12), 14, 700), text(x + 8, 130, `第 ${column.run.round} 轮 · ${column.seed === undefined ? "变体 " + (column.variant + 1) : "种子 " + column.seed}`, 12),
-      text(x + 8, 153, "覆盖 " + jasnaSummaryCoverage(summary) + ` · ${summary.covered}/${summary.total} 框`, 13, 700),
+      text(x + 8, 153, column.detectionOnly ? "仅检测 · "+summary.outputs+"/"+summary.expected+" 张" : "覆盖 " + jasnaSummaryCoverage(summary) + ` · ${summary.covered}/${summary.total} 框`, 13, 700),
       `<rect x="${x + 8}" y="163" width="170" height="6" fill="#daddd6"/><rect x="${x + 8}" y="163" width="${summary.total ? 170 * summary.covered / summary.total : 0}" height="6" fill="#34745e"/>`,
       text(x + 8, 188, `结果 ${summary.outputs}/${summary.expected} · 问题 ${summary.problems} · 待核验 ${summary.pending}`, 11),
       text(x + 8, 208, `任务${column.run.status} · 整轮 ${(column.run.performance.elapsedMs / 1000).toFixed(1)} 秒`, 11), "</g>");
@@ -130,7 +137,7 @@ export function renderJasnaOverviewSvg(title: string, overview: JasnaOverview, r
     indices.forEach((index, position) => {
       const cell = row.cells[index], x = left + position * columnWidth;
       const measured = ["covered", "partial", "unchanged"].includes(cell.state);
-      const label = measured ? `${jasnaCoveragePercent(cell.covered, cell.total)} · ${cell.covered}/${cell.total} 框` : jasnaCoverageLabels[cell.state];
+      const label = measured ? `${jasnaCoveragePercent(cell.covered, cell.total)} · ${cell.covered}/${cell.total} 框` : cell.state === "detection" ? cell.issue : jasnaCoverageLabels[cell.state];
       parts.push(`<g><title>${escape(jasnaOverviewColumnLabel(overview.columns[index]) + "；" + row.image.sample.file + "；" + cell.issue)}</title>`,
         `<rect x="${x + 3}" y="${y + 3}" width="184" height="36" rx="3" fill="${colors[cell.state]}"/>`, text(x + 12, y + 20, label, 12, 600));
       if (cell.unchanged.length) parts.push(text(x + 12, y + 33, "未动 #" + cell.unchanged.join("、"), 10));
@@ -139,4 +146,15 @@ export function renderJasnaOverviewSvg(title: string, overview: JasnaOverview, r
   });
   parts.push(text(20, height - 32, "完整文件名、配置名及问题说明可在 SVG 图形标题中查看。灰色不代表已覆盖。", 12), "</g></svg>");
   return parts.join("");
+}
+
+export function isDetectionPreview(outcome?: ImageBenchmarkOutcome) {
+  return outcome?.detectionOnly === true || outcome?.category === "Jasna 蒙版检测" || outcome?.category === "Jasna 检测完成";
+}
+
+export function detectionSummary(outcome: ImageBenchmarkOutcome) {
+  const d = outcome.detection;
+  if (!d) return outcome.reason || "仅检测，旧记录无命中明细";
+  if (!d.maskGuided) return `检出 ${d.finalCount} 框 · 新增 ${d.addedCount} 框`;
+  return `命中 ${d.matchedTargets ?? "—"}/${d.targetTotal ?? "—"} · 漏检 ${d.unresolved ?? "—"} · 定位待复核 ${d.localizationReview ?? 0}`;
 }
