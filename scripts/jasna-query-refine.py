@@ -51,11 +51,46 @@ def small_query_windows(calls,size,confirmed):
         windows.setdefault(rectangle,[]).append(proposal)
     return [{'rectangle':list(rectangle),'queries':hints} for rectangle,hints in windows.items()]
 
-def append_confirmed(baseline,additional):
-    """Keep every baseline prediction intact; only new score>.25, nonempty detections may append."""
-    eligible=[row for row in additional if row['score']>.25 and row['maskNonempty']]
-    fresh=api.metrics.combined_predictions(eligible)
-    fresh=[row for row in fresh if not any(api.metrics.overlap(row['box'],before['box'])>.5 for before in baseline)]
+def covered_fraction(inner,outer):
+    intersection=api.metrics.intersection_box(inner,outer)
+    area=max(0,inner[2]-inner[0])*max(0,inner[3]-inner[1])
+    return (intersection[2]-intersection[0])*(intersection[3]-intersection[1])/area if intersection and area else 0.
+
+def append_confirmed(baseline,additional,plans,*,rejected=None):
+    """Confirm only the proposing query in the same window; preserve all existing predictions."""
+    rejected=[] if rejected is None else rejected
+    queries_by_window={tuple(plan['rectangle']):plan['queries'] for plan in plans}
+    eligible=[]
+    for row in additional:
+        if row['score']<=.25 or not row['maskNonempty']:
+            rejected.append({**row,'reason':'score-or-mask'});continue
+        queries=queries_by_window.get(tuple(row.get('window',[])),[])
+        if not queries:
+            rejected.append({**row,'reason':'missing-candidate-context'});continue
+        matches=[]
+        for query in queries:
+            iou=api.metrics.overlap(row['box'],query['box'])
+            coverage=covered_fraction(query['box'],row['box']);purity=covered_fraction(row['box'],query['box'])
+            if iou>=.3 or coverage>=.5 and purity>=.3:
+                matches.append({**{key:query[key] for key in ['sourceCall','sourceQuery','box','score']},
+                                'iou':iou,'queryCoverage':coverage,'predictionPurity':purity})
+        if not matches:
+            rejected.append({**row,'reason':'unrelated-to-candidate'});continue
+        eligible.append({**row,'confirmationQueries':matches})
+    kept,_=api.suppress_clipped_duplicates(list(baseline)+eligible)
+    kept_ids={id(row) for row in kept}
+    for row in eligible:
+        if id(row) not in kept_ids:rejected.append({**row,'reason':'clipped-duplicate'})
+    candidates=[row for row in eligible if id(row) in kept_ids]
+    fresh=api.metrics.combined_predictions(candidates);fresh_ids={id(row) for row in fresh}
+    for row in candidates:
+        if id(row) not in fresh_ids:rejected.append({**row,'reason':'duplicate-new'})
+    unique=[]
+    for row in fresh:
+        if any(api.metrics.overlap(row['box'],before['box'])>.5 or covered_fraction(row['box'],before['box'])>=.85 for before in baseline):
+            rejected.append({**row,'reason':'duplicate-baseline'})
+        else:unique.append(row)
+    fresh=unique
     return list(baseline)+fresh
 
 def main():
@@ -102,8 +137,8 @@ def main():
                     with image.crop(tuple(rectangle)) as crop:local,queries=detector.detect(crop)
                     translated=[api.mark_window_edges(api.translate(p,rectangle),rectangle,image.size) for p in local]
                     additional.extend(translated);calls.append({'rectangle':rectangle,'predictions':translated,'queries':queries});record['inferenceCalls']+=1
-            after=append_confirmed(row['predictions'],additional)
-            predicted.append({'name':name,'sha256':row['sha256'],'before':row['predictions'],'predictions':after,'calls':calls})
+            rejected=[];after=append_confirmed(row['predictions'],additional,plans[name],rejected=rejected)
+            predicted.append({'name':name,'sha256':row['sha256'],'before':row['predictions'],'predictions':after,'calls':calls,'rejectedConfirmations':rejected})
             record['completed']+=1;save(args.output/'predictions.json',{'oracle':False,'rows':predicted});save(args.output/'run.json',record)
             print(json.dumps({'completed':record['completed'],'name':name,'newCalls':len(calls),'newPredictions':len(after)-len(row['predictions'])}),flush=True)
         # Labels only score already stored A/B predictions, never choose or filter inference inputs.

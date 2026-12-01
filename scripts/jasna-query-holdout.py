@@ -116,9 +116,9 @@ def main():
                         translated=[api.mark_window_edges(api.translate(p,rect),rect,size) for p in local]
                         call={'rectangle':list(rect),'predictions':translated,'queries':queries};new_b+=1
                     calls.append(call);additional.extend(call['predictions'])
-                after=rule.append_confirmed(stage['predictions'],additional)
+                rejected=[];after=rule.append_confirmed(stage['predictions'],additional,plans,rejected=rejected)
                 case={'name':row['name'],'sha256':row['sha256'],'source':source_role(row['name']),'before':stage['predictions'],'predictions':after,
-                      'stage':stage,'plans':plans,'confirmationCalls':calls,'newFirstStageCalls':new_a,'newConfirmationCalls':new_b,
+                      'stage':stage,'plans':plans,'confirmationCalls':calls,'rejectedConfirmations':rejected,'newFirstStageCalls':new_a,'newConfirmationCalls':new_b,
                       'reusedFirstStageCalls':reused_a,'reusedConfirmationCalls':reused_b}
                 save(args.output/'cases'/(row['sha256']+'.json'),case)
                 results.append({k:v for k,v in case.items() if k not in ('stage','confirmationCalls','plans')})
