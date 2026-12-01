@@ -1,6 +1,6 @@
 import { unityTranslationTokens, unityTranslationProblem } from "./unityTokens";
 import type { UnityEntry } from "./unityOffline";
-import { gameBracketIssue, gameBracketProblem, restoreGameBracketStyle, splitGameTranslationSpans } from "./gameTextStructure";
+import { gameBracketIssue, gameBracketProblem, protectGameQuoteBoundaries, restoreGameBracketStyle, splitGameTranslationSpans } from "./gameTextStructure";
 import { gameParameterContext, knownGameSystemTranslation, semanticGameParameter } from "./gameTextParameters";
 
 const controls = String.raw`\\(?:[A-Za-z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[.!|^><{}$\\])`;
@@ -303,12 +303,29 @@ export async function translateGameDisplayText(source: string, translate: (text:
       const trailing = piece.match(/\s*$/)?.[0] || "";
       const input = piece.trim();
       let translated = retriedSpans.get(input);
-      if (translated === undefined) { translated = restoreModelFormatting(input, await translate(input, referenceText.trim() !== input ? referenceText : undefined, retryReason)).trim(); retriedSpans.set(input, translated); }
+      if (translated === undefined) {
+        translated = restoreModelFormatting(input, await translate(input, referenceText.trim() !== input ? referenceText : undefined, retryReason)).trim();
+      }
       if (!translated) throw new Error("正文重译未返回有效内容，请检查模型与提示词；此条译文未保存");
       if (JSON.stringify(input.match(markerPattern) || []) !== JSON.stringify(translated.match(markerPattern) || []))
         throw new Error("完整括号或引用组重译未保留控制符标记，请更换模型或提示词；此条译文未保存");
       const bracketProblem = gameBracketProblem(input, translated);
-      if (bracketProblem) throw new Error(bracketProblem);
+      if (bracketProblem) {
+        const quotes = new Map<string, string>();
+        const marked = protectGameQuoteBoundaries(input, quote => {
+          const marker = `{LLMCHAT_FORMAT_${tokens.length + quotes.size}}`;
+          quotes.set(marker, quote);
+          return marker;
+        });
+        if (!quotes.size) throw new Error(bracketProblem);
+        const repaired = restoreModelFormatting(marked, await translate(marked, referenceText,
+          bracketProblem + "。引用边界已用格式标记保护，按原顺序保留每个标记，并完整翻译标记内外的正文")).trim();
+        if (JSON.stringify(marked.match(markerPattern)) !== JSON.stringify(repaired.match(markerPattern))) throw new Error(bracketProblem);
+        translated = repaired.replace(markerPattern, marker => quotes.get(marker) ?? marker);
+        const remainingProblem = gameBracketProblem(input, translated);
+        if (remainingProblem) throw new Error(remainingProblem);
+      }
+      retriedSpans.set(input, translated);
       translatedPieces.push(leading + translated + trailing);
     }
     result = translatedPieces.join("");

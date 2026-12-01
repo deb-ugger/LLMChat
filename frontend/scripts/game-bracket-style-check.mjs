@@ -33,6 +33,22 @@ for (const [source, value, restored] of samples) {
   assert.equal(brackets.gameBracketProblem(source, value), "");
   assert.equal(brackets.restoreGameBracketStyle(source, value), restored);
 }
+const leadingQuote = '"特別な名称"と呼ぶ';
+for (const value of ['“特别的名称"这个称呼', '「特别的名称"这个称呼']) {
+  assert.equal(brackets.gameBracketProblem(leadingQuote, value), "");
+  assert.equal(brackets.restoreGameBracketStyle(leadingQuote, value), '"特别的名称"这个称呼');
+}
+assert.ok(brackets.gameBracketProblem(leadingQuote, '“特别的名称这个称呼'));
+assert.ok(brackets.gameBracketProblem(leadingQuote, "“用'名称'作强调”这个称呼"));
+let quoteAttempts = 0;
+const protectedQuote = await display.translateGameDisplayText(leadingQuote, async input => {
+  if (++quoteAttempts < 3) return '"特别的名称这个称呼';
+  const [open, close] = input.match(/\{LLMCHAT_FORMAT_\d+\}/g);
+  return open + "特别的名称" + close + "这个称呼";
+}, "zh-CN", "ja");
+assert.equal(quoteAttempts, 3);
+assert.equal(protectedQuote, '"特别的名称"这个称呼');
+await assert.rejects(display.translateGameDisplayText(leadingQuote, async () => '"特别的名称这个称呼', "zh-CN", "ja"), /未成对/);
 for (const value of ["don't", "Alice's sword", "James' shield", "it’s fine", "5' 10\" tall", String.raw`an escaped \"name\"`]) {
   assert.equal(brackets.gameBracketIssue(value), "", "word apostrophes, units and escapes are not quote delimiters");
 }

@@ -7,7 +7,7 @@ const bracketWidth = new Map([["（", "("], ["）", ")"], ["［", "["], ["］", 
 const structureOf = (marks: BracketMark[]) => marks.map(mark => quoteSymbols.has(mark.symbol)
   ? mark.opening ? "“" : "”" : bracketWidth.get(mark.symbol) || mark.symbol).join("");
 
-function readBrackets(text: string, compatibleStyles = false) {
+function readBrackets(text: string, compatibleStyles = false, sourceMarks?: BracketMark[]) {
   const stack: { close: string; open: string; position: number }[] = [];
   const marks: BracketMark[] = [];
   let position = 0, index = 0;
@@ -19,7 +19,10 @@ function readBrackets(text: string, compatibleStyles = false) {
       for (let before = at - 1; before >= 0 && text[before] === "\\"; before--) slashes++;
       if (slashes % 2) continue;
       const previous = text[at - 1] || "", next = text[index] || "";
-      const closesQuote = stack.at(-1)?.close === char;
+      const expected = stack.at(-1)?.close;
+      const sourceMark = sourceMarks?.[marks.length];
+      const closesQuote = expected === char || !!(sourceMark && !sourceMark.opening &&
+        quoteSymbols.has(sourceMark.symbol) && expected && quoteSymbols.has(expected));
       // Apostrophes in words/possessives and inch/foot units are not quote pairs.
       if ((char === "'" || char === "’") && /[A-Za-z0-9]/.test(previous) &&
           (/[A-Za-z0-9]/.test(next) || !closesQuote && (!next || /[\s.,;:!?]/.test(next)))) continue;
@@ -49,13 +52,22 @@ function readBrackets(text: string, compatibleStyles = false) {
   return { marks, issue: unclosed ? `第 ${unclosed.position} 字「${unclosed.open}」缺少配对的「${unclosed.close}」` : "" };
 }
 
+function readTranslatedBrackets(translation: string, sourceMarks: BracketMark[]) {
+  const parsed = readBrackets(translation, true);
+  if (!parsed.issue && structureOf(parsed.marks) === structureOf(sourceMarks)) return parsed;
+  // Use the source structure to disambiguate straight closers after a styled opener.
+  const mixed = readBrackets(translation, true, sourceMarks);
+  return !mixed.issue && structureOf(mixed.marks) === structureOf(sourceMarks) ? mixed : parsed;
+}
+
 export function gameBracketIssue(text: string) {
   return readBrackets(text).issue;
 }
 
 export function gameBracketProblem(source: string, translation: string) {
-  const original = readBrackets(source), translated = readBrackets(translation, true);
+  const original = readBrackets(source);
   if (original.issue) return "";
+  const translated = readTranslatedBrackets(translation, original.marks);
   if (translated.issue) return "译文括号或引用未成对：" + translated.issue;
   if (structureOf(original.marks) === structureOf(translated.marks)) return "";
   const expected = original.marks.map(mark => mark.symbol).join(""), actual = translated.marks.map(mark => mark.symbol).join("");
@@ -64,14 +76,28 @@ export function gameBracketProblem(source: string, translation: string) {
 
 /** Restore source glyphs only when pairing, nesting and bracket families agree. */
 export function restoreGameBracketStyle(source: string, translation: string) {
-  const original = readBrackets(source), translated = readBrackets(translation, true);
-  if (original.issue || translated.issue || structureOf(original.marks) !== structureOf(translated.marks)) return translation;
+  const original = readBrackets(source);
+  if (original.issue) return translation;
+  const translated = readTranslatedBrackets(translation, original.marks);
+  if (translated.issue || structureOf(original.marks) !== structureOf(translated.marks)) return translation;
   let result = "", offset = 0;
   translated.marks.forEach((mark, index) => {
     result += translation.slice(offset, mark.index) + original.marks[index].symbol;
     offset = mark.index + mark.symbol.length;
   });
   return result + translation.slice(offset);
+}
+
+export function protectGameQuoteBoundaries(text: string, protect: (quote: string) => string) {
+  const brackets = readBrackets(text);
+  if (brackets.issue) return text;
+  let result = "", offset = 0;
+  for (const { symbol, index } of brackets.marks) {
+    if (!quoteSymbols.has(symbol)) continue;
+    result += text.slice(offset, index) + protect(symbol);
+    offset = index + symbol.length;
+  }
+  return result + text.slice(offset);
 }
 
 /** A quoted group containing format markers must stay in one translation request. */
