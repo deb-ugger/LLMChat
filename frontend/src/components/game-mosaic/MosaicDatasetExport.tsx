@@ -5,9 +5,9 @@ import type { UnityImage } from "../../unityOffline";
 import { GameDialog } from "../GameActionConfirm";
 import { showAppNotice } from "../AppNotice";
 
-export function MosaicDatasetExport({ total, disabled, snapshot, read }: {
+export function MosaicDatasetExport({ total, disabled, snapshot, read, gamePath }: {
   total: number; disabled: boolean; snapshot: () => MosaicDatasetInput[];
-  read: (image: UnityImage, signal: AbortSignal) => Promise<Blob>;
+  read: (image: UnityImage, signal: AbortSignal) => Promise<Blob>; gamePath: string;
 }) {
   const [pending, setPending] = useState<{ target: MosaicDatasetTarget; inputs: MosaicDatasetInput[] }>();
   const [preparing, setPreparing] = useState(false);
@@ -46,11 +46,13 @@ export function MosaicDatasetExport({ total, disabled, snapshot, read }: {
     setProgress({ current: 0, total: inputs.length, directory: target.directory });
     try {
       const result = await exportMosaicDataset(target, inputs, read, writeTrainingDatasetFile, controller.signal,
-        (current, count) => { if (mounted.current) setProgress({ current, total: count, directory: target.directory }); });
+        (current, count) => { if (mounted.current) setProgress({ current, total: count, directory: target.directory }); }, gamePath);
       rememberDataset(result.dataset.reference);
       if (mounted.current) {
         setReport(result.report);
-        showAppNotice(`${result.report.cancelled ? "已取消，保留已导出内容" : "数据集导出完成"}：${result.report.unique} 张原图，失败 ${result.report.failures.length} 张。可查看导出结果。`, result.report.failures.length ? "error" : "success");
+        const conflicts = result.report.conflicts.length
+          ? `，${result.report.conflicts.length} 张相同图片已合并标注` : "";
+        showAppNotice(`${result.report.cancelled ? "已取消，保留已导出内容" : "数据集导出完成"}：${result.report.unique} 张原图${conflicts}，失败 ${result.report.failures.length} 张。可查看导出结果。`, result.report.failures.length ? "error" : "success");
       }
     } catch (error) {
       if (mounted.current) showAppNotice(`数据集导出未完成：${error instanceof Error ? error.message : String(error)}；输出位置：${target.directory}`, "error");
@@ -92,6 +94,8 @@ export function MosaicDatasetExport({ total, disabled, snapshot, read }: {
         <p>写入 {report.unique} 个唯一 PNG · 同内容合并 {report.merged} 条记录</p>
         <p>有码框 {report.boxes} 个 · 带部位 {report.boxesWithPart} 个</p>
         <p>输出位置：{report.directory}</p>
+        <p>相同内容但标注不同 {report.conflicts.length} 张，已保留有码框并合并</p>
+        {report.conflicts.map(conflict => <p key={conflict.path}>{conflict.path}：与 {conflict.kept} 内容相同，已合并标注</p>)}
         <p>解密或写入失败 {report.failures.length} 张</p>
         {report.failures.map((failure, index) => <p key={index}>{failure.path}：{failure.error}</p>)}
         {report.duplicates.slice(0, 3).map(group => <p key={group.sha256}>同内容：{group.paths.join(" | ")}</p>)}

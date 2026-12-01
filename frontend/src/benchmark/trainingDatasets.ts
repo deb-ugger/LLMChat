@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { API_BASE } from "../api";
 import { sha256Hex } from "../fileFingerprint";
 import type { MosaicBox } from "../gameMosaic";
 import type { UnityImage } from "../unityOffline";
@@ -222,6 +223,7 @@ export type MosaicDatasetReport = {
   directory: string; total: number; processed: number; present: number; none: number; unique: number;
   merged: number; boxes: number; boxesWithPart: number; cancelled: boolean;
   duplicates: { sha256: string; paths: string[] }[];
+  conflicts: { path: string; kept: string; sha256: string }[];
   failures: { path: string; error: string }[];
   samples: { path: string; state: "present" | "none"; boxes: number }[];
 };
@@ -232,14 +234,59 @@ export async function prepareMosaicDatasetExport(): Promise<MosaicDatasetTarget>
   return { id, directory: await workingPath(id), title: `当前工程 · 全量导出 · ${day}` };
 }
 
+type ExportedMosaic = { state: "present" | "none"; boxes: (MosaicBox & { part?: string })[]; boxCoverage: "complete" };
+type PreparedOriginal = { sha256: string; width: number; height: number } | { error: string };
+class DatasetOriginalsUnavailable extends Error {}
+
+function mosaicSignature(mosaic: ExportedMosaic) {
+  return JSON.stringify({ ...mosaic, boxes: mosaic.boxes.map(box => ({ box: [...box], part: box.part })) });
+}
+
+function combineMosaic(current: ExportedMosaic, incoming: ExportedMosaic): ExportedMosaic {
+  if (current.state === "none" && incoming.state === "none") return current;
+  const byCoordinates = new Map<string, ExportedMosaic["boxes"][number]>();
+  for (const box of [...current.boxes, ...incoming.boxes]) {
+    const key = JSON.stringify([...box]);
+    const previous = byCoordinates.get(key);
+    if (!previous || ((!previous.part || previous.part === "unknown") && box.part)) byCoordinates.set(key, box);
+  }
+  return { state: "present", boxes: [...byCoordinates.values()], boxCoverage: "complete" };
+}
+
+async function readDatasetOriginals(gamePath: string, directory: string, ids: readonly string[], signal: AbortSignal) {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/game-images/dataset-originals`, {
+      method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ gamePath, directory, ids }),
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new DatasetOriginalsUnavailable();
+  }
+  if (response.status === 404 || response.status === 501) throw new DatasetOriginalsUnavailable();
+  const body = await response.json().catch(() => ({})) as { error?: string; images?: { id?: string; sha256?: string; width?: number; height?: number }[]; failures?: { id?: string; error?: string }[] };
+  if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "批量读取原图失败");
+  const prepared = new Map<string, PreparedOriginal>();
+  for (const failure of body.failures ?? []) {
+    if (typeof failure.id === "string") prepared.set(failure.id, { error: failure.error || "原图读取失败" });
+  }
+  for (const image of body.images ?? []) {
+    const width = image.width, height = image.height;
+    if (typeof image.id === "string" && typeof image.sha256 === "string" && /^[0-9a-f]{64}$/.test(image.sha256) && typeof width === "number" && typeof height === "number" && Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0)
+      prepared.set(image.id, { sha256: image.sha256, width, height });
+  }
+  return prepared;
+}
+
 export async function exportMosaicDataset(target: MosaicDatasetTarget, inputs: readonly MosaicDatasetInput[],
   read: (image: UnityImage, signal: AbortSignal) => Promise<Blob>, writer: DatasetWriter, signal: AbortSignal,
-  onProgress: (completed: number, total: number) => void = () => {}) {
+  onProgress: (completed: number, total: number) => void = () => {}, gamePath?: string) {
   const manifest: SampleSetManifest = { version: 1, kind: "llmchat-image-sample-set", title: target.title, purposes: ["mosaic"], images: [] };
   const annotations: SampleSetAnnotations = { version: 1, samples: {} };
   const report: MosaicDatasetReport = { directory: target.directory, total: inputs.length, processed: 0,
     present: 0, none: 0, unique: 0, merged: 0, boxes: 0, boxesWithPart: 0, cancelled: false,
-    duplicates: [], failures: [], samples: [] };
+    duplicates: [], conflicts: [], failures: [], samples: [] };
   // Counts describe source records, including failed reads; unique describes successfully written PNGs.
   for (const input of inputs) {
     const present = input.checked && input.boxes.length > 0;
@@ -249,41 +296,79 @@ export async function exportMosaicDataset(target: MosaicDatasetTarget, inputs: r
       report.boxesWithPart += input.boxes.filter(box => !!box.part).length;
     }
   }
-  const written = new Map<string, { signature: string; paths: string[] }>();
+  const written = new Map<string, { signature: string; paths: string[]; mosaic: ExportedMosaic }>();
   const dataset = await createWorkDataset(target.title, manifest, annotations, {}, async write => {
-    for (const { image, checked, boxes } of inputs) {
+    let fast = !!gamePath;
+    for (let index = 0; index < inputs.length; ) {
       if (signal.aborted) { report.cancelled = true; break; }
-      try {
-        const blob = await read(image, signal);
-        const png = await importPng(new File([blob], image.name || image.file, { type: blob.type }));
-        signal.throwIfAborted();
-        const present = checked && boxes.length > 0;
-        const kept = present ? boxes.map(box => Object.assign([...box] as MosaicBox, { part: box.part ?? "" })) : [];
-        if (!kept.every(box => box.every(Number.isInteger) && box[0] >= 0 && box[1] >= 0 &&
-          box[2] > box[0] && box[3] > box[1] && box[2] <= png.width && box[3] <= png.height))
-          throw new Error("蒙版坐标超出原图或不是有效整数坐标");
-        const hash = await sha256Hex(png.bytes);
-        const mosaic = { state: present ? "present" as const : "none" as const, boxes: kept, boxCoverage: "complete" as const };
-        const signature = JSON.stringify({ ...mosaic, boxes: kept.map(box => ({ box: [...box], part: box.part })) });
-        const existing = written.get(hash);
-        if (existing && existing.signature !== signature)
-          throw new Error(`同内容图片的勾选或蒙版标注不同，无法共用 SHA 标注：${existing.paths[0]}`);
-        if (!existing) {
-          await write(imageFile(hash), png.bytes);
-          written.set(hash, { signature, paths: [image.file] });
-          annotations.samples[hash] = { provenance: "当前工程全量导出：勾选且有蒙版为有码，其余为无码", mosaic };
-        } else {
-          existing.paths.push(image.file);
-          report.merged++;
+      const slice = inputs.slice(index, index + (fast ? 24 : 1));
+      let prepared: Map<string, PreparedOriginal> | undefined;
+      if (fast && gamePath) {
+        try {
+          prepared = await readDatasetOriginals(gamePath, target.directory, slice.map(item => item.image.id), signal);
+        } catch (error) {
+          if (signal.aborted) { report.cancelled = true; break; }
+          if (error instanceof DatasetOriginalsUnavailable) { fast = false; continue; }
+          throw error;
         }
-        manifest.images.push({ id: hash, sha256: hash, path: image.file, width: png.width, height: png.height,
-          projectImageId: image.id, projectSourceHash: image.sourceHash });
-        report.samples.push({ path: image.file, state: mosaic.state, boxes: kept.length });
-      } catch (error) {
-        if (signal.aborted) { report.cancelled = true; break; }
-        report.failures.push({ path: image.file, error: error instanceof Error ? error.message : String(error) });
       }
-      onProgress(++report.processed, inputs.length);
+      for (const { image, checked, boxes } of slice) {
+        if (signal.aborted) { report.cancelled = true; break; }
+        try {
+          const present = checked && boxes.length > 0;
+          const kept = present ? boxes.map(box => Object.assign([...box] as MosaicBox, { part: box.part ?? "" })) : [];
+          let hash: string, width: number, height: number;
+          const original = prepared?.get(image.id);
+          if (original && "error" in original) throw new Error(original.error);
+          let bytes: ArrayBuffer | undefined;
+          if (original) {
+            hash = original.sha256; width = original.width; height = original.height;
+          } else {
+            const blob = await read(image, signal);
+            const png = await importPng(new File([blob], image.name || image.file, { type: blob.type }));
+            signal.throwIfAborted();
+            bytes = png.bytes; hash = await sha256Hex(bytes); width = png.width; height = png.height;
+          }
+          if (!kept.every(box => box.every(Number.isInteger) && box[0] >= 0 && box[1] >= 0 &&
+            box[2] > box[0] && box[3] > box[1] && box[2] <= width && box[3] <= height))
+            throw new Error("蒙版坐标超出原图或不是有效整数坐标");
+          const mosaic: ExportedMosaic = { state: present ? "present" : "none", boxes: kept, boxCoverage: "complete" };
+          const signature = mosaicSignature(mosaic);
+          const existing = written.get(hash);
+          let recorded = mosaic;
+          if (!existing) {
+            if (bytes) await write(imageFile(hash), bytes);
+            written.set(hash, { signature, paths: [image.file], mosaic });
+            annotations.samples[hash] = { provenance: "当前工程全量导出：勾选且有蒙版为有码，其余为无码", mosaic };
+          } else {
+            if (existing.signature !== signature) {
+              const combined = combineMosaic(existing.mosaic, mosaic);
+              const combinedSignature = mosaicSignature(combined);
+              if (combinedSignature !== existing.signature) {
+                existing.mosaic = combined;
+                existing.signature = combinedSignature;
+                annotations.samples[hash] = { provenance: "当前工程全量导出：勾选且有蒙版为有码，其余为无码", mosaic: combined };
+                for (const sample of report.samples) if (existing.paths.includes(sample.path)) {
+                  sample.state = combined.state; sample.boxes = combined.boxes.length;
+                }
+              }
+              report.conflicts.push({ path: image.file, kept: existing.paths[0], sha256: hash });
+              recorded = existing.mosaic;
+            }
+            existing.paths.push(image.file);
+            report.merged++;
+          }
+          manifest.images.push({ id: hash, sha256: hash, path: image.file, width, height,
+            projectImageId: image.id, projectSourceHash: image.sourceHash });
+          report.samples.push({ path: image.file, state: recorded.state, boxes: recorded.boxes.length });
+        } catch (error) {
+          if (signal.aborted) { report.cancelled = true; break; }
+          report.failures.push({ path: image.file, error: error instanceof Error ? error.message : String(error) });
+        }
+        onProgress(++report.processed, inputs.length);
+      }
+      if (report.cancelled) break;
+      index += slice.length;
     }
     report.cancelled ||= signal.aborted;
     report.unique = written.size;

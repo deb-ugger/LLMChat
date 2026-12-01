@@ -1,4 +1,5 @@
 #include "ImageRoutes.h"
+#include "StoragePaths.h"
 #include "HttpRouter.h"
 #include "ScopedUsageLog.h"
 #include "TextRoutes.h"
@@ -14,17 +15,76 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <syncstream>
+#ifdef _WIN32
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#endif
 
 namespace http_router
 {
 using json = nlohmann::json;
 namespace fs = std::filesystem;
+
+static bool datasetWorkId(std::string_view value) {
+    if (value.size() != 36) return false;
+    for (size_t index = 0; index < value.size(); ++index) {
+        const bool dash = index == 8 || index == 13 || index == 18 || index == 23;
+        if (dash ? value[index] != '-' : !std::isxdigit(static_cast<unsigned char>(value[index]))) return false;
+    }
+    return true;
+}
+
+static fs::path datasetImagesDirectory(const std::string& text) {
+    if (text.empty() || text.find("..") != std::string::npos) throw std::runtime_error("数据集目录无效");
+    const auto directory = utf8path::pathFromUtf8(text).lexically_normal();
+    if (directory.empty() || directory.is_relative()) throw std::runtime_error("数据集目录无效");
+    const auto id = utf8path::pathUtf8(directory.filename());
+    if (!datasetWorkId(id) || utf8path::pathUtf8(directory.parent_path().filename()) != "training-datasets")
+        throw std::runtime_error("数据集目录无效");
+    const auto expected = (storage::base / "training-datasets" / id).lexically_normal();
+    std::error_code error;
+    if (!fs::equivalent(directory.parent_path().parent_path(), storage::base, error) || error)
+        throw std::runtime_error("数据集不在软件工作目录内");
+    const auto images = expected / "images";
+    for (const auto& part : {expected.parent_path(), expected, images}) {
+        if (storage::linked(part)) throw std::runtime_error("数据集目录不能是链接");
+        fs::create_directory(part);
+    }
+    return images;
+}
+
+static std::string sha256Hex(const std::string& bytes) {
+#ifdef _WIN32
+    if (bytes.size() > 512ull * 1024 * 1024 || bytes.size() > static_cast<size_t>((std::numeric_limits<ULONG>::max)()))
+        throw std::runtime_error("图片过大");
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash, nullptr, 0, nullptr, 0, 0) < 0)
+        throw std::runtime_error("无法计算图片哈希");
+    struct Close { BCRYPT_HASH_HANDLE& handle; ~Close() { if (handle) BCryptDestroyHash(handle); } } close{hash};
+    if (BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())), static_cast<ULONG>(bytes.size()), 0) < 0)
+        throw std::runtime_error("无法计算图片哈希");
+    unsigned char digest[32];
+    if (BCryptFinishHash(hash, digest, sizeof digest, 0) < 0) throw std::runtime_error("无法计算图片哈希");
+    std::string hex(64, '0');
+    for (int index = 0; index < 32; ++index) {
+        hex[index * 2] = "0123456789abcdef"[digest[index] >> 4];
+        hex[index * 2 + 1] = "0123456789abcdef"[digest[index] & 15];
+    }
+    return hex;
+#else
+    (void)bytes;
+    throw std::runtime_error("当前系统不能批量导出原图");
+#endif
+}
 
 void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, UsageStore& usage_, request_cancel::Registry& translationTasks, GameModelCall callModel)
 {
@@ -195,6 +255,47 @@ void registerGameImageProjectRoutes(httplib::Server& svr, RpgImageProject& gameI
     }));
     svr.Post("/api/game-images/scan-stream",withCors([&gameImages](const httplib::Request& req,httplib::Response& res){
         try{const auto game=utf8path::pathFromUtf8(json::parse(req.body).at("gamePath").get<std::string>());res.set_chunked_content_provider("application/x-ndjson",[&gameImages,game](size_t,httplib::DataSink& sink){auto send=[&](const json& event){auto line=event.dump()+"\n";if(!sink.write(line.data(),line.size()))throw std::runtime_error("图片扫描已取消");};try{send({{"type","progress"},{"completed",0},{"total",0},{"detail","正在准备图片扫描"}});auto project=gameImages.scan(game,[&](size_t completed,size_t total,const std::string& detail){send({{"type","progress"},{"completed",completed},{"total",total},{"detail",detail}});});send({{"type","result"},{"project",project}});}catch(const std::exception& e){auto line=json({{"type","error"},{"error",e.what()}}).dump()+"\n";sink.write(line.data(),line.size());}sink.done();return true;});}catch(const std::exception& e){res.status=400;res.set_content(errorJson(e.what()).dump(),"application/json");}
+    }));
+    svr.Post("/api/game-images/dataset-originals",withCors([&gameImages](const httplib::Request& req,httplib::Response& res){
+        try{
+            const auto body=json::parse(req.body);
+            const auto game=utf8path::pathFromUtf8(body.at("gamePath").get<std::string>());
+#ifndef _WIN32
+            res.status=501;return;
+#endif
+            const auto& ids=body.at("ids");
+            if(!ids.is_array()||ids.empty()||ids.size()>24)throw std::runtime_error("导出批次无效");
+            const auto images=datasetImagesDirectory(body.at("directory").get<std::string>());
+            json written=json::array(),failures=json::array();
+            for(const auto& idValue:ids){
+                if(!idValue.is_string()){failures.push_back(json{{"id",""},{"error","图片编号无效"}});continue;}
+                const auto id=idValue.get<std::string>();
+                try{
+                    auto bytes=gameImages.preview(game,id,false);
+                    if(bytes.size()<24 || !bytes.starts_with("\x89PNG\r\n\x1a\n") || bytes.compare(12,4,"IHDR")!=0)throw std::runtime_error("图片不是有效 PNG");
+                    const auto word=[&](int at){uint32_t value=0;for(int index=0;index<4;++index)value=(value<<8)|static_cast<unsigned char>(bytes[at+index]);return value;};
+                    const auto hash=sha256Hex(bytes);
+                    const auto path=images/(hash+".png");
+                    if(!word(16)||!word(20))throw std::runtime_error("PNG 尺寸无效");
+                    {
+                        static std::mutex publish;
+                        std::lock_guard lock(publish);
+                        if(storage::linked(path))throw std::runtime_error("图片路径不能是链接");
+                        if(fs::exists(path)){
+                            if(!fs::is_regular_file(path)||fs::file_size(path)!=bytes.size()||gamefiles::read(path)!=bytes)
+                                throw std::runtime_error("已存在的原图与内容哈希不符");
+                        }else{
+                            std::string error;
+                            auto temporary=path; temporary += ".tmp";
+                            if(fs::exists(temporary)||storage::linked(temporary))throw std::runtime_error("图片临时路径已被占用");
+                            if(!atomicfile::writeText(path,bytes,&error))throw std::runtime_error(error);
+                        }
+                    }
+                    written.push_back(json{{"id",id},{"sha256",hash},{"width",word(16)},{"height",word(20)}});
+                }catch(const std::exception& error){failures.push_back(json{{"id",id},{"error",error.what()}});}
+            }
+            res.set_content(json{{"images",written},{"failures",failures}}.dump(-1,' ',false,json::error_handler_t::replace),"application/json");
+        }catch(const std::exception& error){res.status=400;res.set_content(errorJson(error.what()).dump(-1,' ',false,json::error_handler_t::replace),"application/json");}
     }));
     svr.Get("/api/game-images/preview",withCors([&gameImages](const httplib::Request& req,httplib::Response& res){try{res.set_content(gameImages.preview(utf8path::pathFromUtf8(req.get_param_value("gamePath")),req.get_param_value("id"),req.get_param_value("translated")=="1"),"image/png");}catch(const std::exception& e){res.status=400;res.set_content(errorJson(e.what()).dump(),"application/json");}}));
     svr.Get("/api/game-images/mosaic",withCors([&gameImages](const httplib::Request& req,httplib::Response& res){
