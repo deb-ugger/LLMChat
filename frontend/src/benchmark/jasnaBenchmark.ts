@@ -79,6 +79,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
   onImageProgress?: (value: JasnaImageProgress) => void, onStartupProgress?: (value: JasnaStartupProgress | undefined) => void): BenchmarkStepRunner {
   const wholeResults = new Map<string, Map<string, JasnaBatchOutcome>>();
   const regionResults = new Map<string, Map<string, JasnaBatchOutcome>>();
+  const indexById = new Map(inputs.images.map((image, index) => [image.id, index]));
   return async (config: BenchmarkConfig, _settings, scope, record, runId) => {
     if (!config.jasna || !runId) throw new Error("缺少 Jasna 任务配置或运行编号");
     let startup: JasnaStartupProgress | undefined;
@@ -110,8 +111,8 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     let completed = 0, firstOutputMs:number|undefined;
     let active: JasnaImageProgress | undefined;
     const imageProgress = (id: string, update: JasnaItemProgress) => {
-      const index = inputs.images.findIndex(image => image.id === id);
-      if (index < 0) return;
+      const index = indexById.get(id);
+      if (index === undefined) return;
       const initial = active?.id === id ? active : { id, name: inputs.images[index].name, index: index + 1,
         total: inputs.images.length, stage: "检测", detail: "" };
       active = updateJasnaImageProgress(initial, update);
@@ -127,7 +128,8 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
         active = { ...active, stage: result.error ? "失败" : "已完成", detail: result.error || "图片处理完成", step: undefined, steps: undefined };
         onImageProgress?.(active);
       }
-      report({ completed, total: inputs.images.length, detail: inputs.images.find(image => image.id === id)?.name || "Jasna" });
+      const index = indexById.get(id);
+      report({ completed, total: inputs.images.length, detail: index === undefined ? "Jasna" : inputs.images[index].name });
     };
     for (const [index, image] of inputs.images.entries()) {
       signal.throwIfAborted();

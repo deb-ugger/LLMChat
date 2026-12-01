@@ -4,7 +4,7 @@ import { api } from "../api";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { cancelJasna, inspectJasna, isJasnaImage, loadJasnaConfig, processJasna, processJasnaBatch, type JasnaBatchEvent, saveJasnaConfig, queryJasna, jasnaCliFields, jasnaFieldEnabled, jasnaFieldBounds, jasnaFieldValue, type JasnaCliField, type JasnaConfig, type JasnaOptions, defaultJasnaOptions, planJasna, inspectJasnaModels, finishJasnaQueue, jasnaOperation, type JasnaModelStatus, type JasnaView } from "../jasna";
 import { fileStat, readFileBytes } from "../localDocFile";
-import { readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem as Item, type JasnaNumericField } from "../jasnaSession";
+import { appendJasnaInputs, readJasnaSession, saveJasnaSession, type JasnaSession, type JasnaItem as Item, type JasnaNumericField } from "../jasnaSession";
 import { registerAppCloseGuard } from "../appClose";
 import { addDownload, updateDownload } from "../appDownloads";
 import type { JasnaResult } from "../jasna";
@@ -318,36 +318,47 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         values = [...new Set(expanded)];
         if (!values.length) { showAppNotice("文件夹中没有支持的图片或视频"); return; }
       }
-      setItems(previous => [...previous, ...values.filter(input => !previous.some(item => item.input === input)).map(input => ({ id: crypto.randomUUID(), input, state: "queued" as const }))]);
+      setItems(previous => appendJasnaInputs(previous, values.map(input => ({ input }))));
     } catch (error) { showAppNotice(String(error), "error"); }
   }
   function changeDataset(value: string) {
     setDatasetPath(value); setDatasetOpen(!!value); setDatasetSelected(new Set()); setDatasetActive(""); setDatasetPage(0);
   }
   const datasetSamples = useMemo(() => browseDataset ? datasetBrowseSamples(browseDataset) : [], [browseDataset]);
+  const datasetByPath = useMemo(() => {
+    const byPath = new Map<string, (typeof datasetSamples)[number]>();
+    for (const sample of datasetSamples) {
+      const key = sample.sourcePath?.replaceAll("\\", "/").toLowerCase();
+      if (key && !byPath.has(key)) byPath.set(key, sample);
+    }
+    return byPath;
+  }, [datasetSamples]);
   useEffect(()=>{
     if(busy)return;
     setItems(previous=>{let changed=false;const next=previous.map(item=>{
       if(item.imageRegions?.length)return item;
-      const boxes=datasetSamples.find(sample=>sample.sourcePath?.replaceAll('\\','/').toLowerCase()===item.input.replaceAll('\\','/').toLowerCase())?.image.annotation.mosaic?.boxes;
+      const boxes = datasetByPath.get(item.input.replaceAll("\\","/").toLowerCase())?.image.annotation.mosaic?.boxes;
       if(!boxes?.length)return item;changed=true;return {...item,imageRegions:structuredClone(boxes)};
     });return changed?next:previous;});
-  },[datasetSamples,busy]);
-  const queuedInputs = new Set(items.map(item => item.input));
-  const testedInputs = new Set(items.filter(item => item.state === "done" || item.state === "failed").map(item => item.input));
-  const datasetVisible = datasetSamples.filter(sample => {
-    if (!sample.image.name.toLowerCase().includes(datasetSearch.toLowerCase())) return false;
-    const queued = queuedInputs.has(sample.sourcePath!), tested = testedInputs.has(sample.sourcePath!), masks = !!sample.image.annotation.mosaic?.boxes?.length;
-    return datasetFilter === "all" || datasetFilter === "queued" && queued || datasetFilter === "unqueued" && !queued ||
-      datasetFilter === "masks" && masks || datasetFilter === "no-masks" && !masks || datasetFilter === "tested" && tested || datasetFilter === "untested" && !tested;
-  });
+  },[datasetByPath,busy]);
+  const queuedInputs = useMemo(() => new Set(items.map(item => item.input)), [items]);
+  const testedInputs = useMemo(() => new Set(items.filter(item => item.state === "done" || item.state === "failed").map(item => item.input)), [items]);
+  const datasetVisible = useMemo(() => {
+    const search = datasetSearch.toLowerCase();
+    return datasetSamples.filter(sample => {
+      if (!sample.image.name.toLowerCase().includes(search)) return false;
+      const queued = queuedInputs.has(sample.sourcePath!), tested = testedInputs.has(sample.sourcePath!), masks = !!sample.image.annotation.mosaic?.boxes?.length;
+      return datasetFilter === "all" || datasetFilter === "queued" && queued || datasetFilter === "unqueued" && !queued ||
+        datasetFilter === "masks" && masks || datasetFilter === "no-masks" && !masks || datasetFilter === "tested" && tested || datasetFilter === "untested" && !tested;
+    });
+  }, [datasetSamples, datasetSearch, datasetFilter, queuedInputs, testedInputs]);
   const datasetPages = Math.max(1, Math.ceil(datasetVisible.length / 48)), datasetCurrentPage = Math.min(datasetPage, datasetPages - 1);
   const datasetShown = datasetVisible.slice(datasetCurrentPage * 48, (datasetCurrentPage + 1) * 48);
   function addDatasetImages() {
-    const values = datasetSamples.filter(sample => datasetSelected.has(sample.image.id) && !queuedInputs.has(sample.sourcePath!)).map(sample => sample.sourcePath!);
-    setItems(previous => [...previous, ...values.filter(input => !previous.some(item => item.input === input)).map(input => ({ id: crypto.randomUUID(), input, state: "queued" as const,
-      imageRegions:structuredClone(datasetSamples.find(sample=>sample.sourcePath===input)?.image.annotation.mosaic?.boxes??[]) }))]);
-    showAppNotice("已加入 " + values.length + " 张图片", "success");
+    const additions = datasetSamples.filter(sample => sample.sourcePath && datasetSelected.has(sample.image.id) && !queuedInputs.has(sample.sourcePath))
+      .map(sample => ({ input: sample.sourcePath!, imageRegions: structuredClone(sample.image.annotation.mosaic?.boxes ?? []) }));
+    setItems(previous => appendJasnaInputs(previous, additions));
+    showAppNotice("已加入 " + new Set(additions.map(item => item.input)).size + " 张图片", "success");
   }
   async function check() {
     setChecking(true); setAuthorization("检查中…"); setAuthorizationTone("idle");

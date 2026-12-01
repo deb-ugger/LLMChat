@@ -14,7 +14,7 @@ const bundle = await build({ stdin: { resolveDir: fileURLToPath(new URL("../src/
     builder.onLoad({ filter: /[\\/]benchmark[\\/]imageSampleSet\.ts$/ }, () => ({ contents: "export const loadAnnotatedSampleSet=async()=>{throw Error('Unexpected dataset read')};", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]jasnaPresets\.ts$/ }, () => ({ contents: "export const jasnaOptionsSignature=options=>JSON.stringify(options);", loader: "ts" }));
     builder.onLoad({ filter: /[\\/]gameModelPerformance\.ts$/ }, () => ({ contents: "export const measureGameAsync=async(_scope,_kind,run)=>run();export const recordBenchmarkMetadata=(...args)=>globalThis.progressFixture.metadata?.push(args);", loader: "ts" }));
-    builder.onLoad({ filter: /[\\/]localDocFile\.ts$/ }, () => ({ contents: "export const readFileBytes=async()=>new ArrayBuffer(0);", loader: "ts" }));
+    builder.onLoad({ filter: /[\\/]localDocFile\.ts$/ }, () => ({ contents: "export const readFileBytes=async()=>new ArrayBuffer(0);export const fileStat=async()=>({size:0,lastModified:0});", loader: "ts" }));
   } }] });
 const { runJasnaBenchmark, updateJasnaImageProgress, parseJasnaStartupProgress } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const inputs = { images: [{ id: "one", name: "one.png" }, { id: "two", name: "two.png" }],

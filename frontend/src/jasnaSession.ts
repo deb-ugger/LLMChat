@@ -6,6 +6,17 @@ import type { JasnaOutputRecord } from "./jasnaHistory";
 export type JasnaItem = { id: string; input: string; state: "queued" | "running" | "done" | "failed" | "stopped" | "skipped";
   configuration?: JasnaOptions; imageRegions?:number[][]; outputDirectory?: string; kind?: "folder" | "benchmark"; outputToken?: string; outputs?: string[]; unchanged?: boolean; output?: string; error?: string; log?: string; seconds?: number; parameters?: string };
 export type JasnaNumericField = "steps" | "strength" | "seed";
+export function appendJasnaInputs(previous: JasnaItem[], additions: Pick<JasnaItem, "input" | "imageRegions">[]): JasnaItem[] {
+  const seen = new Set(previous.map(item => item.input));
+  const added: JasnaItem[] = [];
+  for (const addition of additions) {
+    if (seen.has(addition.input)) continue;
+    seen.add(addition.input);
+    added.push({ ...addition, id: crypto.randomUUID(), state: "queued" });
+  }
+  return added.length ? [...previous, ...added] : previous;
+}
+
 export type JasnaSession = { items: JasnaItem[]; selected: string; options: JasnaOptions;
   drafts: Record<JasnaNumericField, string>; status: string; history?: JasnaOutputRecord[];
   viewState?: { tab: JasnaTab; resultIndex: number;
