@@ -1,5 +1,6 @@
 import { paddleBatchingPlugin } from "./build/paddleBatching.mjs";
 import fs from "node:fs";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { defineConfig, type Plugin } from "vite";
@@ -16,6 +17,30 @@ const runtimeDirectory = outputRoot ? path.join(outputRoot, "resources/web-asset
 const require = createRequire(import.meta.url);
 const pdfjsDistPath = path.dirname(require.resolve("pdfjs-dist/package.json"));
 
+function typecheckBuild(): Plugin {
+  let checked: Promise<Error | null>;
+  return {
+    name: "typecheck-before-publish",
+    apply: "build",
+    buildStart() {
+      const compiler = spawn(process.execPath, [require.resolve("typescript/bin/tsc"), "-b"], {
+        cwd: frontendRoot, stdio: "inherit", windowsHide: true,
+      });
+      checked = new Promise(resolve => {
+        compiler.once("error", resolve);
+        compiler.once("close", code => resolve(code === 0 ? null : new Error(`TypeScript check failed (${code}).`)));
+      });
+    },
+    async buildEnd(error) {
+      if (error) await checked;
+    },
+    async generateBundle() {
+      const error = await checked;
+      if (error) throw error;
+    },
+  };
+}
+
 /** Serve pdf.js support files directly in dev. */
 function servePdfjsAssets(): Plugin {
   const cmapsSrc = path.join(pdfjsDistPath, "cmaps");
@@ -30,14 +55,18 @@ function servePdfjsAssets(): Plugin {
       },
       next: () => void,
     ) => {
-      const rel = decodeURIComponent((req.url ?? "").split("?")[0] ?? "").replace(
-        /^\//,
-        "",
-      );
+      let rel: string;
+      try {
+        rel = decodeURIComponent((req.url ?? "").split("?")[0]).replace(/^\//, "");
+      } catch {
+        res.statusCode = 400;
+        return res.end();
+      }
       if (!rel) return next();
       const filePath = path.resolve(root, rel);
-      if (!filePath.startsWith(path.resolve(root))) return next();
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      const relative = path.relative(root, filePath);
+      if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) return next();
+      if (!fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
         return next();
       }
       res.setHeader?.("Content-Type", "application/octet-stream");
@@ -59,8 +88,8 @@ function servePdfjsAssets(): Plugin {
 
 export default defineConfig(async () => ({
   worker: { format: "es", plugins:()=>[paddleBatchingPlugin()] },
-  build: { copyPublicDir: false, outDir: stagingDirectory, emptyOutDir: true },
-  plugins: [paddleBatchingPlugin(), react(), servePdfjsAssets(), {
+  build: { copyPublicDir: false, outDir: stagingDirectory, emptyOutDir: true, reportCompressedSize: false },
+  plugins: [typecheckBuild(), paddleBatchingPlugin(), react(), servePdfjsAssets(), {
     name: "prepare-bundled-assets",
     config(_config, { isPreview }) {
       if (!isPreview) return prepareFrontendAssets(frontendRoot);

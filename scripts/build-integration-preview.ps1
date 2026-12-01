@@ -65,6 +65,7 @@ function Publish-IntegrationPreview([string]$PreviewRoot, [string]$AppDirectory,
     $backend = Join-Path $projectRoot 'frontend/src-tauri/binaries/llmchat-backend-x86_64-pc-windows-msvc.exe'
     Copy-BuildFile $backend (Join-Path $AppDirectory 'llmchat-backend.exe')
     Copy-BuildTree (Join-Path $compiled 'resources/web-assets') (Join-Path $AppDirectory 'resources/web-assets')
+    Copy-BuildTree (Join-Path $compiled 'resources/training') (Join-Path $AppDirectory 'resources/training')
     $portable = Split-Path -Parent $ShellProgram
     foreach ($resource in @('resources/ffmpeg','resources/unity','resources/wolf','fonts')) {
         $source = Join-Path $portable $resource

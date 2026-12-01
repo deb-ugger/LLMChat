@@ -1,13 +1,17 @@
 [CmdletBinding()]
-param()
+param([string]$Destination)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$destination = Join-Path $root 'frontend/src-tauri/resources/training'
-$weights = Join-Path $destination 'torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth'
+$desktopResources = Join-Path $root 'frontend/src-tauri/resources/training'
+if (!$Destination) { $Destination = $desktopResources }
+$relativeWeights = 'torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth'
+$weights = Join-Path $Destination $relativeWeights
 New-Item -ItemType Directory -Force -Path (Split-Path $weights -Parent) | Out-Null
 if (!(Test-Path -LiteralPath $weights)) {
     $cache = Join-Path $env:USERPROFILE '.cache/torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth'
-    if (Test-Path -LiteralPath $cache) { Copy-Item -LiteralPath $cache -Destination $weights }
+    $bundled = Join-Path $desktopResources $relativeWeights
+    if (Test-Path -LiteralPath $bundled) { Copy-Item -LiteralPath $bundled -Destination $weights }
+    elseif (Test-Path -LiteralPath $cache) { Copy-Item -LiteralPath $cache -Destination $weights }
     else { Invoke-WebRequest -Uri 'https://download.pytorch.org/models/mobilenet_v3_small-047dcff4.pth' -OutFile $weights }
 }
 if (!(Get-FileHash -LiteralPath $weights -Algorithm SHA256).Hash.StartsWith('047DCFF4')) {

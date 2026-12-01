@@ -15,10 +15,10 @@ function Get-BuildFiles([string[]]$Paths) {
         if (!(Test-Path -LiteralPath $path)) { continue }
         $item = Get-Item -LiteralPath $path
         if (!$item.PSIsContainer) { $item; continue }
-        $pending = [Collections.Generic.Stack[string]]::new(); $pending.Push($item.FullName)
+        $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new(); $pending.Push($item)
         while ($pending.Count) {
-            foreach ($child in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
-                if ($child.PSIsContainer) { if ($child.Name -notin @('bin','obj','node_modules','.git','target','tests')) { $pending.Push($child.FullName) } }
+            foreach ($child in $pending.Pop().EnumerateFileSystemInfos()) {
+                if ($child -is [IO.DirectoryInfo]) { if ($child.Name -notin @('bin','obj','node_modules','.git','target','tests')) { $pending.Push($child) } }
                 else { $child }
             }
         }
@@ -29,12 +29,13 @@ function Get-BuildInventory([string[]]$Paths, [switch]$Inputs) {
     try {
         $rows = @(foreach ($file in @(Get-BuildFiles $Paths | Sort-Object FullName -Unique)) {
             $digest = ''
-            if ($Inputs -and ($file.Name -like '.env*' -or $file.Extension -in @('.ts','.tsx','.js','.mjs','.cjs','.css','.html','.cs','.csproj','.json','.toml','.ps1','.cmd','.py','.txt','.props','.targets'))) {
+            if ($Inputs -and ($file.Name -like '.env*' -or $file.Extension -in @('.ts','.tsx','.js','.mjs','.cjs','.css','.html','.cs','.csproj','.json','.toml','.ps1','.cmd','.py','.txt','.props','.targets','.rs','.lock'))) {
                 $stream = [IO.File]::OpenRead($file.FullName)
                 try { $digest = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-','') }
                 finally { $stream.Dispose() }
             }
-            '{0}|{1}|{2}|{3}' -f $file.FullName,$file.Length,$file.LastWriteTimeUtc.Ticks,$digest
+            $stamp = if ($digest) { 0 } else { $file.LastWriteTimeUtc.Ticks }
+            '{0}|{1}|{2}|{3}' -f $file.FullName,$file.Length,$stamp,$digest
         })
         return ($rows -join "`n")
     } finally {
