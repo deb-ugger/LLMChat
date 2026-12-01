@@ -208,7 +208,11 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
             const raw = await requestGameModelJson(settings, model, groupPrompt, signal, "data:image/png;base64," + sheet.image,
               "game-images", report, { selection, role: scene, groupedImageOcr: true });
             readRows(raw);
-            for (const [index, line] of mapped) if (line.confidence >= 50) checked.add(index);
+            // If a partial lettering reply merges labels, its remaining indices can be shifted too.
+            const mixedLabels = sheet.kind === "lettering" && mapped.size < sheet.regions.length &&
+              [...mapped.values()].some(line => /\S[ \t]*\r?\n\s*\S|[。！？]\s*[\p{L}\p{N}]/u.test(line.text));
+            if (mixedLabels) mapped.clear();
+            else for (const [index, line] of mapped) if (line.confidence >= 50) checked.add(index);
             await save();
           }
           groupingPrepared = true;

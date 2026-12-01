@@ -1010,7 +1010,7 @@ async def repair_mosaic(original, data, steps, workflow_times):
     return result
 
 
-def ink_components(crop):
+def ink_components(crop, min_shape_iou=0.):
     from scipy import ndimage
     from PIL import ImageDraw
     alpha = np.asarray(crop)[:, :, 3]
@@ -1057,7 +1057,7 @@ def ink_components(crop):
         fitted = np.zeros((32,32),dtype=bool)
         fitted[1:31,1:31] = np.asarray(Image.fromarray(item).resize((30,30),Image.Resampling.NEAREST))
         score = max(np.count_nonzero(fitted & template)/np.count_nonzero(fitted | template) for template in templates)
-        if score >= threshold:
+        if score >= max(threshold, min_shape_iou):
             protected[bounds] = True
     return ndimage.binary_dilation(protected, iterations=2)
 
@@ -1283,7 +1283,8 @@ def transparent_ocr_sheet(original, name):
         tile = np.array(original.crop(box))
         tile[:, :, 3][components[selection] != index] = 0
         angle = 0.
-        ornaments = ink_components(Image.fromarray(tile))
+        # Removing ink from OCR input is irreversible; require a close shape match.
+        ornaments = ink_components(Image.fromarray(tile), min_shape_iou=.60)
         gy,gx = np.nonzero((tile[:,:,3]>40)&~ornaments)
         vals, axes = np.linalg.eigh(np.cov(np.column_stack((gx,gy)).T)) if len(gx)>=2 else (np.zeros(2),np.eye(2))
         if vals[-1] > 1.5 * vals[0]:

@@ -41,12 +41,13 @@ async function run(mode) {
   globalThis.createImageBitmap = async () => ({ close() { sourceClosed++; } });
   const bitmap = { close() { released++; } };
   Object.assign(mocks["./gameImagePlacement"], {
-    prepareGameOcrSheet: async () => ({ image: "abc", regions }),
+    prepareGameOcrSheet: async () => ({ image: "abc", regions, kind: mode === "mixedLabels" ? "lettering" : "annotated" }),
     decodeGameOcrSheet: async data => { assert.equal(data, "abc"); decoded++; return bitmap; },
     gameOcrMissingTile(sheet, [id]) { assert.equal(sheet, bitmap); crops.push(id); return "tile-" + id; },
   });
   mocks["./gameModelRequest"].requestGameModelJson = async (_settings, _model, prompt, signal, image) => {
-    if (image === "data:image/png;base64,abc") return { regions: (mode === "complete" ? ids : [1]).map(row) };
+    if (image === "data:image/png;base64,abc") return { regions: mode === "mixedLabels"
+      ? [{...row(1),text:"1\n2"},row(2)] : (mode === "complete" ? ids : [1]).map(row) };
     const id = Number(image.slice(5));
     assert.ok(prompt.includes("编号 " + id + " "));
     if (mode === "abort") { controller.abort(); signal.throwIfAborted(); }
@@ -57,10 +58,10 @@ async function run(mode) {
   if (mode === "failure") await assert.rejects(result, /tile failed/);
   else if (mode === "abort") await assert.rejects(result, { name: "AbortError" });
   else assert.deepEqual((await result).map(line => line.text), ids.map(String));
-  assert.deepEqual(crops, mode === "complete" ? [] : mode === "abort" ? [2] : [2, 3]);
+  assert.deepEqual(crops, mode === "complete" ? [] : mode === "abort" ? [2] : mode === "mixedLabels" ? [1, 2, 3] : [2, 3]);
   assert.equal(decoded, mode === "complete" ? 0 : 1);
   assert.equal(released, decoded);
   assert.equal(sourceClosed, 1);
 }
-for (const mode of ["complete", "recover", "failure", "abort"]) await run(mode);
+for (const mode of ["complete", "recover", "mixedLabels", "failure", "abort"]) await run(mode);
 console.log("PASS grouped OCR skips, shares and releases the sheet on success, failure and abort");
