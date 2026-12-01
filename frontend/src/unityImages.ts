@@ -204,19 +204,29 @@ export async function renderUnityImage(source: Blob, regions: UnityImageRegion[]
 }
 
 /** Explicit single-image translation always replaces selected translations. */
-export async function translateCurrentUnityImage(image:UnityImage,signal:AbortSignal,translate:(text:string)=>Promise<string>,validate:(source:string,translation:string)=>string,threshold=50,concurrency=1,includeRegion?:(text:string)=>boolean,targetLanguage?:string,review:ImageSemanticReview={}):Promise<UnityImage>{
+export async function translateCurrentUnityImage(image:UnityImage,signal:AbortSignal,translate:(text:string)=>Promise<string>,validate:(source:string,translation:string)=>string,threshold=50,concurrency=1,includeRegion?:(text:string)=>boolean,targetLanguage?:string,review:ImageSemanticReview={},regionIndex?: number):Promise<UnityImage>{
   const next={...image,regions:unityImageTranslationRegions(image.regions,threshold,image).map(region=>({...region})),completed:false,renderedFile:"",renderedHash:"",error:""};
   const cache=new Map<string,Promise<string>>();let failures=0;
-  const selected=next.regions.filter(region=>region.selected&&(includeRegion?.(region.text)??true));let cursor=0;
+  const single = regionIndex === undefined ? undefined : next.regions[regionIndex];
+  if (regionIndex !== undefined && !single?.selected) throw new Error("请先勾选要翻译的区域");
+  if (single) {
+    next.regions = image.regions.map((region,index) => index === regionIndex ? single : region);
+    next.noTranslationNeeded = false;
+  }
+  const selected = single ? [single] : next.regions.filter(region=>region.selected&&(includeRegion?.(region.text)??true));
+  let cursor=0;
   const worker=async()=>{while(cursor<selected.length){const region=selected[cursor++];
-    signal.throwIfAborted();region.translation="";region.error="";
+    signal.throwIfAborted();if (!single) region.translation="";region.error="";
     try{if(!region.text.trim())throw new Error("原文为空，请填写该区域原文");let request=cache.get(region.text);if(!request){request=translate(region.text);cache.set(region.text,request);}const value=await request;signal.throwIfAborted();if(!value.trim())throw new Error("翻译结果为空");const error=validate(region.text,value)||gameImageJapaneseTextIssue(region.text,value,targetLanguage);if(error)throw new Error(error);region.translation=value;region.translationTarget=targetLanguage;}
     catch(error){if(signal.aborted)throw error;region.error=error instanceof Error?error.message:String(error);failures++;continue;}
     try { await reviewImageRegion(next,region,signal,targetLanguage,validate,review); }
     catch(error){if(signal.aborted)throw error;region.error=error instanceof Error?error.message:String(error);failures++;}
   }};
   const results=await Promise.allSettled(Array.from({length:Math.min(selected.length,Math.max(1,concurrency))},worker));const failure=results.find((value):value is PromiseRejectedResult=>value.status==="rejected");if(failure)throw failure.reason;
+  if (single) failures = next.regions.filter(region => region.selected && region.error).length;
   next.error=failures?`${failures} 个勾选区域翻译失败，请检查区域提示`:"";
+  if (regionIndex !== undefined && single?.error && single.translation === image.regions[regionIndex].translation)
+    return { ...image, regions: next.regions, error: next.error };
   return next;
 }
 export type UnityImageServices = ImageSemanticReview & {

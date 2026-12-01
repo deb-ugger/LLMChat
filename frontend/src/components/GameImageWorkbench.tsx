@@ -544,15 +544,18 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     }
     if(failures.length)throw new Error(`已导入 ${imported} 张，失败 ${failures.length} 张：${failures.join("；")}`);
   });
-  const translateCurrent=(image:UnityImage)=>void execute("翻译当前图片",async()=>{
+  const translateCurrent=(image:UnityImage,regionIndex?:number)=>void execute(regionIndex === undefined ? "翻译当前图片" : "翻译当前区域",async()=>{
     await save(true);const controller=new AbortController();abort.current=controller;
     const translator=createTranslator(controller.signal,"combined",await readImageNames(controller.signal));
     try {
-      const merged = mergeRecognizedRegions(image);
-      const filtered = groupByLanguage(merged);
+      const merged = regionIndex === undefined ? mergeRecognizedRegions(image) : image;
+      const filtered = regionIndex === undefined ? groupByLanguage(merged) : merged;
       if (filtered !== merged) { await persist(filtered); onMessage(`${image.name} 已移入「无需翻译」`, "info"); return; }
-      const next=await translateCurrentUnityImage(merged,controller.signal,translator.translate,validateImageTranslation,confidence,translator.regions,includesRegion,target,translator);
-      await persist(next);if(next.error)throw new Error(next.error);onMessage("当前图片译文已更新","success");
+      const next=await translateCurrentUnityImage(merged,controller.signal,translator.translate,validateImageTranslation,confidence,translator.regions,includesRegion,target,translator,regionIndex);
+      await persist(next);
+      const failure = regionIndex === undefined ? next.error : next.regions[regionIndex].error;
+      if (failure) throw new Error(failure);
+      onMessage(regionIndex === undefined ? "当前图片译文已更新" : `区域 ${regionIndex+1} 译文已更新`,"success");
     } finally { translator.dispose(); }
   });
   const render=(image:UnityImage)=>void execute("生成译图",async()=>{const controller=new AbortController();abort.current=controller;if(stageModels.render!==undefined&&!stageModels.render)throw new Error("请选择断行排版模型");const regions=unityImageTranslationRegions(image.regions,confidence,image).map(region=>includesRegion(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==target))throw new Error("请先翻译成当前目标语言");const blob=await renderGameImage(settings,stageModels.render||"",await readImage(image),regions,abort.current!.signal,promptState.selection,{source,target},(message,level)=>onMessage(`${image.name} · ${message}`,level),{assetName:image.name,cleanBase:gameImageCleanBase(image,current.current?.images||[],candidate=>readImage(candidate,false,false,controller.signal))});const result=await write(image,blob,renderedConfirmation(image,regions,target));await persist({...image,renderedFile:result.path,renderedHash:result.hash,renderedKind:"generated",renderedTarget:target,noTranslationNeeded:false,completed:true,error:""});onMessage("译图已保存","success");});
@@ -1078,7 +1081,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const row = current.current?.images?.find(item => item.id === image.id);
       if (row) await persist({ ...row, error: reason });
       onMessage(reason, "error");
-    }} reuseRecognition patchIssues={patchConflicts.issues} key={imageResetRevision} onImportArchive={importImageArchive} onArchiveMessage={(text,error)=>onMessage(text,error?"error":"success")} leaveGuard={leaveGuard} project={project} active={active} disabled={disabled||clearing||!!busy} dirty={dirty} saving={busy==="保存"} ocrMode={mode} onTranslate={translateCurrent} onRecognize={complete.filter&&complete.refine?(image,selectedMode)=>process("recognize",image,selectedMode):undefined} onChange={image=>editImages([image])} onChangeMany={editImages} onRender={render} onImport={importImage} confirmationNotice={image =>
+    }} reuseRecognition patchIssues={patchConflicts.issues} key={imageResetRevision} onImportArchive={importImageArchive} onArchiveMessage={(text,error)=>onMessage(text,error?"error":"success")} leaveGuard={leaveGuard} project={project} active={active} disabled={disabled||clearing||!!busy} dirty={dirty} saving={busy==="保存"} ocrMode={mode} onTranslate={translateCurrent} includeTranslationRegion={includesRegion} onRecognize={complete.filter&&complete.refine?(image,selectedMode)=>process("recognize",image,selectedMode):undefined} onChange={image=>editImages([image])} onChangeMany={editImages} onRender={render} onImport={importImage} confirmationNotice={image =>
       <TranslationConfirmationNotice gamePath={gamePath} image={image} active={active && !busy && !dirty} />} onDiscard={discardChanges} onSave={()=>execute("保存",()=>save())}/></ImagePreviewReaderContext.Provider>:<div className="game-image-empty">{busy==="扫描图片"?"正在扫描图片…":busy?"正在读取图片工程…":project?"未找到可读取的 PNG 图片资源":progress?.state==="stopped"?"图片工程读取已停止":progress?.state==="error"?"图片工程读取失败，请查看输出":existing===true?"正在恢复已有图片工程…":existing===false?"当前游戏没有已有图片工程，请在步骤 1 扫描资源":"正在检查已有图片工程…"}</div>}</>;
   return <>{(mosaicActive || mosaicDeployment) && workspaceTargets.results && workspaceTargets.controls && (project
     ? createPortal(<GameMosaicWorkbench packageOnly={packageOnly} onDeploymentSelectionChange={onPackageMosaicSelection} settings={settings} gamePath={gamePath} images={project.images || EMPTY_GAME_IMAGES} backupMode={backupMode}

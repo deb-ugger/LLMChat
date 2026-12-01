@@ -13,7 +13,7 @@ import { SchemeTestPage } from "./SchemeTestPage";
 import { TrainingDatasetsPage } from "./TrainingDatasetsPage";
 import { writeTrainingDatasetFile } from "../benchmark/trainingDatasets";
 import { benchmarkRoundChanges } from "../benchmark/benchmarkRoundPlan";
-import { readImageBenchmarkDetails, type ImageBenchmarkDetails } from "../benchmark/imageBenchmarkHistory";
+import { imageTranslationSummary, imageTranslationOutcome, languageFilteredRegion, readImageBenchmarkDetails, type ImageBenchmarkDetails } from "../benchmark/imageBenchmarkHistory";
 import { scoreMosaicComparisonRuns } from "../benchmark/benchmarkMosaicReport";
 import { mosaicStatusLabels } from "../gameMosaicStatus";
 import { readJasnaTaskConfigs, readMosaicTaskPlan, readTextTaskPlan } from "../benchmark/benchmarkTaskPlan";
@@ -442,7 +442,8 @@ function BenchmarkRunMeasurements({ result, formal }: { result: BenchmarkResult;
   const textTiming = performance.benchmark?.textTiming as { termsMs: number; bodyMs: number; bodyPassed: number; reviewMs?: number } | undefined;
   const summaryRows: BenchmarkDetailRow[] = [];
   const otherSummary: string[] = [];
-  for (const phrase of result.summary?.split(" · ") ?? []) {
+  const summary = imageTranslationSummary(result.summary);
+  for (const phrase of summary?.split(" · ") ?? []) {
     const count = /^(复筛确认有码|待人工复核) (\d+ 张)$/.exec(phrase);
     if (count) summaryRows.push({ label: count[1], value: count[2] });
     else if (phrase) otherSummary.push(phrase);
@@ -484,11 +485,17 @@ function BenchmarkRunMeasurements({ result, formal }: { result: BenchmarkResult;
   </>;
 }
 
-function ImageBenchmarkRunDetails({ queueId, runId }: { queueId: string; runId: string }) {
+function hasFilteredTranslationRegions(run: BenchmarkResult) {
+  const count = run.performance.benchmark?.languageFilteredRegions;
+  return typeof count === "number" ? count > 0 : /[1-9]\d* 个语言筛除区域待核对原图/.test(imageTranslationSummary(run.summary) ?? "");
+}
+
+function ImageBenchmarkRunDetails({ queueId, runId, imageTranslation }: { queueId: string; runId: string; imageTranslation: boolean }) {
   const [open,setOpen] = useState(false);
   const [detail,setDetail] = useState<ImageBenchmarkDetails>();
   const [error,setError] = useState("");
   const [changedOnly,setChangedOnly] = useState(false);
+  const [filteredOnly, setFilteredOnly] = useState(false);
   const [failedOnly, setFailedOnly] = useState(false);
   const [page,setPage] = useState(0);
   const size = 40;
@@ -501,11 +508,13 @@ function ImageBenchmarkRunDetails({ queueId, runId }: { queueId: string; runId: 
     return () => { alive = false; };
   }, [queueId, runId, open, detail]);
   const rows = useMemo(() => detail?.samples.flatMap((sample,index) => {
-    const outcome = detail.results[index];
+    const saved = detail.results[index];
+    const outcome = saved && imageTranslation ? imageTranslationOutcome(saved) : saved;
+    if (filteredOnly && !outcome?.regions?.some(languageFilteredRegion)) return [];
     const changed = !!outcome && (outcome.category !== sample.category || outcome.checked !== undefined && outcome.checked !== sample.checked);
     if (failedOnly && outcome?.status !== "失败" || changedOnly && !changed) return [];
     return [{ sample, outcome }];
-  }) || [], [detail, changedOnly, failedOnly]);
+  }) || [], [detail, changedOnly, failedOnly, filteredOnly, imageTranslation]);
   const failures = useMemo(() => Object.values(detail?.results ?? {}).filter(outcome => outcome.status === "失败").length, [detail]);
   return <details open={open} onToggle={event => {
     const expanded = event.currentTarget.open;
@@ -517,6 +526,10 @@ function ImageBenchmarkRunDetails({ queueId, runId }: { queueId: string; runId: 
       <label><input type="checkbox" checked={changedOnly} onChange={event => { setChangedOnly(event.target.checked); setPage(0); }} />只看变动</label>
       {(failures > 0 || failedOnly) && <label><input type="checkbox" checked={failedOnly}
         onChange={event => { setFailedOnly(event.target.checked); setPage(0); }} />只看失败 · {failures} 张</label>}
+      {imageTranslation && Object.values(detail.results).some(row => row.regions?.some(languageFilteredRegion)) && <>
+        <label><input type="checkbox" checked={filteredOnly} onChange={event => { setFilteredOnly(event.target.checked); setPage(0); }} />只看语言筛除</label>
+        <p className="hint">在图片工作台按文件名和区域坐标核对原图。原图已是目标语言可取消勾选，OCR 有误可修正原文后仅翻译此区域。</p>
+      </>}
       {!rows.length && <p className="hint">没有符合条件的图片</p>}
       {rows.slice(page*size,(page+1)*size).map(({sample,outcome}) => <details key={sample.id}>
         <summary>{sample.file} · {outcome?.status === "失败" ? "处理失败" : sample.category + " → " + (outcome?.category || "未执行")}
@@ -528,7 +541,7 @@ function ImageBenchmarkRunDetails({ queueId, runId }: { queueId: string; runId: 
         {outcome?.boxes?.length ? <p>结果定位框 {JSON.stringify(outcome.boxes)}</p> : null}
         {outcome?.reason && <p>{outcome.reason}</p>}
         {outcome?.regions?.map((region,i) => <p key={i}>
-          {JSON.stringify(region.box)} · {region.text}{region.translation && " → " + region.translation}{region.reason && " · " + region.reason}
+          区域 {i + 1} · {JSON.stringify(region.box)} · {region.text}{region.translation && " → " + region.translation}{region.reason && " · " + region.reason}
         </p>)}
       </details>)}
       {rows.length > size && <div className="game-benchmark-toolbar">
@@ -1384,10 +1397,11 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
        .filter(Boolean).join("\n");
      const total = task.planned ? task.rounds * task.configs : task.runs.length;
      const incomplete = task.stopped > 0 || task.completed < total;
-     const tone = task.failed ? "failure" : incomplete ? "incomplete" : "complete";
+     const languageReview = taskStep === "imageTranslate" && task.runs.some(hasFilteredTranslationRegions);
+     const tone = task.failed ? "failure" : incomplete || languageReview ? "incomplete" : "complete";
      const stoppedLabel = task.runs.some(run => run.status === "已中止") ? "已中止" : "已暂停";
      const status = task.failed ? `含 ${task.failed} 项失败` : incomplete
-       ? task.stopped ? stoppedLabel : "未完成" : "全部完成";
+       ? task.stopped ? stoppedLabel : "未完成" : languageReview ? "已处理 · 有区域待核对" : "全部完成";
      const scoringStep = taskStep === "mosaicScreen" || taskStep === "mosaicRefine";
      const canCompareDataset = scoringStep && task.runs.some(run => run.performance.formalRun?.imageDetails);
      const canCompare = taskStep !== "jasna" && (task.runs.length > 1 || (formal ? canCompareDataset : scoringStep && typeof reference === "string"));
@@ -1458,7 +1472,8 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
        const concurrency = [...new Set(parameters.filter(parameter => parameter.label.endsWith("并发")).map(parameter => parameter.value))];
        const lanes = concurrency.length ? concurrency : [...new Set(observed.map(model => model.concurrency))];
        const modelLabel = modelNames.join(refine ? " → " : "、") || result.label;
-       const tone = failed ? "failure" : result.status === "完成" ? "complete" : "incomplete";
+       const pendingRegions = taskStep === "imageTranslate" && hasFilteredTranslationRegions(result);
+       const tone = failed ? "failure" : result.status === "完成" && !pendingRegions ? "complete" : "incomplete";
        return <details key={result.performance.taskId || index} className={failed ? "has-failure" : undefined}>
          <summary className="game-benchmark-run-summary">
            <span className="game-benchmark-run-model" title={result.label}>
@@ -1467,8 +1482,8 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
            <span className="game-benchmark-run-columns">
              <span>{lanes.length > 0 && <><small>并发</small><b>{lanes.join(" / ")}</b></>}</span>
              <span><small>耗时</small><b>{gameDuration(result.performance.elapsedMs)}</b></span>
-             <span><small>完成数</small><b>{result.translated}/{result.selected}</b></span>
-             <span><b className="game-benchmark-run-badge" data-tone={tone}>{result.status}</b>
+             <span><small>{taskStep === "imageTranslate" ? "已处理图片" : "完成数"}</small><b>{result.translated}/{result.selected}</b></span>
+             <span><b className="game-benchmark-run-badge" data-tone={tone}>{pendingRegions && result.status === "完成" ? "已处理 · 待核对" : result.status}</b>
                {result.failed > 0 && <small>{result.failed} {sampleUnit}失败</small>}</span>
            </span>
          </summary>
@@ -1478,7 +1493,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
          <RunPerformanceDetails run={result.performance} source={formal ? "formal" : "benchmark"} />
          {Boolean(result.performance.benchmark?.continuedFrom) && <p className="hint">耗时仅统计续跑阶段。</p>}
          {(result.performance.formalRun?.imageDetails || result.performance.benchmark?.imageDetails === true) && result.performance.taskId &&
-           <ImageBenchmarkRunDetails queueId={formal ? result.performance.taskId : task.id} runId={result.performance.taskId} />}
+           <ImageBenchmarkRunDetails imageTranslation={taskStep === "imageTranslate"} queueId={formal ? result.performance.taskId : task.id} runId={result.performance.taskId} />}
        </details>;
      })}
      </div>

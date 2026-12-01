@@ -426,8 +426,8 @@ function ImageErrorGroup({ title, issues, names, selected, onSelect, onMenu }: {
     {open && <GameImageListPagination label={title + "分页"} page={current} pages={pages} onPage={setPage} />}
   </details>;
 }
-export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, leaveGuard,onImportArchive,onArchiveMessage }: {
-  project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage)=>void; confidenceThreshold?: number;
+export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, leaveGuard,onImportArchive,onArchiveMessage }: {
+  project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;
   patchIssues?: readonly ImageIndexIssue[];
   confirmationNotice?: (image: UnityImage) => ReactNode;
   initialScreeningComplete: boolean; redrawingId?: string;
@@ -670,9 +670,10 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   useEffect(() => { setActiveRegion(-1);setSelectedRegions(new Set());setOpenRegionDetails(new Set());setRegionMenu(null); setDetailMode(ocrMode); }, [image?.id, ocrMode]);
   const effectiveRegions = useMemo(() => image ? unityImageTranslationRegions(image.regions, confidenceThreshold, image) : [],
     [image, confidenceThreshold]);
-  const regionRows = useMemo(() => effectiveRegions.map((region, index) => ({
-    region, index, needsReview: regionNeedsReview(region, confidenceThreshold),
-  })), [effectiveRegions, confidenceThreshold]);
+  const regionRows = useMemo(() => effectiveRegions.map((region, index) => {
+    const filtered = region.selected && !region.translation.trim() && includeTranslationRegion?.(region.text) === false;
+    return {region, index, filtered, needsReview: filtered || regionNeedsReview(region, confidenceThreshold)};
+  }), [effectiveRegions, confidenceThreshold, includeTranslationRegion]);
   const visibleRegions = onlyReview ? regionRows.filter(row => row.needsReview) : regionRows;
   const tabRegion = visibleRegions.some(row => row.index === activeRegion) ? activeRegion : visibleRegions[0]?.index;
   const selectRegion = (index: number) => {
@@ -902,7 +903,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
           <div className="unity-image-region-table-scroll">
             <table aria-label="识别区域清单">
               <thead><tr><th scope="col">#</th><th scope="col">原文</th><th scope="col">译文</th><th scope="col">置信度</th></tr></thead>
-              <tbody>{visibleRegions.map(({ region, index, needsReview }) => {
+              <tbody>{visibleRegions.map(({ region, index, needsReview, filtered }) => {
                 const expanded = openRegionDetails.has(index);
                 const error = expanded && (region.error || (region.selected ? gameImageJapaneseTextIssue(region.text, region.translation, region.translationTarget) : ""));
                 const detailId = `${imageListId}-region-${index}`;
@@ -943,8 +944,10 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                             disabled={disabled || !!archiveBusy} onChange={event => edit(index, { [key]: Number(event.target.value) })} />
                         </label>)}
                       </div>
+                      {onTranslate && <button type="button" className="unity-btn" disabled={testing || disabled || !!archiveBusy || !checked || !region.text.trim()}
+                        onClick={() => onTranslate(image,index)}>{filtered ? "确认原文并仅翻译此区域" : "仅翻译此区域"}</button>}
                       {needsReview && <p className="unity-image-region-notes">
-                        {[region.reviewReason && `待复核：${region.reviewReason}`, region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}
+                        {[filtered && "语言筛除，待核对原图", region.reviewReason && `待复核：${region.reviewReason}`, region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}
                       </p>}
                       {error && <p className="unity-offline-error">{error}</p>}
                     </div>

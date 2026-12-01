@@ -923,7 +923,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     }
     editImages(changed,false);await save();if(failures.length)throw new Error(`已导入 ${changed.length} 张，失败 ${failures.length} 张：${failures.join("；")}`);
   });
-  const translateCurrentImage=(image:UnityImage)=>imageOperation("翻译当前图片",async()=>{
+  const translateCurrentImage=(image:UnityImage,regionIndex?:number)=>imageOperation(regionIndex === undefined ? "翻译当前图片" : "翻译当前区域",async()=>{
     const controller=new AbortController();imageEditorAbort.current=controller;
     const options=await translationOptions(undefined,true);const provider=options.provider;if(!provider)throw new Error("未选择图片翻译引擎");
     const imageNames = collectGameImageNames(latest.current?.entries || [], root, options.target || target, settings.textGlossary);
@@ -934,7 +934,11 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       gameImageRegionLanguageFilter(options.source || "auto", options.target || "zh-CN", !!options.onlySourceLanguage, !!options.skipTargetLanguage), options.target,
       { reviewModel: options.imageReviewOptions?.model, reviewPrompt: promptState.selection.review || "builtin:review", review: options.imageReviewOptions?.model ? (current, region) =>
         reviewGameImageTranslation(settings, options.imageReviewOptions!.model!, current, region, options.target || target,
-          controller.signal, promptState.selection, imageLog) : undefined });editImage(next,false);await save();if(next.error)throw new Error(next.error);setMessage("当前图片译文已更新");}
+          controller.signal, promptState.selection, imageLog) : undefined },regionIndex);
+      editImage(next,false);await save();
+      const failure = regionIndex === undefined ? next.error : next.regions[regionIndex].error;
+      if (failure) throw new Error(failure);
+      setMessage(regionIndex === undefined ? "当前图片译文已更新" : `区域 ${regionIndex+1} 译文已更新`);}
     finally{pool?.dispose();imageEditorAbort.current=null;}
   });
   const recognizeImage = (image: UnityImage, mode: OcrMode) => imageOperation("重新识别图片", async () => {
@@ -2427,7 +2431,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         onImportArchive: importImageArchive, onArchiveMessage: (text,error)=>{if(error)setActionError(text);else setMessage(text);logAction(text,error?"error":"info");},
         leaveGuard: imageLeaveGuard, project, active: active && activeStep === 2 && imagePart && !mosaicPage,
         dirty: imageDraftOriginals.current.size > 0, saving, saveNotice, ocrMode: imageOcrMode,
-        onTranslate: image => void translateCurrentImage(image), onRecognize: (image, mode) => void recognizeImage(image, mode),
+        onTranslate: (image, index) => void translateCurrentImage(image,index),
+        includeTranslationRegion: gameImageRegionLanguageFilter(picture.source || "auto", picture.target || "zh-CN", !!picture.onlySourceLanguage, picture.skipTargetLanguage !== false),
+        onRecognize: (image, mode) => void recognizeImage(image, mode),
         confidenceThreshold: imageConfidenceThreshold, disabled: !!imageEditorBusy || restoring || saving || !!importPreview || (!!busy && (!translationJobs.current || translationJobs.current.state("images")==="running")),
         onChange: editImage, onChangeMany: editImages, onRender: image => void updateImagePreview(image),
         onImport: (image,source,modelCandidate) => updateImagePreview(image,true,source,modelCandidate), onDiscard: discardImageChanges, onSave: () => saveUserChanges("images"),

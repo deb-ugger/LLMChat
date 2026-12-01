@@ -6,12 +6,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export { processUnityImages } from './unityImages';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { processUnityImages, translateCurrentUnityImage } from './unityImages';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, processUnityImages } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, processUnityImages, translateCurrentUnityImage, delivery } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 const screened = { id: "missed", sourceFile: "source", sourceHash: "hash", selected: false,
   ocrCompleted: false, completed: false, regions: [], screening: { version: 1, sourceHash: "hash",
@@ -45,6 +45,34 @@ async function translate(images, extra = {}, mode = "translate-only") {
   }, () => {}, 50, mode);
   return { result: await result.catch(error => error), calls, outcomes };
 }
+// Identical OCR can come from a mistranscribed Japanese original or a genuine Chinese original.
+const languageFilter = screening.gameImageRegionLanguageFilter("ja","zh-CN",true,false);
+assert.equal(languageFilter("地图"), false);
+const legacy = { category:"已翻译文字",status:"完成",regions:[
+  {text:"保存",translation:"保存"},{text:"地图",reason:"未匹配所选源语言"}] };
+assert.equal(delivery.imageTranslationOutcome(legacy).status,"待核对");
+assert.equal(delivery.imageTranslationOutcome(legacy).category,"勾选区域有译文 1/2");
+assert.equal(legacy.status,"完成");
+assert.equal(delivery.imageTranslationOutcome({...legacy,status:"失败"}).status,"失败");
+assert.equal(delivery.imageTranslationSummary("应译区域交付 13/13，语言筛除 1 个"),
+  delivery.imageTranslationDelivery(13,14,1));
+const original = image("filtered","unique","保留译文");
+original.regions.push({...original.regions[0],text:"地图",translation:"",x0:82,x1:160});
+const chinese = await translate([original],{includeRegion:languageFilter});
+assert.equal(chinese.calls,0);
+assert.equal(chinese.outcomes.at(-1).regions[1].translation,"");
+const corrected = structuredClone(original);
+corrected.regions[1].text="地図";
+const attempts=[];
+const one=await translateCurrentUnityImage(corrected,signal,async text=>{attempts.push(text);return "地图";},
+  ()=>"",50,1,languageFilter,"zh-CN",{},1);
+assert.deepEqual(attempts,["地図"]);
+assert.deepEqual(one.regions[0],original.regions[0]);
+assert.equal(one.regions[1].translation,"地图");
+const bad=await translateCurrentUnityImage(one,signal,async()=>{throw Error("超时");},
+  ()=>"",50,1,languageFilter,"zh-CN",{},1);
+assert.equal(bad.regions[1].translation,"地图");
+assert.ok(bad.regions[1].error.includes("超时"));
 const incomplete = image("menu-region", "menu-hash");
 incomplete.regions.push({...incomplete.regions[0],text:"設定",x0:81,x1:160});
 const missing = await translate([incomplete], {translate: async text => text === "設定" ? "  " : "打开"});
