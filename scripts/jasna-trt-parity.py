@@ -90,7 +90,9 @@ class InstalledTensorRtDetector:
         self.dll_handles=[os.add_dll_directory(str(p)) for p in [installation,installation/'tensorrt_libs',Path(torch.__file__).parent/'lib']]
         sys.path.insert(0,str(installation));self.trt=importlib.import_module('tensorrt_bindings.tensorrt')
         self.logger=self.trt.Logger(self.trt.Logger.ERROR);self.runtime=self.trt.Runtime(self.logger)
-        self.path=installation/'model_weights/rfdetr-v6.bs1-4.fp16.sm89.win.engine'
+        major,minor=torch.cuda.get_device_capability(0)
+        self.path=installation/f'model_weights/rfdetr-v6.bs1-4.fp16.sm{major}{minor}.win.engine'
+        if not self.path.is_file():raise ValueError('缺少官方v6 FP16检测缓存，请先在Jasna运行一次v6检测：'+str(self.path))
         self.engine=self.runtime.deserialize_cuda_engine(self.path.read_bytes())
         if self.engine is None:raise RuntimeError('Official cached FP16 engine could not be deserialized')
         names={self.engine.get_tensor_name(i) for i in range(self.engine.num_io_tensors)}

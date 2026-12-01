@@ -69,7 +69,7 @@ function OriginalCompareTile({ name, editor }: { name: string; editor: ReactNode
 
 function ResultPicture({ result, onView, onMasks, onDelete }: { result: Result; onView: () => void; onMasks: () => void; onDelete: () => void }) {
   const url = useImageBlobUrl(result.blob);
-  const label = schemeChoices.find(item => item.id === result.engine)?.label ?? result.engine;
+  const label = (schemeChoices.find(item => item.id === result.engine)?.label ?? result.engine)+(result.detectionOnly?" · 仅检测":"");
   const context = useImageContextMenu({ fileActions: !!result.blob, extraItems: close => <>
     {result.blob && <button type="button" role="menuitem" onClick={() => { close(); onView(); }}>对比原图</button>}
     {result.detected && <button type="button" role="menuitem" onClick={() => { close(); onMasks(); }}>使用检测蒙版 · {result.detected.length}</button>}

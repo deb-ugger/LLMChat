@@ -78,7 +78,7 @@ export async function runScheme(input: { engine: SchemeId; source: Blob; boxes: 
   return { blob: new Blob([Uint8Array.from(atob(result.image), value => value.charCodeAt(0))], { type: "image/png" }), boxes: result.boxes };
 }
 export type JasnaSchemeJob = { id: string; source: Blob; boxes: MosaicBox[] };
-type JasnaSchemeMetadata = { error?: string; seconds?: number; cached?: boolean; timingScope?: "batch"; cacheKey?: string };
+type JasnaSchemeMetadata = { error?: string; seconds?: number; cached?: boolean; timingScope?: "batch"; cacheKey?: string; detected?:MosaicBox[]; detectionOnly?:boolean };
 export type JasnaSchemeEvent = { id: string; running?: boolean; result?: JasnaSchemeMetadata & { blob?: Blob } };
 export async function runJasnaSchemeBatch(input: { config: JasnaConfig; options: JasnaOptions; jobs: JasnaSchemeJob[];
   seed: number; promptId: string; signal: AbortSignal; onItem: (event: JasnaSchemeEvent) => void; progress: (message: string) => void }) {

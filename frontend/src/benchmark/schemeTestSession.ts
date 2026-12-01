@@ -6,7 +6,7 @@ import type { JasnaOptions } from "../jasna";
 
 type Mask = { box: MosaicBox; part: DatasetPart | "" };
 export type SchemeMaskHistory = { masks: Mask[]; past: Mask[][]; future: Mask[][] };
-export type SchemeTestResult = { id: string; image: AnnotatedImage; engine: SchemeId; seed: number; seconds?: number; cached?: boolean; timingScope?: "batch"; cacheKey?: string;
+export type SchemeTestResult = { id: string; image: AnnotatedImage; engine: SchemeId; seed: number; seconds?: number; cached?: boolean; timingScope?: "batch"; cacheKey?: string; detectionOnly?:boolean;
   boxes: MosaicBox[]; source: Blob; blob?: Blob; detected?: MosaicBox[]; error?: string; jasnaOptions?:JasnaOptions };
 export type SchemeQueuedImage = { image: AnnotatedImage; blob: Blob; sourcePath?: string };
 export type SchemeImageFilter = "all" | "queued" | "unqueued" | "masks" | "no-masks" | "tested" | "untested";

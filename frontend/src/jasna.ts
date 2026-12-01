@@ -6,6 +6,7 @@ import type { JasnaItemProgress } from "./jasnaImageProgress";
 
 export type JasnaConfig = { executable: string; python: string; outputDirectory: string; stateDirectory?: string };
 export type JasnaOptions = { steps: number; strength: number; seed: number; model: string; preprocess?:Partial<JasnaPreprocess>;
+  detectionMode?: "off"|"detect"|"repair"; queryRefine?: boolean;
   secondary: string; ltxModel?: string; ltxSplitThreshold?: string;
   fileConflict?: "auto_rename" | "overwrite" | "skip"; outdatedProgress?: "ask" | "start_over" | "skip";
   sameAsInput?: boolean; decoder?: "auto" | "vali" | "pyav-hw" | "pyav-sw"; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
@@ -15,7 +16,7 @@ export const jasnaCliFields = cliSchema as JasnaCliField[];
 export const jasnaVideoModels = ["basicvsrpp", "ltx-basic", "ltx", "ltx-4step", "ltx-8step", "ltx-undistilled"];
 export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX · 标准", "LTX · 良好", "LTX · 高", "LTX · 最高"];
 export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none", cli: { "--output-pattern": "{original}_restored.mp4" },
-  fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process" };
+  fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process",detectionMode:"off",queryRefine:true };
 export type JasnaView = "simple" | "advanced" | "expert";
 export type JasnaContextCrop = { rectangle: number[]; regionIndex: number | null; box: number[] | null };
 export type JasnaRegionChange = { index: number; box: number[]; crop?: number[]; pixels: number; changedPixels: number; changedRatio: number; meanAbsoluteDifference: number; meanAbs?: number; changedFrac?: number; state: "changed" | "unchanged" };
@@ -29,7 +30,8 @@ export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: num
   const detail=variantIndex===undefined&&report.variants.length>1?`（${report.variants.length} 个变体合计）`:"";
   return (!changed ? `已有框未改动 ${total}/${total}` : changed<total ? `已有框部分改动 ${changed}/${total}` : `已有框有改动 ${changed}/${total}`) + detail + " · 待复核";
 }
-export type JasnaResult = { path: string; resources?: JasnaResourceSummary; contextCrops?: JasnaContextCrop[]; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean; regionBaselineReused?: boolean; regionBaseline?: JasnaResult };
+export type JasnaDetection = { boxes:number[][]; baselineCount:number; finalCount:number; addedCount:number; reportPath:string; queryRefine:boolean };
+export type JasnaResult = { path: string; detectionOnly?:boolean; detected?:number[][]; detection?:JasnaDetection; resources?: JasnaResourceSummary; contextCrops?: JasnaContextCrop[]; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean; regionBaselineReused?: boolean; regionBaseline?: JasnaResult };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
 export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
   size: number | null; downloadUrl: string | null; downloadPage: string };

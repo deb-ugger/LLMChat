@@ -902,6 +902,7 @@ mod frontend_preview;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(code) = style_redraw::run_detection_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| { let _ = runtime_log("rust-panic", &info.to_string()); previous_hook(info); }));
     let mut context = tauri::generate_context!();

@@ -263,6 +263,12 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     if(tab==="预处理") {
       const settings=getJasnaPreprocess(options.preprocess);
       return <section className="jasna-official-section">
+        {renderGroup("自动检测补检",<>
+          {renderSelect("处理方式","扫描原图网格与512窗口，用官方v6 FP16、阈值0.25检测；无需已有蒙版。仅检测输出绿框原检测、橙框新增的预览和报告，不生成去码结果。修复模式先保留整图修复，再补处理未改动区域。需要CUDA PyTorch/OpenCV的Python3.13、首张NVIDIA GPU及官方v6缓存；当前支持1变体。",options.detectionMode??"off",
+            [["off","关闭"],["detect","仅检测（标框预览）"],["repair","整图修复后补检"]],value=>setOptions(previous=>({...previous,detectionMode:value as JasnaOptions['detectionMode']})))}
+          {options.detectionMode&&options.detectionMode!=="off"&&renderSelect("小查询256补检","未接受的小查询只提名256窗口，必须重新通过0.25确认并关联原查询；上下文中的其他目标和重复框不追加。保留已有检测与首轮已改像素。",String(options.queryRefine!==false),[["true","开启"],["false","关闭"]],value=>setOptions(previous=>({...previous,queryRefine:value==="true"})))}
+        </>)}
+        {(!options.detectionMode||options.detectionMode==="off")&&<>
         <p className="jasna-model-note">{settings.mode==="remosaic"?"按选定上下文裁块，对已有蒙版制作保色方块马赛克再检测重绘。弱响应可外扩蒙版重试一次，窗口不变；临时打码不计为修复。":"仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。"}</p>
         {renderGroup("图片预处理",<>
           {renderSelect("预处理方式",settings.mode==="remosaic"?"需要已有蒙版。网格上下文从未重新打码的原图扫描；先按选定窗口裁块再检测。弱响应按任一RGB通道差大于8的像素占比不超过1%判定。外扩只改变临时蒙版，沿用首轮窗口；两轮都从原图制作输入，保留已有改动。":"整图先按当前检测参数处理，再仅对未改动框逐框补检一次，仍未改动则待复核；已有改动像素保留。无已有框时只处理整图。",settings.mode,
@@ -290,6 +296,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
             "在原尺度和小区域补检之后，扫描原图网格纹理。仅对仍弱响应且与候选相交的已有框，用扩边96、最小256的候选窗口交给官方v6（阈值0.25）确认和处理一次。保留所有此前已改动像素及其他标注区域；没有候选或仍无改动则待复核。网格纹理本身不代表检出。",
             String(settings.gridRetry),[["false","关闭"],["true","开启"]],value=>setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),gridRetry:value==="true"}})))}
         </>)}
+        </>}
       </section>;
     }
     if (tab === "模型") return <section className="jasna-official-section">

@@ -87,7 +87,8 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       padding:prep?.padding??96,minimumSize:prep?.minimumSize??512,feather:prep?.feather??32}}),
       inputs.images.map(image=>[image.id,image.sourceHash,inputs.regions.get(image.id)])]);
     const plainRegions=prep?.mode==="regions"&&prep.context!=="grid"&&!prep.smallRegionRetry&&!prep.gridRetry;
-    const reuse=config.jasna.reuseBaseline===false?undefined:prep?.mode==="hybrid"?wholeResults.get(wholeKey):plainRegions&&prep.remosaicFallback?regionResults.get(regionKey):undefined;
+    const automatic=execution.detectionMode&&execution.detectionMode!=="off";
+    const reuse=automatic||config.jasna.reuseBaseline===false?undefined:prep?.mode==="hybrid"?wholeResults.get(wholeKey):plainRegions&&prep.remosaicFallback?regionResults.get(regionKey):undefined;
     const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string; imageRegions?: number[][]; baseline?: JasnaBatchOutcome }[] = [], finished = new Set<string>();
     const startedAt = new Date().toISOString(), started = performance.now();
     const saveArtifact = async (name: string, text: string) => {
@@ -132,7 +133,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     try {
       if (jobs.length) {
         signal.throwIfAborted();
-        startupProgress({ stage: "启动官方 Jasna", detail: "等待程序校验和模型初始化" });
+        startupProgress(automatic?{stage:"加载官方v6检测器",detail:"准备自动识别窗口与TensorRT缓存"}:{ stage: "启动官方 Jasna", detail: "等待程序校验和模型初始化" });
         const summary = await measureGameAsync(scope, "processingMs", () => processJasnaBatch(runtime, execution, jobs, promptId, event => {
           if (signal.aborted || !receiving) return;
           if (event.result) outcomes.set(event.id, event.result);
@@ -155,21 +156,28 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       }
     } catch (error) { batchFailure = error; }
     finally { receiving = false; startupProgress(undefined); signal.removeEventListener("abort", cancel); }
-    if (!signal.aborted && (!execution.preprocess || execution.preprocess.mode === "none"))
+    if (!automatic&&!signal.aborted && (!execution.preprocess || execution.preprocess.mode === "none"))
       wholeResults.set(wholeKey, new Map([...outcomes].filter(([, value]) => !value.error && !value.skipped && !!(value.paths?.length || value.path))));
-    if(!signal.aborted&&plainRegions) {
+    if(!automatic&&!signal.aborted&&plainRegions) {
       const saved=regionResults.get(regionKey)??new Map<string,JasnaBatchOutcome>();
       for(const [id,result] of outcomes)if(!result.error&&!result.skipped&&result.paths?.length&&result.contextCrops)
         saved.set(id,result.regionBaseline??result);
       regionResults.set(regionKey,saved);
     }
     let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reusedRegions=0, reviewImages = 0, smallRegionRetries = 0, gridRetryRegions = 0, remosaicFallbackRegions = 0;
+    let detectionImages=0,detectionBoxes=0,detectionAdded=0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);
       if (!result && signal.aborted) continue;
       const outputs = result?.paths?.length ? result.paths : result?.path ? [result.path] : [];
       const error = result?.error || (outputs.length ? undefined : String(batchFailure || "Jasna 未返回生成结果"));
       if (error) failed++; else translated++;
+      if(result?.detectionOnly&&!error) {
+        detectionImages++;detectionBoxes+=result.detection?.finalCount??0;detectionAdded+=result.detection?.addedCount??0;
+        record?.(image.id,{category:"Jasna 检测完成",status:"完成",reason:`仅检测 ${result.detection?.finalCount??0} 框 · 小查询新增 ${result.detection?.addedCount??0} 框 · 待复核`,
+          outputs,inputPath:inputs.paths.get(image.id),seed:options.seed,log:result.log});
+        continue;
+      }
       const repair=result?.repair;
       smallRegionRetries += repair?.attempts?.filter(attempt=>attempt.kind==="small-region").reduce((sum,attempt)=>sum+attempt.regionIndices.length,0) ?? 0;
       gridRetryRegions += repair?.attempts?.filter(attempt=>attempt.kind==="grid-v6").reduce((sum,attempt)=>sum+attempt.regionIndices.length,0) ?? 0;
@@ -194,9 +202,9 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
     await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs, throughput,
       status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, resources,
-      outcomeCounts: { changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, reusedRegions, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
+      outcomeCounts: { detectionImages,detectionBoxes,detectionAdded,changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, reusedRegions, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
-    return { translated, failed, resources, throughput, summary: "执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
+    return { translated, failed, resources, throughput, summary: detectionImages?`检测完成 ${detectionImages} 张 · 检出 ${detectionBoxes} 框 · 小查询新增 ${detectionAdded} 框 · 失败 ${failed} 张 · 待复核`:"执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
       + (totalRegions ? ` · 框内有改动 ${changedRegions}/${totalRegions} 个` : "")
       + (unchangedRegions ? " · 未改动框 " + unchangedRegions + " 个" : "")
       + (smallRegionRetries ? " · 小区域256补检 " + smallRegionRetries + " 框" : "")

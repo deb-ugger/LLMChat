@@ -1978,6 +1978,78 @@ Path(sys.argv[4]).write_text('done')
             self.assertEqual(int(images["0"][260,360,0]),22);self.assertEqual(int(images["1"][260,360,0]),111)
 
 
+class JasnaIntegratedDetectionContracts(unittest.TestCase):
+    def setUp(self):
+        quiet=patch.object(worker,"emit");quiet.start();self.addCleanup(quiet.stop)
+
+    def test_identity_ignores_gt_and_keeps_mode_and_refinement_distinct(self):
+        p={"detectionMode":"detect","queryRefine":True,"imageRegions":[[1,2,3,4]]}
+        value=worker.jasna_preprocess_identity(p)
+        self.assertEqual(value,worker.jasna_preprocess_identity({**p,"imageRegions":[[999,999,1000,1000]]}))
+        self.assertNotEqual(value,worker.jasna_preprocess_identity({**p,"queryRefine":False}))
+        self.assertNotEqual(value,worker.jasna_preprocess_identity({**p,"detectionMode":"repair"}))
+        with self.assertRaises(ValueError):worker.jasna_preprocess_settings({**p,"queryRefine":"true"})
+
+    def test_fresh_windows_and_query_association_are_used(self):
+        root=Path(__file__).resolve().parents[1];s=importlib.util.spec_from_file_location("live_rule",root/"scripts/jasna-query-refine.py")
+        rule=importlib.util.module_from_spec(s);s.loader.exec_module(rule);automatic=rule.api;calls=[]
+        class Detector:
+            def detect(self,image):
+                calls.append(image.size)
+                if len(calls)==1:return ([{"box":[20,20,60,60],"score":.9,"class":1,"maskNonempty":True}],
+                    [{"box":[200,200,230,230],"scores":[0,.1,0],"maxScore":.1,"query":77,"maskPixels":100,"selectedTop16":True}])
+                if len(calls)==2:return [],[]
+                return ([{"box":[113,113,143,143],"score":.8,"class":1,"maskNonempty":True},
+                         {"box":[10,10,30,30],"score":.99,"class":1,"maskNonempty":True}],[])
+        with patch.object(automatic,"automatic_windows",return_value=[{"rectangle":[100,100,356,356],"sources":["grid"]}]):
+            report=worker.jasna_detect_fresh(Image.new("RGBA",(400,400),"white"),automatic,rule,Detector(),True,lambda _:None)
+        self.assertEqual(calls,[(400,400),(256,256),(256,256)]);self.assertEqual(len(report["predictions"]),2)
+        self.assertFalse(report["usesProvidedRegions"]);self.assertTrue(report["oldPredictionsPreserved"])
+        self.assertEqual(report["rejectedConfirmations"][0]["reason"],"unrelated-to-candidate")
+
+    def fixture(self,root,mode):
+        original=np.full((32,32,4),40,np.uint8);original[:,:,3]=np.arange(32,dtype=np.uint8)[:,None]*8
+        source=root/"in.png";Image.fromarray(original,"RGBA").save(source)
+        p={"executable":sys.executable,"stateDirectory":str(root/"state"),"detectionMode":mode,"queryRefine":True,"imageRegions":[[999,999,1000,1000]]}
+        entry={"id":"one","input":str(source),"output":str(root/"out.png"),"count":1,"profile":p}
+        report={"baseline":[{"box":[8,8,14,14]}],"predictions":[{"box":[8,8,14,14]},{"box":[20,20,25,25]}],"queryRefine":True,"usesProvidedRegions":False}
+        @contextlib.contextmanager
+        def engine(_):yield None,None,None
+        return entry,report,engine,original
+
+    def test_preview_keeps_alpha_and_source_without_oracle_regions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            e,r,engine,original=self.fixture(Path(directory),"detect");before=Path(e["input"]).read_bytes()
+            with patch.object(worker,"jasna_detection_engine",side_effect=engine),patch.object(worker,"jasna_detect_fresh",return_value=r):result=worker.jasna_automatic_batch([e])["one"]
+            self.assertTrue(result["detectionOnly"]);self.assertNotIn("repair",result);self.assertEqual(len(result["detected"]),2)
+            np.testing.assert_array_equal(np.asarray(Image.open(result["path"]))[:,:,3],original[:,:,3]);self.assertEqual(Path(e["input"]).read_bytes(),before)
+
+    def test_repair_keeps_prior_rgb_alpha_and_other_confirmed_region(self):
+        with tempfile.TemporaryDirectory() as directory:
+            e,r,engine,original=self.fixture(Path(directory),"repair");calls=[];first=None
+            def native(entries,**kwargs):
+                nonlocal first
+                calls.append(entries);out={}
+                for entry in entries:
+                    image=Image.fromarray(original.copy(),"RGBA")
+                    if len(calls)==1:
+                        image.putpixel((9,9),(41,40,40,int(original[9,9,3])));image.paste((180,20,40,200),(20,20,25,25));first=np.asarray(image).copy()
+                    else:image.paste((30,180,90,255),(0,0,32,32))
+                    path=Path(entry["output"]);path.parent.mkdir(parents=True,exist_ok=True);image.save(path)
+                    value={"path":str(path),"paths":[str(path)],"log":"native"};out[entry["id"]]=value
+                    if kwargs.get("on_item"):kwargs["on_item"](entry["id"],value)
+                return out
+            with patch.object(worker,"jasna_detection_engine",side_effect=engine),patch.object(worker,"jasna_detect_fresh",return_value=r),patch.object(worker,"jasna_preprocess_batch_once",side_effect=native):result=worker.jasna_automatic_batch([e])["one"]
+            after=np.asarray(Image.open(result["path"]));self.assertEqual(len(calls),2)
+            np.testing.assert_array_equal(after[9,9,:3],first[9,9,:3]);np.testing.assert_array_equal(after[20:25,20:25,:3],first[20:25,20:25,:3])
+            np.testing.assert_array_equal(after[:,:,3],original[:,:,3]);self.assertNotEqual(tuple(after[10,10,:3]),tuple(original[10,10,:3]))
+            self.assertEqual(calls[1][0]["profile"]["imageRegions"],[[8,8,14,14]])
+
+    def test_missing_embedded_modules_fail_visibly(self):
+        with tempfile.TemporaryDirectory() as directory,patch.object(worker,"JASNA_DETECTION_SOURCES",{}):
+            with self.assertRaisesRegex(ValueError,"模块"):
+                with worker.jasna_detection_engine({"stateDirectory":directory}):pass
+
 if __name__ == "__main__":
     if "--models" in sys.argv:
         import argparse

@@ -16,6 +16,7 @@ import re
 import shlex
 import tempfile
 import codecs
+import importlib.util
 import urllib.request
 
 import numpy as np
@@ -76,6 +77,7 @@ def crops(image, regions, mask, target):
 
 
 JASNA_SCHEMA = []
+JASNA_DETECTION_SOURCES = {}
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 VIDEO_SUFFIXES = (".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm")
 
@@ -485,6 +487,13 @@ def jasna_queue_complete(profile):
 
 
 def jasna_preprocess_settings(profile):
+    detection_mode=profile.get("detectionMode","off")
+    if detection_mode not in ("off","detect","repair"):raise ValueError("自动检测处理方式无效")
+    if detection_mode!="off":
+        query=profile.get("queryRefine",True)
+        if type(query) is not bool:raise ValueError("小查询补检需为布尔值")
+        if profile.get("cli",{}).get("--device","cuda:0") not in ("cuda","cuda:0"):raise ValueError("自动检测补检当前支持首张NVIDIA GPU（cuda:0）")
+        return {"mode":"automatic","detectionOnly":detection_mode=="detect","queryRefine":query,"feather":32}
     raw=profile.get("preprocess") or {}
     if not isinstance(raw,dict): raise ValueError("预处理配置无效")
     mode=raw.get("mode","none")
@@ -1141,7 +1150,135 @@ def jasna_small_region_batch(entries, *, on_item=None, on_progress=None):
     return outcomes
 
 
+@contextlib.contextmanager
+def jasna_detection_engine(profile):
+    """Load only the versioned sources shipped by this application, not repository files."""
+    expected=("scripts/jasna-auto-detect.py","scripts/jasna-detect-eval.py","scripts/jasna-query-refine.py","scripts/jasna-trt-parity.py","frontend/src-tauri/src/scheme_test.py")
+    if any(not isinstance(JASNA_DETECTION_SOURCES.get(path),str) for path in expected):raise ValueError("自动检测模块未随程序加载，请更新程序")
+    state=jasna_state_directory(profile);state.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="detection-runtime-",dir=state) as folder:
+        root=Path(folder)
+        for relative in expected:
+            path=root/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(JASNA_DETECTION_SOURCES[relative],encoding="utf-8")
+        def module(name,path):
+            spec=importlib.util.spec_from_file_location(name,root/path);value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
+        automatic=module("live_automatic","scripts/jasna-auto-detect.py");rule=module("live_query_rule","scripts/jasna-query-refine.py");gpu=module("live_gpu","scripts/jasna-trt-parity.py")
+        try:detector=gpu.InstalledTensorRtDetector(Path(profile["executable"]).parent,automatic.mask_components)
+        except ImportError as error:raise RuntimeError("自动检测需要安装CUDA PyTorch/OpenCV并匹配官方程序的Python3.13："+str(error)) from error
+        try:
+            detector.smoke();yield automatic,rule,detector
+        finally:detector.close()
+
+
+def jasna_detect_fresh(image,automatic,rule,detector,query_refine,progress):
+    calls=[];whole,queries=detector.detect(image)
+    calls.append({"rectangle":[0,0,*image.size],"predictions":whole,"queries":queries,"sources":["whole"]})
+    crops=[]
+    for index,plan in enumerate(automatic.automatic_windows(image)):
+        rect=plan["rectangle"]
+        if rect==[0,0,*image.size]:continue
+        progress("自动识别窗口 "+str(index+1))
+        with image.crop(tuple(rect)) as crop:local,queries=detector.detect(crop)
+        translated=[automatic.mark_window_edges(automatic.translate(p,rect),rect,image.size) for p in local]
+        crops.extend(translated);calls.append({"rectangle":rect,"predictions":translated,"queries":queries,"sources":plan["sources"]})
+    baseline,_=automatic.suppress_clipped_duplicates(automatic.metrics.combined_predictions(whole+crops))
+    plans=rule.small_query_windows(calls,image.size,baseline) if query_refine else []
+    confirmation=[];additional=[]
+    for index,plan in enumerate(plans):
+        rect=plan["rectangle"];progress("小查询256确认 "+str(index+1)+"/"+str(len(plans)))
+        with image.crop(tuple(rect)) as crop:local,queries=detector.detect(crop)
+        translated=[automatic.mark_window_edges(automatic.translate(p,rect),rect,image.size) for p in local]
+        confirmation.append({"rectangle":rect,"predictions":translated,"queries":queries});additional.extend(translated)
+    rejected=[];final=rule.append_confirmed(baseline,additional,plans,rejected=rejected)
+    return {"version":1,"model":"official-rfdetr-v6-fp16","threshold":.25,"queryRefine":query_refine,"usesProvidedRegions":False,
+            "baseline":baseline,"predictions":final,"plans":plans,"rejectedConfirmations":rejected,
+            "calls":calls,"confirmationCalls":confirmation,"inferenceCalls":len(calls)+len(confirmation),"oldPredictionsPreserved":final[:len(baseline)]==baseline}
+
+
+def jasna_detection_boxes(report,size):
+    width,height=size;boxes=[]
+    for prediction in report["predictions"]:
+        l,t,r,b=prediction["box"];box=[max(0,int(np.floor(l))),max(0,int(np.floor(t))),min(width,int(np.ceil(r))),min(height,int(np.ceil(b)))]
+        if box[2]>box[0] and box[3]>box[1]:boxes.append(box)
+    return boxes
+
+
+def jasna_automatic_batch(entries, *, on_item=None, on_progress=None):
+    outcomes={};settings=jasna_preprocess_settings(entries[0]["profile"]);bases={};pending=[]
+    if any(entry["count"]!=1 for entry in entries):raise ValueError("自动检测补检当前支持1变体")
+    def complete(entry,result):
+        outcomes[entry["id"]]=result
+        if on_item:on_item(entry["id"],result)
+    def progress(entry,text):
+        emit("status",Path(entry["input"]).name+" · "+text,sys.__stdout__)
+        if on_progress:on_progress(entry["id"],text,phase="自动检测补检")
+    if not settings["detectionOnly"]:
+        native=[{**entry,"profile":{**entry["profile"],"detectionMode":"off","preprocess":{"mode":"none"}}} for entry in entries]
+        bases=jasna_preprocess_batch_once(native,on_progress=on_progress)
+    state=jasna_state_directory(entries[0]["profile"]);reports=state/"detections";reports.mkdir(parents=True,exist_ok=True)
+    resource_phase("preparing")
+    emit("status","正在加载官方v6 FP16检测器",sys.__stdout__)
+    engine_context=jasna_detection_engine(entries[0]["profile"])
+    try:engine_bundle=engine_context.__enter__()
+    except Exception as error:
+        for entry in entries:complete(entry,{**bases.get(entry["id"],{}),"error":"自动检测初始化失败，保留首轮结果："+str(error)})
+        return outcomes
+    try:
+        automatic,rule,detector=engine_bundle
+        resource_phase("processing")
+        for entry in entries:
+            image=None
+            try:
+                if bases.get(entry["id"],{}).get("error"):complete(entry,bases[entry["id"]]);continue
+                with Image.open(entry["input"]) as original:image=ImageOps.exif_transpose(original).convert("RGBA")
+                progress(entry,"扫描原图，不使用已有蒙版")
+                report=jasna_detect_fresh(image,automatic,rule,detector,settings["queryRefine"],lambda text:progress(entry,text))
+                report.update(input=entry["input"],size=list(image.size),inputSha256=hashlib.sha256(Path(entry["input"]).read_bytes()).hexdigest())
+                report_path=reports/(uuid.uuid4().hex+".json");report_path.write_text(json.dumps(report,ensure_ascii=True),encoding="utf-8")
+                boxes=jasna_detection_boxes(report,image.size)
+                summary={"boxes":boxes,"baselineCount":len(report["baseline"]),"finalCount":len(report["predictions"]),
+                         "addedCount":len(report["predictions"])-len(report["baseline"]),"queryRefine":settings["queryRefine"],"reportPath":str(report_path)}
+                log=f'自动检测：{summary["finalCount"]} 框，小查询新增 {summary["addedCount"]} 框；v6 FP16 / 0.25'
+                if settings["detectionOnly"]:
+                    rgb=image.convert("RGB");draw=ImageDraw.Draw(rgb)
+                    for index,prediction in enumerate(report["predictions"]):
+                        l,t,r,b=prediction["box"];draw.rectangle((l,t,r,b),outline=(230,135,35) if index>=len(report["baseline"]) else (30,165,90),width=2)
+                    preview=rgb.convert("RGBA");preview.putalpha(image.getchannel("A"));target=Path(entry["output"]);target.parent.mkdir(parents=True,exist_ok=True);preview.save(target,"PNG");preview.close();rgb.close()
+                    complete(entry,{"path":str(target),"paths":[str(target)],"log":log+"；仅检测标框预览，不是去码结果", "detectionOnly":True,"detected":boxes,"detection":summary})
+                else:
+                    base=bases[entry["id"]];before_path=base["paths"][0]
+                    with Image.open(before_path) as before:delta=np.abs(np.asarray(before.convert("RGB")).astype(np.int16)-np.asarray(image.convert("RGB")).astype(np.int16))
+                    weak=[index for index,(l,t,r,b) in enumerate(boxes) if float(np.any(delta[t:b,l:r]>8,axis=2).mean())<=.01]
+                    if not weak:complete(entry,{**base,"log":base.get("log","")+"\n"+log,"detection":summary,"detected":boxes})
+                    else:pending.append({"entry":entry,"base":base,"boxes":boxes,"indices":weak,"detection":summary,"log":log})
+            except Exception as error:complete(entry,{**bases.get(entry["id"],{}),"error":"自动检测补检失败："+str(error)})
+            finally:
+                if image is not None:image.close()
+    finally:engine_context.__exit__(*sys.exc_info())
+    if pending:
+        with tempfile.TemporaryDirectory(prefix="automatic-repair-",dir=state) as directory:
+            retries=[];by_id={item["entry"]["id"]:item for item in pending}
+            for index,item in enumerate(pending):
+                entry=item["entry"]
+                retries.append({**entry,"output":str(Path(directory)/(str(index)+".png")),"profile":{**entry["profile"],"detectionMode":"off",
+                    "imageRegions":[item["boxes"][i] for i in item["indices"]],"preprocess":{"mode":"regions","padding":96,"minimumSize":256,"feather":32}}})
+            def repaired(identifier,result):
+                item=by_id[identifier];entry=item["entry"];base=item["base"]
+                final={**base,"detection":item["detection"],"detected":item["boxes"],"log":base.get("log","")+"\n"+item["log"]+"\n"+result.get("log","")}
+                try:
+                    if result.get("error"):raise RuntimeError(result["error"])
+                    merged=jasna_merge_retry(entry["input"],base["paths"][0],result["paths"][0],item["boxes"],item["indices"],32)
+                    target=Path(base["paths"][0]);temporary=target.with_suffix(".automatic.tmp")
+                    try:merged.save(temporary,"PNG");temporary.replace(target)
+                    finally:merged.close();temporary.unlink(missing_ok=True)
+                except Exception as error:final["error"]="自动补修失败，保留首轮结果："+str(error)
+                complete(entry,final)
+            jasna_preprocess_batch_once(retries,on_item=repaired,on_progress=on_progress)
+    return outcomes
+
+
 def jasna_preprocess_batch(entries, *, on_item=None, on_progress=None):
+    if jasna_preprocess_settings(entries[0]["profile"])["mode"]=="automatic":return jasna_automatic_batch(entries,on_item=on_item,on_progress=on_progress)
     if any(jasna_preprocess_settings(entry["profile"]).get("remosaicFallback") for entry in entries):
         return jasna_remosaic_batch(entries,original_first=True,on_item=on_item,on_progress=on_progress)
     if any(jasna_preprocess_settings(entry["profile"]).get("gridRetry") for entry in entries):
@@ -1316,6 +1453,12 @@ def jasna_preview_plan(profile):
 def jasna_preview(profile):
     plan=jasna_preview_plan(profile)
     source,root,args,executable,key,output=(plan[name] for name in ("source","root","args","executable","key","output"))
+    if jasna_preprocess_settings(profile)["mode"]=="automatic":
+        root.mkdir(parents=True,exist_ok=True)
+        result=jasna_automatic_batch([{"id":"preview","input":str(source),"output":str(output),"count":1,"profile":profile}])["preview"]
+        if result.get("error"):raise RuntimeError(result["error"])
+        jasna_write_preview_index(plan)
+        return {**result,"cacheKey":key}
     if output.is_file():
         jasna_preserve_image_alpha(source,[output])
         return {"path":str(output),"paths":[str(output)],"cacheKey":key,"log":"使用已有候选",**jasna_output_report(profile,[output])}
@@ -1333,6 +1476,10 @@ def jasna_preview(profile):
 
 
 def jasna_preview_batch(profile):
+    if jasna_preprocess_settings(profile)["mode"]=="automatic":
+        if int(jasna_values(profile).get("--sd15-variants",1))!=1:raise ValueError("自动检测补检当前支持1变体")
+        result=jasna_preview(profile)
+        return {**result,"candidates":[{"seed":profile.get("seed",0),"path":result["path"],"cacheKey":result["cacheKey"]}],"generated":1}
     values=jasna_values(profile)
     try:
         raw_count=float(values.get("--sd15-variants",1)); raw_seed=float(values["--sd15-seed"])
@@ -1508,7 +1655,7 @@ def jasna_batch(profile, *, report_items=True, on_item=None):
             by_id={entry["id"]:entry for entry in group}
             def completed(identifier,result):
                 entry=by_id[identifier]
-                if not result.get("error"):
+                if not result.get("error") and not result.get("detectionOnly"):
                     try:
                         report=jasna_output_report(entry["profile"],result["paths"])
                         if result.get("repair") and report.get("repair"):report["repair"]={**result["repair"],**report["repair"]}
@@ -1620,6 +1767,12 @@ def process_jasna(profile, cancel_path=None):
     operation = profile.get("operation", "process")
     executable = Path(profile.get("executable", ""))
     if not executable.is_absolute() or not executable.is_file(): raise ValueError("请选择官方 Jasna 程序")
+    if profile.get("detectionMode","off")!="off" and operation=="process":
+        if Path(profile.get("input","")).suffix.lower() not in IMAGE_SUFFIXES:raise ValueError("自动检测补检仅支持图片文件，请逐张加入图片，不直接处理文件夹或视频")
+        identifier=profile.get("jobId","single")
+        result=jasna_batch({**profile,"jobs":[{"id":identifier,"input":profile["input"]}]})["items"][0]
+        if result.get("error"):raise RuntimeError(result["error"])
+        return {key:value for key,value in result.items() if key!="id"}
     if operation in ("help", "version", "activation-status", "activate"):
         arguments = {"help": ["--help"], "version": ["--version"], "activation-status": ["--activation-status"]}
         code_value = str(profile.get("licenseCode", "")).strip()
@@ -1789,7 +1942,7 @@ def jasna_scheme_image(data):
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
     source=jasna_scheme_source(original,profile)
     preview=jasna_preview({**profile,"input":str(source)})
-    return {**jasna_scheme_result(source,preview["path"]),"log":preview["log"]}
+    return {**jasna_scheme_result(source,preview["path"]),"log":preview["log"],**{key:preview[key] for key in ("detection","detectionOnly","detected") if key in preview}}
 
 
 def jasna_scheme_image_batch(profile):
@@ -1799,7 +1952,7 @@ def jasna_scheme_image_batch(profile):
     prepared, missing, outcomes, staged = {}, {}, {}, set()
     def event(identifier, **value):
         emit("status", "JASNA_SCHEME_ITEM " + json.dumps({"id":identifier,**value},ensure_ascii=True),sys.__stdout__)
-    def complete(identifier, error=None, generated=None, cached=False):
+    def complete(identifier, error=None, generated=None, cached=False, detection=None, detection_only=False):
         if identifier in outcomes: return
         plan=prepared.get(identifier,{}).get("plan")
         try:
@@ -1809,6 +1962,7 @@ def jasna_scheme_image_batch(profile):
             if error: raise RuntimeError(error)
             item=prepared[identifier];plan=item["plan"]
             result=jasna_scheme_result(plan["source"],generated or plan["output"])
+            if detection:result.update(detection=detection,detected=detection["boxes"],detectionOnly=detection_only)
             if generated: Path(generated).replace(plan["output"])
             jasna_write_preview_index(plan)
         except Exception as failure: result={"error":str(failure)}
@@ -1828,7 +1982,7 @@ def jasna_scheme_image_batch(profile):
                 regions=[region["box"] for region in job.get("regions",[])] if jasna_preprocess_settings(profile)["mode"] in ("regions","hybrid","remosaic") else []
                 plan=jasna_preview_plan({**profile,"input":str(source),"imageRegions":regions})
                 prepared[identifier]={"plan":plan,"imageRegions":regions}
-                if plan["output"].is_file(): complete(identifier,cached=True)
+                if plan["output"].is_file() and jasna_preprocess_settings(profile)["mode"]!="automatic": complete(identifier,cached=True)
                 else: missing.setdefault(plan["key"],[]).append(identifier)
             except Exception as error: complete(identifier,error)
     finally:
@@ -1846,8 +2000,8 @@ def jasna_scheme_image_batch(profile):
             if value.get("running"): event(identifier,running=True)
         if "result" in value:
             result=value["result"];first=identifiers[0]
-            complete(first,result.get("error"),result.get("path"))
-            for identifier in identifiers[1:]: complete(identifier,outcomes[first].get("error"))
+            complete(first,result.get("error"),result.get("path"),detection=result.get("detection"),detection_only=result.get("detectionOnly",False))
+            for identifier in identifiers[1:]: complete(identifier,outcomes[first].get("error"),detection=result.get("detection"),detection_only=result.get("detectionOnly",False))
     started=time.monotonic()
     try:
         if jobs:
@@ -1892,7 +2046,8 @@ def jasna_delete_scheme_cache(profile):
 
 def run_unmeasured(data):
     profile = data["profile"]
-    global JASNA_SCHEMA
+    global JASNA_SCHEMA,JASNA_DETECTION_SOURCES
+    JASNA_DETECTION_SOURCES=data.get("jasnaDetectionSources") or {}
     if data.get("jasnaSchema"): JASNA_SCHEMA = json.loads(data["jasnaSchema"])
     if profile.get("engine")=="jasna" and profile.get("operation")=="delete-scheme-cache":
         emit("result",jasna_delete_scheme_cache(profile));return

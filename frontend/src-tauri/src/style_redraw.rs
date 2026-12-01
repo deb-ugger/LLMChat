@@ -79,9 +79,37 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
         "profile": profile, "cancelPath": marker.as_deref(),
         "resourceMonitorSource": if profile["engine"] == "jasna" { Some(include_str!("jasna_resources.py")) } else { None },
+        "jasnaDetectionSources": if profile["engine"] == "jasna" && matches!(profile["detectionMode"].as_str(), Some("detect" | "repair")) { Some(json!({
+            "scripts/jasna-auto-detect.py": include_str!("../../../scripts/jasna-auto-detect.py"),
+            "scripts/jasna-detect-eval.py": include_str!("../../../scripts/jasna-detect-eval.py"),
+            "scripts/jasna-query-refine.py": include_str!("../../../scripts/jasna-query-refine.py"),
+            "scripts/jasna-trt-parity.py": include_str!("../../../scripts/jasna-trt-parity.py"),
+            "frontend/src-tauri/src/scheme_test.py": include_str!("scheme_test.py")
+        })) } else { None },
         "jasnaSchema": if profile["engine"] == "jasna" { Some(include_str!("../../src/jasnaCliOptions.json")) } else { None } }), progress).await;
     if let Some(marker) = marker { let _ = fs::remove_file(marker); }
     result
+}
+
+pub fn run_detection_cli(args: &[String]) -> Option<i32> {
+    if args.get(1).map(String::as_str) != Some("--jasna-detection-test") { return None; }
+    let action = || -> Result<Value, String> {
+        let input = args.get(2).ok_or("需要检测任务JSON路径")?;
+        let profile: Value = serde_json::from_slice(&fs::read(input).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        if profile["engine"] != "jasna" || profile["operation"] != "batch" || profile["detectionMode"] != "detect" {
+            return Err("此入口仅运行Jasna批量检测，不运行重绘".into());
+        }
+        let directory = Path::new(profile["executable"].as_str().ok_or("缺少官方程序路径")?)
+            .parent().ok_or("官方程序路径无效")?.to_string_lossy().into_owned();
+        let progress: Channel<String> = Channel::new(|_| Ok(()));
+        tauri::async_runtime::block_on(run_style_redraw(directory, String::new(), 1, json!([]), "scheme-test".into(), profile, progress))
+    };
+    let result = action();
+    let value = match &result { Ok(value) => json!({"ok":true,"result":value}), Err(error) => json!({"ok":false,"error":error}) };
+    let written = args.get(3).ok_or("缺少结果JSON路径").and_then(|path| {
+        fs::write(path, serde_json::to_vec_pretty(&value).unwrap()).map_err(|_| "无法写入检测结果")
+    });
+    Some(if result.is_ok() && written.is_ok() { 0 } else { 1 })
 }
 
 #[tauri::command]

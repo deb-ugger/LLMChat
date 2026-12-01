@@ -41,7 +41,7 @@ function presetObject(value: unknown): Record<string, unknown> {
 }
 function importedOptions(raw: unknown): JasnaOptions {
   const source = presetObject(raw);
-  const allowed = ["steps", "strength", "seed", "model", "secondary", "ltxModel", "ltxSplitThreshold", "fileConflict", "outdatedProgress", "sameAsInput", "decoder", "cli", "operation", "preprocess"];
+  const allowed = ["steps", "strength", "seed", "model", "secondary", "ltxModel", "ltxSplitThreshold", "fileConflict", "outdatedProgress", "sameAsInput", "decoder", "cli", "operation", "preprocess","detectionMode","queryRefine"];
   for (const key of Object.keys(source)) if (!allowed.includes(key)) throw new Error("未知配置项：" + key);
   const options = { ...structuredClone(defaultJasnaOptions), ...source } as JasnaOptions;
   for (const [key, flag, min, max] of [["steps", "--sd15-steps", 5, 60], ["strength", "--sd15-strength", .1, .7], ["seed", "种子", 0, 4294967295]] as const) {
@@ -52,10 +52,11 @@ function importedOptions(raw: unknown): JasnaOptions {
   const enums: Record<string, readonly (string | number)[]> = {
     model: jasnaVideoModels, secondary: jasnaCliFields.find(field => field.flag === "--secondary-restoration")!.choices!,
     fileConflict: ["auto_rename", "overwrite", "skip"], outdatedProgress: ["ask", "start_over", "skip"],
-    decoder: ["auto", "vali", "pyav-hw", "pyav-sw"], operation: ["process", "stream", "benchmark"],
+    decoder: ["auto", "vali", "pyav-hw", "pyav-sw"], operation: ["process", "stream", "benchmark"],detectionMode:["off","detect","repair"],
   };
   for (const [key, choices] of Object.entries(enums)) if (!choices.includes(options[key as keyof JasnaOptions] as string)) throw new Error(key + "选项无效");
   if (typeof options.sameAsInput !== "boolean") throw new Error("sameAsInput 需为布尔值");
+  if(typeof options.queryRefine!=="boolean")throw new Error("小查询补检需为布尔值");
   for (const key of ["ltxModel", "ltxSplitThreshold"] as const) if (source[key] !== undefined && typeof source[key] !== "string") throw new Error(key + "需为文本");
   if (source.preprocess !== undefined) {
     const value = presetObject(source.preprocess);

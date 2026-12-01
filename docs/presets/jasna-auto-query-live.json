@@ -1,0 +1,52 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "presets": [
+    {
+      "name": "自动检测基线",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "detectionMode": "detect",
+        "queryRefine": false,
+        "fileConflict": "overwrite",
+        "outdatedProgress": "start_over",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": ".25",
+          "--sd15-variants": "1",
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "自动检测＋小查询256关联确认",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "detectionMode": "detect",
+        "queryRefine": true,
+        "fileConflict": "overwrite",
+        "outdatedProgress": "start_over",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": ".25",
+          "--sd15-variants": "1",
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}
