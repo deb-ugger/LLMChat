@@ -263,10 +263,19 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     if(tab==="预处理") {
       const settings=getJasnaPreprocess(options.preprocess);
       return <section className="jasna-official-section">
-        {renderGroup("自动检测补检",<>
-          {renderSelect("处理方式","扫描原图网格与512窗口，用官方v6 FP16、阈值0.25检测；无需已有蒙版。仅检测输出绿框原检测、橙框新增的预览和报告，不生成去码结果。修复模式先保留整图修复，再补处理未改动区域。需要CUDA PyTorch/OpenCV的Python3.13、首张NVIDIA GPU及官方v6缓存；当前支持1变体。",options.detectionMode??"off",
-            [["off","关闭"],["detect","仅检测（标框预览）"],["repair","整图修复后补检"]],value=>setOptions(previous=>({...previous,detectionMode:value as JasnaOptions['detectionMode']})))}
-          {options.detectionMode&&options.detectionMode!=="off"&&renderSelect("小查询256补检","未接受的小查询只提名256窗口，必须重新通过0.25确认并关联原查询；上下文中的其他目标和重复框不追加。保留已有检测与首轮已改像素。",String(options.queryRefine!==false),[["true","开启"],["false","关闭"]],value=>setOptions(previous=>({...previous,queryRefine:value==="true"})))}
+        {renderGroup("检测与蒙版补检",<>
+          {renderSelect("处理方式","蒙版优先：逐个目标先检测原图，未识别再对原蒙版临时打码，仍未识别才外扩打码重检。只推进未命中目标，固定上下文，最多三阶段。需有蒙版的数据集或方案测试编辑区；有效检测框与实际分割须对应本目标。绿框已识别、红框未识别；覆盖与IoU只作定位复核，不作高精度命中门槛。使用官方v6 FP16/0.25，需要Python3.13 CUDA PyTorch/OpenCV、首张NVIDIA GPU及v6缓存，当前1变体。",options.detectionMode??"off",
+            [["off","关闭"],["mask-detect","蒙版优先：仅检测"],["mask-repair","蒙版优先：检测并修复"],["detect","无蒙版：自动检测"],["repair","无蒙版：整图修复后补检"]],value=>setOptions(previous=>({...previous,detectionMode:value as JasnaOptions['detectionMode']})))}
+          {options.detectionMode?.startsWith('mask-')&&<>
+            <p className="hint">原图 → 蒙版内重打码 → 外扩重打码；命中即停止该目标重检，未命中保留待复核。仅修改临时输入。</p>
+            <div className="jasna-fields">{([['mosaicBlockSize','重打码块大小',2],['mosaicRetryExpansion','仍未命中时外扩',1]] as const).map(([key,label,min])=><label className="jasna-field" key={key} title={key==='mosaicBlockSize'?'按原色均值像素化，只改临时输入；范围2–128像素。':'仍未识别本目标时，将临时打码范围向外扩展；范围1–128像素，只重试一次。'}>
+              <span>{label}</span><input aria-label={label} inputMode="numeric" value={settings[key]} disabled={busy} aria-invalid={!!cliErrors['preprocess.'+key]}
+                onChange={event=>{if(/^\d*$/.test(event.target.value)){const value=event.target.value;setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),[key]:value}}));setCliErrors(previous=>({...previous,['preprocess.'+key]:''}));}}}
+                onBlur={()=>{const value=String(settings[key]);if(!value.trim()){setCliErrors(previous=>({...previous,['preprocess.'+key]:'请填写数字'}));return;}setOptions(previous=>({...previous,preprocess:{...getJasnaPreprocess(previous.preprocess),[key]:Math.max(min,Math.min(128,Number(value)))}}));}}/>
+              {cliErrors['preprocess.'+key]&&<small className="jasna-field-error" role="alert">{cliErrors['preprocess.'+key]}</small>}
+            </label>)}</div>
+          </>}
+          {options.detectionMode&&options.detectionMode!=="off"&&!options.detectionMode.startsWith('mask-')&&renderSelect("小查询256补检","未接受的小查询只提名256窗口，必须重新通过0.25确认并关联原查询；上下文中的其他目标和重复框不追加。保留已有检测与首轮已改像素。",String(options.queryRefine!==false),[["true","开启"],["false","关闭"]],value=>setOptions(previous=>({...previous,queryRefine:value==="true"})))}
         </>)}
         {(!options.detectionMode||options.detectionMode==="off")&&<>
         <p className="jasna-model-note">{settings.mode==="remosaic"?"按选定上下文裁块，对已有蒙版制作保色方块马赛克再检测重绘。弱响应可外扩蒙版重试一次，窗口不变；临时打码不计为修复。":"仅处理图片。裁块保留原始像素与上下文，使用 Jasna 自动检测修复，再融合回原图。独立分块仍可能存在细节差异。"}</p>

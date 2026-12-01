@@ -1,0 +1,64 @@
+{
+  "format": "llmchat-jasna-presets",
+  "version": 1,
+  "presets": [
+    {
+      "name": "蒙版优先：检测流程",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "detectionMode": "mask-detect",
+        "queryRefine": false,
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "start_over",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "none",
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": ".25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": false,
+          "--fp16": true
+        }
+      }
+    },
+    {
+      "name": "蒙版优先：检测并修复",
+      "options": {
+        "steps": 35,
+        "strength": 0.4,
+        "seed": 111,
+        "model": "basicvsrpp",
+        "secondary": "none",
+        "operation": "process",
+        "detectionMode": "mask-repair",
+        "queryRefine": false,
+        "fileConflict": "auto_rename",
+        "outdatedProgress": "start_over",
+        "sameAsInput": false,
+        "decoder": "auto",
+        "preprocess": {
+          "mode": "none",
+          "mosaicBlockSize": 8,
+          "mosaicRetryExpansion": 16
+        },
+        "cli": {
+          "--detection-model": "rfdetr-v6",
+          "--detection-score-threshold": ".25",
+          "--sd15-variants": "1",
+          "--sd15-freeu": false,
+          "--fp16": true
+        }
+      }
+    }
+  ]
+}

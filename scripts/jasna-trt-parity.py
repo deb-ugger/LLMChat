@@ -1,5 +1,6 @@
 """Detection-only parity using installed Jasna FP16 engine and fused CUDA preprocess."""
 import argparse
+import base64
 import ctypes as C
 from datetime import datetime,timezone,timedelta
 import hashlib
@@ -78,6 +79,7 @@ def decode_gpu(torch,boxes,logits,masks,size,component_decoder):
         box=raw_boxes[query].tolist()
         if score<=.25 or box[2]<=box[0] or box[3]<=box[1]:continue
         predictions.append({'box':box,'score':score,'class':label,'maskNonempty':bool(mask_pixels[query]),
+                            'maskData':{'shape':list(selected_masks[slot].shape),'bits':base64.b64encode(np.packbits(selected_masks[slot]>0,bitorder='little').tobytes()).decode('ascii')},
                             'components':component_decoder(selected_masks[slot],size,box)})
     audit=[{'query':query,'box':box.tolist(),'scores':raw_scores[query].tolist(),'maxScore':float(raw_scores[query].max()),
             'maskPixels':int(mask_pixels[query]),'selectedTop16':query in selected_queries} for query,box in enumerate(raw_boxes)]

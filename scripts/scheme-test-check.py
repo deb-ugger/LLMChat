@@ -1978,6 +1978,96 @@ Path(sys.argv[4]).write_text('done')
             self.assertEqual(int(images["0"][260,360,0]),22);self.assertEqual(int(images["1"][260,360,0]),111)
 
 
+class JasnaMaskGuidedContracts(unittest.TestCase):
+    def setUp(self):
+        quiet=patch.object(worker,'emit');quiet.start();self.addCleanup(quiet.stop)
+
+    def encoded(self,size,box,score=.9):
+        w,h=size;mask=np.zeros((h,w),np.uint8);l,t,r,b=box;mask[t:b,l:r]=1
+        return {'box':[0,0,w,h],'score':score,'class':1,'maskNonempty':True,'components':[],
+                'maskData':{'shape':[h,w],'bits':worker.base64.b64encode(np.packbits(mask,bitorder='little').tobytes()).decode('ascii')}}
+
+    def test_coverage_uses_actual_segmentation_not_large_box_or_rgb(self):
+        alpha=Image.new('L',(32,32),255);box=[8,8,16,16]
+        p=self.encoded((32,32),[0,0,4,4])
+        self.assertEqual(worker.jasna_mask_coverage([p],box,(32,32),alpha)[0],0)
+        p=self.encoded((32,32),box,.25);self.assertEqual(worker.jasna_mask_coverage([p],box,(32,32),alpha)[0],0)
+        p=self.encoded((32,32),box);self.assertEqual(worker.jasna_mask_coverage([p],box,(32,32),alpha)[0],1)
+        del p['maskData']
+        with self.assertRaisesRegex(ValueError,'真实分割'):worker.jasna_mask_coverage([p],box,(32,32),alpha)
+
+    def test_only_missed_targets_progress_and_each_stage_starts_from_original(self):
+        yy,xx=np.indices((96,96));pixels=np.zeros((96,96,4),np.uint8);pixels[:,:,0]=xx*2;pixels[:,:,1]=yy*2;pixels[:,:,2]=(xx+yy)%255;pixels[:,:,3]=255
+        image=Image.fromarray(pixels,'RGBA');before=image.tobytes();boxes=[[8,8,16,16],[28,8,36,16],[48,8,56,16],[68,8,76,16]];calls=[];staging=[]
+        outer=self
+        class Detector:
+            def detect(self,picture):
+                calls.append(np.asarray(picture).copy());success={1:boxes[0],3:boxes[1],6:boxes[2]}
+                return ([outer.encoded(picture.size,success[len(calls)])] if len(calls) in success else []),[]
+        original_function=worker.jasna_remosaic_image
+        def marked(original,regions,block):staging.append(original.tobytes());return original_function(original,regions,block)
+        settings=worker.jasna_preprocess_settings({'detectionMode':'mask-detect'})
+        with patch.object(worker,'jasna_remosaic_image',side_effect=marked):report=worker.jasna_detect_mask_guided(image,boxes,settings,Detector(),lambda _:None)
+        self.assertEqual([len(t['attempts']) for t in report['targets']],[1,2,3,3]);self.assertEqual(len(calls),9)
+        self.assertEqual((report['rawHits'],report['remosaicHits'],report['expandedHits'],report['unresolved']),(1,1,1,1))
+        self.assertTrue(all(value==before for value in staging));self.assertEqual(image.tobytes(),before)
+        for target in report['targets']:self.assertTrue(all(call['stage'] in ('original','remosaic','expanded') for call in target['attempts']))
+        self.assertEqual(report['targets'][2]['attempts'][-1]['mosaicBox'],[32,0,72,32])
+        self.assertTrue(report['usesProvidedRegions']);self.assertTrue(report['oldPredictionsPreserved'])
+
+    def test_partial_target_recognition_stops_retry_and_flags_localization(self):
+        image=Image.new('RGBA',(32,32),'white');outer=self;calls=[]
+        class Detector:
+            def detect(self,picture):
+                calls.append(picture.size)
+                return [outer.encoded(picture.size,[8,8,10,10])],[]
+        settings=worker.jasna_preprocess_settings({'detectionMode':'mask-detect'})
+        with patch.object(worker,'jasna_remosaic_image') as remosaic:
+            report=worker.jasna_detect_mask_guided(image,[[8,8,16,16]],settings,Detector(),lambda _:None)
+        self.assertEqual(len(calls),1);remosaic.assert_not_called()
+        self.assertEqual(report['rawHits'],1);self.assertEqual(report['unresolved'],0)
+        self.assertEqual(report['localizationReview'],1)
+        self.assertEqual(report['targets'][0]['maskCoverage'],.0625)
+
+    def test_missing_masks_do_not_start_detector_or_fall_back_to_grid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            e={'id':'one','count':1,'input':str(Path(directory)/'missing.png'),'output':str(Path(directory)/'out.png'),
+               'profile':{'detectionMode':'mask-detect','stateDirectory':directory}}
+            with patch.object(worker,'jasna_detection_engine') as engine:result=worker.jasna_automatic_batch([e])['one']
+            engine.assert_not_called();self.assertIn('需要已有蒙版',result['error'])
+
+    def test_mask_identity_tracks_targets_blocks_expansion_and_rejects_zero_expansion(self):
+        p={'detectionMode':'mask-detect','imageRegions':[[1,2,3,4]]};a=worker.jasna_preprocess_identity(p)
+        self.assertNotEqual(a,worker.jasna_preprocess_identity({**p,'imageRegions':[[2,3,4,5]]}))
+        self.assertFalse(a['queryRefine']);self.assertTrue(a['maskGuided'])
+        for value in [0,129,True,'']:
+            with self.assertRaises(ValueError):worker.jasna_preprocess_settings({**p,'preprocess':{'mosaicRetryExpansion':value}})
+
+    def test_mask_repair_batches_resolved_targets_and_does_not_save_temporary_mosaics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);yy,xx=np.indices((32,32));pixels=np.zeros((32,32,4),np.uint8)
+            pixels[:,:,0]=xx*7;pixels[:,:,1]=yy*7;pixels[:,:,2]=(xx+yy)*3;pixels[:,:,3]=160
+            source=root/'input.png';Image.fromarray(pixels,'RGBA').save(source);source_bytes=source.read_bytes()
+            boxes=[[2,2,8,8],[10,2,16,8],[18,2,24,8],[2,18,8,24]];targets=[]
+            for index,stage in enumerate(['original','remosaic','expanded',None]):
+                targets.append({'index':index,'box':boxes[index],'rectangle':[0,0,32,32],'matched':stage is not None,'resolvedStage':stage,
+                                'mosaicBox':None if stage=='original' else boxes[index] if stage=='remosaic' else [10,0,32,16]})
+            report={'baseline':[{'box':boxes[0]}],'predictions':[{'box':box} for box in boxes[:3]],'targets':targets,'rawHits':1,'remosaicHits':1,'expandedHits':1,'unresolved':1}
+            profile={'executable':sys.executable,'stateDirectory':str(root/'state'),'detectionMode':'mask-repair','imageRegions':boxes}
+            entry={'id':'one','input':str(source),'output':str(root/'output.png'),'count':1,'profile':profile}
+            @contextlib.contextmanager
+            def engine(_):yield None,None,None
+            calls=[]
+            def official(command,cwd,**kwargs):
+                calls.append(command);inputs=Path(command[command.index('--input')+1]);outputs=Path(command[command.index('--output')+1])
+                paths=list(inputs.glob('*.png'));self.assertEqual(len(paths),3)
+                for path in paths:(outputs/path.name).write_bytes(path.read_bytes())
+                return 0,'No mosaics detected; unchanged'
+            with patch.object(worker,'jasna_detection_engine',side_effect=engine),patch.object(worker,'jasna_detect_mask_guided',return_value=report),patch.object(worker,'run_jasna_command',side_effect=official):
+                result=worker.jasna_automatic_batch([entry])['one']
+            self.assertNotIn('error',result);self.assertEqual(len(calls),1)
+            np.testing.assert_array_equal(np.asarray(Image.open(result['path'])),pixels);self.assertEqual(source.read_bytes(),source_bytes)
+
 class JasnaIntegratedDetectionContracts(unittest.TestCase):
     def setUp(self):
         quiet=patch.object(worker,"emit");quiet.start();self.addCleanup(quiet.stop)

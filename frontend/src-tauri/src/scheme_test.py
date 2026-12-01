@@ -488,12 +488,21 @@ def jasna_queue_complete(profile):
 
 def jasna_preprocess_settings(profile):
     detection_mode=profile.get("detectionMode","off")
-    if detection_mode not in ("off","detect","repair"):raise ValueError("自动检测处理方式无效")
+    if detection_mode not in ("off","detect","repair","mask-detect","mask-repair"):raise ValueError("自动检测处理方式无效")
     if detection_mode!="off":
         query=profile.get("queryRefine",True)
         if type(query) is not bool:raise ValueError("小查询补检需为布尔值")
         if profile.get("cli",{}).get("--device","cuda:0") not in ("cuda","cuda:0"):raise ValueError("自动检测补检当前支持首张NVIDIA GPU（cuda:0）")
-        return {"mode":"automatic","detectionOnly":detection_mode=="detect","queryRefine":query,"feather":32}
+        value={"mode":"automatic","detectionOnly":detection_mode in ("detect","mask-detect"),"queryRefine":query,"feather":32}
+        if detection_mode.startswith("mask-"):
+            raw=profile.get("preprocess") or {};value.update(maskGuided=True,queryRefine=False)
+            for key,default,minimum in (("mosaicBlockSize",8,2),("mosaicRetryExpansion",16,1)):
+                if type(raw.get(key,default)) is bool:raise ValueError(key+'需为整数')
+                number=float(raw.get(key,default))
+                if not np.isfinite(number) or not number.is_integer() or not minimum<=number<=128:raise ValueError(key+"超出允许整数范围")
+                value[key]=int(number)
+            value["version"]=2
+        return value
     raw=profile.get("preprocess") or {}
     if not isinstance(raw,dict): raise ValueError("预处理配置无效")
     mode=raw.get("mode","none")
@@ -534,7 +543,8 @@ def jasna_preprocess_settings(profile):
 def jasna_preprocess_identity(profile):
     value=jasna_preprocess_settings(profile)
     if value["mode"]=="none": return None
-    value["version"]=(4 if value.get("smallRegionRetry") else 3) if value["mode"]=="hybrid" else (3 if value.get("smallRegionRetry") else 2) if value["mode"]=="regions" else 1
+    value["version"]=value.get("version",(4 if value.get("smallRegionRetry") else 3) if value["mode"]=="hybrid" else (3 if value.get("smallRegionRetry") else 2) if value["mode"]=="regions" else 1)
+    if value.get("maskGuided"):value["regions"]=profile.get("imageRegions",[])
     if value.get("gridRetry"):value["version"]=5 if value["mode"]=="hybrid" else 4
     if value["mode"]=="regions" and value.get("context")=="grid":value["version"]=5
     if value["mode"]=="remosaic":value["version"]=2
@@ -1203,8 +1213,157 @@ def jasna_detection_boxes(report,size):
     return boxes
 
 
+def jasna_mask_coverage(predictions,box,size,alpha):
+    """Accepted segmentation pixels cover the supplied target; RGB changes never decide detection."""
+    import cv2
+    width,height=size;l,t,r,b=box;visible=np.asarray(alpha)>0
+    target=visible[t:b,l:r];denominator=int(target.sum())
+    if not denominator:raise ValueError("蒙版区域没有可见像素")
+    union=np.zeros((height,width),bool);contributors=[]
+    for prediction in predictions:
+        if prediction['score']<=.25 or not prediction['maskNonempty']:continue
+        if _box_iou(prediction['box'],box)<=0:continue
+        data=prediction.get('maskData')
+        if not data:raise ValueError("检测器缺少真实分割数据，不能以框或像素变化代替蒙版命中")
+        shape=data['shape'];packed=base64.b64decode(data['bits'],validate=True)
+        if len(shape)!=2 or min(shape)<=0 or len(packed)*8<shape[0]*shape[1]:raise ValueError("分割数据尺寸无效")
+        small=np.unpackbits(np.frombuffer(packed,np.uint8),bitorder='little',count=shape[0]*shape[1]).reshape(shape).astype(np.float32)
+        mask=cv2.resize(small,(width,height),interpolation=cv2.INTER_LINEAR)>.5
+        if np.any(mask[t:b,l:r]&target):contributors.append(prediction)
+        union|=mask
+    return float((union[t:b,l:r]&target).sum()/denominator),contributors
+
+
+def jasna_detect_mask_guided(image,regions,settings,detector,progress):
+    boxes=jasna_region_boxes(image.size,regions)
+    if not boxes:raise ValueError("蒙版优先流程需要已有蒙版，请选择含蒙版的数据集或在方案测试中绘制蒙版")
+    width,height=image.size;targets=[];calls=[];baseline=[];extra=[]
+    expansion=settings['mosaicRetryExpansion'];padding=max(96,expansion)
+    for index,box in enumerate(boxes):
+        rect=jasna_preprocess_rectangles(image.size,{'mode':'regions','minimumSize':256 if max(box[2]-box[0],box[3]-box[1])<=96 else 512,'padding':padding},[box])[0]
+        l,t,r,b=box;local_box=[l-rect[0],t-rect[1],r-rect[0],b-rect[1]]
+        target={'index':index,'box':list(box),'rectangle':list(rect),'attempts':[],'matched':False,'resolvedStage':None}
+        for stage in ('original','remosaic','expanded'):
+            mark=[max(0,l-expansion),max(0,t-expansion),min(width,r+expansion),min(height,b+expansion)] if stage=='expanded' else list(box)
+            progress(f'蒙版 {index+1}/{len(boxes)} · '+{'original':'原图检测','remosaic':'蒙版内重新打码检测','expanded':'外扩打码检测'}[stage])
+            staged=image if stage=='original' else jasna_remosaic_image(image,[mark],settings['mosaicBlockSize'])
+            try:
+                crop=jasna_context_crop(staged,rect)
+                try:
+                    predictions,queries=detector.detect(crop)
+                    coverage,contributors=jasna_mask_coverage(predictions,local_box,crop.size,crop.getchannel('A'))
+                finally:crop.close()
+            finally:
+                if staged is not image:staged.close()
+            def global_prediction(p):
+                out={**p,'box':[p['box'][0]+rect[0],p['box'][1]+rect[1],p['box'][2]+rect[0],p['box'][3]+rect[1]],'window':list(rect),
+                     'maskTarget':index,'maskStage':stage}
+                if 'components' in p:out['components']=[{**c,'box':[c['box'][0]+rect[0],c['box'][1]+rect[1],c['box'][2]+rect[0],c['box'][3]+rect[1]]} for c in p['components']]
+                return out
+            accepted=[global_prediction(p) for p in contributors]
+            recognized=bool(contributors)
+            attempt={'stage':stage,'mosaicBox':None if stage=='original' else mark,'maskCoverage':coverage,'matched':recognized,
+                     'maximumBoxIoU':max((_box_iou(p['box'],local_box) for p in contributors),default=0),
+                     'predictions':[global_prediction(p) for p in predictions],'queries':queries}
+            target['attempts'].append(attempt);calls.append({'rectangle':list(rect),'targetIndex':index,**attempt})
+            if recognized:
+                target.update(matched=True,resolvedStage=stage,maskCoverage=coverage,mosaicBox=attempt['mosaicBox'],localizationNeedsReview=coverage<.5)
+                (baseline if stage=='original' else extra).extend(accepted)
+                break
+        targets.append(target)
+    # Different targets can legitimately share one detected segmentation component.
+    def deduplicate(rows):
+        result=[]
+        for row in sorted(rows,key=lambda p:p['score'],reverse=True):
+            if not any(_box_iou(row['box'],old['box'])>.5 for old in result):result.append(row)
+        return result
+    baseline=deduplicate(baseline);final=baseline+[p for p in deduplicate(extra) if not any(_box_iou(p['box'],old['box'])>.5 for old in baseline)]
+    return {'version':2,'model':'official-rfdetr-v6-fp16','threshold':.25,'recognitionCriterion':'accepted-target-segmentation-intersection','localizationCoverageReference':.5,'maskGuided':True,'usesProvidedRegions':True,
+            'baseline':baseline,'predictions':final,'targets':targets,'calls':calls,'confirmationCalls':[],
+            'inferenceCalls':len(calls),'rawHits':sum(t['resolvedStage']=='original' for t in targets),
+            'remosaicHits':sum(t['resolvedStage']=='remosaic' for t in targets),'expandedHits':sum(t['resolvedStage']=='expanded' for t in targets),
+            'unresolved':sum(not t['matched'] for t in targets),'localizationReview':sum(t.get('localizationNeedsReview',False) for t in targets),'oldPredictionsPreserved':final[:len(baseline)]==baseline}
+
+
+def _box_iou(a,b):
+    area=max(0,min(a[2],b[2])-max(a[0],b[0]))*max(0,min(a[3],b[3])-max(a[1],b[1]))
+    total=max(0,a[2]-a[0])*max(0,a[3]-a[1])+max(0,b[2]-b[0])*max(0,b[3]-b[1])-area
+    return area/total if total else 0.
+
+
+def jasna_mask_guided_batch(entries, *, on_item=None, on_progress=None):
+    settings=jasna_preprocess_settings(entries[0]['profile']);state=jasna_state_directory(entries[0]['profile']);state.mkdir(parents=True,exist_ok=True)
+    reports=state/'detections';reports.mkdir(exist_ok=True);results={};pending=[]
+    def complete(entry,result):
+        results[entry['id']]=result
+        if on_item:on_item(entry['id'],result)
+    def progress(entry,text):
+        emit('status',Path(entry['input']).name+' · '+text,sys.__stdout__)
+        if on_progress:on_progress(entry['id'],text,phase='蒙版优先检测')
+    if any(e['count']!=1 for e in entries):raise ValueError('蒙版优先流程当前支持1变体')
+    active=[]
+    for entry in entries:
+        if entry['profile'].get('imageRegions'):active.append(entry)
+        else:complete(entry,{'error':'蒙版优先流程需要已有蒙版，请选择含蒙版的数据集或在方案测试中绘制蒙版'})
+    if not active:return results
+    resource_phase('preparing')
+    with jasna_detection_engine(entries[0]['profile']) as (_,__,detector):
+        resource_phase('processing')
+        for entry in active:
+            try:
+                with Image.open(entry['input']) as source:image=ImageOps.exif_transpose(source).convert('RGBA')
+                try:
+                    report=jasna_detect_mask_guided(image,entry['profile'].get('imageRegions',[]),settings,detector,lambda text:progress(entry,text))
+                    report.update(input=entry['input'],inputSha256=hashlib.sha256(Path(entry['input']).read_bytes()).hexdigest(),size=list(image.size))
+                    path=reports/(uuid.uuid4().hex+'.json');path.write_text(json.dumps(report,ensure_ascii=True),encoding='utf-8')
+                    boxes=jasna_detection_boxes(report,image.size);matched=sum(t['matched'] for t in report['targets'])
+                    summary={'boxes':boxes,'baselineCount':len(report['baseline']),'finalCount':len(report['predictions']),'addedCount':len(report['predictions'])-len(report['baseline']),
+                             'queryRefine':False,'maskGuided':True,'targetTotal':len(report['targets']),'matchedTargets':matched,'rawHits':report['rawHits'],
+                             'remosaicHits':report['remosaicHits'],'expandedHits':report['expandedHits'],'unresolved':report['unresolved'],'localizationReview':report.get('localizationReview',0),'reportPath':str(path)}
+                    log=f"蒙版目标 {matched}/{len(report['targets'])}：原图 {report['rawHits']}，重打码 {report['remosaicHits']}，外扩 {report['expandedHits']}；未识别 {report['unresolved']}，定位待复核 {report.get('localizationReview',0)}"
+                    target=Path(entry['output']);target.parent.mkdir(parents=True,exist_ok=True)
+                    if settings['detectionOnly']:
+                        rgb=image.convert('RGB');draw=ImageDraw.Draw(rgb)
+                        for item in report['targets']:draw.rectangle(tuple(item['box']),outline=(30,165,90) if item['matched'] else (210,45,40),width=2)
+                        preview=rgb.convert('RGBA');preview.putalpha(image.getchannel('A'));preview.save(target,'PNG');preview.close();rgb.close()
+                        complete(entry,{'path':str(target),'paths':[str(target)],'detectionOnly':True,'detected':boxes,'detection':summary,'log':log+'；仅检测蒙版状态，临时打码不是原图检出率'})
+                    else:
+                        image.save(target,'PNG');pending.append({'entry':entry,'report':report,'detection':summary,'log':log})
+                finally:image.close()
+            except Exception as error:complete(entry,{'error':'蒙版优先处理失败：'+str(error)})
+    if pending:
+        with tempfile.TemporaryDirectory(prefix='mask-repair-',dir=state) as directory:
+            jobs=[];owners={}
+            for image_index,item in enumerate(pending):
+                entry=item['entry']
+                for target in item['report']['targets']:
+                    if not target['matched']:continue
+                    identifier=f"{image_index}-{target['index']}";owners[identifier]=(item,target)
+                    p={**entry['profile'],'detectionMode':'off','imageRegions':[target['box']],
+                       'preprocess':{'mode':'regions' if target['resolvedStage']=='original' else 'remosaic','context':'regions','padding':96,'minimumSize':256,'feather':32,
+                                     'mosaicBlockSize':settings['mosaicBlockSize'],'mosaicRetryExpansion':0},
+                       'cli':{**entry['profile'].get('cli',{}),'--detection-model':'rfdetr-v6','--detection-score-threshold':'.25'}}
+                    jobs.append({'id':identifier,'input':entry['input'],'output':str(Path(directory)/(identifier+'.png')),'count':1,'profile':p,
+                                 'cropPlan':[{'rectangle':target['rectangle'],'regionIndex':0,'box':target['box']}],
+                                 'mosaicRegions':[target['mosaicBox']] if target['mosaicBox'] else [target['box']]})
+            def repaired(identifier,outcome):
+                item,target=owners[identifier];entry=item['entry']
+                if outcome.get('error'):item.setdefault('errors',[]).append(outcome['error']);return
+                merged=jasna_merge_retry(entry['input'],entry['output'],outcome['paths'][0],[t['box'] for t in item['report']['targets']],[target['index']],32)
+                destination=Path(entry['output']);temporary=destination.with_suffix('.mask.tmp')
+                try:merged.save(temporary,'PNG');temporary.replace(destination)
+                finally:merged.close();temporary.unlink(missing_ok=True)
+            if jobs:jasna_preprocess_batch_once(jobs,on_item=repaired,on_progress=on_progress)
+            for item in pending:
+                entry=item['entry'];out={'path':entry['output'],'paths':[entry['output']],'detection':item['detection'],'detected':item['detection']['boxes'],'log':item['log']+'；修复候选需复核'}
+                if item.get('errors'):out['error']='局部修复失败，保留已完成结果：'+'；'.join(item['errors'])
+                complete(entry,out)
+    return results
+
+
 def jasna_automatic_batch(entries, *, on_item=None, on_progress=None):
     outcomes={};settings=jasna_preprocess_settings(entries[0]["profile"]);bases={};pending=[]
+    if settings.get('maskGuided'):return jasna_mask_guided_batch(entries,on_item=on_item,on_progress=on_progress)
     if any(entry["count"]!=1 for entry in entries):raise ValueError("自动检测补检当前支持1变体")
     def complete(entry,result):
         outcomes[entry["id"]]=result
@@ -1936,7 +2095,7 @@ def jasna_scheme_result(source, generated):
 
 
 def jasna_scheme_image(data):
-    profile={**data["profile"],"imageRegions":[region["box"] for region in data.get("regions",[])] if jasna_preprocess_settings(data["profile"])["mode"] in ("regions","hybrid","remosaic") else []}
+    profile={**data["profile"],"imageRegions":[region["box"] for region in data.get("regions",[])] if (jasna_preprocess_settings(data["profile"]).get('maskGuided') or jasna_preprocess_settings(data["profile"])["mode"] in ("regions","hybrid","remosaic")) else []}
     original=Image.open(io.BytesIO(base64.b64decode(data["image"],validate=True))).convert("RGBA")
     if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
@@ -1979,7 +2138,7 @@ def jasna_scheme_image_batch(profile):
                 staged.add(path)
                 with Image.open(path) as image: original=image.convert("RGBA")
                 source=jasna_scheme_source(original,profile)
-                regions=[region["box"] for region in job.get("regions",[])] if jasna_preprocess_settings(profile)["mode"] in ("regions","hybrid","remosaic") else []
+                regions=[region["box"] for region in job.get("regions",[])] if (jasna_preprocess_settings(profile).get('maskGuided') or jasna_preprocess_settings(profile)["mode"] in ("regions","hybrid","remosaic")) else []
                 plan=jasna_preview_plan({**profile,"input":str(source),"imageRegions":regions})
                 prepared[identifier]={"plan":plan,"imageRegions":regions}
                 if plan["output"].is_file() and jasna_preprocess_settings(profile)["mode"]!="automatic": complete(identifier,cached=True)

@@ -9,6 +9,7 @@ import { snapshotJasnaConfiguration, jasnaPreviewParameters } from "../jasnaHist
 import { showAppNotice } from "./AppNotice";
 import "./JasnaImageWorkbench.css";
 import { validateJasnaPreprocess } from "../jasnaPreprocess";
+import { validateJasnaDetection } from "../jasna";
 
 function ImagePane({ path, label, controls, onDelete, busy }: {
   path?: string; label: string; controls?: ReactNode; onDelete?: () => void; busy: boolean;
@@ -107,7 +108,7 @@ export function JasnaImageWorkbench({ config, options, files, onClose, onRunning
   }
   async function generate(change = 0) {
     if (task.current || !input) return;
-    const preprocessing=validateJasnaPreprocess(options.preprocess);
+    const preprocessing=options.detectionMode&&options.detectionMode!=='off'?validateJasnaDetection(options):validateJasnaPreprocess(options.preprocess);
     if(preprocessing){showAppNotice(preprocessing.message,"error");return;}
     if(!pageDraft.trim()){setPageError("请填写图片序号");return;}
     const value = validateSeed(),count=validateVariants();if (value === undefined || count===undefined) return;

@@ -165,7 +165,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       regionResults.set(regionKey,saved);
     }
     let translated = 0, failed = 0, unchangedRegions = 0, changedImages = 0, unchangedImages = 0, changedRegions = 0, totalRegions = 0, reusedWhole = 0, reusedRegions=0, reviewImages = 0, smallRegionRetries = 0, gridRetryRegions = 0, remosaicFallbackRegions = 0;
-    let detectionImages=0,detectionBoxes=0,detectionAdded=0;
+    let detectionImages=0,detectionBoxes=0,detectionAdded=0,maskTargets=0,maskMatched=0,maskRemosaic=0,maskExpanded=0;
     for (const image of inputs.images) {
       const result = outcomes.get(image.id);
       if (!result && signal.aborted) continue;
@@ -174,7 +174,9 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
       if (error) failed++; else translated++;
       if(result?.detectionOnly&&!error) {
         detectionImages++;detectionBoxes+=result.detection?.finalCount??0;detectionAdded+=result.detection?.addedCount??0;
-        record?.(image.id,{category:"Jasna 检测完成",status:"完成",reason:`仅检测 ${result.detection?.finalCount??0} 框 · 小查询新增 ${result.detection?.addedCount??0} 框 · 待复核`,
+        const d=result.detection;
+        if(d?.maskGuided){maskTargets+=d.targetTotal??0;maskMatched+=d.matchedTargets??0;maskRemosaic+=d.remosaicHits??0;maskExpanded+=d.expandedHits??0;}
+        record?.(image.id,{category:d?.maskGuided?'Jasna 蒙版检测':'Jasna 检测完成',status:"完成",reason:d?.maskGuided?`蒙版目标 ${d.matchedTargets}/${d.targetTotal} · 重打码 ${d.remosaicHits} · 外扩 ${d.expandedHits} · 未识别 ${d.unresolved} · 定位待复核 ${d.localizationReview??0}`:`仅检测 ${d?.finalCount??0} 框 · 小查询新增 ${d?.addedCount??0} 框 · 待复核`,
           outputs,inputPath:inputs.paths.get(image.id),seed:options.seed,log:result.log});
         continue;
       }
@@ -202,9 +204,9 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     await saveArtifact("official.log", [...outcomes].map(([id, result]) => "=== " + id + " ===\n" + (result.log || result.error || "")).join("\n\n"));
     await saveArtifact("run.json", JSON.stringify({ ...manifest, endedAt: new Date().toISOString(), elapsedMs, throughput,
       status: signal.aborted ? "stopped" : failed ? "failed" : "done", translated, failed, resources,
-      outcomeCounts: { detectionImages,detectionBoxes,detectionAdded,changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, reusedRegions, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
+      outcomeCounts: { maskTargets,maskMatched,maskRemosaic,maskExpanded,detectionImages,detectionBoxes,detectionAdded,changedImages, unchangedImages, changedRegions, totalRegions, reviewImages, reusedWhole, reusedRegions, smallRegionRetries, gridRetryRegions, remosaicFallbackRegions }, results: Object.fromEntries(outcomes) }, null, 2));
     signal.throwIfAborted();
-    return { translated, failed, resources, throughput, summary: detectionImages?`检测完成 ${detectionImages} 张 · 检出 ${detectionBoxes} 框 · 小查询新增 ${detectionAdded} 框 · 失败 ${failed} 张 · 待复核`:"执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
+    return { translated, failed, resources, throughput, summary: maskTargets?`蒙版检测 ${maskMatched}/${maskTargets} · 重打码补回 ${maskRemosaic} · 外扩补回 ${maskExpanded} · 待复核 ${maskTargets-maskMatched}`:detectionImages?`检测完成 ${detectionImages} 张 · 检出 ${detectionBoxes} 框 · 小查询新增 ${detectionAdded} 框 · 失败 ${failed} 张 · 待复核`:"执行完成 " + translated + " 张 · RGB有改动 " + changedImages + " 张 · 原样输出 " + unchangedImages + " 张"
       + (totalRegions ? ` · 框内有改动 ${changedRegions}/${totalRegions} 个` : "")
       + (unchangedRegions ? " · 未改动框 " + unchangedRegions + " 个" : "")
       + (smallRegionRetries ? " · 小区域256补检 " + smallRegionRetries + " 框" : "")

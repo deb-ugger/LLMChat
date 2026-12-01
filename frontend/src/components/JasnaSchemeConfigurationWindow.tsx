@@ -11,6 +11,7 @@ import { JasnaConfigurationPanel, numericError } from "./JasnaConfigurationPanel
 import { AuxiliaryWindowChrome } from "./WindowControls";
 import { showAppNotice } from "./AppNotice";
 import { validateJasnaPreprocess } from "../jasnaPreprocess";
+import { validateJasnaDetection } from "../jasna";
 import { fileStat } from "../localDocFile";
 import { PythonEnvironmentSelect } from "./PythonEnvironmentSelect";
 import { SearchableSelect } from "./SearchableSelect";
@@ -89,7 +90,7 @@ export function JasnaSchemeConfigurationWindow() {
     const next={...options,steps:Number(drafts.steps),strength:Number(drafts.strength),seed:Number(drafts.seed),operation:"process" as const};
     const invalid=Object.fromEntries((["steps","strength","seed"] as const).map(field=>[field,numericError(field,drafts[field])]));
     setErrors(invalid);if(Object.values(invalid).some(Boolean)){setTab("图片");return;}
-    const preprocessing=validateJasnaPreprocess(next.preprocess);
+    const preprocessing=next.detectionMode&&next.detectionMode!=='off'?validateJasnaDetection(next):validateJasnaPreprocess(next.preprocess);
     if(preprocessing){setTab("预处理");setCliErrors(previous=>({...previous,["preprocess."+preprocessing.key]:preprocessing.message}));return;}
     for(const field of jasnaCliFields) {
       if(!["common","image","folder"].includes(field.scope)||!jasnaFieldEnabled(field,next))continue;

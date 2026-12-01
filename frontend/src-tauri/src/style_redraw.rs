@@ -79,7 +79,7 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
         "profile": profile, "cancelPath": marker.as_deref(),
         "resourceMonitorSource": if profile["engine"] == "jasna" { Some(include_str!("jasna_resources.py")) } else { None },
-        "jasnaDetectionSources": if profile["engine"] == "jasna" && matches!(profile["detectionMode"].as_str(), Some("detect" | "repair")) { Some(json!({
+        "jasnaDetectionSources": if profile["engine"] == "jasna" && matches!(profile["detectionMode"].as_str(), Some("detect" | "repair" | "mask-detect" | "mask-repair")) { Some(json!({
             "scripts/jasna-auto-detect.py": include_str!("../../../scripts/jasna-auto-detect.py"),
             "scripts/jasna-detect-eval.py": include_str!("../../../scripts/jasna-detect-eval.py"),
             "scripts/jasna-query-refine.py": include_str!("../../../scripts/jasna-query-refine.py"),
@@ -96,7 +96,7 @@ pub fn run_detection_cli(args: &[String]) -> Option<i32> {
     let action = || -> Result<Value, String> {
         let input = args.get(2).ok_or("需要检测任务JSON路径")?;
         let profile: Value = serde_json::from_slice(&fs::read(input).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        if profile["engine"] != "jasna" || profile["operation"] != "batch" || profile["detectionMode"] != "detect" {
+        if profile["engine"] != "jasna" || profile["operation"] != "batch" || !matches!(profile["detectionMode"].as_str(),Some("detect"|"mask-detect")) {
             return Err("此入口仅运行Jasna批量检测，不运行重绘".into());
         }
         let directory = Path::new(profile["executable"].as_str().ok_or("缺少官方程序路径")?)

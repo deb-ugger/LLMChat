@@ -24,6 +24,7 @@ import { useJasnaHistoryHost } from "../jasnaHistoryWindow";
 import { JasnaConfigurationPanel, createJasnaParameterControls, numericFields, numericSettings, numericError, type JasnaConfigurationProps } from "./JasnaConfigurationPanel";
 import "../styles/jasna.css";
 import { validateJasnaPreprocess } from "../jasnaPreprocess";
+import { validateJasnaDetection } from "../jasna";
 import { DatasetImageList, DatasetSourceSelect, datasetBrowseSamples, openDatasetSourcePicker } from "./DatasetImagePicker";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import { readDatasetCatalog, openTrainingDataset, type TrainingDataset } from "../benchmark/trainingDatasets";
@@ -324,6 +325,14 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     setDatasetPath(value); setDatasetOpen(!!value); setDatasetSelected(new Set()); setDatasetActive(""); setDatasetPage(0);
   }
   const datasetSamples = useMemo(() => browseDataset ? datasetBrowseSamples(browseDataset) : [], [browseDataset]);
+  useEffect(()=>{
+    if(busy)return;
+    setItems(previous=>{let changed=false;const next=previous.map(item=>{
+      if(item.imageRegions?.length)return item;
+      const boxes=datasetSamples.find(sample=>sample.sourcePath?.replaceAll('\\','/').toLowerCase()===item.input.replaceAll('\\','/').toLowerCase())?.image.annotation.mosaic?.boxes;
+      if(!boxes?.length)return item;changed=true;return {...item,imageRegions:structuredClone(boxes)};
+    });return changed?next:previous;});
+  },[datasetSamples,busy]);
   const queuedInputs = new Set(items.map(item => item.input));
   const testedInputs = new Set(items.filter(item => item.state === "done" || item.state === "failed").map(item => item.input));
   const datasetVisible = datasetSamples.filter(sample => {
@@ -336,7 +345,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const datasetShown = datasetVisible.slice(datasetCurrentPage * 48, (datasetCurrentPage + 1) * 48);
   function addDatasetImages() {
     const values = datasetSamples.filter(sample => datasetSelected.has(sample.image.id) && !queuedInputs.has(sample.sourcePath!)).map(sample => sample.sourcePath!);
-    setItems(previous => [...previous, ...values.filter(input => !previous.some(item => item.input === input)).map(input => ({ id: crypto.randomUUID(), input, state: "queued" as const }))]);
+    setItems(previous => [...previous, ...values.filter(input => !previous.some(item => item.input === input)).map(input => ({ id: crypto.randomUUID(), input, state: "queued" as const,
+      imageRegions:structuredClone(datasetSamples.find(sample=>sample.sourcePath===input)?.image.annotation.mosaic?.boxes??[]) }))]);
     showAppNotice("已加入 " + values.length + " 张图片", "success");
   }
   async function check() {
@@ -405,7 +415,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         }
       }
     }
-    const preprocessing=images?validateJasnaPreprocess(options.preprocess):undefined;
+    const preprocessing=images?(options.detectionMode&&options.detectionMode!=='off'?validateJasnaDetection(options):validateJasnaPreprocess(options.preprocess)):undefined;
     if(preprocessing){setTab("预处理");setCliErrors(previous=>({...previous,["preprocess."+preprocessing.key]:preprocessing.message}));return;}
     return { ...options, operation, ...(images ? { steps: Number(drafts.steps), strength: Number(drafts.strength), seed: Number(drafts.seed) } : {}) };
   }
@@ -433,14 +443,14 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     let successful = 0;
     try {
       if (operation === "process" && targets.length > 1 && targets.every(item => !item.kind)) {
-        const jobs: { id: string; input: string; staleDecision?: "start_over" | "skip" }[] = [];
+        const jobs: { id: string; input: string; imageRegions?:number[][]; staleDecision?: "start_over" | "skip" }[] = [];
         for (const item of targets) {
           if (current.controller.signal.aborted) break;
           update(item.id, { state:"queued", configuration:settings, outputDirectory:environment.outputDirectory,
             unchanged:undefined, error:undefined, output:undefined, outputs:undefined, log:undefined,
             parameters:isJasnaImage(item.input) ? `process · SD 1.5 · ${settings.steps} 步 · 去噪 ${settings.strength} · 种子 ${settings.seed}` : `process · ${settings.model} · ${settings.secondary}` });
           try {
-            const plan = await planJasna(environment, item.input, jasnaOptionsForInput(settings, jasnaCliFields, item.input), item.id);
+            const plan = await planJasna(environment, item.input, jasnaOptionsForInput(settings, jasnaCliFields, item.input), item.id,item.imageRegions);
             current.controller.signal.throwIfAborted();
             if (plan.skipped) { update(item.id,{state:"skipped",log:"按文件冲突或进度策略跳过"}); continue; }
             let staleDecision: "start_over" | "skip" | undefined;
@@ -451,7 +461,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
               if (answer === "skip") { update(item.id,{state:"skipped",log:"保留旧进度并跳过"}); continue; }
               staleDecision = answer;
             }
-            jobs.push({ id:item.id, input:item.input, staleDecision });
+            jobs.push({ id:item.id, input:item.input, imageRegions:item.imageRegions, staleDecision });
           } catch (error) {
             update(item.id,{state:current.controller.signal.aborted ? "stopped" : "failed",error:String(error)});
           }
@@ -508,7 +518,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
           try {
             let staleDecision: "start_over" | "skip" | undefined;
             if (operation === "process" && item.kind !== "folder") {
-              const plan = await planJasna(environment, item.input, itemSettings, item.id);
+              const plan = await planJasna(environment, item.input, itemSettings, item.id,item.imageRegions);
               current.controller.signal.throwIfAborted();
               if (plan.skipped) { update(item.id, { state: "skipped", log: "按文件冲突或进度策略跳过", output: undefined }); continue; }
               if (plan.stale && (settings.outdatedProgress ?? "ask") === "ask") {
@@ -523,7 +533,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
                 setStatus(filename(item.input) + " · " + message);
                 setItems(previous => previous.map(entry => entry.id === item.id ? { ...entry, log: ((entry.log ?? "") + message + "\n").slice(-65536) } : entry));
               }
-            }, { jobId: item.id, staleDecision });
+            }, { jobId: item.id, staleDecision, imageRegions:item.imageRegions });
             current.controller.signal.throwIfAborted();
             if (!value.skipped) successful++;
             const seconds = (performance.now()-started)/1000;

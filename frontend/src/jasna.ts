@@ -6,7 +6,7 @@ import type { JasnaItemProgress } from "./jasnaImageProgress";
 
 export type JasnaConfig = { executable: string; python: string; outputDirectory: string; stateDirectory?: string };
 export type JasnaOptions = { steps: number; strength: number; seed: number; model: string; preprocess?:Partial<JasnaPreprocess>;
-  detectionMode?: "off"|"detect"|"repair"; queryRefine?: boolean;
+  detectionMode?: "off"|"detect"|"repair"|"mask-detect"|"mask-repair"; queryRefine?: boolean;
   secondary: string; ltxModel?: string; ltxSplitThreshold?: string;
   fileConflict?: "auto_rename" | "overwrite" | "skip"; outdatedProgress?: "ask" | "start_over" | "skip";
   sameAsInput?: boolean; decoder?: "auto" | "vali" | "pyav-hw" | "pyav-sw"; cli?: Record<string, string | boolean>; operation?: "process" | "stream" | "benchmark" };
@@ -17,6 +17,14 @@ export const jasnaVideoModels = ["basicvsrpp", "ltx-basic", "ltx", "ltx-4step", 
 export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX · 标准", "LTX · 良好", "LTX · 高", "LTX · 最高"];
 export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none", cli: { "--output-pattern": "{original}_restored.mp4" },
   fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process",detectionMode:"off",queryRefine:true };
+export function validateJasnaDetection(options:JasnaOptions) {
+  if(!options.detectionMode?.startsWith('mask-'))return;
+  for(const [key,min,label] of [['mosaicBlockSize',2,'重打码块大小'],['mosaicRetryExpansion',1,'仍未命中时外扩']] as const) {
+    const raw=options.preprocess?.[key]??(key==='mosaicBlockSize'?8:16),number=Number(raw);
+    if(!['number','string'].includes(typeof raw)||String(raw).trim()===''||!Number.isInteger(number)||number<min||number>128)
+      return {key,message:label+'需填写'+min+'–128的整数'};
+  }
+}
 export type JasnaView = "simple" | "advanced" | "expert";
 export type JasnaContextCrop = { rectangle: number[]; regionIndex: number | null; box: number[] | null };
 export type JasnaRegionChange = { index: number; box: number[]; crop?: number[]; pixels: number; changedPixels: number; changedRatio: number; meanAbsoluteDifference: number; meanAbs?: number; changedFrac?: number; state: "changed" | "unchanged" };
@@ -30,7 +38,8 @@ export function jasnaRepairSummary(report: JasnaRepairReport, variantIndex?: num
   const detail=variantIndex===undefined&&report.variants.length>1?`（${report.variants.length} 个变体合计）`:"";
   return (!changed ? `已有框未改动 ${total}/${total}` : changed<total ? `已有框部分改动 ${changed}/${total}` : `已有框有改动 ${changed}/${total}`) + detail + " · 待复核";
 }
-export type JasnaDetection = { boxes:number[][]; baselineCount:number; finalCount:number; addedCount:number; reportPath:string; queryRefine:boolean };
+export type JasnaDetection = { boxes:number[][]; baselineCount:number; finalCount:number; addedCount:number; reportPath:string; queryRefine:boolean;
+  maskGuided?:boolean; targetTotal?:number; matchedTargets?:number; rawHits?:number; remosaicHits?:number; expandedHits?:number; unresolved?:number; localizationReview?:number };
 export type JasnaResult = { path: string; detectionOnly?:boolean; detected?:number[][]; detection?:JasnaDetection; resources?: JasnaResourceSummary; contextCrops?: JasnaContextCrop[]; paths?: string[]; log: string; unchanged?: boolean; repair?: JasnaRepairReport; skipped?: boolean; cacheKey?: string; baselineReused?: boolean; regionBaselineReused?: boolean; regionBaseline?: JasnaResult };
 export type JasnaPlan = { path: string; stale: boolean; reason?: string; skipped?: boolean; resume?: boolean };
 export type JasnaDetectionModel = { name: string; filename: string; path: string; installed: boolean;
@@ -108,7 +117,7 @@ export async function inspectJasna(config: JasnaConfig) {
   });
 }
 export async function processJasna(config: JasnaConfig, input: string, options: JasnaOptions, promptId: string,
-  onProgress: (message: string) => void, task: { outputToken?: string; resume?: boolean; jobId?: string; staleDecision?: "start_over" | "skip" } = {}) {
+  onProgress: (message: string) => void, task: { outputToken?: string; resume?: boolean; jobId?: string; staleDecision?: "start_over" | "skip"; imageRegions?:number[][] } = {}) {
   const progress = new Channel<string>(); progress.onmessage = onProgress;
   return invoke<JasnaResult>("run_style_redraw", { ...argumentsFor(config), progress,
     profile: { ...config, ...options, ...task, input, promptId, engine: "jasna", operation: options.operation ?? "process" } });
@@ -145,8 +154,8 @@ export function jasnaOperation<T>(config: JasnaConfig, operation: string, data: 
   return invoke<T>("run_style_redraw", { ...argumentsFor(config), progress,
     profile: { ...config, ...data, engine: "jasna", operation } });
 }
-export const planJasna = (config: JasnaConfig, input: string, options: JasnaOptions, jobId: string) =>
-  jasnaOperation<JasnaPlan>(config, "plan", { ...options, input, jobId });
+export const planJasna = (config: JasnaConfig, input: string, options: JasnaOptions, jobId: string,imageRegions?:number[][]) =>
+  jasnaOperation<JasnaPlan>(config, "plan", { ...options, input, jobId,imageRegions });
 export const inspectJasnaModels = (config: JasnaConfig, options: JasnaOptions) =>
   jasnaOperation<JasnaModelStatus>(config, "models", options);
 export const finishJasnaQueue = (config: JasnaConfig, action: string, command: string, promptId: string) =>

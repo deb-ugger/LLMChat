@@ -1,4 +1,4 @@
-import { defaultJasnaOptions, jasnaCliFields, jasnaFieldValue, jasnaFieldBounds, jasnaVideoModels, type JasnaOptions } from "./jasna";
+import { defaultJasnaOptions, jasnaCliFields, jasnaFieldValue, jasnaFieldBounds, jasnaVideoModels, validateJasnaDetection, type JasnaOptions } from "./jasna";
 import { getJasnaPreprocess, jasnaPreprocessFields, validateJasnaPreprocess } from "./jasnaPreprocess";
 
 export type JasnaPreset = { id: string; name: string; options: JasnaOptions };
@@ -52,11 +52,12 @@ function importedOptions(raw: unknown): JasnaOptions {
   const enums: Record<string, readonly (string | number)[]> = {
     model: jasnaVideoModels, secondary: jasnaCliFields.find(field => field.flag === "--secondary-restoration")!.choices!,
     fileConflict: ["auto_rename", "overwrite", "skip"], outdatedProgress: ["ask", "start_over", "skip"],
-    decoder: ["auto", "vali", "pyav-hw", "pyav-sw"], operation: ["process", "stream", "benchmark"],detectionMode:["off","detect","repair"],
+    decoder: ["auto", "vali", "pyav-hw", "pyav-sw"], operation: ["process", "stream", "benchmark"],detectionMode:["off","detect","repair","mask-detect","mask-repair"],
   };
   for (const [key, choices] of Object.entries(enums)) if (!choices.includes(options[key as keyof JasnaOptions] as string)) throw new Error(key + "选项无效");
   if (typeof options.sameAsInput !== "boolean") throw new Error("sameAsInput 需为布尔值");
   if(typeof options.queryRefine!=="boolean")throw new Error("小查询补检需为布尔值");
+  const detectionError=validateJasnaDetection(options);if(detectionError)throw new Error(detectionError.message);
   for (const key of ["ltxModel", "ltxSplitThreshold"] as const) if (source[key] !== undefined && typeof source[key] !== "string") throw new Error(key + "需为文本");
   if (source.preprocess !== undefined) {
     const value = presetObject(source.preprocess);

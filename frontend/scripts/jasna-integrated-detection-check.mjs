@@ -16,6 +16,9 @@ const rust=readFileSync(new URL('../src-tauri/src/style_redraw.rs',import.meta.u
 for(const path of ['jasna-auto-detect.py','jasna-detect-eval.py','jasna-query-refine.py','jasna-trt-parity.py'])assert.ok(rust.includes(`include_str!("../../../scripts/${path}")`));
 assert.ok(rust.includes('--jasna-detection-test'));assert.ok(rust.includes('"jasnaDetectionSources"'));
 const panel=readFileSync(new URL('../src/components/JasnaConfigurationPanel.tsx',import.meta.url),'utf8');
-assert.ok(panel.includes('仅检测（标框预览）'));assert.ok(panel.includes('整图修复后补检'));assert.ok(panel.includes('小查询256补检'));
+assert.ok(panel.includes('蒙版优先：仅检测'));assert.ok(panel.includes('蒙版优先：检测并修复'));assert.ok(panel.includes('小查询256补检'));
+const maskFile=JSON.parse(readFileSync(new URL('../../docs/presets/jasna-mask-guided.json',import.meta.url),'utf8'));
+assert.deepEqual(api.readJasnaPresetFile(maskFile).map(p=>p.options.detectionMode),['mask-detect','mask-repair']);
+for(const value of [0,129,'']){const invalid=structuredClone(maskFile);invalid.presets[0].options.preprocess.mosaicRetryExpansion=value;assert.throws(()=>api.readJasnaPresetFile(invalid));}
 const bridge=readFileSync(new URL('../src/benchmark/schemeTests.ts',import.meta.url),'utf8');assert.ok(bridge.includes('detected?:MosaicBox[]'));
 console.log('Integrated detection options, preset round-trip, source bundling, CLI and mask bridge checks passed.');

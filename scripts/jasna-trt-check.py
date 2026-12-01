@@ -32,6 +32,7 @@ class TensorRtContracts(unittest.TestCase):
         self.assertEqual(len(result),1);self.assertEqual(result[0]['class'],2);self.assertFalse(result[0]['maskNonempty'])
         np.testing.assert_allclose(result[0]['box'],[40,24,60,56],atol=.05)
         self.assertEqual(len(audit),2);self.assertTrue(audit[0]['selectedTop16']);self.assertEqual(audit[0]['maskPixels'],0)
+        self.assertEqual(result[0]['maskData']['shape'],[4,4])
 
     def test_below_threshold_queries_are_saved_but_never_accepted(self):
         boxes=torch.tensor([[.5,.5,.5,.5]],dtype=torch.float16);logits=torch.tensor([[-2,-9,-9]],dtype=torch.float16);masks=torch.ones((1,4,4),dtype=torch.float16)
