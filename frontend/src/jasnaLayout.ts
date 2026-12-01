@@ -36,7 +36,7 @@ export function jasnaOptionsForInput(options: JasnaOptions, fields: JasnaCliFiel
     }
   }).map(field => field.flag));
   const cli = Object.fromEntries(Object.entries(options.cli ?? {}).filter(([flag]) => allowed.has(flag) && !["--post-export-action", "--post-export-command"].includes(flag)));
-  return { ...options, cli };
+  return { ...options, cli, ...(!image && options.detectionMode?.startsWith("mask-") ? { detectionMode: "off" as const } : {}) };
 }
 
 export function jasnaFieldLevel(field: JasnaCliField): "simple" | "advanced" | "expert" {

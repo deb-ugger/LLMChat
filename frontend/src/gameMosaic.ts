@@ -10,23 +10,24 @@ import type { UnityImage } from "./unityOffline";
 import type { MosaicTargetPart } from "./mosaicRegionTargets";
 
 export type MosaicBox = [left: number, top: number, right: number, bottom: number];
-export type MosaicModel = "2511" | "2511-lightning" | "turbo" | "diffusion-cream" | "illustrious" | "illustrious-line-refine";
+export type MosaicModel = "jasna" | "2511" | "2511-lightning" | "turbo" | "diffusion-cream" | "illustrious" | "illustrious-line-refine";
 export const mosaicModelLabels: Record<MosaicModel, string> = {
+  jasna: "Jasna · 蒙版补检与修复",
   illustrious: "Illustrious · 动漫局部修复",
   "illustrious-line-refine": "Illustrious · 轮廓重绘",
   "2511": "Qwen Image Edit 2511", "2511-lightning": "Qwen Image Edit 2511 · Lightning 4 步",
   turbo: "Qwen Image 2.1 Turbo", "diffusion-cream": "DiffusionCreamPy · 动漫局部修复",
 };
-export const mosaicModelChoices = (["illustrious", "illustrious-line-refine", "turbo", "2511-lightning", "2511", "diffusion-cream"] as const)
+export const mosaicModelChoices = (["illustrious", "illustrious-line-refine", "turbo", "2511-lightning", "2511", "diffusion-cream", "jasna"] as const)
   .map(value => ({ value, label: mosaicModelLabels[value] }));
 const illustriousSteps = 22;
 export const mosaicEdgeRefineSteps = 12;
 export const mosaicDefaultSteps: Record<MosaicModel, number> = {
-  illustrious: illustriousSteps, "illustrious-line-refine": illustriousSteps + mosaicEdgeRefineSteps,
+  jasna: 35, illustrious: illustriousSteps, "illustrious-line-refine": illustriousSteps + mosaicEdgeRefineSteps,
   turbo: 8, "2511": 20, "2511-lightning": 4, "diffusion-cream": 28,
 };
 export const isIllustriousMosaicModel = (model: MosaicModel) => model === "illustrious" || model === "illustrious-line-refine";
-export const mosaicUsesFixedSteps = (model: MosaicModel) => isIllustriousMosaicModel(model) || model === "2511-lightning";
+export const mosaicUsesFixedSteps = (model: MosaicModel) => isIllustriousMosaicModel(model) || model === "2511-lightning" || model === "jasna";
 export const isMosaicModel = (value: unknown): value is MosaicModel =>
   mosaicModelChoices.some(choice => choice.value === value);
 export type MosaicScan = { boxes: MosaicBox[]; signature: number[]; review?: string; reviewBoxes?: MosaicBox[]; modelBoxes?: MosaicBox[]; quickExcluded?: boolean; presenceScore?: number; presenceThreshold?: number; localClear?: boolean };
@@ -254,6 +255,7 @@ function mosaicRedrawProfile(model: MosaicModel) {
 }
 
 export async function prepareMosaicComfyWorkflow(input: MosaicRedrawInput & { name: string }): Promise<MosaicComfyWorkflow> {
+  if (input.model === "jasna") throw new Error("Jasna 使用官方程序运行");
   if (!isTauri()) throw new Error("移动到 ComfyUI 需要桌面端");
   const directory = await mosaicRedrawDirectory();
   const weights = await mosaicWeights(directory, input.model);
@@ -268,13 +270,14 @@ export async function prepareMosaicComfyWorkflow(input: MosaicRedrawInput & { na
   return { id: crypto.randomUUID(), name, path: "LLMChat - 去码/" + name, graph };
 }
 
-const mosaicWorkflowKeys: Record<MosaicModel, string> = {
+const mosaicWorkflowKeys: Record<Exclude<MosaicModel,"jasna">, string> = {
   "2511": "aligned-edit-regions-v2", "2511-lightning": "aligned-edit-lightning-regions-v2",
   turbo: "expanded-regions-v2", "diffusion-cream": "diffusion-cream-regions-v2",
   illustrious: "illustrious-regions-v4", "illustrious-line-refine": "illustrious-contours-v9",
 };
 
 export async function cancelMosaicRedraw(promptId: string, model?: MosaicModel) {
+  if (model === "jasna") return (await import("./jasna")).cancelJasna(promptId);
   // Match the job identifier in repair_mosaic.
   const namespace = new Uint8Array([0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8]);
   const workflow = mosaicWorkflowKeys[model ?? "turbo"];
@@ -293,7 +296,31 @@ export async function cancelMosaicRedraw(promptId: string, model?: MosaicModel) 
 export async function redrawMosaic(input: MosaicRedrawInput & {
   signal: AbortSignal; progress: (detail: string) => void; keepResultOnStop?: boolean; benchmark?: boolean; timingScope?: string; promptId?: string;
 }) {
-  if (!isTauri()) throw new Error("图片去码需要桌面端的本地 ComfyUI");
+  if (!isTauri()) throw new Error("图片重绘需要桌面端");
+  if (input.model === "jasna") {
+    const { jasnaMaskOptions, loadJasnaConfig, cancelJasna } = await import("./jasna");
+    const config = await loadJasnaConfig();
+    if (!config.executable || !config.python) throw new Error("请在 Jasna 设置中选择官方程序与 Python 环境");
+    const promptId = input.promptId ?? crypto.randomUUID();
+    const progress = new Channel<string>();
+    progress.onmessage = message => { if (!input.signal.aborted) input.progress(message); };
+    const image = await encoded(input.source);
+    input.signal.throwIfAborted();
+    const cancel = () => { void cancelJasna(promptId).catch(console.error); };
+    input.signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await invoke<{ image: string }>("run_style_redraw", {
+        directory: config.executable.replace(/[^/\\]+$/, ""), image, steps: 35,
+        regions: input.boxes.map(box => ({ box })), mode: "scheme-test", progress,
+        profile: { ...config, ...jasnaMaskOptions("mask-repair"), engine: "jasna", operation: "scheme-image",
+          gameRedraw: true, keep: input.keep, promptId },
+      });
+      input.signal.throwIfAborted();
+      return new Blob([Uint8Array.from(atob(result.image), char => char.charCodeAt(0))], { type: "image/png" });
+    } finally {
+      input.signal.removeEventListener("abort", cancel);
+    }
+  }
   const directory = await mosaicRedrawDirectory();
   const image = await encoded(input.source);
   const referenceImage = input.reference && await encoded(input.reference);

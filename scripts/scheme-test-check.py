@@ -1979,6 +1979,27 @@ Path(sys.argv[4]).write_text('done')
 
 
 class JasnaMaskGuidedContracts(unittest.TestCase):
+    def test_game_redraw_only_publishes_changed_mask_pixels_outside_protected_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = Image.new("RGBA", (12, 12), (20, 30, 40, 145))
+            encoded = io.BytesIO()
+            source.save(encoded, "PNG")
+            generated = root / "candidate.png"
+            Image.new("RGB", source.size, (40, 50, 60)).save(generated)
+            data = {"profile":{"detectionMode":"mask-repair","gameRedraw":True,"keep":[[4,4,6,7]]},
+                    "image":worker.base64.b64encode(encoded.getvalue()).decode(),"regions":[{"box":[2,2,9,9]}]}
+            preview = {"detection":{"matchedTargets":1},"log":"","path":str(generated)}
+            with patch.object(worker,"jasna_scheme_source",return_value=root/"input.png"), patch.object(worker,"jasna_preview",return_value=preview):
+                result = worker.jasna_scheme_image(data)
+                pixels = np.array(Image.open(io.BytesIO(worker.base64.b64decode(result["image"]))))
+                expected = np.array(source)
+                expected[2:9,2:9,:3] = (40,50,60)
+                expected[4:7,4:6,:3] = (20,30,40)
+                np.testing.assert_array_equal(expected,pixels)
+                preview["detection"]["matchedTargets"] = 0
+                with self.assertRaisesRegex(ValueError,"未识别"):worker.jasna_scheme_image(data)
+
     def setUp(self):
         quiet=patch.object(worker,'emit');quiet.start();self.addCleanup(quiet.stop)
 

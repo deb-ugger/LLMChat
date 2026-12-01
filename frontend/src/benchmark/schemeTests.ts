@@ -14,7 +14,7 @@ export const externalSchemes = [
 ] as const;
 export type ExternalScheme = typeof externalSchemes[number]["id"];
 export type SchemeId = MosaicModel | ExternalScheme;
-export const schemeChoices = [...mosaicModelChoices.map(choice => ({ id: choice.value as SchemeId, label: choice.label,
+export const schemeChoices = [...mosaicModelChoices.filter(choice => choice.value !== "jasna").map(choice => ({ id: choice.value as SchemeId, label: choice.label,
   description: "" })), ...externalSchemes];
 export type SchemeEnvironment = { project: string; python: string; weights: string; packages?: string; previousPython?: string };
 export type SchemeEnvironments = Partial<Record<ExternalScheme, SchemeEnvironment>>;

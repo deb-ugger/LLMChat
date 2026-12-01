@@ -3,7 +3,7 @@ import { allBenchmarkRecordStatuses, BenchmarkRecordStatusFilter, BenchmarkRecor
   matchesBenchmarkRecordStatus, matchesBenchmarkRecordStep, type BenchmarkRecordStep } from "./BenchmarkRecordFilters";
 import { BuildSpeedTest } from "./BuildSpeedTest";
 import { JasnaPage } from "./JasnaPage";
-import { defaultJasnaOptions } from "../jasna";
+import { jasnaMaskOptions } from "../jasna";
 import { createStandaloneJasnaBenchmark } from "../benchmark/jasnaBenchmark";
 import { readJasnaSampleSelection, resolveJasnaTaskSamples, type JasnaSampleSelection } from "../benchmark/jasnaTaskImport";
 import { JasnaBenchmarkConfigHosts, JasnaBenchmarkConfigFields, JasnaBenchmarkResults } from "./JasnaBenchmarkFields";
@@ -1499,7 +1499,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
       const model = step === "jasna" ? "" : step === "translate" ? modelIds[role] : role === "text" ? id : "";
       selectedModels[role] = { id: model, lanes: modelConcurrency(scope, step === "translate" ? role : mainRole, model || modelIds.text) };
     }
-    return { ...settings, ...(step === "jasna" ? { jasna: { options: structuredClone(defaultJasnaOptions) } } : {}), ...(mosaicStep && mosaicSetup ? { mosaic: { ...mosaicSetup, sampleLimit: 0, selection: "checked" } } : {}), ...(images ? { source: images.source, target: images.target, skipTarget: images.skipTarget,
+    return { ...settings, ...(step === "jasna" ? { jasna: { options: jasnaMaskOptions("mask-detect") } } : {}), ...(mosaicStep && mosaicSetup ? { mosaic: { ...mosaicSetup, sampleLimit: 0, selection: "checked" } } : {}), ...(images ? { source: images.source, target: images.target, skipTarget: images.skipTarget,
       imageMode: imageStep === "refine" ? images.refineMode || "precise" : images.mode, imageStrategy: images.strategy, localLanes: imageStep === "refine" ? images.refineConcurrency || 2 : images.concurrency,
       imageConfidence: imageStep === "refine" ? images.refineConfidence : images.confidence, engines: images.engines } : {}),
       prompts: { ...(images?.prompts || settings.prompts) }, id: crypto.randomUUID(), label: "配置 " + number, models: selectedModels };

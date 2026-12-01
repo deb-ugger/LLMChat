@@ -1011,16 +1011,16 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     const running = run("生成去码候选", (signal, report, usage) => runMosaicRedraw(plan, initial, signal, report, usage, {
       read, readSaved, mosaicInputKey, redrawMosaic: redrawWithConfirmation, recordGameCacheHit, update, setProgress: text => setProgress(text, "redraw"), setError,
       setPending: storePendingRedraw,
-      resolveTargets: createMosaicTargetResolver(gamePath, plan.regionTargeting, rows, () => settings || api.getSettings()),
+      resolveTargets: createMosaicTargetResolver(gamePath, plan.models.some(engine => engine !== "jasna") ? plan.regionTargeting : undefined, rows, () => settings || api.getSettings()),
       onCandidate: async (image, version) => {
         if (redrawCancelRequested.current) throw new Error("重绘任务已取消");
-        if (plan.manualRedraw && version.model !== "illustrious-line-refine") await saveAdoptedRedraw(image, version.blob, signal, true);
+        if (plan.manualRedraw && version.model !== "illustrious-line-refine" && version.model !== "jasna") await saveAdoptedRedraw(image, version.blob, signal, true);
         const current = candidateRows.current[image.id];
         const versions = current?.revision === image.sourceHash ? current.versions : [];
         const candidate = { revision: image.sourceHash, versions: [...versions.filter(item => item.id !== version.id), version] };
         await enqueueArchiveWrite(() => writeMosaicRedrawCandidates(gamePath, [[image.id, candidate]]));
         updateCandidates({ ...candidateRows.current, [image.id]: candidate });
-        if ((!plan.manualRedraw || version.model === "illustrious-line-refine") && isPreviewing(image)) setPreferredResult(version.id);
+        if ((!plan.manualRedraw || version.model === "illustrious-line-refine" || version.model === "jasna") && isPreviewing(image)) setPreferredResult(version.id);
       },
     }), { id: "redraw", targets: plan.targets.map(target => target.image), total, completed: initial, summary, parameters: [
       ...plan.models.map((engine): BenchmarkParameter => ({
@@ -1058,12 +1058,12 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     const groups = new Map<string, RedrawPlan["targets"]>();
     for (const image of usableTargets) {
       const style = mosaicRedrawStyle(image, rows, redrawReferences);
-      if (mode !== "regular") style.reference = undefined;
+      if (mode !== "regular" || models.every(engine => engine === "jasna")) style.reference = undefined;
       const batch = groups.get(style.group) ?? [];
       batch.push({ image, boxes: resultFor(rows, image).boxes, keep: keepText(image, protect), pending: new Set(models), style });
       groups.set(style.group, batch);
     }
-    const groupReferences = mode === "automatic" ? new Map([...groups].map(([group, batch]) =>
+    const groupReferences = mode === "automatic" && !models.every(engine => engine === "jasna") ? new Map([...groups].map(([group, batch]) =>
       [group, existingRedraw.references.get(group) ?? { image: batch[0].image, source: "generate" as const }])) : undefined;
     startRedraw({ targets: [...groups.values()].flat(), models, steps, referenceGuide: mode === "reference", groupReferences,
       regionTargeting: mosaicRegionTargeting(preferences) });
@@ -1473,7 +1473,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   const guideCandidateReason = guideReason ?? (!activeResult?.checked ? "请先勾选当前图片"
     : !activeResult.boxes.length ? "请先为当前图片保存蒙版"
     : active && !canRedrawImage(resultFor(rows, active)) ? "请先完成当前图片的视觉复筛" : undefined);
-  const referenceFlow = !active || members.length < 2 ? undefined
+  const referenceFlow = model === "jasna" || !active || members.length < 2 ? undefined
     : reference ? {
       detail: "参考图：" + reference.name + " · 剩余可重绘 " + guideRemaining.length + " 张",
       label: "按参考重绘本组剩余 · " + guideRemaining.length + " 张",

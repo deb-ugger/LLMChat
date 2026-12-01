@@ -277,7 +277,7 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
             {mosaicModelChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           <div className="game-flow-chip-row">
-            {model === "illustrious-line-refine" ? <GameFlowParameterValue label="步数"
+            {model === "jasna" ? <GameFlowParameterValue label="蒙版补检" value="v6 · 0.25 · 8px 重打码 · 外扩 16px" /> : model === "illustrious-line-refine" ? <GameFlowParameterValue label="步数"
               value={`${mosaicDefaultSteps.illustrious} 步轮廓 + ${mosaicEdgeRefineSteps} 步边缘`} />
               : model !== "turbo" && model !== "2511-lightning" && <GameFlowNumberChip label="步数" min={1} max={100}
                 value={steps} disabled={busy || mosaicUsesFixedSteps(model)} onChange={steps => changePreferences({ steps })} />}

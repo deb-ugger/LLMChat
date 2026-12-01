@@ -424,7 +424,7 @@ export function existingMosaicRedrawReferences(images: readonly UnityImage[], ro
 export function canResumeMosaicRedraw(plan: RedrawPlan, usable: readonly UnityImage[], rows: Results, protect: boolean) {
   const current = new Map(usable.map(image => [image.id, image]));
   const references = mosaicRedrawReferences(usable, rows);
-  const independentDiffusion = !plan.groupReferences && plan.models.every(model => model === "diffusion-cream");
+  const independentDiffusion = !plan.groupReferences && plan.models.every(model => model === "diffusion-cream" || model === "jasna");
   const targetIds = new Set(plan.targets.map(target => target.image.id));
   return plan.targets.every(({ image, boxes, keep, style, pending }) => {
     const latest = current.get(image.id);
@@ -489,7 +489,8 @@ export async function runMosaicRedraw(plan: RedrawPlan, initial: number, signal:
         : !automatic && style.reference?.id !== image.id ? style.reference : undefined;
       const referenceKey = automatic ? [automatic.source, style.group, automatic.image.id, isAnchor]
         : referenceImage && [referenceImage.id, referenceImage.sourceHash];
-      const reference = isAnchor ? undefined : automatic?.blob ?? (referenceImage ? await readReference(referenceImage) : undefined);
+      const usesReference = [...pending].some(engine => engine !== "jasna");
+      const reference = isAnchor || !usesReference ? undefined : automatic?.blob ?? (referenceImage ? await readReference(referenceImage) : undefined);
       for (const engine of pending) {
         signal.throwIfAborted();
         const title = image.name + " · " + mosaicModelLabels[engine] +
@@ -635,11 +636,12 @@ export async function runAutomaticMosaic(plan: MosaicAutomaticPlan, signal: Abor
       if (!boxes.length) continue;
       try {
         const style = mosaicRedrawStyle(image, rows, references);
-        const reference = style.reference && style.reference.id !== image.id ? await readReference(style.reference) : undefined;
+        const reference = model !== "jasna" && style.reference && style.reference.id !== image.id ? await readReference(style.reference) : undefined;
         const seed = useCompletedReferences || reference ? style.seed : 1;
         const original = await readSource(image);
-        if (ports.resolveTargets) setProgress("识别蒙版部位 · " + image.name, index, redrawTargets.length);
-        const targetParts = await ports.resolveTargets?.(image, original, boxes, signal);
+        const resolveTargets = model === "jasna" ? undefined : ports.resolveTargets;
+        if (resolveTargets) setProgress("识别蒙版部位 · " + image.name, index, redrawTargets.length);
+        const targetParts = await resolveTargets?.(image, original, boxes, signal);
         const rendered = await redrawMosaic({ source: original, boxes, keep: ports.keep(image), model, steps,
           seed, reference, signal, timingScope, progress: detail => setProgress(detail, index, redrawTargets.length), targetParts });
         await measureGameAsync(timingScope, "saveMs", () => ports.writeCandidate(image, rendered, signal));

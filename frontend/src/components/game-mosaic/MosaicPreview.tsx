@@ -237,7 +237,7 @@ export function MosaicPreview({ active, activeResult, visibleCount, paneVisible,
         <div className="game-mosaic-detail-row">
           <div key={active.id} className="game-mosaic-redraw-split" data-output-handled role="group" aria-label="重绘当前图">
             <button type="button" className="unity-btn unity-btn-primary" disabled={!!redrawReason}
-              data-tooltip={[model === "illustrious-line-refine" ? "生成轮廓候选，检查裁剪后采用" : "使用左侧选定的 " + mosaicModelLabels[model] + " 重绘并保存当前图片", redrawReason || testTitle].filter(Boolean).join("\n")}
+              data-tooltip={[model === "jasna" ? "使用已有蒙版生成 Jasna 修复候选，查看后采用" : model === "illustrious-line-refine" ? "生成轮廓候选，检查裁剪后采用" : "使用左侧选定的 " + mosaicModelLabels[model] + " 重绘并保存当前图片", redrawReason || testTitle].filter(Boolean).join("\n")}
               onClick={() => onRedraw([model])}>重绘</button>
             <button type="button" className="unity-btn unity-btn-primary" aria-label="选择重绘工作流"
               disabled={!!redrawReason} data-tooltip={redrawReason} popoverTarget={redrawMenuId}>▾</button>
@@ -249,7 +249,7 @@ export function MosaicPreview({ active, activeResult, visibleCount, paneVisible,
               }}>{mosaicModelLabels[workflow]}</button>)}
             </div>}
           </div>
-          <button type="button" className="unity-btn is-secondary" disabled={actionsDisabled || !original?.blob || openingComfy}
+          <button type="button" className="unity-btn is-secondary" disabled={model === "jasna" || actionsDisabled || !original?.blob || openingComfy}
             data-tooltip="在 ComfyUI 打开当前图片、蒙版和画风参考，并更新该模型在「LLMChat - 去码」中的共享工作流"
             onClick={() => {
               if (!original?.blob) return;

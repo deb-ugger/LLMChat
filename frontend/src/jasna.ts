@@ -17,6 +17,16 @@ export const jasnaVideoModels = ["basicvsrpp", "ltx-basic", "ltx", "ltx-4step", 
 export const jasnaModelLabels = ["BasicVSR++ · 免费", "LTX · 基础", "LTX · 标准", "LTX · 良好", "LTX · 高", "LTX · 最高"];
 export const defaultJasnaOptions: JasnaOptions = { steps: 25, strength: .6, seed: 0, model: "basicvsrpp", secondary: "none", cli: { "--output-pattern": "{original}_restored.mp4" },
   fileConflict: "auto_rename", outdatedProgress: "ask", sameAsInput: false, decoder: "auto", operation: "process",detectionMode:"off",queryRefine:true };
+export function jasnaMaskOptions(mode: "mask-detect" | "mask-repair"): JasnaOptions {
+  return {
+    ...defaultJasnaOptions, detectionMode: mode, queryRefine: false,
+    steps: 35, strength: 0.4, seed: 111, outdatedProgress: "start_over",
+    preprocess: { mode: "none", mosaicBlockSize: 8, mosaicRetryExpansion: 16 },
+    cli: { ...defaultJasnaOptions.cli, "--detection-model": "rfdetr-v6", "--detection-score-threshold": ".25",
+      "--sd15-variants": "1", "--sd15-freeu": false, "--fp16": true },
+  };
+}
+
 export function validateJasnaDetection(options:JasnaOptions) {
   if(!options.detectionMode?.startsWith('mask-'))return;
   for(const [key,min,label] of [['mosaicBlockSize',2,'重打码块大小'],['mosaicRetryExpansion',1,'仍未命中时外扩']] as const) {

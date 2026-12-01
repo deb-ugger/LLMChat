@@ -2101,6 +2101,21 @@ def jasna_scheme_image(data):
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
     source=jasna_scheme_source(original,profile)
     preview=jasna_preview({**profile,"input":str(source)})
+    if profile.get("gameRedraw"):
+        detection = preview["detection"]
+        if not detection["matchedTargets"]:
+            raise ValueError("Jasna 未识别到蒙版内的马赛克，请复核蒙版")
+        mask = selected_mask(original, data["regions"])
+        for left, top, right, bottom in profile.get("keep", []):
+            mask[max(0,top):max(0,bottom), max(0,left):max(0,right)] = False
+        with Image.open(preview["path"]) as generated:
+            result = paste_selected(original, generated, mask)
+        if np.array_equal(np.asarray(result), np.asarray(original)):
+            raise ValueError("Jasna 未产生可采用的蒙版内修复结果，请复核")
+        output = io.BytesIO()
+        result.save(output, "PNG")
+        emit("status", preview["log"], sys.__stdout__)
+        return {"image":base64.b64encode(output.getvalue()).decode("ascii"),"detection":detection}
     return {**jasna_scheme_result(source,preview["path"]),"log":preview["log"],**{key:preview[key] for key in ("detection","detectionOnly","detected") if key in preview}}
 
 
