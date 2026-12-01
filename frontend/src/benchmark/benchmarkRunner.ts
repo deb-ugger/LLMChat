@@ -1,3 +1,4 @@
+import { showAppNotice } from "../components/AppNotice";
 import { benchmarkRoundChanges, configsForRound, earlierRoundConfigs, sameBenchmarkConfig, type BenchmarkRoundPlan } from "./benchmarkRoundPlan";
 import { benchmarkImageInput, readImageBenchmarkDetails, type ImageBenchmarkDetails, type ImageBenchmarkInput } from "./imageBenchmarkHistory";
 import { clearMosaicReviews } from "../gameMosaicRefine";
@@ -444,19 +445,26 @@ let pausedTasksLoaded = false;
 
 function writePausedTasks() {
   try { localStorage.setItem(pausedTasksKey, JSON.stringify([...savedPausedTasks.values()])); }
-  catch (error) { logRuntimeError("benchmark-queue-save", error); }
+  catch (error) {
+    logRuntimeError("benchmark-queue-save", error);
+    showAppNotice("任务队列保存失败："+String(error),"error");
+  }
 }
 
-function savePausedTask(job: QueuedJob) {
+function snapshotTask(job: QueuedJob): SavedPausedTask {
   const { prepared, prepare, onMessage, recovery, request, ...view } = job;
   const previous = savedPausedTasks.get(job.id);
-  savedPausedTasks.set(job.id, {
-    job: { ...view, status: "已暂停" },
+  return {
+    job: { ...view, status: job.startedTime || job.status === "已暂停" ? "已暂停" : "待开始" },
     request,
     runScope: prepared?.runScope ?? previous?.runScope,
     textSampleIds: prepared?.textSampleIds ?? previous?.textSampleIds,
     checkpointId: prepared?.checkpointId() ?? previous?.checkpointId,
-  });
+  };
+}
+
+function savePausedTask(job: QueuedJob) {
+  savedPausedTasks.set(job.id,snapshotTask(job));
   writePausedTasks();
 }
 
@@ -472,10 +480,10 @@ function loadPausedTasks() {
     for (const item of saved) {
       if (savedPausedTasks.has(item.job.id)) continue;
       savedPausedTasks.set(item.job.id, item);
-      jobs.push({ ...item.job, request: item.request, status: "已暂停", needsProject: true, recovery: item });
+      jobs.push({ ...item.job, request: item.request, status: item.job.status === "待开始" ? "待开始" : "已暂停", needsProject: true, recovery: item });
     }
   } catch (error) { logRuntimeError("benchmark-queue-read", error); }
-  if (jobs.length) publish();
+  if (jobs.length) { parkPausedJobs(); publish(); }
 }
 
 function parkPausedJobs() {
@@ -487,6 +495,8 @@ function parkPausedJobs() {
 function appendReadyJobs(items: QueuedJob[]) {
   const paused = jobs.findIndex(job => job.status === "已暂停");
   jobs.splice(paused < 0 ? jobs.length : paused, 0, ...items);
+  for(const job of items)savedPausedTasks.set(job.id,snapshotTask(job));
+  writePausedTasks();
 }
 const listeners = new Set<() => void>();
 let snapshot = emptyBenchmarkSnapshot;
@@ -779,7 +789,7 @@ async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest)
 }
 
 async function prepareSavedTask(input: BenchmarkInput, job: QueuedJob, saved: SavedPausedTask) {
-  if (!saved.runScope) return prepareJob(input, job.request);
+  if (!saved.runScope || !saved.job.startedTime) return prepareJob(input, job.request);
   const history = (await readGameBenchmarkHistory(saved.runScope, job.step))
     .filter(run => run.performance.benchmark?.queueId === job.id);
   if (!history.length && (saved.job.progress?.current ?? 0) > 0) throw new Error("找不到此任务的测试断点");
@@ -878,7 +888,7 @@ export const benchmarkRunner = {
     loadPausedTasks();
     let changed = false;
     for (const job of jobs) {
-      if (!job.recovery || job.prepared || job.status !== "已暂停" || job.requestScope !== input.scope) continue;
+      if (!job.recovery || job.prepared || job.requestScope !== input.scope) continue;
       job.prepare = () => job.recovery ? prepareSavedTask(input, job, job.recovery) : prepareJob(input, job.request);
       job.onMessage = input.onMessage;
       if (job.needsProject) { job.needsProject = false; changed = true; }
@@ -924,7 +934,7 @@ export const benchmarkRunner = {
   startQueue(): string | null {
     const active = jobs.find(job => job.status === "运行中");
     if (active) return active.id;
-    const pending = jobs.filter(job => job.status === "待开始" || job.status === "等待");
+    const pending = jobs.filter(job => !job.needsProject && (job.status === "待开始" || job.status === "等待"));
     if (!pending.length) return null;
     pending.forEach(job => { job.status = "等待"; });
     running = true;
@@ -1051,7 +1061,16 @@ export function attachBenchmarkRunner() {
   loadPausedTasks();
   let disposed = false, unregister: (() => void) | undefined;
   void registerAppCloseGuard(async () => {
+    const order = new Map(jobs.map((job,index) => [job.id,index]));
     await pauseQueue("退出应用时中止此任务", true);
+    jobs.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+    publish();
+    const remaining = jobs.filter(job => ["已暂停","待开始","等待"].includes(job.status));
+    // A rejected save reaches the close guard, so the user can retry.
+    const saved=remaining.map(snapshotTask);
+    localStorage.setItem(pausedTasksKey, JSON.stringify(saved));
+    savedPausedTasks.clear();
+    for(const entry of saved)savedPausedTasks.set(entry.job.id,entry);
     return true;
   }).then(remove => { if (disposed) remove(); else unregister = remove; }).catch(console.error);
   return () => { disposed = true; unregister?.(); };
