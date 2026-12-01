@@ -4,7 +4,8 @@ import { measureGameAsync, measureGameWork, recordGameCacheHit } from "./gameMod
 import {applyImageTextRules, IMAGE_TEXT_RULE_VERSION} from "./imageTextRules";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
 import type { UnityImage, UnityProject } from "./unityOffline";
-import { gameTextMatchesSource, gameTextNeedsNoTranslation } from "./gameDisplayText";
+import { gameImageAlreadyTarget } from "./gameDisplayText";
+export { gameImageMatchesSource, gameImageAlreadyTarget, gameImageRegionLanguageFilter } from "./gameDisplayText";
 import { blobSha256Hex } from "./fileFingerprint";
 
 export const GAME_IMAGE_SCREENING_LANES = 4;
@@ -90,25 +91,6 @@ export function imageRefinementKeyMatches(saved: string | undefined, current: st
     return Array.isArray(legacy) && legacy.length === 6 &&
       JSON.stringify([legacy[0], ...legacy.slice(3)]) === current;
   } catch { return false; }
-}
-
-export function gameImageMatchesSource(text: string, source: string) {
-  return gameTextMatchesSource(text, source) ||
-    (source === "ja" && /\p{Script=Han}/u.test(text) &&
-      !/[\p{Script=Hangul}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(text) &&
-      !gameImageAlreadyTarget(text, "zh-CN") && !gameImageAlreadyTarget(text, "zh-TW"));
-}
-
-export function gameImageAlreadyTarget(text: string, target: string) {
-  if (gameTextNeedsNoTranslation(text, target)) return true;
-  // Common simplified forms whose Japanese counterparts use a different character.
-  return target === "zh-CN" && /[缚敌两弹术击伤败获归战迟]/u.test(text) &&
-    !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
-}
-
-export function gameImageRegionLanguageFilter(source: string, target: string, onlySource: boolean, skipTarget: boolean) {
-  return (text: string) => (!onlySource || gameImageMatchesSource(text, source)) &&
-    (!skipTarget || !gameImageAlreadyTarget(text, target));
 }
 
 export function skipGameImageOutsideSource(image: UnityImage, matches: (text: string) => boolean, source: string, skipTarget?: string) {

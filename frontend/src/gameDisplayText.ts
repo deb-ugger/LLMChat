@@ -108,6 +108,25 @@ export function gameTextNeedsNoTranslation(source: string, target: string) {
   return false;
 }
 
+export function gameImageMatchesSource(text: string, source: string) {
+  return gameTextMatchesSource(text, source) ||
+    (source === "ja" && /\p{Script=Han}/u.test(text) &&
+      !/[\p{Script=Hangul}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(text) &&
+      !gameImageAlreadyTarget(text, "zh-CN") && !gameImageAlreadyTarget(text, "zh-TW"));
+}
+
+export function gameImageAlreadyTarget(text: string, target: string) {
+  if (gameTextNeedsNoTranslation(text, target)) return true;
+  // Common simplified forms whose Japanese counterparts use a different character.
+  return target === "zh-CN" && /[缚敌两弹术击伤败获归战迟]/u.test(text) &&
+    !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+}
+
+export function gameImageRegionLanguageFilter(source: string, target: string, onlySource: boolean, skipTarget: boolean) {
+  return (text: string) => (!onlySource || gameImageMatchesSource(text, source)) &&
+    (!skipTarget || !gameImageAlreadyTarget(text, target));
+}
+
 export function rpgTextControlProblem(source: string, translation: string) {
   const signature = (value: string) => JSON.stringify([...value.matchAll(formats())]
     .map(match => match[0])

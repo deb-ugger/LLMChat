@@ -174,8 +174,9 @@ try {
   const actualViewer=await pageIn(context,'?viewer=1',actual.outputFiles.find(file=>file.path.endsWith('.js')).text,{details,holdB:true});
   await actualViewer.waitForFunction(()=>window.auditRequests.length===1);
   await realHost.evaluate(value=>window.startReview(value),setup('B'));
-  await actualViewer.getByText('结果 B',{exact:true}).waitFor();await actualViewer.getByRole('status').filter({hasText:'正在读取结果'}).waitFor();
-  await actualViewer.evaluate(()=>window.releaseB());await actualViewer.getByRole('region',{name:'配置覆盖总览',exact:true}).waitFor();
+  await actualViewer.getByRole('status').filter({hasText:'正在读取结果'}).waitFor();
+  assert.equal(await actualViewer.getByText('结果 A',{exact:true}).count(),0);
+  await actualViewer.evaluate(()=>window.releaseB());await actualViewer.getByText('结果 B',{exact:true}).waitFor();await actualViewer.getByRole('region',{name:'配置覆盖总览',exact:true}).waitFor();
   await actualViewer.evaluate(()=>window.releaseAuditA());await actualViewer.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await actualViewer.evaluate(()=>window.auditRequests.filter(requests=>requests[0].source.includes('/A/')).length),1,'unmounted A never starts the remaining seven comparisons');
   assert.equal(await actualViewer.locator('[data-image-header]').count(),2);

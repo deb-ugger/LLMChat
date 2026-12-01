@@ -1,11 +1,7 @@
 import { isGameBenchmarkWindow } from "./gameBenchmarkWindow";
 import { currentGameAuxWindow } from "./gameAuxWindows";
 import { jasnaHistoryWindowId } from "./jasnaHistoryWindow";
-import { JasnaHistoryWindow } from "./components/JasnaOutputHistory";
 import { isJasnaSchemeWindow } from "./jasnaSchemeConfiguration";
-import { JasnaSchemeConfigurationWindow } from "./components/JasnaSchemeConfigurationWindow";
-import { GameAuxiliaryHost, GameAuxiliaryWindow } from "./components/GameAuxWindows";
-import { GameTextBenchmarkHost, GameTextBenchmarkWindow } from "./components/GameTextBenchmarkDialog";
 import { recoverGamePerformanceArchives } from "./gameModelPerformance";
 import { refreshSavedGameTestConfigurations } from "./gameModelPreset";
 import { AppNotice } from "./components/AppNotice";
@@ -16,7 +12,6 @@ import { installRuntimeLogging, logRuntimeError } from "./runtimeLog";
 import { initTheme } from "./theme";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App";
 import { AppTooltip } from "./components/AppTooltip";
 import "./styles.css";
 import "./components/AppTooltip.css";
@@ -41,11 +36,33 @@ if (!auxiliary && !isGameBenchmarkWindow && !jasnaWindow) {
   void initializeAppClose().catch(error=>logRuntimeError("app-close-init-error",error));
 }
 installControlLabelBehavior();
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {isJasnaSchemeWindow ? <JasnaSchemeConfigurationWindow /> : jasnaHistoryWindowId ? <JasnaHistoryWindow /> : auxiliary ? <GameAuxiliaryWindow kind={auxiliary} /> : isGameBenchmarkWindow ? <GameTextBenchmarkWindow />
-      : <><App /><GameTextBenchmarkHost /><GameAuxiliaryHost /></>}
-    <AppTooltip />
-    <AppNotice />
-  </StrictMode>,
-);
+async function loadWindow() {
+  if (isJasnaSchemeWindow) {
+    const { JasnaSchemeConfigurationWindow } = await import("./components/JasnaSchemeConfigurationWindow");
+    return <JasnaSchemeConfigurationWindow />;
+  }
+  if (jasnaHistoryWindowId) {
+    const { JasnaHistoryWindow } = await import("./components/JasnaOutputHistory");
+    return <JasnaHistoryWindow />;
+  }
+  if (auxiliary) {
+    const { GameAuxiliaryWindow } = await import("./components/GameAuxWindows");
+    return <GameAuxiliaryWindow kind={auxiliary} />;
+  }
+  if (isGameBenchmarkWindow) {
+    const { GameTextBenchmarkWindow } = await import("./components/GameTextBenchmarkDialog");
+    return <GameTextBenchmarkWindow />;
+  }
+  const [{ default: App }, { GameTextBenchmarkHost }, { GameAuxiliaryHost }] = await Promise.all([
+    import("./App"), import("./components/GameTextBenchmarkDialog"), import("./components/GameAuxWindows"),
+  ]);
+  return <><App /><GameTextBenchmarkHost /><GameAuxiliaryHost /></>;
+}
+
+const root = createRoot(document.getElementById("root")!);
+void loadWindow().then(content => {
+  root.render(<StrictMode>{content}<AppTooltip /><AppNotice /></StrictMode>);
+}).catch(error => {
+  logRuntimeError("window-load", error);
+  root.render(<p role="alert">窗口加载失败：{String(error)}</p>);
+});

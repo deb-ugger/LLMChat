@@ -1,8 +1,7 @@
 import { readFileBytes } from "../localDocFile";
 import { sha256Hex } from "../fileFingerprint";
 import { mosaicBoxCoverage, type MosaicTruth } from "./mosaicScoreInputs";
-import { gameTextMatchesSource } from "../gameDisplayText";
-import { gameImageAlreadyTarget, gameImageMatchesSource } from "../gameImageScreening";
+import { gameImageAlreadyTarget, gameImageMatchesSource, gameTextMatchesSource } from "../gameDisplayText";
 import type { ImageBenchmarkStep } from "../gameImageBenchmark";
 import type { MosaicBox } from "../gameMosaic";
 import type { MosaicBenchmarkStep } from "../gameMosaicBenchmark";
