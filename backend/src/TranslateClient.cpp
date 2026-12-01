@@ -2397,10 +2397,12 @@ TranslateResult TranslateClient::translateWithLlm(
         else if (dst == "ja") language = "日语";
         else if (dst == "en") language = "英语";
         else if (dst == "ko") language = "韩语";
-        std::string input = "〖背景信息〗\n下列背景仅用于理解原文：\n";
+        // Keep fixed translation rules in the shared prefix before per-entry context.
+        std::string input;
+        if (!customPrompt.empty()) input = "译文要求：" + customPrompt + "\n\n";
+        input += "〖背景信息〗\n下列背景仅用于理解原文：\n";
         for (const auto& reference : referenceSources) input += reference.get_ref<const std::string&>() + "\n";
         input += glossaryText;
-        if (!customPrompt.empty()) input += "\n译文要求：" + customPrompt + "\n";
         input += "\n请结合背景信息将以下文本翻译为" + language + "，仅输出译文。\n〖待翻译文本〗\n" + text;
         messages = json::array({{{"role", "user"}, {"content", input}}});
     }
