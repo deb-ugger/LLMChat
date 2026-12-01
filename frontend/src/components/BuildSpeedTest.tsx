@@ -106,12 +106,25 @@ function measurementsDetail(row: Measurement) {
   return row.dirty === undefined ? "" : "重编 " + row.dirty + " 项 · 复用 " + (row.fresh ?? "—") + " 项";
 }
 
+type SpeedRun = { at:number; selection:TestId[]; rows:Measurement[] };
+const historyKey = resultKey + "-history";
+function loadRuns():SpeedRun[] {
+  const history=readList(historyKey);
+  if (history) return history as SpeedRun[];
+  const rows=readList(resultKey) as Measurement[]|undefined;
+  return rows?.length ? [{at:0, selection:[...new Set(rows.map(measurementTest))],rows}] : [];
+}
+function runLabel(run:SpeedRun){
+  return (run.at ? new Date(run.at).toLocaleString("zh-CN") : "旧版记录") + " · " + run.selection.map(id=>tests[id].label).join("、");
+}
 export function BuildSpeedTest({ onRunningChange }: { onRunningChange?: (running: boolean) => void }) {
   const [selection, setSelection] = useState<TestId[]>(() => {
     const saved = readList(selectionKey);
     return saved ? testIds.filter(id => saved.includes(id)) : [...testIds];
   });
-  const [result, setResult] = useState<Measurement[]>(() => (readList(resultKey) ?? []) as Measurement[]);
+  const [runs,setRuns]=useState(loadRuns);
+  const [view,setView]=useState(0);
+  const result=runs[view]?.rows??[];
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const canRun = isTauri();
@@ -134,8 +147,9 @@ export function BuildSpeedTest({ onRunningChange }: { onRunningChange?: (running
       const channel = new Channel<string>();
       channel.onmessage = phase => setProgress(progressLabel(phase));
       const measurements = await invoke<Measurement[]>("run_build_speed_test", { progress: channel, tests: selection });
-      setResult(measurements);
-      localStorage.setItem(resultKey, JSON.stringify(measurements));
+      const history=[{at:Date.now(), selection:[...selection], rows:measurements},...runs].slice(0,12);
+      setRuns(history);setView(0);
+      localStorage.setItem(historyKey,JSON.stringify(history));
     } catch (cause) { setError(String(cause)); }
     finally {
       setProgress("");
@@ -173,15 +187,19 @@ export function BuildSpeedTest({ onRunningChange }: { onRunningChange?: (running
       {progress && <p role="status">{progress}</p>}
       {error && <pre role="alert" className="hint">{error}</pre>}
       {!!result.length && <section className="game-workflow-help-section" aria-labelledby="build-speed-results">
-        <h2 id="build-speed-results">最近一次测速结果</h2>
-        <table aria-label="最近一次构建测速结果">
-          <thead><tr><th scope="col">测试项</th><th scope="col">场景</th><th scope="col">耗时</th><th scope="col">分项与原因</th></tr></thead>
+        <h2 id="build-speed-results">测速记录</h2>
+        <label>查看记录 <select value={view} onChange={event=>setView(Number(event.target.value))}>{runs.map((run,index)=><option key={index} value={index}>{runLabel(run)}</option>)}</select></label>
+        <table aria-label="构建测速结果">
+          <thead><tr><th scope="col">测试项</th><th scope="col">场景</th><th scope="col">耗时</th><th scope="col">与上次同场景相比</th><th scope="col">分项与原因</th></tr></thead>
           <tbody>
             {result.map(row => {
               const test = measurementTest(row);
               const scenario = measurementScenario(row);
+              const previous=runs.slice(view+1).flatMap(run=>run.rows).find(item=>measurementTest(item)===test && measurementScenario(item)===scenario);
+              const delta=previous && row.seconds-previous.seconds;
               return <tr key={test + scenario}>
                 <th scope="row">{tests[test].label}</th><td>{scenario}</td><td>{time(row.seconds)}</td>
+                <td>{delta===undefined?"—":delta===0?"持平":(delta>0?"慢 ":"快 ")+time(Math.abs(delta))}</td>
                 <td>{measurementsDetail(row) || "—"}
                   {"reason" in row && row.reason && <details><summary>重编原因</summary><p>{row.reason}</p></details>}
                 </td>
