@@ -341,6 +341,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       return Promise.resolve(saved);
     }
     const request = services.translate(text).then(value => {
+      if (typeof value !== "string" || !value.trim()) throw new Error("未返回该区域的译文，可重新翻译");
       const error = validate(text, value);
       if (error) throw new Error(error);
       cache.set(key, value);

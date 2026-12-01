@@ -1,12 +1,11 @@
 import { imageScreenOutcome, type RecordImageBenchmarkOutcome } from "./benchmark/imageBenchmarkHistory";
 
 import { API_BASE, type OcrMode, type Settings, type TranslateProvider } from "./api";
-import { gameTextMatchesSource, gameTextNeedsNoTranslation } from "./gameDisplayText";
 import { classifyGameImagePresence, gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "./gameImageModel";
 import { gameImageCleanBase } from "./gameImagePlacement";
 import { recognizeLocalGameImage } from "./gameImageRecognitionInput";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "./gameImageSemanticReview";
-import { classifyImageText, clearGameImageRefinement, needsGameImageRefinement, refineGameImages, screenGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, localGameImageScreeningLanes, type LocalRefineMode } from "./gameImageScreening";
+import { classifyImageText, clearGameImageRefinement, gameImageAlreadyTarget, gameImageMatchesSource, needsGameImageRefinement, refineGameImages, screenGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, localGameImageScreeningLanes, type LocalRefineMode } from "./gameImageScreening";
 import { measureGameAsync, rememberBenchmarkExecution } from "./gameModelPerformance";
 import { translateGameWithOllama, prepareGameOllamaParallel, reportRefinementGpu, type OllamaOutput } from "./gameOllama";
 import { gameTaskPrompt, type GamePromptScene } from "./gamePrompts";
@@ -190,6 +189,12 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
   if (step === "imageTranslate" && !model && !engines.length) throw new Error("请先启用可用的图片翻译引擎");
   const pool = engines.length ? createUnityEnginePool(engines, signal, request, { timingScope: scope }) : null;
   let processed = 0, failed = 0, skipped = 0;
+  const languageSkip = (text: string) => {
+    if (labeledInputs) return "";
+    if (skipTarget && gameImageAlreadyTarget(text, target)) return "按目标语言规则跳过";
+    return gameImageMatchesSource(text, source) ? "" : "未匹配所选源语言";
+  };
+  let deliveredRegions = 0, expectedRegions = 0, filteredRegions = 0;
   try {
     if (workers.length && !model) {
       await workers[0].prepare();
@@ -201,7 +206,7 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
       reviewModel: step === "review" ? model : undefined,
       reviewPrompt: prompts.review || "builtin:review",
       review: step === "review" && model ? (image, region) => reviewGameImageTranslation(settings, model, image, region, target, signal, prompts, report) : undefined,
-      includeRegion: labeledInputs ? undefined : text => gameTextMatchesSource(text,source) && (!skipTarget || !gameTextNeedsNoTranslation(text,target)),
+      includeRegion: text => !languageSkip(text),
       recognize: (blob, stage, index = 0, image) => {
         if (!model) return measureGameAsync(scope, "ocrMs", () => recognizeLocalGameImage(blob,
           input => workers[workers[0].isGpu ? index % Math.min(2, workers.length) : index].recognize(input, stage), signal));
@@ -217,6 +222,12 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
       write: async () => ({ path: "benchmark", hash: "" }), validate: (source, translation) => gameImageTranslationProblem(source, translation, target),
       persist: async (_project, image) => {
         if (labeledInputs && (step === "imageTranslate" || step === "review")) translations.set(image.id, structuredClone(image.regions));
+        if (step === "imageTranslate") for (const region of image.regions) {
+          if (!region.selected) continue;
+          if (languageSkip(region.text)) { filteredRegions++; continue; }
+          expectedRegions++;
+          if (region.translation.trim() && !region.error) deliveredRegions++;
+        }
         if (record) {
           const failed = image.error || image.regions.some(region => region.selected && !!region.error);
           const category = failed ? "处理失败" : step === "recognize"
@@ -225,7 +236,7 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
           record(image.id,{ category, checked:image.selected, reason:image.error || (image.noTranslationNeeded ? "按语言或保留规则跳过" : undefined),
             status:failed ? "失败" : image.noTranslationNeeded && step !== "recognize" ? "跳过" : "完成",
             regions:image.regions.map(region => ({ box:[region.x0,region.y0,region.x1,region.y1],text:region.text,
-              translation:region.translation || undefined, reason:region.error || undefined })) });
+              translation:region.translation || undefined, reason:region.error || (step === "imageTranslate" && (region.selected ? languageSkip(region.text) : "未勾选")) || undefined })) });
         }
         processed++;
         if (image.error || image.regions.some(region => region.selected && !!region.error)) {
@@ -250,6 +261,6 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
     ? imageTranslationScore(inputSample.map(image => [labeledInputs.get(image.id)!.annotation, translations.get(image.id) ?? []] as const), source, target, skipTarget) : "";
   return { translated: processed - failed, failed,
     summary: step === "recognize" ? [scoring(),localization].filter(Boolean).join(" · ") || undefined
-      : [translationScore, skipped ? "按语言或保留规则跳过 " + skipped + " 张" : ""].filter(Boolean).join(" · ") || undefined };
+      : [translationScore, step === "imageTranslate" ? `应译区域交付 ${deliveredRegions}/${expectedRegions}，语言筛除 ${filteredRegions} 个` : "", skipped ? "按语言或保留规则跳过 " + skipped + " 张" : ""].filter(Boolean).join(" · ") || undefined };
 }
 

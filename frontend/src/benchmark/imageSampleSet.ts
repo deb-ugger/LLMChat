@@ -1,7 +1,8 @@
 import { readFileBytes } from "../localDocFile";
 import { sha256Hex } from "../fileFingerprint";
 import { mosaicBoxCoverage, type MosaicTruth } from "./mosaicScoreInputs";
-import { gameTextMatchesSource, gameTextNeedsNoTranslation } from "../gameDisplayText";
+import { gameTextMatchesSource } from "../gameDisplayText";
+import { gameImageAlreadyTarget, gameImageMatchesSource } from "../gameImageScreening";
 import type { ImageBenchmarkStep } from "../gameImageBenchmark";
 import type { MosaicBox } from "../gameMosaic";
 import type { MosaicBenchmarkStep } from "../gameMosaicBenchmark";
@@ -49,7 +50,8 @@ export function sampleTextMatchesScope(image: AnnotatedImage, source: string, ta
 function regionInScope(region: ExpectedText, source: string, target: string, skipTarget: boolean) {
   const text = region.text?.trim() || "";
   const language = region.language === "und" ? undefined : region.language;
-  return !region.keep && (!text || (gameTextMatchesSource(text,source,language) && (!skipTarget || !gameTextNeedsNoTranslation(text,target))));
+  const matches = language ? gameTextMatchesSource(text,source,language) : gameImageMatchesSource(text,source);
+  return !region.keep && (!text || (matches && (!skipTarget || !gameImageAlreadyTarget(text,target))));
 }
 
 function validBox(box: MosaicBox, { width, height }: SampleImage) {

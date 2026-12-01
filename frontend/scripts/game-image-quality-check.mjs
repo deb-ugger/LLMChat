@@ -45,6 +45,17 @@ async function translate(images, extra = {}, mode = "translate-only") {
   }, () => {}, 50, mode);
   return { result: await result.catch(error => error), calls, outcomes };
 }
+const incomplete = image("menu-region", "menu-hash");
+incomplete.regions.push({...incomplete.regions[0],text:"設定",x0:81,x1:160});
+const missing = await translate([incomplete], {translate: async text => text === "設定" ? "  " : "打开"});
+const savedPartial = missing.outcomes.at(-1);
+assert.equal(savedPartial.regions[0].translation,"打开");
+assert.match(savedPartial.regions[1].error,/未返回该区域的译文/);
+assert.ok(savedPartial.error);
+const retried = [];
+const recovered = await translate([savedPartial], {translate: async text => {retried.push(text);return "设置";}});
+assert.deepEqual(retried,["設定"]);
+assert.equal(recovered.outcomes.at(-1).regions[1].translation,"设置");
 assert.equal((await translate([image("menu", "a"), image("dialogue", "b")])).calls, 2,
   "different original images cannot share short-text translations");
 assert.equal((await translate([image("copy-a", "same"), image("copy-b", "same")])).calls, 2,
