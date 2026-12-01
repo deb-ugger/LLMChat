@@ -966,12 +966,18 @@ fn file_stat(path: String) -> Result<(u64, u64), String> {
 
 mod frontend_preview;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(mobile)]
+#[tauri::mobile_entry_point]
 pub fn run() {
+    run_with_context(|| tauri::generate_context!())
+}
+
+// The desktop binary owns the embedded pages, so a frontend edit can reuse this library.
+pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
     if let Some(code) = style_redraw::run_detection_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| { let _ = runtime_log("rust-panic", &info.to_string()); previous_hook(info); }));
-    let mut context = tauri::generate_context!();
+    let mut context = create_context();
     if let Some(root) = std::env::var_os("LLMCHAT_FRONTEND_PREVIEW") {
         let assets = frontend_preview::PreviewAssets::open(std::path::Path::new(&root))
             .expect("failed to open the frontend preview");
