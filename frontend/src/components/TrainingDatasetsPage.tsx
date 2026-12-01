@@ -28,6 +28,25 @@ const partFilters = ["male_external", "female_external"] as const;
 type Filter = DatasetVerdict | "all" | typeof partFilters[number];
 const layoutKey = "llmchat-training-dataset-image-layout";
 
+type LabelChanges<T> = [string,T | undefined][];
+function previousValues<T>(before:Record<string,T>, after:Record<string,T>):LabelChanges<T> {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(key => before[key] !== after[key]).map(key => [key,before[key]]);
+}
+function restoreValues<T>(current:Record<string,T>, changes:LabelChanges<T>) {
+  const restored = {...current};
+  for (const [key,value] of changes) {
+    if (value === undefined) delete restored[key]; else restored[key] = value;
+  }
+  return restored;
+}
+function labelHistory(before:TrainingDataset, after:TrainingDataset) {
+  return {path:before.reference.path,
+    samples:previousValues(before.data.annotations.samples, after.data.annotations.samples),
+    parts:previousValues(before.parts, after.parts)};
+}
+type LabelHistory = ReturnType<typeof labelHistory>;
+
 function maskCount(dataset: TrainingDataset) {
   return dataset.data.images.reduce((sum, image) => sum + (image.annotation.mosaic?.boxes?.length ?? 0), 0);
 }
@@ -57,12 +76,12 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   const unsavedMasks = useRef(new Map<string, DatasetMask[]>());
   const [pendingMaskWrites, setPendingMaskWrites] = useState(0);
   const [confirmingSave, setConfirmingSave] = useState(false);
-  const maskWriteCount = useRef(0), undoRef = useRef<TrainingDataset[]>([]);
+  const maskWriteCount = useRef(0), undoRef = useRef<LabelHistory[]>([]);
   function setCurrentDataset(value: TrainingDataset | undefined) { datasetRef.current = value; setDataset(value); }
-  const redoRef = useRef<TrainingDataset[]>([]);
-  const [redoHistory, setRedoHistory] = useState<TrainingDataset[]>([]);
-  function updateRedoHistory(value: TrainingDataset[]) { redoRef.current = value; setRedoHistory(value); }
-  function updateUndoHistory(value: TrainingDataset[] | ((previous: TrainingDataset[]) => TrainingDataset[]), resetRedo = true) {
+  const redoRef = useRef<LabelHistory[]>([]);
+  const [redoHistory, setRedoHistory] = useState<LabelHistory[]>([]);
+  function updateRedoHistory(value: LabelHistory[]) { redoRef.current = value; setRedoHistory(value); }
+  function updateUndoHistory(value: LabelHistory[] | ((previous: LabelHistory[]) => LabelHistory[]), resetRedo = true) {
     if (resetRedo) updateRedoHistory([]);
     undoRef.current = typeof value === "function" ? value(undoRef.current) : value; setUndoHistory(undoRef.current);
   }
@@ -87,7 +106,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [maskWriteFailed, setMaskWriteFailed] = useState(false);
-  const [undoHistory, setUndoHistory] = useState<TrainingDataset[]>([]);
+  const [undoHistory, setUndoHistory] = useState<LabelHistory[]>([]);
   const busyRef = useRef(false);
   const importInput = useRef<HTMLInputElement>(null);
   const desktop = isTauri();
@@ -158,7 +177,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     setError("");
     void operation().then(next => {
       if (!next) return;
-      if (undoable && dataset) updateUndoHistory(history => [...history.slice(-99), dataset]);
+      if (undoable && dataset) updateUndoHistory(history => [...history.slice(-99), labelHistory(dataset,next)]);
       apply(next, select);
     })
       .catch(error => setError(String(error).replace(/^Error: /, "")))
@@ -294,8 +313,9 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     const write = maskWrites.current.catch(() => {}).then(async () => {
       const current = datasetRef.current;
       if (!current || current.reference.path !== owner) throw new Error("数据集已切换，未写入其他工程");
+      if (unsavedMasks.current.get(hash) !== pendingMasks) return;
       const next = await saveDatasetMasks(current, hash, pendingMasks, writer);
-      updateUndoHistory(history => [...history.slice(-99), current]);
+      updateUndoHistory(history => [...history.slice(-99), labelHistory(current,next)]);
       apply(next, false); setError("");
       if (unsavedMasks.current.get(hash) === pendingMasks) unsavedMasks.current.delete(hash);
     });
@@ -315,9 +335,9 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     run("正在撤销标注…", async () => {
       await maskWrites.current.catch(() => {});
       const current = datasetRef.current, previous = undoRef.current.at(-1);
-      if (!current || !previous || previous.reference.path !== current.reference.path) return;
-      const restored = await saveDatasetLabels(current, previous.data.annotations.samples, previous.parts, writer);
-      updateRedoHistory([...redoRef.current.slice(-99), current]);
+      if (!current || !previous || previous.path !== current.reference.path) return;
+      const restored = await saveDatasetLabels(current, restoreValues(current.data.annotations.samples, previous.samples), restoreValues(current.parts, previous.parts), writer);
+      updateRedoHistory([...redoRef.current.slice(-99), labelHistory(current,restored)]);
       updateUndoHistory(history => history.slice(0, -1), false); return restored;
     }, false);
   }
@@ -327,9 +347,9 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     run("正在重做标注…", async () => {
       await maskWrites.current.catch(() => {});
       const current = datasetRef.current, next = redoRef.current.at(-1);
-      if (!current || !next || next.reference.path !== current.reference.path) return;
-      const restored = await saveDatasetLabels(current, next.data.annotations.samples, next.parts, writer);
-      updateUndoHistory(history => [...history.slice(-99), current], false);
+      if (!current || !next || next.path !== current.reference.path) return;
+      const restored = await saveDatasetLabels(current, restoreValues(current.data.annotations.samples, next.samples), restoreValues(current.parts, next.parts), writer);
+      updateUndoHistory(history => [...history.slice(-99), labelHistory(current,restored)], false);
       updateRedoHistory(redoRef.current.slice(0, -1)); return restored;
     }, false);
   }
