@@ -27,9 +27,10 @@ export function editGameScene(project: GameSceneProject, scene: GameSceneTransla
   const parent = project.entries.find(entry => entry.source === scene.source);
   if (!parent) throw new Error("场景原文不属于当前工程");
   const records = new Map((project.sceneTranslations || []).map(value => [value.target + ":" + gameSceneKey(value), value]));
+  const inheritedError = gameEntrySceneTranslations(project, parent, scene.target).length ? "" : parent.error;
   for (const { location } of gameEntrySceneLocations(project, parent)) {
     const key = scene.target + ":" + gameSceneKey(location);
-    if (!records.has(key)) records.set(key, { ...location, target: scene.target, source: parent.source, translation: parent.translation, error: parent.error, contextKnown: false });
+    if (!records.has(key)) records.set(key, { ...location, target: scene.target, source: parent.source, translation: parent.translation, error: inheritedError, contextKnown: false });
   }
   records.set(scene.target + ":" + gameSceneKey(scene), scene);
   const scenes = [...records.values()], variants = scenes.filter(value => value.source === parent.source && value.target === scene.target);
@@ -55,7 +56,7 @@ export function createGameScenePlan(project: GameSceneProject, selected: GameSem
     const variants = locations.map(({ position, location }) => {
       const record = saved.get(gameSceneKey(location));
       const value: GameSemanticEntry = { ...entry, id: `${entry.id}@${position.page}:${position.line}`, dialoguePosition: position, dialoguePositions: undefined,
-        translation: record?.translation ?? entry.translation, error: record?.error ?? entry.error,
+        translation: record?.translation ?? entry.translation, error: record?.error ?? (saved.size ? "" : entry.error),
         translationTarget: record?.target ?? entry.translationTarget, semanticReview: record?.semanticReview, sceneContextPending: !record?.contextKnown };
       bindings.set(value.id, { parent: entry, location, initiallyTranslated: !!value.translation.trim() });
       return value;

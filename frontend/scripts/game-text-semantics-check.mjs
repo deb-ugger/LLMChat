@@ -31,13 +31,51 @@ const result = await review.reviewGameText(rows, { target: "zh-CN", terms: [], s
   request: async items => { requests++; assert.equal(items.length, 4, "only risk entries go to review"); return items.map(({id,entry}) => ({id,verdict:entry.id === "2" ? "uncertain" : "revise",reason:"核对当前原文",translation:entry.id === "1" ? String.raw`\P[1]打开了书。` : entry.id === "3" ? "魔力增加了50。" : "不可以"})); },
   validate: project.gameTextProblem, persist: async () => { persisted++; },
 });
-assert.deepEqual(result, {total:4,changed:3,unresolved:1}); assert.equal(requests,1); assert.equal(persisted,4);
+assert.deepEqual(result, {total:4,changed:3,unresolved:1}); assert.equal(requests,1); assert.equal(persisted,1);
 assert.equal(rows[1].translation,"看见了我。"); assert.equal(rows[1].semanticReview.state,"uncertain");
 assert.equal(rows[0].semanticReview.previous,String.raw`\P[1]她打开了书。`);
 assert.equal(semantics.outstandingGameSemanticIssues(rows[0],"zh-CN").length,0);
 const malformed = row("bad", "こちらを見た。", "看见了我。");
 await review.reviewGameText([malformed], { target:"zh-CN", terms:[], signal:new AbortController().signal, request:async()=>[{id:8,verdict:"keep",reason:"ok"}],validate:project.gameTextProblem,persist:async()=>{} });
 assert.equal(malformed.translation,"看见了我。"); assert.equal(malformed.semanticReview.state,"failed");
+const mixed = Array.from({length:5}, (_,i) => row(String(i),"こちらを見た。","看见了我。"));
+const saved = [], attempts = [], counts = [];
+await review.reviewGameText(mixed, {target:"zh-CN",terms:[],signal:new AbortController().signal,
+  request:async items=>{
+    attempts.push(items.map(x=>x.entry.id));
+    if(attempts.length===2){ assert.deepEqual(saved,[["0","2"]]); throw Error("TIMEOUT"); }
+    const replies=items.map(x=>({id:x.id,verdict:"keep",reason:"上下文已核对"}));
+    return attempts.length===1?[replies[0],replies[1],replies[1],replies[2]]:replies;
+  },validate:project.gameTextProblem,persist:async entries=>{saved.push(entries.map(x=>x.id));},
+  progress:(n,total,detail)=>{counts.push([n,total,detail]);}});
+assert.deepEqual(attempts,[["0","1","2","3"],["1","3"],["4"]]);
+assert.deepEqual(saved,[["0","2"],["1","3"],["4"]]);
+assert.deepEqual(mixed.map(x=>x.semanticReview.state),["checked","failed","checked","failed","checked"]);
+assert.equal(counts.at(-1)[0],3);assert.match(counts.at(-1)[2],/已保存 5\/5 条，待确认 2 条/);
+const stop=new AbortController(), committed=[];
+await assert.rejects(review.reviewGameText(Array.from({length:5},(_,i)=>row(String(i),"こちらを見た。","看见了我。")),{
+  target:"zh-CN",terms:[],signal:stop.signal,request:async items=>{
+    if(committed.length)stop.abort();return items.map(x=>({id:x.id,verdict:"keep",reason:"核对"}));
+  },validate:project.gameTextProblem,persist:async items=>{committed.push(...items.map(x=>x.id));}}),/abort/i);
+assert.deepEqual(committed,["0","1","2","3"]);
+let timeouts=0, savedTimeouts=0;
+await assert.rejects(review.reviewGameText(Array.from({length:12},(_,i)=>row(String(i),"こちらを見た。","看见了我。")),{
+  target:"zh-CN",terms:[],signal:new AbortController().signal,request:async()=>{timeouts++;throw Error("TIMEOUT");},
+  persist:async items=>{savedTimeouts+=items.length;},validate:project.gameTextProblem}),/剩余 4 条尚未请求/);
+assert.equal(timeouts,2);assert.equal(savedTimeouts,8);
+const limited = JSON.parse(review.gameTextReviewPrompt("规则","zh-CN",
+  [{id:0,entry:row("s","青風港に着いた。","港口到了。"),issues:[]}],
+  [{src:"青風港",dst:"青岚港"},{src:"薬草",dst:"药草"}],
+  ()=>[{source:"背景".repeat(1000),translation:""},{source:"说话人：旅人",translation:""}],()=>"").split("\n").slice(1).join("\n"));
+assert.deepEqual(limited.glossary,[{src:"青風港",dst:"青岚港"}]);
+assert.deepEqual(limited.entries[0].context,[{source:"说话人：旅人",translation:""}]);
+const termRow=row("term","青風港に着いた。","到港了。");
+await review.reviewGameText([termRow],{target:"zh-CN",terms:[{src:"青風港",dst:"青岚港",target:"zh-CN"}],
+  signal:new AbortController().signal,request:async()=>[{id:0,verdict:"revise",translation:"到达港口。",reason:"确认"}],
+  validate:project.gameTextProblem,persist:async()=>{}});
+assert.equal(termRow.semanticReview.state,"failed");assert.equal(termRow.translation,"到港了。");
+assert.ok(semantics.gameTextSemanticIssues({...termRow,translation:"抵达青岚港青岚港。"},"zh-CN",
+  [{src:"青風港",dst:"青岚港",target:"zh-CN"}]).some(issue=>issue.code==="term" && issue.detail.includes("重复")));
 const broken = row("control", String.raw`\P[1]は見た。`, String.raw`\P[1]她看见了。`);
 await review.reviewGameText([broken], {target:"zh-CN",terms:[],signal:new AbortController().signal,request:async()=>[{id:0,verdict:"revise",reason:"修订",translation:"看见了。"}],validate:project.gameTextProblem,persist:async()=>{}});
 assert.equal(broken.translation,String.raw`\P[1]她看见了。`); assert.equal(broken.semanticReview.state,"failed");

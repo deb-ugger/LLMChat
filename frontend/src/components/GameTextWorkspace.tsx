@@ -51,7 +51,7 @@ import { GameProjectGlossary } from "./GameProjectGlossary";
 import { GameTextEntryEditor } from "./GameTextEntryEditor";
 import { createGameScenePlan, editGameScene, type GameSceneTranslation } from "../gameTextScenes";
 import { outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
-import { reviewGameText } from "../gameTextReview";
+import { gameTextReviewPrompt, reviewGameText } from "../gameTextReview";
 import { gameSystemMessageContext, semanticGameParameter } from "../gameTextParameters";
 import { requestGameModelJson } from "../gameModelRequest";
 
@@ -625,6 +625,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           if (term) { entry.translation = term.dst; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined; }
         }
         const partialValues = new Map(next.entries.filter(entry => gameTextImportPartial(entry)).map(entry => [entry.source, entry.translation]));
+        const validateTranslation = (source: string, translation: string) => partialValues.get(source) === translation ? "仍有未替换的导入原文" : gameTextProblem(source, translation);
         await translateUnitySession(taskEntries, new Map(), { onQueue: value => { queue.current = value; }, signal: abort.signal, concurrency: options.kind === "engine" ? Math.max(1, pool!.concurrency) : options.kind === "local" || [options.model || general.model, options.nameModel, options.dialogueModel].some(model => model && loadLocalModelProfiles()[model]) ? 8 : 16, references: taskEntries,
           translate: (text, entry) => {
             const systemTranslation = translateRpgSystemMessage(entry, options.target);
@@ -636,16 +637,18 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           timingScope: promptState.scope + ":text", requestGroup,
           key: gameDialogueReuseKey, targetLanguage: options.target, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues),
           retainDraft: wrapMode === "natural",
-          validate: (source, translation) => partialValues.get(source) === translation ? "仍有未替换的导入原文" : gameTextProblem(source, translation), persist: checkpoint,
+          validate: validateTranslation, persist: checkpoint,
           progress: reportProgress,
         });
         if (options.kind !== "engine" && !abort.signal.aborted) {
           const reviewer = options.reviewModel || options.nameModel || options.model;
           const candidates = options.semanticReview === false ? taskEntries.filter(entry => entry.sceneContextPending) : taskEntries;
           const result = await reviewGameText(candidates, { target: options.target, terms: next.glossary || [], signal: abort.signal, includeFailures: true,
-            request: items => requestGameModelJson(general, reviewer, gameTaskPrompt("textReview", promptState.selection, { source: sourceFilter, target: options.target }) + "\n" + JSON.stringify({ target: options.target, glossary, entries: items.map(({ id, entry, issues }) => ({ id, source: entry.source, translation: entry.translation, issues,
-              context: contextForEntry(entry), parameters: [gameSystemMessageContext(entry.rpgSystemMessage), ...[...entry.source.matchAll(gameFormatTokens())].map(match => `${match[0]}：${semanticGameParameter(match[0])}`)].filter(Boolean) })) }), abort.signal, undefined, "game-text", errors.status, { selection: promptState.selection, role: "textReview" }),
-            validate: gameTextProblem, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined, persist: checkpoint,
+            buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", promptState.selection, { source: sourceFilter, target: options.target }),
+              options.target, items, glossary, contextForEntry, entry => [gameSystemMessageContext(entry.rpgSystemMessage),
+                ...new Set([...entry.source.matchAll(gameFormatTokens())].map(match => `${match[0]}：${semanticGameParameter(match[0])}`))].filter(Boolean)),
+            request: (_items, prompt) => requestGameModelJson(general, reviewer, prompt, abort.signal, undefined, "game-text", errors.status, { selection: promptState.selection, role: "textReview" }),
+            validate: validateTranslation, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined, persist: checkpoint,
             progress: (completed, total, detail) => { setProgress({ completed, total, detail }); publish({ ...next, entries: [...next.entries] }); },
           });
           if (result.unresolved) report(`语义复核：已修订 ${result.changed} 条，${result.unresolved} 条待确认，原译文已保留`, "warning");

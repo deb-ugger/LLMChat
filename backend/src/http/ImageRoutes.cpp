@@ -106,6 +106,16 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             request.proxyMode = body.value("localModel", false) ? "direct" : cfg.proxyMode; request.httpProxy = cfg.httpProxy;
             const auto prompt = body.at("prompt").get<std::string>(), image = body.value("image", "");
             const bool imageClassification = !image.empty() && body.value("imageClassification", false);
+            if (textReview && request.nativeOllama && image.empty()) {
+                if (request.model == "qwen3.5" || request.model.starts_with("qwen3.5:"))
+                    request.options["reasoning_effort"] = "none";
+                request.options["format"] = json::parse(R"schema({
+                    "type":"array","items":{"type":"object","required":["id","verdict","reason"],
+                    "additionalProperties":false,"properties":{"id":{"type":"integer","minimum":0},
+                    "verdict":{"enum":["keep","revise","uncertain"]},"reason":{"type":"string","minLength":1},
+                    "translation":{"type":"string"}}}
+                })schema");
+            }
             if (imageClassification) {
                 request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 256) : 256;
                 request.options["temperature"] = 0;

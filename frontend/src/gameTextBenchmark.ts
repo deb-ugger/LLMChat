@@ -25,7 +25,7 @@ import type { UnityEntry, UnityProgress } from "./unityOffline";
 import type { JasnaConfig, JasnaOptions } from "./jasna";
 import { mergeGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { createGameScenePlan } from "./gameTextScenes";
-import { reviewGameText } from "./gameTextReview";
+import { gameTextReviewPrompt, reviewGameText } from "./gameTextReview";
 import { requestGameModelJson } from "./gameModelRequest";
 import { gameSystemMessageContext } from "./gameTextParameters";
 import { ollamaRequestContext } from "./ollamaContext";
@@ -229,7 +229,9 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     if (!pool && config.semanticReview !== false) {
       const reviewStarted = performance.now();
       pendingReview = (await reviewGameText(rows, { target: config.target, terms: config.glossary || [], signal, includeFailures: true,
-      request: items => requestGameModelJson(settings, config.reviewModel || models.names.model || models.text.model || "", gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}) + "\n" + JSON.stringify({ glossary, entries: items.map(({id,entry,issues}) => ({id,source:entry.source,translation:entry.translation,issues,context:context(entry),parameters:gameSystemMessageContext(entry.rpgSystemMessage)})) }), signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview" }),
+      buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
+        config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
+      request: (_items, prompt) => requestGameModelJson(settings, config.reviewModel || models.names.model || models.text.model || "", prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview" }),
       validate: gameTextProblem, format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? wrapGameTextToSource : undefined,
       persist: async changes => { plan.merge(changes); }, progress: (completed,total,detail) => progress({ completed,total,detail }),
       })).unresolved;

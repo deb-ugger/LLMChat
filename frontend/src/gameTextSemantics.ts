@@ -1,6 +1,6 @@
 import type { UnityEntry } from "./unityOffline";
 import type { GameProjectTerm } from "./gameProjectGlossary";
-import { gameFormatTokens } from "./gameDisplayText";
+import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
 
 export type GameSemanticIssue = { code: string; detail: string };
 export type GameSemanticReview = { translation: string; target: string; state: "checked" | "changed" | "uncertain" | "failed"; reason: string; previous?: string; issues: GameSemanticIssue[] };
@@ -20,8 +20,11 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   const source = entry.source.replace(gameFormatTokens(), ""), text = entry.translation.replace(gameFormatTokens(), "");
   const issues: GameSemanticIssue[] = [];
   for (const term of terms) {
-    if (term.target === target && (entry.source.trim() === term.src || term.src.length >= 2 && entry.source.includes(term.src)) && !entry.translation.includes(term.dst))
+    if (term.target !== target || !(entry.source.trim() === term.src || term.src.length >= 2 && entry.source.includes(term.src))) continue;
+    if (!entry.translation.includes(term.dst))
       issues.push({ code: "term", detail: `正式词表要求「${term.src}」使用「${term.dst}」` });
+    else if (gameTermRepeated(entry.source, entry.translation, term.src, term.dst))
+      issues.push({ code: "term", detail: `译文重复了术语「${term.dst}」` });
   }
   if (entry.sceneContextPending) issues.push({ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" });
   if (!target.startsWith("zh")) return issues;

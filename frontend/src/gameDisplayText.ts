@@ -193,6 +193,11 @@ function restoreModelFormatting(input: string, output: string) {
   return value;
 }
 
+export function gameTermRepeated(source: string, translation: string, from: string, to: string) {
+  return to.length >= 2 && source.includes(from) && !source.includes(from + from) &&
+    !source.includes(to + to) && translation.includes(to + to);
+}
+
 /** Keep the whole body and speaker together instead of translating tag-separated fragments. */
 export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true) {
   const confirmed = terms.get(source.trim());
@@ -284,8 +289,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
     const residue = gameJapaneseTextIssue(source, value, target);
     if (residue) return residue;
     if (preserveDialogueLines && JSON.stringify(value.match(/\r\n|\r|\n/g)) !== JSON.stringify(source.match(/\r\n|\r|\n/g))) return "译文改变了对白的换行或空行";
-    const duplicated = [...appliedTerms].find(([from, to]) => to.length >= 2 && source.includes(from) &&
-      !source.includes(from + from) && !source.includes(to + to) && value.includes(to + to));
+    const duplicated = [...appliedTerms].find(([from, to]) => gameTermRepeated(source, value, from, to));
     return duplicated ? `译文重复了术语「${duplicated[1]}」` : "";
   };
   const problemWith = (value: string) => unityTranslationProblem(withoutGameSpeakerNames(source), withoutGameSpeakerNames(value)) ||
