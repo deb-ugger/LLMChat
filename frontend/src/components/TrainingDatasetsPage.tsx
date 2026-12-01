@@ -563,16 +563,18 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
           <button type="button" className="unity-btn training-dataset-list-toggle" aria-controls={id + "-image-list"}
             aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>列表</button>
           <div className="training-dataset-command-primary">
-            <button type="button" className="unity-btn training-dataset-picker-trigger" popoverTarget={id + "-catalog"} disabled={blocked}
-              onClick={event => { positionWindowPopover(event.currentTarget, datasetPicker.current); loadCatalogCounts(); }}
-              onContextMenu={event => { if (dataset) openDatasetMenu(event, dataset.reference); }}>
-              <span className="training-dataset-name" title={dataset?.reference.title}>{dataset ? dataset.reference.title : "选择数据集"}</span>
-              {dataset && <DatasetCounts images={dataset.reference.count} masks={maskCounts[dataset.reference.path]} />}
-              <span aria-hidden="true">▾</span>
-            </button>
-            <button type="button" className="unity-btn training-dataset-ops-trigger" disabled={blocked}
-              data-tooltip="导入、副本、打开文件夹、重命名与删除等数据集操作"
-              onClick={event => openDatasetOpsMenu(event)}>数据集操作 ▾</button>
+            <div className="training-dataset-dataset-compound">
+              <button type="button" className="unity-btn training-dataset-picker-trigger" popoverTarget={id + "-catalog"} disabled={blocked}
+                onClick={event => { positionWindowPopover(event.currentTarget, datasetPicker.current); loadCatalogCounts(); }}
+                onContextMenu={event => { if (dataset) openDatasetMenu(event, dataset.reference); }}>
+                <span className="training-dataset-name" title={dataset?.reference.title}>{dataset ? dataset.reference.title : "选择数据集"}</span>
+                {dataset && <DatasetCounts images={dataset.reference.count} masks={maskCounts[dataset.reference.path]} />}
+                <span aria-hidden="true">▾</span>
+              </button>
+              <button type="button" className="unity-btn training-dataset-ops-trigger" disabled={blocked}
+                data-tooltip="导入、修改与新建数据集"
+                onClick={event => openDatasetOpsMenu(event)}>操作 ▾</button>
+            </div>
           </div>
           <div ref={datasetPicker} id={id + "-catalog"} popover="auto" className="training-dataset-catalog" aria-label="选择数据集">
             {catalog.map(reference => <button key={reference.path} type="button" className="training-dataset-catalog-item"
@@ -658,25 +660,8 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
         divider={<button {...listSplit.dividerProps} aria-controls={id + "-image-list"} />}
         list={<>
           <header className="training-dataset-list-head">
-            <div className="training-dataset-list-head-row training-dataset-list-head-row-pagination">
-            <nav className="training-dataset-pagination training-dataset-list-nav" aria-label="数据集分页">
-              <select className="unity-btn" aria-label="每页图片数量" disabled={blocked} value={pageSize} onChange={event => {
-                setPageSize(Number(event.target.value)); setPage(0); setFocusedId("");
-              }}>{pageSizes.map(size => <option value={size} key={size}>每页 {size}</option>)}</select>
-              <button type="button" className="unity-btn" disabled={blocked || currentPage === 0} aria-label="上一页"
-                onClick={() => navigateImage((currentPage - 1) * pageSize, "list")}>‹</button>
-              <label className="training-dataset-page-jump">
-                第<input type="text" inputMode="numeric" className="unity-btn training-dataset-page-input" aria-label="页码"
-                  disabled={blocked || !images.length} value={pageJump}
-                  onChange={event => setPageJump(event.target.value.replace(/\D/g, ""))}
-                  onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); jumpToPage(pageJump); } }}
-                  onBlur={() => jumpToPage(pageJump)} />/ {pages || 1} 页
-              </label>
-              <button type="button" className="unity-btn" disabled={blocked || currentPage + 1 >= pages} aria-label="下一页"
-                onClick={() => navigateImage((currentPage + 1) * pageSize, "list")}>›</button>
-            </nav>
-            </div>
             <div className="training-dataset-list-head-row training-dataset-list-head-row-actions">
+            <h3 className="training-dataset-list-title">图片列表</h3>
             <div className="training-dataset-pagination training-dataset-list-batch" aria-label="批量选择">
               <button type="button" className="unity-btn" disabled={blocked || !visible.length} onClick={() => {
                 setSelectedIds(new Set(visible.map(image => image.id)));
@@ -724,6 +709,26 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
               </li>;
             })}
           </ul>
+          <footer className="training-dataset-list-footer">
+            <nav className="training-dataset-pagination training-dataset-list-footer-nav" aria-label="数据集分页">
+              <select className="unity-btn training-dataset-page-size" aria-label="每页图片数量" disabled={blocked} value={pageSize} onChange={event => {
+                setPageSize(Number(event.target.value)); setPage(0); setFocusedId("");
+              }}>{pageSizes.map(size => <option value={size} key={size}>每页 {size}</option>)}</select>
+              <div className="training-dataset-page-controls">
+                <button type="button" className="unity-btn" disabled={blocked || currentPage === 0} aria-label="上一页"
+                  onClick={() => navigateImage((currentPage - 1) * pageSize, "list")}>‹</button>
+                <label className="training-dataset-page-jump">
+                  第<input type="text" inputMode="numeric" className="unity-btn training-dataset-page-input" aria-label="页码"
+                    disabled={blocked || !images.length} value={pageJump}
+                    onChange={event => setPageJump(event.target.value.replace(/\D/g, ""))}
+                    onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); jumpToPage(pageJump); } }}
+                    onBlur={() => jumpToPage(pageJump)} />/ {pages || 1} 页
+                </label>
+                <button type="button" className="unity-btn" disabled={blocked || currentPage + 1 >= pages} aria-label="下一页"
+                  onClick={() => navigateImage((currentPage + 1) * pageSize, "list")}>›</button>
+              </div>
+            </nav>
+          </footer>
         </>}>
         <div className="training-dataset-detail">
           {focused && dataset ? <TrainingDatasetImage key={dataset.reference.path + ":" + focused.id}
