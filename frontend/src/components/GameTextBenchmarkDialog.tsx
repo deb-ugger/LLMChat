@@ -16,7 +16,7 @@ import { benchmarkRoundChanges } from "../benchmark/benchmarkRoundPlan";
 import { readImageBenchmarkDetails, type ImageBenchmarkDetails } from "../benchmark/imageBenchmarkHistory";
 import { scoreMosaicComparisonRuns } from "../benchmark/benchmarkMosaicReport";
 import { mosaicStatusLabels } from "../gameMosaicStatus";
-import { readJasnaTaskConfigs, readMosaicTaskPlan } from "../benchmark/benchmarkTaskPlan";
+import { readJasnaTaskConfigs, readMosaicTaskPlan, readTextTaskPlan } from "../benchmark/benchmarkTaskPlan";
 import { openBenchmarkReview, pickRunReference, runReferenceKey } from "../gameAuxWindows";
 import { formalHistoryResults, formalRecordProject, formalRecordStep } from "../benchmark/formalRunHistory";
 import { ImageSampleSetBrowser } from "./ImageSampleSetBrowser";
@@ -439,6 +439,7 @@ function BenchmarkQueueDetails({ progress, position, unit }: { progress: NonNull
 
 function BenchmarkRunMeasurements({ result, formal }: { result: BenchmarkResult; formal: boolean }) {
   const { performance, unobservedModels } = result;
+  const textTiming = performance.benchmark?.textTiming as { termsMs: number; bodyMs: number; bodyPassed: number; reviewMs?: number } | undefined;
   const summaryRows: BenchmarkDetailRow[] = [];
   const otherSummary: string[] = [];
   for (const phrase of result.summary?.split(" · ") ?? []) {
@@ -448,6 +449,13 @@ function BenchmarkRunMeasurements({ result, formal }: { result: BenchmarkResult;
   }
   return <>
     <BenchmarkDetailRows fixedLabels rows={[
+      ...(textTiming ? [
+        { label: "术语准备", value: benchmarkSeconds(textTiming.termsMs) },
+        { label: "正文翻译", value: benchmarkSeconds(textTiming.bodyMs) },
+        { label: "正文校验通过", value: textTiming.bodyPassed + "/" + result.selected + " 条" },
+        { label: "正文通过速度", value: textTiming.bodyMs > 0 ? (textTiming.bodyPassed * 60000 / textTiming.bodyMs).toFixed(1) + " 条/分钟" : undefined },
+        { label: "语义复核", value: benchmarkSeconds(textTiming.reviewMs) ?? "未执行" },
+      ] : []),
       { label: "检测推理", value: benchmarkSeconds(performance.wallTiming?.detectorMs) },
       { label: "本地 OCR", value: benchmarkSeconds(performance.wallTiming?.ocrMs) },
       { label: "结果复用", value: performance.cacheHits === undefined ? undefined : performance.cacheHits + " 次" },
@@ -1363,7 +1371,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
      const inputSet = typeof metadata?.sampleSetPath === "string" ? metadata.sampleSetPath : undefined;
      const config = metadata?.config as BenchmarkConfig | undefined;
      const sampleUnit = taskStep === "screen" || taskStep === "translate" ? "条" : "张";
-     const sampleScope = inputSet ? filename(inputSet.replace(/[\\/]manifest\.json$/i, "")) :
+     const sampleScope = metadata?.fixedTextSamples ? "配置单固定文本" : inputSet ? filename(inputSet.replace(/[\\/]manifest\.json$/i, "")) :
        taskStep === "jasna" ? "手动添加图片" :
        taskStep === "mosaicRefine" ? "工程初筛快照" :
        mosaicTask && config?.mosaic?.selection === "all" ? "工程全部可用图片" :
@@ -1552,7 +1560,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
   const taskTitleId = useId();
   const morePanel = useRef<HTMLDivElement>(null);
   async function importTaskPlan(file: File) {
-    if ((step !== "jasna" && !mosaicSetup) || draftReadOnly) return;
+    if ((step !== "translate" && step !== "jasna" && !mosaicSetup) || draftReadOnly) return;
     setAdding(true);
     try {
       const raw = await file.text();
@@ -1562,8 +1570,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
         setJasnaImport({ configs: imported, selection: readJasnaSampleSelection(raw) });
         return;
       }
-      const requests = readMosaicTaskPlan(raw, textScope, current, mosaicSetup!, models)
-        .map(request => ({ ...request, priority: false }));
+      const requests = step === "translate" ? readTextTaskPlan(raw, textScope, current, models)
+        : readMosaicTaskPlan(raw, textScope, current, mosaicSetup!, models).map(request => ({ ...request, priority: false }));
       await enqueue(requests);
       showAppNotice("已导入 " + requests.length + " 个测试任务");
     } catch (error) {
@@ -1700,7 +1708,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
           onClick={() => { morePanel.current?.hidePopover(); setBrowseSampleSet(true); }}>查看测试集</button>}
         {step === "translate" && <button type="button" className="unity-btn" disabled={checking || !enabledConfigs.length}
           onClick={() => { morePanel.current?.hidePopover(); void inspect(); }}>检查样本</button>}
-        {(step === "jasna" || mosaicSetup) && <button type="button" className="unity-btn" disabled={draftReadOnly}
+        {(step === "translate" || step === "jasna" || mosaicSetup) && <button type="button" className="unity-btn" disabled={draftReadOnly}
           title={step === "jasna" ? "读取 Jasna 配置单，并选择保留或替换图片队列" : "读取 JSON 配置单，按文件顺序加入测试队列"} onClick={() => { morePanel.current?.hidePopover(); planFile.current?.click(); }}>导入配置单</button>}
         {mosaicStep === "mosaicRefine" && <button type="button" className="unity-btn"
           disabled={draftReadOnly || !validRounds || !mosaicSetup}

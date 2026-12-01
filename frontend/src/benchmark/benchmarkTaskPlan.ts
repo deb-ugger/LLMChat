@@ -17,6 +17,37 @@ export function readJasnaTaskConfigs(raw: string, current: BenchmarkInput["curre
   }));
 }
 
+export function readTextTaskPlan(raw: string, scope: string, current: BenchmarkInput["current"],
+  configuredModels: readonly string[]): BenchmarkRequest[] {
+  const file = JSON.parse(raw) as { kind?: string; version?: number; samples?: unknown[];
+    tasks?: { name?: string; model?: string; lanes?: number; rounds?: number; ollama?: boolean }[] } | null;
+  if (file?.kind !== "llmchat-text-test-plan" || file.version !== 1 ||
+    !Array.isArray(file.tasks) || !file.tasks.length || file.tasks.length > 24)
+    throw new Error("正文测试配置单须为版本 1，并包含 1 至 24 个任务");
+  const samples = file.samples;
+  if (samples !== undefined && (!Array.isArray(samples) || !samples.length || samples.length > 1000 ||
+    samples.some(sample => typeof sample !== "string" || !sample.trim() || sample.length > 2000)))
+    throw new Error("固定样本须包含 1 至 1000 条非空文本，每条最多 2000 字符");
+  const { modelIds: _ids, mosaic: _mosaic, jasna: _jasna, ...defaults } = current;
+  return file.tasks.map((task, index) => {
+    const lanes = task?.lanes ?? 1, rounds = task?.rounds ?? 1;
+    if (!task || typeof task.name !== "string" || !task.name.trim() ||
+      typeof task.model !== "string" || !task.model.trim() ||
+      ![1, 2, 4].includes(lanes) || !Number.isInteger(rounds) || rounds < 1 || rounds > 100 ||
+      (task.ollama !== undefined && typeof task.ollama !== "boolean"))
+      throw new Error("第 " + (index + 1) + " 项的名称、模型、并发或轮次无效");
+    const model = task.model.trim();
+    if (!task.ollama && !configuredModels.includes(model)) throw new Error("配置单中的模型不可用：" + model);
+    const config: BenchmarkConfig = {
+      ...structuredClone(defaults), id: crypto.randomUUID(), label: task.name.trim(), enabled: true,
+      models: { text: { id: model, lanes }, dialogue: { id: "", lanes }, names: { id: "", lanes } },
+      localOllama: task.ollama, semanticReview: false, sceneAware: false,
+      ...(samples ? { source: "ja", target: "zh-CN", wrap: "keep" as const, includeContext: false, skipTarget: false, glossary: [] } : {}),
+    };
+    return { scope, step: "translate", configs: [config], rounds, textSamples: samples as string[] | undefined };
+  });
+}
+
 type Source = "dataset-all" | "project-initial-snapshot";
 type ConfigRow = {
   name?: string; detector?: "anime" | "grid"; lanes?: number;

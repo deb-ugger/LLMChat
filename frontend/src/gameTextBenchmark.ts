@@ -28,6 +28,7 @@ import { createGameScenePlan } from "./gameTextScenes";
 import { reviewGameText } from "./gameTextReview";
 import { requestGameModelJson } from "./gameModelRequest";
 import { gameSystemMessageContext } from "./gameTextParameters";
+import { ollamaRequestContext } from "./ollamaContext";
 import { outstandingGameSemanticIssues, type GameSemanticEntry } from "./gameTextSemantics";
 
 export const benchmarkRoles = ["text", "dialogue", "names"] as const;
@@ -40,7 +41,17 @@ export type BenchmarkConfig = {
   imageMode?: OcrMode; imageStrategy?: "staged" | "full"; localLanes?: number; imageConfidence?: number; engines?: UnityEngineChoice[];
   prompts: GamePromptSelection; wrap: GameWrapMode; includeContext: boolean; skipTarget: boolean;
   glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string;
+  localOllama?: boolean;
 };
+type TextBenchmarkTiming = { termsMs: number; bodyMs: number; bodyPassed: number; reviewMs?: number };
+
+function benchmarkOllamaConnection(model: string) {
+  const apiUrl = localStorage.getItem("llmchat-ollama-url") || "http://127.0.0.1:11434/v1/chat/completions";
+  const url = new URL(apiUrl);
+  if (url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || !ollamaRequestContext(apiUrl).ollamaNative)
+    throw new Error("Ollama 正文测试需要本机 Chat Completions 地址");
+  return { model, apiUrl, apiKey: "", localModel: true };
+}
 export type BenchmarkResult = {
   round: number; label: string; selected: number; translated: number; failed: number;
   status: "完成" | "失败" | "已中止" | "已暂停"; detail?: string; summary?: string; unobservedModels: string[]; performance: StepPerformance;
@@ -145,7 +156,7 @@ export function inspectBenchmarkSample(entries: UnityEntry[], configs: Benchmark
   }));
 }
 
-type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; selectedIds: ReadonlySet<string> };
+type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; selectedIds: ReadonlySet<string>; fixedTextSamples?: boolean };
 type Reporter = Parameters<typeof translateGameWithOllama>[3];
 
 async function runSample(config: BenchmarkConfig, workload: Workload, settings: Settings, scope: string,
@@ -165,9 +176,10 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   const profiles = loadLocalModelProfiles();
   const models = Object.fromEntries(benchmarkRoles.map(role => {
     const selected = config.models[role].id ? config.models[role] : config.models.text;
-    const resolved = buildUnityTranslateOptions(settings, "llm", config.source, config.target, selected.id, config.wrap !== "keep",
-      !!profiles[selected.id], gameTaskPrompt(role, config.prompts, {source:config.source,target:config.target}), config.wrap);
-    return [role, { ...resolved, glossary, llmConcurrency: selected.lanes, performanceScope: scope, performanceStep: "translate" }];
+    const ollama = config.localOllama ? benchmarkOllamaConnection(selected.id) : undefined;
+    const resolved = buildUnityTranslateOptions(ollama ?? settings, "llm", config.source, config.target, selected.id, config.wrap !== "keep",
+      !ollama && !!profiles[selected.id], gameTaskPrompt(role, config.prompts, {source:config.source,target:config.target}), config.wrap);
+    return [role, { ...resolved, ...ollama, glossary, llmConcurrency: selected.lanes, performanceScope: scope, performanceStep: "translate" }];
   })) as Record<Role, ReturnType<typeof buildUnityTranslateOptions>>;
   const enabledEngines = config.models.text.id ? [] : (config.engines || []).filter(engine => engine.enabled && engineReady(parseEngineKeys(settings.translateEngineKeys), engine.id));
   if (!config.models.text.id && !enabledEngines.length) throw new Error("请启用可用的文本翻译引擎");
@@ -193,12 +205,16 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       return result.translation;
     }, config.target, config.source, terms, config.skipTarget, !pool && role === "dialogue" && config.wrap !== "natural", !pool);
   };
+  const textTiming: TextBenchmarkTiming = { termsMs: 0, bodyMs: 0, bodyPassed: 0 };
   try {
+    const termsStarted = performance.now();
     const preparedTerms = await prepareGameTerms(rows, references, config.target, glossary,
       (name, dialogue) => request(name, undefined, dialogue), signal,
       (detail, completed, total) => progress({ detail, completed, total, textStage: "names", model: models.names.model }));
     terms = preparedTerms.terms;
     for (const entry of rows) { const term = glossary.find(term => term.src === entry.source.trim()); if (term) { entry.translation = term.dst; entry.translationTarget = config.target; entry.error = ""; } }
+    textTiming.termsMs = performance.now() - termsStarted;
+    const bodyStarted = performance.now();
     await translateUnitySession(rows, new Map(), {
       signal, references, key: gameDialogueReuseKey, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues), concurrency: pool ? Math.max(1, pool.concurrency) : Object.values(models).some(model => model.localModel) ? 8 : 16,
       timingScope: scope, requestGroup: pool ? undefined : localTextRequestGroup(models.text, models.dialogue), validate: gameTextProblem, persist: async () => {},
@@ -207,17 +223,24 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
         wrapGameTextToSource(source, translated) : undefined,
       preserveLayout: config.wrap === "natural" ? undefined : !pool ? isGameDialogue : config.wrap === "keep" ? gameTextHasSpeaker : undefined, progress,
     });
-    if (!pool && config.semanticReview !== false) pendingReview = (await reviewGameText(rows, { target: config.target, terms: config.glossary || [], signal, includeFailures: true,
+    textTiming.bodyMs = performance.now() - bodyStarted;
+    const bodyFailures = new Set(rows.filter(entry => entry.error || !entry.translation).map(entry => entry.source));
+    textTiming.bodyPassed = entries.filter(entry => entry.selected && !bodyFailures.has(entry.source)).length;
+    if (!pool && config.semanticReview !== false) {
+      const reviewStarted = performance.now();
+      pendingReview = (await reviewGameText(rows, { target: config.target, terms: config.glossary || [], signal, includeFailures: true,
       request: items => requestGameModelJson(settings, config.reviewModel || models.names.model || models.text.model || "", gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}) + "\n" + JSON.stringify({ glossary, entries: items.map(({id,entry,issues}) => ({id,source:entry.source,translation:entry.translation,issues,context:context(entry),parameters:gameSystemMessageContext(entry.rpgSystemMessage)})) }), signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview" }),
       validate: gameTextProblem, format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? wrapGameTextToSource : undefined,
       persist: async changes => { plan.merge(changes); }, progress: (completed,total,detail) => progress({ completed,total,detail }),
-    })).unresolved;
+      })).unresolved;
+      textTiming.reviewMs = performance.now() - reviewStarted;
+    }
     plan.finish();
   } finally { pool?.dispose(); }
   signal.throwIfAborted();
   const failedSources = new Set(rows.filter(entry => entry.error || !entry.translation || !pool && config.semanticReview !== false && outstandingGameSemanticIssues(entry, config.target, config.glossary).length).map(entry => entry.source));
   const failed = entries.filter(entry => entry.selected && failedSources.has(entry.source)).length;
-  return { failed, translated: workload.selectedIds.size - failed, ...(pendingReview ? { summary: `语义复核有 ${pendingReview} 处待确认` } : {}) };
+  return { failed, translated: workload.selectedIds.size - failed, textTiming, ...(pendingReview ? { summary: `语义复核有 ${pendingReview} 处待确认` } : {}) };
 }
 
 export type BenchmarkStepRunner = (config: BenchmarkConfig, settings: Settings, scope: string, record?: RecordImageBenchmarkOutcome, runId?: string,
@@ -275,9 +298,12 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
   const activeRoles = target ? ["text"] as const : benchmarkRoles;
   const local = loadLocalModelProfiles();
   const prepareModels = (settings: Settings) => prepareGameOllamaModels(baseConfigs.concat(...Object.values(roundConfigs ?? {}))
-    .flatMap(config => (target || config.models.text.id ? activeRoles : []).map(role => config.models[role]))
-    .filter(model => !!model.id && !!local[model.id])
-    .map(model => ({ connection: { ...resolveFeatureLlm(settings, model.id), localModel: true }, lanes: model.lanes })), signal, report);
+    .flatMap(config => (target || config.models.text.id ? activeRoles : []).flatMap(role => {
+      const model = config.models[role];
+      if (!model.id || (!config.localOllama && !local[model.id])) return [];
+      const connection = config.localOllama ? benchmarkOllamaConnection(model.id) : { ...resolveFeatureLlm(settings, model.id), localModel: true };
+      return [{ connection, lanes: model.lanes }];
+    })), signal, report);
   const samples = target?.imageSamples;
   const index = samples ? new Map(samples.map((sample, number) => [sample.id,number])) : undefined;
   let savedSamples = false;
@@ -315,6 +341,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
         } catch (cause) { preparationFailure = { cause }; }
       }
       const metadata = { queueId, round, rounds, configCount: configs.length, sampleLimit, unobservedModels, sampleSetPath, referenceSampleSetPath, batchPlan, batchIndex: mosaic || step === "jasna" ? batchIndex : undefined,
+        fixedTextSamples: workload.fixedTextSamples || undefined,
         scoreFreeze: target?.scoreFreeze, scoreTiming, reusedImages,
         label: config.label, selected, config, translated: 0, failed: 0, status: "运行中",
         detail: undefined as string | undefined, summary: undefined as string | undefined, imageDetails: false };

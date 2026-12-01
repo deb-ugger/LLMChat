@@ -38,7 +38,7 @@ export type BenchmarkInput = {
   models: string[];
   onMessage: (text: string, level: "info" | "success" | "error") => void;
 };
-export type BenchmarkRequest = BenchmarkRoundPlan & { scope: string; step: BenchmarkTarget; rounds: number; priority?: boolean; sampleSetPath?: string; imagePaths?: string[]; sampleLimit?: number; referenceSampleSetPath?: string };
+export type BenchmarkRequest = BenchmarkRoundPlan & { scope: string; step: BenchmarkTarget; rounds: number; priority?: boolean; sampleSetPath?: string; imagePaths?: string[]; textSamples?: string[]; sampleLimit?: number; referenceSampleSetPath?: string };
 type BenchmarkProgress = {
   phase: "prepare" | "execute" | "finish";
   label: string;
@@ -298,7 +298,11 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
       setup, settings, scope, context.signal, image => imageSource.readImage!(snapshot.project!, image), input.onMessage,
       report, sample => context.report({ sample }), annotated, record);
   } else {
-    const text = structuredClone(input.getWorkload());
+    const fixed = request.textSamples?.map((source, index): UnityEntry => ({
+      id: String(index + 1), source, translation: "", selected: true, error: "", file: "固定测试样本",
+      container: "", objectId: "", locator: "", kind: "文本",
+    }));
+    const text = fixed ? { entries: fixed, selected: fixed, dialoguePages: undefined } : structuredClone(input.getWorkload());
     if (archive?.textSampleIds) {
       const byId = new Map(text.entries.map(entry => [entry.id, entry]));
       text.selected = archive.textSampleIds.map(id => {
@@ -313,6 +317,7 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
     workload.entries = text.entries;
     workload.selectedIds = new Set(text.selected.map(entry => entry.id));
     workload.dialoguePages = text.dialoguePages;
+    workload.fixedTextSamples = !!fixed;
     if (step === "screen") {
       createStepRunner = (context, report) => (config, settings, scope) => runGameTextScreenSample(config, text.selected, settings,
         scope, context.signal, input.onMessage, report, sample => context.report({ sample }));
@@ -780,7 +785,9 @@ async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest)
     const prepared = deferred ? undefined : await prepareJob(input,frozen);
     const configs = frozen.configs.filter(config => config.enabled !== false);
     const title = benchmarkTargetLabel(request.step);
-    const label = title + " · " + configs.length + " 个配置 × " + frozen.rounds + " 轮";
+    const label = frozen.textSamples && configs.length === 1
+      ? configs[0].label + " · " + frozen.textSamples.length + " 条 × " + frozen.rounds + " 轮"
+      : title + " · " + configs.length + " 个配置 × " + frozen.rounds + " 轮";
     const job: QueuedJob = { id: crypto.randomUUID(), scope: prepared?.scope || input.mosaicRoot || input.scope, requestScope: request.scope, step: request.step,
       label, status: running ? "等待" : "待开始", request: frozen, round: 1, startedConfigIds: [], completedConfigIds: [], prepared, onMessage: input.onMessage,
       resumeSamples: isMosaicBenchmarkStep(request.step) };
