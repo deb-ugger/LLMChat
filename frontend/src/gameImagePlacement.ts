@@ -236,21 +236,20 @@ export async function prepareGameOcrSheet(blob: Blob, placement: GameImagePlacem
     { assetName: placement.assetName, cleanImage: clean && await toBase64(clean) }, [], signal);
 }
 
-export async function gameOcrMissingTile(sheet: OcrSheet, index: number) {
-  const tile = sheet.regions[index]?.tile;
-  if (!sheet.image || !tile) return;
-  const bytes = Uint8Array.from(atob(sheet.image), char => char.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-  try {
-    const [x, y, right, bottom] = tile;
-    const width = right - x, height = bottom - y;
-    const zoom = Math.min(2, 640 / Math.max(width, height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(width * zoom);
-    canvas.height = Math.ceil(height * zoom);
-    canvas.getContext("2d")!.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/png");
-  } finally { bitmap.close(); }
+export async function decodeGameOcrSheet(image: string) {
+  const bytes = Uint8Array.from(atob(image), char => char.charCodeAt(0));
+  return createImageBitmap(new Blob([bytes], { type: "image/png" }));
+}
+
+export function gameOcrMissingTile(bitmap: ImageBitmap, tile: Box) {
+  const [x, y, right, bottom] = tile;
+  const width = right - x, height = bottom - y;
+  const zoom = Math.min(2, 640 / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width * zoom);
+  canvas.height = Math.ceil(height * zoom);
+  canvas.getContext("2d")!.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
 }
 
 export async function renderPlacedGameImage(blob: Blob, regions: UnityImageRegion[], placement: GameImagePlacement,

@@ -6,7 +6,7 @@ import { requestGameModelJson } from "./gameModelRequest";
 import { gameImageDigest, readImageCheckpoint, removeImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameJapaneseTextIssue } from "./gameDisplayText";
 import { gameLetteringProof, mapGameOcrCrop, prepareGameOcrCrop, recognizeLocalGameImage } from "./gameImageRecognitionInput";
-import { gameOcrMissingTile, isGameLogoName, prepareGameOcrSheet, renderPlacedGameImage, type GameImagePlacement } from "./gameImagePlacement";
+import { decodeGameOcrSheet, gameOcrMissingTile, isGameLogoName, prepareGameOcrSheet, renderPlacedGameImage, type GameImagePlacement } from "./gameImagePlacement";
 import { correctGameLogoText, gameImageNameHint, gameLetteringCandidate, type ImageNameMemory } from "./gameImageNames";
 import { TRANSLATION_PROMPT_LEAK, unityTranslationProblem, unityTranslationTokens } from "./unityTokens";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
@@ -214,24 +214,33 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
           groupingPrepared = true;
           const failed: number[] = [];
           let firstError = "";
-          for (const index of sheet.regions.keys()) {
-            signal.throwIfAborted();
-            if (checked.has(index)) continue;
-            try {
-              const tile = await gameOcrMissingTile(sheet, index);
-              if (!tile) throw new Error("未能读取分组裁区");
-              const recovered = await requestGameModelJson(settings, model,
-                `只抄录编号 ${index + 1} 下的实际文字，保留原文和符号，辨认不清时返回空数组。JSON {"regions":[{"index":${index + 1},"text":"原文","confidence":90}]}。` + nameHint,
-                signal, tile, "game-images", report, { selection, role: scene, groupedImageOcr: true });
-              readRows(recovered, index);
-              checked.add(index);
-              await save();
-            } catch (error) {
+          const sheetImage = sheet.image;
+          let sheetBitmap: ImageBitmap | undefined;
+          try {
+            for (const index of sheet.regions.keys()) {
               signal.throwIfAborted();
-              failed.push(index + 1);
-              firstError ||= error instanceof Error ? error.message : String(error);
+              if (checked.has(index)) continue;
+              try {
+                const bounds = sheet.regions[index].tile;
+                if (!bounds) throw new Error("未能读取分组裁区");
+                const tile = await measureGameAsync(execution, "processingMs", async () => {
+                  sheetBitmap ??= await decodeGameOcrSheet(sheetImage);
+                  signal.throwIfAborted();
+                  return gameOcrMissingTile(sheetBitmap, bounds);
+                });
+                const recovered = await requestGameModelJson(settings, model,
+                  `只抄录编号 ${index + 1} 下的实际文字，保留原文和符号，辨认不清时返回空数组。JSON {"regions":[{"index":${index + 1},"text":"原文","confidence":90}]}。` + nameHint,
+                  signal, tile, "game-images", report, { selection, role: scene, groupedImageOcr: true });
+                readRows(recovered, index);
+                checked.add(index);
+                await save();
+              } catch (error) {
+                signal.throwIfAborted();
+                failed.push(index + 1);
+                firstError ||= error instanceof Error ? error.message : String(error);
+              }
             }
-          }
+          } finally { sheetBitmap?.close(); }
           if (failed.length) throw new Error(`分组 ${failed.join("、")} 补读失败：${firstError}`);
           if (mapped.size || sheet.contextImage) {
             const ordered = [...mapped.entries()].sort(([a],[b]) => a-b);
@@ -268,8 +277,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
               if (heading) {
                 try {
                   const previous = heading.text;
-                  const bytes = Uint8Array.from(atob(sheet.contextImage), char => char.charCodeAt(0));
-                  const clean = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+                  const clean = await decodeGameOcrSheet(sheet.contextImage);
                   const height = heading.y1 - heading.y0;
                   const x0 = Math.max(0, Math.floor(heading.x0 - height * .35));
                   const y0 = Math.max(0, Math.floor(heading.y0 - height * .3));
