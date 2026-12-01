@@ -3,6 +3,7 @@ import { imageScreenOutcome, type RecordImageBenchmarkOutcome } from "./benchmar
 import { API_BASE, type OcrMode, type Settings, type TranslateProvider } from "./api";
 import { gameTextMatchesSource, gameTextNeedsNoTranslation } from "./gameDisplayText";
 import { classifyGameImagePresence, gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "./gameImageModel";
+import { gameImageCleanBase } from "./gameImagePlacement";
 import { recognizeLocalGameImage } from "./gameImageRecognitionInput";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "./gameImageSemanticReview";
 import { classifyImageText, clearGameImageRefinement, needsGameImageRefinement, refineGameImages, screenGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, localGameImageScreeningLanes, type LocalRefineMode } from "./gameImageScreening";
@@ -108,8 +109,8 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
     if (!response.ok) throw new Error((await response.json()).error || "图片读取失败");
     return response.blob();
   });
-  const vision = async (blob: Blob, scene: "screen" | "refine" | "recognize") => {
-    const lines = await recognizeGameImage(settings, model, blob, signal, scene, prompts, { source, target }, report);
+  const screenWithVision = async (blob: Blob) => {
+    const lines = await recognizeGameImage(settings, model, blob, signal, "screen", prompts, { source, target }, report);
     return { lines, detectedBoxes: lines.length };
   };
   if (step === "refine") {
@@ -152,7 +153,7 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
     const count = model ? lanes : localGameImageScreeningLanes(config.localLanes || setup.concurrency);
     if (!workload.embedded) {
       const result = await screenUnityImages(project, signal, { source, target, strategy, model: model || undefined, concurrency: count, timingScope: scope },
-        { read, persist: recordScreening, recognize: model ? async blob => (await vision(blob, "screen")).lines : undefined }, progress);
+        { read, persist: recordScreening, recognize: model ? async blob => (await screenWithVision(blob)).lines : undefined }, progress);
       return { translated: result.completed - result.failed, failed: result.failed, summary: scoring() };
     }
     const workers = model ? [] : Array.from({ length: count }, () => new LocalPaddleOcr("fast", { upscale: false, maxSide: 1280, boxThresh: .3 }));
@@ -161,7 +162,7 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
       const result = await screenGameImages(project, signal, { source, target, strategy, concurrency: count, model: model || "fast", timingScope: scope }, {
         read, persist: recordScreening,
         recognize: async (blob, stage, index = 0) => {
-          if (model) return vision(blob, "screen");
+          if (model) return screenWithVision(blob);
           await (prepare ??= measureGameAsync(scope, "processingMs", () => workers[0].prepare()));
           const recognize = (maxSide: number, boxThresh: number) => measureGameAsync(scope, "ocrMs",
             () => workers[index].recognize(blob, stage, { maxSide, boxThresh }));
@@ -201,13 +202,15 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
       reviewPrompt: prompts.review || "builtin:review",
       review: step === "review" && model ? (image, region) => reviewGameImageTranslation(settings, model, image, region, target, signal, prompts, report) : undefined,
       includeRegion: labeledInputs ? undefined : text => gameTextMatchesSource(text,source) && (!skipTarget || !gameTextNeedsNoTranslation(text,target)),
-      recognize: (blob, stage, index = 0) => {
+      recognize: (blob, stage, index = 0, image) => {
         if (!model) return measureGameAsync(scope, "ocrMs", () => recognizeLocalGameImage(blob,
           input => workers[workers[0].isGpu ? index % Math.min(2, workers.length) : index].recognize(input, stage), signal));
+        const placement = { source, target, assetName: image?.name,
+          cleanBase: image && gameImageCleanBase(image, workload.project!.images || [], read) };
         const worker = workers[index];
         return worker ? worker.recognizeVision(blob, stage, signal,
-          fallback => recognizeGameImage(settings, model, blob, signal, "recognize", prompts, { source, target }, report, fallback),
-          message => report(message, "error")) : vision(blob, "recognize").then(result => result.lines);
+          fallback => recognizeGameImage(settings, model, blob, signal, "recognize", prompts, placement, report, fallback),
+          message => report(message, "error")) : recognizeGameImage(settings, model, blob, signal, "recognize", prompts, placement, report);
       },
       translate: text => pool ? pool.translate(text) : request("llm", text),
       render: (blob, regions) => renderGameImage(settings, model, blob, regions, signal, prompts, { source, target }, report),
