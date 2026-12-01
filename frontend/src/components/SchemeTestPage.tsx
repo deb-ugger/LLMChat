@@ -223,11 +223,12 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   });
   const task = useRef<{ controller: AbortController; job?: { id: string; engine: SchemeId } } | undefined>(undefined);
   const persistedStatus = busy ? "上次测试未完成" : status;
+  const savedUploads=useMemo(()=>uploads.map(({image,blob,sourcePath})=>({image,blob,sourcePath})),[uploads]);
   const snapshot = useMemo<SchemeTestSession>(() => ({ path, activeId, selected: [...selected], engines: [...engines], seed, search, page,
     controlsHidden, maxPerRow, status: persistedStatus, history, results, expandedEnvironments: [...expandedEnvironments],
-    uploads: uploads.map(({ image, blob, sourcePath }) => ({ image, blob, sourcePath })), jasnaOptions,
+    uploads: savedUploads, jasnaOptions,
     queue, queueSelected: [...queueSelected], browserOpen, imageFilter,
-  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, uploads, expandedEnvironments,jasnaOptions,queue,queueSelected,browserOpen,imageFilter]);
+  }), [path, activeId, selected, engines, seed, search, page, controlsHidden, maxPerRow, persistedStatus, history, results, savedUploads, expandedEnvironments,jasnaOptions,queue,queueSelected,browserOpen,imageFilter]);
   useJasnaSchemeHost({load:async()=>{
     const config=jasnaConfig ?? await loadJasnaConfig();setJasnaConfig(config);
     return {options:{...jasnaOptions,seed},config};
@@ -238,14 +239,19 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
   }});
   const latestSession = useRef(snapshot); latestSession.current = snapshot;
   useEffect(() => {
-    void saveSchemeTestSession(snapshot).catch(error => showAppNotice("保存方案测试状态失败：" + String(error), "error"));
+    const timer = window.setTimeout(() => {
+      void saveSchemeTestSession(snapshot).catch(error => showAppNotice("保存方案测试状态失败：" + String(error), "error"));
+    }, 200);
+    return () => window.clearTimeout(timer);
   }, [snapshot]);
   useEffect(() => {
     let live = true, unregister: (() => void) | undefined;
     void registerAppCloseGuard(async () => { await saveSchemeTestSession(latestSession.current); return true; })
       .then(remove => { if (live) unregister = remove; else remove(); })
       .catch(error => showAppNotice("注册方案测试保存流程失败：" + String(error), "error"));
-    return () => { live = false; unregister?.(); };
+    return () => { live = false; unregister?.();
+      void saveSchemeTestSession(latestSession.current).catch(error=>showAppNotice("保存方案测试状态失败："+String(error),"error"));
+    };
   }, []);
   function changeDataset(value: string) {
     const local = value === localUploadSource;
@@ -428,18 +434,19 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
         : { masks: next, past: stack.slice(0,-1), future: [...old.future, old.masks] } };
     });
   }
-  async function upload(files: File[], sourcePaths: string[] = []) {
+  async function upload(files: (File|string)[]) {
     setLoading(true);
     try {
       const additions: UploadSample[] = [];
-      for (const file of files) {
+      for (const source of files) {
+        const file=typeof source === "string" ? new File([await readFileBytes(source)],source.split(/[/\\]/).at(-1)||"image.png") : source;
         const bitmap = await createImageBitmap(file);
         try {
           const hash = await sha256Hex(await file.arrayBuffer());
           const image: AnnotatedImage = { id: crypto.randomUUID(), file: file.name, container: "本地上传", objectId: "", kind: "Texture2D",
             name: file.name, width: bitmap.width, height: bitmap.height, sourceFile: file.name, sourceHash: hash,
             renderedFile: "", renderedHash: "", selected: true, ocrCompleted: false, completed: false, error: "", regions: [], annotation: {} };
-          additions.push({ image, blob: file, read: async () => file, sourcePath: sourcePaths[additions.length] });
+          additions.push({ image, blob: file, read: async () => file, sourcePath: typeof source === "string" ? source : undefined });
         } finally { bitmap.close(); }
       }
       setUploads(previous => [...previous, ...additions]);
@@ -456,8 +463,7 @@ function SchemeTestWorkspace({ initial }: { initial: SchemeTestSession | null })
       if (!paths) return;
       const values = typeof paths === "string" ? [paths] : paths;
       setLoading(true);
-      const files = await Promise.all(values.map(async path => new File([await readFileBytes(path)], path.split(/[\\/]/).at(-1) || "image.png")));
-      await upload(files, values);
+      await upload(values);
     } catch (error) { showAppNotice("读取图片失败：" + String(error), "error"); }
     finally { setLoading(false); }
   }
