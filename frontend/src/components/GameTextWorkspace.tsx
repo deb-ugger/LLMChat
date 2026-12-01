@@ -59,6 +59,8 @@ export type GameTextInfo = { count: number; selected: number; done: number; chan
 export type GameTextHandle = { benchmark?: () => BenchmarkInput; locate?: (id: string) => void; findText?: (source: string, translation: string) => string | undefined; retryFailures?: () => void; canRetryFailures?: boolean; prepare: () => Promise<string | false>; leave: () => Promise<boolean>; automatic: (signal: AbortSignal) => Promise<boolean>; stop: () => void; captureTestConfiguration: () => GameTestConfiguration["text"]; applyTestConfiguration: (preset: GameTestConfiguration["text"]) => Promise<void>; detectedSource: string };
 type Props = { gamePath: string; settings: Settings; sourcePath: string; controls: HTMLElement | null; results: HTMLElement | null; batchResults?: ReactNode; visible: boolean; step: number; active: boolean; disabled: boolean; skipped:boolean; onSkip:()=>void; handle: { current: GameTextHandle | null }; onInfo: (info: GameTextInfo) => void; onBatchFailures?: (rows: BatchRow[]) => void; onBatchCorrections?: (rows: BatchRow[]) => void; onMessage: (text: string, level?: "info" | "warning" | "error" | "success") => void; testConfigurations: GameTestConfigurationAccess; testConfigurationDisabled: boolean };
 
+const emptyTextEntries: GameTextEntry[] = [];
+
 function createTextRunErrors(stage: string, report: Props["onMessage"]) {
   let notified = false;
   const notify = () => {
@@ -196,7 +198,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   }, [options, loading, gamePath, project?.sourcePath]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => { saveGameWorkflowEngines(promptState.scope, engines); }, [engines, promptState.scope]);
-  const entries = project?.entries || [];
+  const entries = project?.entries ?? emptyTextEntries;
   const messageCore = !!project?.messageCore;
   const gameTextProblem = useMemo(() => createGameTextValidator(messageCore, options.target), [gamePath, sourcePath, messageCore, options.target]);
   const detectedSource = useMemo(() => unityLanguageScope(entries, options.source).language, [entries, options.source]);

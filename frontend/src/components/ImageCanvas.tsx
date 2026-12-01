@@ -37,8 +37,10 @@ function canvasPicture(stage: HTMLDivElement) {
 
 function useImageCanvasOverview(viewport: RefObject<HTMLDivElement | null>, stage: RefObject<HTMLDivElement | null>) {
   const [minimap, setMinimap] = useState<ImageCanvasMap>();
+  const lastMap = useRef<ImageCanvasMap | undefined>(undefined);
+  const frame = useRef<number | undefined>(undefined);
   const canvasSnapshots = useRef(new WeakMap<HTMLCanvasElement, string>());
-  const refreshMap = useCallback(() => {
+  const measureMap = useCallback(() => {
     const area = viewport.current, content = stage.current;
     if (!area || !content) return;
     const picture = canvasPicture(content);
@@ -52,13 +54,23 @@ function useImageCanvasOverview(viewport: RefObject<HTMLDivElement | null>, stag
         : picture?.getAttribute("href") ?? "";
     }
     const next = picture ? imageCanvasMap(picture.getBoundingClientRect(), viewportBounds(area), url) : undefined;
-    setMinimap(current => {
-      if (!current || !next) return current === next ? current : next;
-      return current.url === next.url && current.mapW === next.mapW && current.mapH === next.mapH &&
-        current.view.left === next.view.left && current.view.top === next.view.top &&
-        current.view.width === next.view.width && current.view.height === next.view.height ? current : next;
-    });
+    const current = lastMap.current;
+    if (current === next || (current && next && current.url === next.url && current.mapW === next.mapW &&
+      current.mapH === next.mapH && current.view.left === next.view.left && current.view.top === next.view.top &&
+      current.view.width === next.view.width && current.view.height === next.view.height)) return;
+    lastMap.current = next;
+    setMinimap(next);
   }, [viewport, stage]);
+  const refreshMap = useCallback(() => {
+    frame.current ??= requestAnimationFrame(() => {
+      frame.current = undefined;
+      measureMap();
+    });
+  }, [measureMap]);
+  useLayoutEffect(() => () => {
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    frame.current = undefined;
+  }, []);
   useLayoutEffect(() => {
     const area = viewport.current, content = stage.current;
     if (!area || !content) return;
@@ -69,7 +81,7 @@ function useImageCanvasOverview(viewport: RefObject<HTMLDivElement | null>, stag
       for (const record of records) if (record.target instanceof HTMLCanvasElement) canvasSnapshots.current.delete(record.target);
       refreshMap();
     });
-    changes.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "href", "width", "height"] });
+    changes.observe(content, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "href", "width", "height", "style", "class"] });
     content.addEventListener("load", refreshMap, true);
     return () => { resize.disconnect(); changes.disconnect(); content.removeEventListener("load", refreshMap, true); };
   }, [viewport, stage, refreshMap]);
@@ -169,7 +181,7 @@ export function ImageCanvas({ editing = false, onBackground, children, className
     const observer = new ResizeObserver(constrain); observer.observe(area);
     return () => observer.disconnect();
   }, [containPan, controlledZoom]);
-  useLayoutEffect(refreshMap, [refreshMap, zoom, view.x, view.y, children]);
+  useLayoutEffect(refreshMap, [refreshMap, zoom, view.x, view.y]);
   const endPan = (pointer: number) => {
     if (pan.current?.pointer !== pointer) return;
     pan.current = null; setPanning(false);
