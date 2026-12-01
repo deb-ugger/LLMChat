@@ -1297,9 +1297,14 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
       return matchesBenchmarkRecordStatus(task, recordStatus);
     });
   }, [tasks, formal, recordStep, recordStatus, recordRange, dayStart]);
+  const [recordPage,setRecordPage]=useState(0);
+  const pageSize=40, pages=Math.max(1,Math.ceil(filteredTasks.length/pageSize)), currentPage=Math.min(recordPage,pages-1);
+  useEffect(()=>setRecordPage(0),[formal,recordStep,recordStatus,recordRange]);
+  const orderedTasks=useMemo(()=>[...filteredTasks].sort((left,right)=>
+    (Date.parse(right.endedTime||right.firstTime)||0)-(Date.parse(left.endedTime||left.firstTime)||0)),[filteredTasks]);
   const taskDays = useMemo(() => {
     const days = new Map<string, { date: Date | null; records: typeof tasks }>();
-    for (const task of [...filteredTasks].sort((left, right) => (Date.parse(right.endedTime || right.firstTime) || 0) - (Date.parse(left.endedTime || left.firstTime) || 0))) {
+    for (const task of orderedTasks.slice(currentPage*pageSize,(currentPage+1)*pageSize)) {
       const date = new Date(task.endedTime || task.firstTime);
       const day = Number.isNaN(date.getTime()) ? null : date;
       const key = day ? day.toDateString() : "";
@@ -1308,7 +1313,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
       group.records.push(task);
     }
     return days;
-  }, [filteredTasks]);
+  }, [orderedTasks,currentPage]);
   const recordYesterday = new Date(recordToday);
   recordYesterday.setDate(recordYesterday.getDate() - 1);
   const [restoringRun, setRestoringRun] = useState<string>();
@@ -1329,6 +1334,8 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
        <option value="30">近 30 天</option><option value="all">全部</option>
      </select>
      <output aria-live="polite">{filteredTasks.length} 条</output>
+     {pages>1&&<><button type="button" className="unity-btn" disabled={!currentPage} onClick={()=>setRecordPage(currentPage-1)}>上一页</button>
+       <span>{currentPage+1} / {pages}</span><button type="button" className="unity-btn" disabled={currentPage+1===pages} onClick={()=>setRecordPage(currentPage+1)}>下一页</button></>}
    </div>
    <div className="game-benchmark-history-results" tabIndex={0} aria-label={title + "列表"} role="region">
    {historyLoading && <p className="hint" role="status">正在读取{title}…</p>}

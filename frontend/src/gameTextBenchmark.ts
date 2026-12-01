@@ -1,3 +1,4 @@
+import { showAppNotice } from "./components/AppNotice";
 import { configsForRound, type BenchmarkRoundPlan } from "./benchmark/benchmarkRoundPlan";
 import { latestJasnaRuns } from "./benchmark/jasnaRunHistory";
 import { readImageBenchmarkDetails, saveImageBenchmarkDetails, type ImageBenchmarkInput, type ImageBenchmarkOutcome, type RecordImageBenchmarkOutcome } from "./benchmark/imageBenchmarkHistory";
@@ -105,18 +106,23 @@ export function benchmarkHistoryResults(records: StepPerformance[]): BenchmarkRe
   return [...unique.values()].sort((left, right) => (right.performance.endedAt || right.performance.beginTime || "").localeCompare(left.performance.endedAt || left.performance.beginTime || ""));
 }
 
+async function readPerformanceRecords(scope?: string, step?: string, kind?: "formal") {
+  if (!isTauri()) return [];
+  const archive = await invoke<{records: StepPerformance[]; invalid:number; firstInvalid?:number}>("read_game_performance", {scope,step,kind});
+  if (archive.invalid) showAppNotice(`历史归档有 ${archive.invalid} 行损坏（首处第 ${archive.firstInvalid} 行），已显示其余记录。`, "error");
+  return archive.records;
+}
+
 export async function readGameBenchmarkHistory(scope?: string, step?: string): Promise<BenchmarkResult[]> {
   await flushGamePerformanceArchive();
-  const records = isTauri() ? await invoke<StepPerformance[]>("read_game_performance", { scope, step }) : [];
+  const records = await readPerformanceRecords(scope, step);
   return benchmarkHistoryResults([...records, ...pendingGameBenchmarkArchives(scope, step)]);
 }
 
 /** 正式运行记录：只取正式（非测试队列）归档，用于「运行记录 → 正式运行」。 */
 export async function readGameFormalHistory(scope?: string, step?: string): Promise<StepPerformance[]> {
   await flushGamePerformanceArchive();
-  const records = isTauri()
-    ? await invoke<StepPerformance[]>("read_game_performance", { scope, step, kind: "formal" })
-    : [];
+  const records = await readPerformanceRecords(scope, step, "formal");
   return records.sort((left, right) => (right.endedAt || right.beginTime || "").localeCompare(left.endedAt || left.beginTime || ""));
 }
 export function inspectBenchmarkSample(entries: UnityEntry[], configs: BenchmarkConfig[]): Record<string, BenchmarkSample> {

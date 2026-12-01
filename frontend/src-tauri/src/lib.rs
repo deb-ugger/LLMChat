@@ -434,30 +434,96 @@ fn system_performance_backend(data: &std::path::Path) -> Option<(reqwest::Client
 #[serde(rename_all = "snake_case")]
 enum GamePerformanceKind { Benchmark, Formal, All }
 
+#[derive(Default)]
+struct PerformanceIndex {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    created: Option<std::time::SystemTime>,
+    lines: usize,
+    invalid: usize,
+    first_invalid: Option<usize>,
+    newline: bool,
+    records: Vec<serde_json::Value>,
+}
+
+impl PerformanceIndex {
+    fn extend(&mut self, mut reader: impl std::io::BufRead) -> Result<(), String> {
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let bytes = reader.read_until(b'\n', &mut line).map_err(|e| e.to_string())?;
+            if bytes == 0 { break; }
+            self.size += bytes as u64;
+            self.lines += 1;
+            self.newline = line.last() == Some(&b'\n');
+            if line.iter().all(u8::is_ascii_whitespace) { continue; }
+            match serde_json::from_slice::<serde_json::Value>(&line) {
+                Ok(value) if value.is_object() => self.records.push(value),
+                _ => {
+                    self.invalid += 1;
+                    let number = self.lines;
+                    self.first_invalid.get_or_insert(number);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn history_keeps_valid_rows_around_damaged_lines() {
+    let mut index = PerformanceIndex::default();
+    let first = b"{\"taskId\":\"a\"}\n{truncated\n";
+    let appended = b"\xff\n{\"taskId\":\"b\"}\n";
+    index.extend(first.as_slice()).unwrap();
+    index.extend(appended.as_slice()).unwrap();
+    assert_eq!(index.records.len(), 2);
+    assert_eq!(index.records[1]["taskId"], "b");
+    assert_eq!(index.first_invalid, Some(2));
+    assert_eq!(index.invalid, 2);
+    assert_eq!(index.size, (first.len() + appended.len()) as u64);
+}
+
 #[tauri::command]
 async fn read_game_performance(
     scope: Option<String>, step: Option<String>, kind: Option<GamePerformanceKind>,
-) -> Result<Vec<serde_json::Value>, String> {
+) -> Result<serde_json::Value, String> {
     let path = LOG_DIRECTORY.get().ok_or("日志目录尚未初始化")?.join("game-performance.jsonl");
     let kind = kind.unwrap_or(GamePerformanceKind::Benchmark);
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::{BufRead, Read};
-        let (file, size) = {
+        use std::io::{Read, Seek, SeekFrom};
+        static INDEX: OnceLock<Mutex<PerformanceIndex>> = OnceLock::new();
+        let mut index = INDEX.get_or_init(Default::default).lock().map_err(|e| e.to_string())?;
+        let (mut file, metadata) = {
             // Capture a complete prefix under the append lock. Reading and JSON parsing can run concurrently.
             let _guard = LOG_WRITE.lock().map_err(|error| error.to_string())?;
             let file = match std::fs::File::open(path) {
                 Ok(file) => file,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    *index = PerformanceIndex::default();
+                    return Ok(serde_json::json!({"records":[],"invalid":0}));
+                }
                 Err(error) => return Err(format!("读取测试历史失败：{error}")),
             };
-            let size = file.metadata().map_err(|error| error.to_string())?.len();
-            (file, size)
+            let metadata = file.metadata().map_err(|error| error.to_string())?;
+            (file, metadata)
         };
+        let size = metadata.len();
+        let modified = metadata.modified().ok();
+        let created = metadata.created().ok();
+        if created != index.created || size < index.size ||
+            (size == index.size && modified != index.modified) || (size > index.size && !index.newline) {
+            *index = PerformanceIndex::default();
+        }
+        if size > index.size {
+            file.seek(SeekFrom::Start(index.size)).map_err(|e| e.to_string())?;
+            let unread = size - index.size;
+            index.extend(std::io::BufReader::new(file.take(unread)))?;
+        }
+        index.modified = modified;
+        index.created = created;
         let mut records = Vec::new();
-        for (index, line) in std::io::BufReader::new(file.take(size)).lines().enumerate() {
-            let line = line.map_err(|error| error.to_string())?;
-            if line.trim().is_empty() { continue; }
-            let record: serde_json::Value = serde_json::from_str(&line).map_err(|error| format!("测试历史第 {} 行无法读取：{error}", index + 1))?;
+        for record in &index.records {
             let benchmark = record["benchmark"]["config"].is_object();
             let matching_kind = match kind {
                 GamePerformanceKind::Benchmark => benchmark,
@@ -470,7 +536,7 @@ async fn read_game_performance(
                 records.push(record);
             }
         }
-        Ok(records)
+        Ok(serde_json::json!({"records":records,"invalid":index.invalid,"firstInvalid":index.first_invalid}))
     }).await.map_err(|error| error.to_string())?
 }
 
