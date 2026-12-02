@@ -2506,7 +2506,7 @@ body.row-resizing .textLayer {
 .settings-vendor-model-add .settings-vendor-add-row input { box-sizing: border-box; width: 100%; }
 .settings-vendor-model-add .settings-panel-save { justify-self: end; }
 .settings-engine-panel.settings-ollama-panel { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 20px; }
-.settings-ollama-card-top { align-items:stretch;flex-wrap:wrap;gap:var(--space-2) var(--space-3);padding:var(--space-2) 10px var(--space-2) 14px; }
+.settings-ollama-card-top { align-items:stretch;flex-wrap:wrap;gap:var(--space-2) var(--space-3);padding:var(--space-2) 10px var(--space-2) 14px;cursor:pointer; }
 .settings-ollama-heading { display:flex;flex:1 1 240px;min-width:0;gap:10px; }
 .settings-ollama-toggle { display:flex;flex-direction:column;justify-content:center;gap:var(--space-1);min-width:0;border:0;background:transparent;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer; }
 .settings-ollama-header-actions { display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2); }

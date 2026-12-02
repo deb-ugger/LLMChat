@@ -44,7 +44,7 @@ export function localLlamaCppUrl(value: string) {
   return url.origin + "/v1/chat/completions";
 }
 
-export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog) {
+export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog, restart?: (apiUrl: string) => Promise<void>) {
   const apiUrl = localLlamaCppUrl(address);
   let models: string[];
   let served = true;
@@ -59,6 +59,15 @@ export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppC
     served = false;
   }
   if (!models.length) throw new Error("llama.cpp 没有返回可用模型");
+
+  const missingFromService = () => catalog?.models.filter(item => !models.includes(item.id)).length ?? 0;
+  let restarted = false;
+  if (served && restart && missingFromService()) {
+    await restart(apiUrl);
+    models = await api.listOllamaModels("", apiUrl);
+    if (!models.length) throw new Error("llama.cpp 重启后没有返回可用模型");
+    restarted = true;
+  }
 
   const profiles = loadLocalModelProfiles();
   const imported: string[] = [], skipped: string[] = [];
@@ -81,6 +90,6 @@ export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppC
       throw new Error("无法保存 llama.cpp 模型配置");
     localStorage.setItem(llamaCppUrlKey, apiUrl);
   }
-  const pending = served ? (catalog?.models.filter(item => !models.includes(item.id)).length ?? 0) : 0;
-  return { apiUrl, imported, skipped, profiles: next, served, pending };
+  const pending = served ? missingFromService() : 0;
+  return { apiUrl, imported, skipped, profiles: next, served, pending, restarted };
 }

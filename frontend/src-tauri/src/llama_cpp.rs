@@ -74,13 +74,26 @@ fn stop_portable_listener(port: u16) -> Result<(), String> {
     let exe = program()?;
     let script = r#"
 $ErrorActionPreference = 'Stop'
-$rows = @(Get-NetTCPConnection -LocalPort ([int]$env:LLMCHAT_LLAMA_STOP_PORT) -State Listen |
-    Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty OwningProcess -Unique)
+$port = [int]$env:LLMCHAT_LLAMA_STOP_PORT
+$rows = @()
+try {
+    $rows = @(Get-NetTCPConnection -LocalPort $port -State Listen |
+        Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -ExpandProperty OwningProcess -Unique)
+} catch {}
+if (!$rows.Count) {
+    $pattern = '^\s*TCP\s+127\.0\.0\.1:' + $port + '\s+0\.0\.0\.0:0\s+\S+\s+(\d+)\s*$'
+    $rows = @(& netstat.exe -ano -p tcp | ForEach-Object {
+        if ($_ -match $pattern) { [int]$Matches[1] }
+    } | Select-Object -Unique)
+}
 if ($rows.Count -ne 1) { exit 2 }
 $process = Get-Process -Id $rows[0]
 if (!$process.Path -or $process.Path -ine $env:LLMCHAT_LLAMA_STOP_EXE) { exit 3 }
 & taskkill.exe /PID $process.Id /T /F | Out-Null
-if ($LASTEXITCODE -ne 0) { exit 4 }
+if ($LASTEXITCODE -ne 0 -and (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
+    Stop-Process -InputObject $process
+}
+exit 0
 "#;
     let mut command = Command::new("powershell.exe");
     command.args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -90,6 +103,22 @@ if ($LASTEXITCODE -ne 0) { exit 4 }
         return Ok(());
     }
     Err("无法核实或关闭该监听进程，请在原启动位置关闭 llama-server。".into())
+}
+
+fn stop_service(port: u16, owned: &mut Option<(u16, Child)>) -> Result<(), String> {
+    if let Some((_, child)) = owned.as_mut().filter(|(owned_port, _)| *owned_port == port) {
+        if child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            stop_child(child)?;
+            *owned = None;
+            return Ok(());
+        }
+        *owned = None;
+    }
+    if !probe(port)? { return Ok(()); }
+    #[cfg(windows)]
+    return stop_portable_listener(port);
+    #[cfg(not(windows))]
+    Err("这个 llama-server 由其他程序启动，请先在原启动位置关闭。".into())
 }
 
 #[tauri::command]
@@ -113,21 +142,26 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
 }
 
 #[tauri::command]
-pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32) -> Result<(), String> {
+pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, restart: Option<bool>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         if context_size != 0 && !(1024..=131072).contains(&context_size) { return Err("上下文长度应为 0 或 1024–131072".into()); }
         let state = app.state::<LlamaCppService>();
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-        if probe(port)? { return Err("服务已开启。更改目录或上下文后，请关闭服务再开启。".into()); }
-        if let Some((_, child)) = guard.as_mut() {
-            if child.try_wait().map_err(|e| e.to_string())?.is_none() { return Err("请先关闭已由本软件启动的 llama.cpp 服务".into()); }
+        let running = probe(port)?;
+        let restart = restart.unwrap_or(false);
+        if running && !restart { return Err("服务已开启。更改目录或上下文后，请重启服务。".into()); }
+        if let Some((owned_port, child)) = guard.as_mut() {
+            if !(restart && *owned_port == port) && child.try_wait().map_err(|e| e.to_string())?.is_none() {
+                return Err("请先关闭已由本软件启动的 llama.cpp 服务".into());
+            }
         }
         let exe = program()?;
         let catalog = llama_catalog::scan(Path::new(&directory))?;
         let preset = llama_catalog::router_preset(&catalog)?;
         let log_root = app.path().app_log_dir().map_err(|e| e.to_string())?;
         fs::create_dir_all(&log_root).map_err(|e| e.to_string())?;
-        let ini = log_root.join(format!("llama-models-{port}.ini"));
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+        let ini = log_root.join(format!("llama-models-{port}-{stamp}.ini"));
         fs::write(&ini, preset).map_err(|e| e.to_string())?;
         let log = log_root.join(format!("llama-service-{port}.log"));
         let output = fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
@@ -138,6 +172,15 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         if context_size != 0 { command.args(["--ctx-size", &context_size.to_string()]); }
         command.stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
         hidden(&mut command);
+        if restart {
+            stop_service(port, &mut guard)?;
+            let target = address(port)?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while TcpStream::connect_timeout(&target, Duration::from_millis(200)).is_ok() {
+                if Instant::now() >= deadline { return Err("旧服务尚未释放端口，无法重启 llama.cpp".into()); }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
         let mut child = command.spawn().map_err(|e| format!("启动 llama.cpp 失败：{e}"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -159,15 +202,6 @@ pub async fn llama_cpp_stop(app: AppHandle, port: u16) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<LlamaCppService>();
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-        if let Some((_, child)) = guard.as_mut().filter(|(owned_port, _)| *owned_port == port) {
-            stop_child(child)?;
-            *guard = None;
-            return Ok(());
-        }
-        if !probe(port)? { return Ok(()); }
-        #[cfg(windows)]
-        return stop_portable_listener(port);
-        #[cfg(not(windows))]
-        Err("这个 llama-server 由其他程序启动，请先在原启动位置关闭。".into())
+        stop_service(port, &mut guard)
     }).await.map_err(|e| e.to_string())?
 }

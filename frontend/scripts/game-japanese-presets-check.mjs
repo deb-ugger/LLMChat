@@ -237,8 +237,28 @@ try {
   const pending = await refreshLlamaCppModels(llamaUrl, catalog);
   assert.equal(pending.pending, 1, "a new weight file is not advertised while the running server has only the old catalog");
   assert.equal(pending.profiles[reviewer].vision, true);
+  const future = catalog.models[1].id;
+  const beforeRestart = loadLocalModelProfiles();
+  await assert.rejects(refreshLlamaCppModels(llamaUrl, catalog, async () => { throw Error("启动被拒绝"); }), /启动被拒绝/);
+  assert.deepEqual(loadLocalModelProfiles(), beforeRestart);
+  const calls = [];
+  globalThis.fetch = async () => {
+    calls.push("list");
+    return Response.json(calls.includes("restart") ? [reviewer, future] : [reviewer]);
+  };
+  const refreshed = await refreshLlamaCppModels(llamaUrl, catalog, async url => {
+    assert.equal(url, llamaUrl);
+    assert.equal(loadLocalModelProfiles()[future], undefined);
+    calls.push("restart");
+  });
+  assert.deepEqual(calls, ["list", "restart", "list"]);
+  assert.equal(refreshed.restarted, true);
+  assert.equal(refreshed.pending, 0);
+  assert.deepEqual(refreshed.imported, [reviewer, future]);
+  const noRestart = async () => { throw Error("must not restart"); };
+  assert.equal((await refreshLlamaCppModels(llamaUrl, catalog, noRestart)).restarted, false);
   globalThis.fetch = async () => { throw new Error("offline"); };
-  const offline = await refreshLlamaCppModels(llamaUrl, catalog);
+  const offline = await refreshLlamaCppModels(llamaUrl, catalog, noRestart);
   assert.equal(offline.served, false);
   assert.equal(offline.profiles[catalog.models[1].id].runtime, "llama.cpp");
   assert.equal(labelForModelId(catalog.models[1].id), "future:4b");
