@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <utility>
 
 #ifdef _WIN32
@@ -176,6 +177,16 @@ struct SqliteUsageDb::Impl {
 #ifdef _WIN32
     SqliteApi* api = nullptr;
     sqlite3* db = nullptr;
+    std::mutex writeMutex;
+    std::unique_ptr<Statement> upsertStatement;
+
+    void close()
+    {
+        upsertStatement.reset();
+        if (db)
+            api->close(db);
+        db = nullptr;
+    }
 
     bool execute(const char* sql) const
     {
@@ -204,6 +215,13 @@ struct SqliteUsageDb::Impl {
 
     bool writeRow(sqlite3_stmt* statement, const json& row, long long seq = 0)
     {
+        // A reused statement must be reset even when binding or stepping fails.
+        struct ResetStatement {
+            SqliteApi& api;
+            sqlite3_stmt* statement;
+            ~ResetStatement() { api.reset(statement); }
+        } reset{*api, statement};
+
         const std::string id = row.value("id", "");
         if (id.empty())
         {
@@ -234,15 +252,21 @@ struct SqliteUsageDb::Impl {
         }
         return bindText(*api, statement, parameter++, packPayload(row, requestType))
             && (seq ? bindInt(*api, statement, parameter, seq) : api->bindNull(statement, parameter) == kSqliteOk)
-            && api->step(statement) == kSqliteDone
-            && api->reset(statement) == kSqliteOk;
+            && api->step(statement) == kSqliteDone;
     }
 
     bool writeRow(const json& row)
     {
         static const auto sql = writeSql("event_id");
-        Statement statement(*api, db, sql);
-        return statement.valid() && writeRow(statement.get(), row);
+        std::lock_guard lock(writeMutex);
+        if (!upsertStatement)
+        {
+            auto statement = std::make_unique<Statement>(*api, db, sql);
+            if (!statement->valid())
+                return false;
+            upsertStatement = std::move(statement);
+        }
+        return writeRow(upsertStatement->get(), row);
     }
 
     bool columnExists(const std::string& name) const
@@ -424,9 +448,7 @@ SqliteUsageDb::SqliteUsageDb(const std::string& legacyJsonlPath)
     const int flags = kSqliteOpenReadWrite | kSqliteOpenCreate | kSqliteOpenFullMutex;
     if (impl_->api->openV2(utf8path::pathUtf8(fs::path(impl_->dbPath)).c_str(), &impl_->db, flags, nullptr) != kSqliteOk)
     {
-        if (impl_->db)
-            impl_->api->close(impl_->db);
-        impl_->db = nullptr;
+        impl_->close();
         return;
     }
 
@@ -482,8 +504,7 @@ SqliteUsageDb::SqliteUsageDb(const std::string& legacyJsonlPath)
             "ON usage_events(ts DESC,seq DESC)");
     if (!ready)
     {
-        impl_->api->close(impl_->db);
-        impl_->db = nullptr;
+        impl_->close();
     }
     else if (!impl_->compactStoredRows())
         std::cerr << "Usage database could not migrate compact rows: " << impl_->dbPath << '\n';
@@ -495,8 +516,7 @@ SqliteUsageDb::SqliteUsageDb(const std::string& legacyJsonlPath)
 SqliteUsageDb::~SqliteUsageDb()
 {
 #ifdef _WIN32
-    if (impl_ && impl_->db)
-        impl_->api->close(impl_->db);
+    impl_->close();
 #endif
 }
 
