@@ -4758,6 +4758,11 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
 .game-processing-segment-options > button:disabled { cursor:not-allowed; }
 .game-text-parameters [data-parameter-group="models"] > .game-flow-group-fields { display:grid;grid-template-columns:minmax(0,1fr);gap:8px; }
 .game-text-parameters .game-flow-group-fields > .game-model-prompt-row { display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 8px;align-items:center; }
+.game-text-parameters [data-parameter-group="models"] .game-model-prompt-row + .game-model-prompt-row {
+  border-block-start: 1px solid color-mix(in srgb, var(--border) 75%, var(--text));
+  margin-block-start: 2px;
+  padding-block-start: 10px;
+}
 .game-text-parameters .game-model-prompt-row > .game-model-column,
 .game-text-parameters .game-model-prompt-row .game-model-controls { display:contents; }
 .game-text-parameters .game-model-head { display:block;grid-column:1;grid-row:1;min-inline-size:0;max-inline-size:none;color:var(--text-muted); }

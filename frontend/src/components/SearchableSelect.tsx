@@ -17,6 +17,10 @@ function ChoiceTags({ tags }: { tags?: readonly string[] }) {
   </span>;
 }
 
+function ProviderBadge({ name }: { name?: string }) {
+  return name ? <span className="searchable-select-provider-badge" data-provider={name}>{name}</span> : null;
+}
+
 function optionText(children: ReactNode): string {
   return Children.toArray(children).map(child => isValidElement<OptionProps>(child) ? optionText(child.props.children) : String(child)).join("");
 }
@@ -135,7 +139,7 @@ export function SearchableSelect({ children, className, style, disabled, value, 
       }} />
     {showCaption && <span className={"searchable-select-caption" + (selectedDescription ? " is-described" : "")} aria-hidden="true">
       <span className="searchable-select-caption-title">
-        {selectedBadge && <span className="searchable-select-tag" style={{ marginInlineEnd: 6 }}>{selectedBadge}</span>}
+        <ProviderBadge name={selectedBadge || undefined} />
         {selected?.label || displayValue || selectedValue}
       </span>
       {selectedDescription && <small className="searchable-select-description">{selectedDescription}</small>}
@@ -153,9 +157,9 @@ export function SearchableSelect({ children, className, style, disabled, value, 
         className={`searchable-select-option${index === active ? " is-active" : ""}`}
         onPointerDown={event => event.preventDefault()} onMouseEnter={() => setActive(index)}
         onClick={event => { event.preventDefault(); choose(choice); }}>
-        {optionDescriptions?.[choice.value] ? <span className="searchable-select-option-copy"><strong>{choice.label}</strong>
+        {optionDescriptions?.[choice.value] ? <span className="searchable-select-option-copy"><strong><ProviderBadge name={optionBadges?.[choice.value]} />{choice.label}</strong>
           <small className="searchable-select-description">{optionDescriptions[choice.value]}</small></span> : <span>
-            {optionBadges?.[choice.value] && <span className="searchable-select-tag" style={{ marginInlineEnd: 6 }}>{optionBadges[choice.value]}</span>}
+            <ProviderBadge name={optionBadges?.[choice.value]} />
             {choice.label}
           </span>}
         {choice.group && <small>{choice.group}</small>}

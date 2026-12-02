@@ -21,6 +21,23 @@
 .searchable-select-caption-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .searchable-select-tags { display: flex; flex: 0 1 auto; gap: var(--space-1); max-width: 65%; overflow: hidden; white-space: nowrap; }
 .searchable-select-tag { flex: none; padding: 1px 7px; border-radius: var(--radius-pill); background: var(--accent-soft, #e8e2d4); color: var(--accent, #1b1a16); font-size: inherit; }
+.searchable-select-provider-badge {
+  --provider-tone: var(--text-muted);
+  display: inline-block;
+  margin-inline-end: 7px;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--provider-tone) 60%, var(--text));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--provider-tone) 18%, var(--bg-panel));
+  color: color-mix(in srgb, var(--provider-tone) 25%, var(--text));
+  font-size: 0.82em;
+  font-weight: 700;
+  line-height: 1.25;
+  vertical-align: 0.04em;
+}
+.searchable-select-provider-badge[data-provider="OpenAI"] { --provider-tone: var(--success); }
+.searchable-select-provider-badge[data-provider="Ollama"] { --provider-tone: var(--info); }
+.searchable-select-provider-badge[data-provider="llama.cpp"] { --provider-tone: var(--warning); }
 .searchable-select-option > .searchable-select-option-copy { display:flex; flex:1; min-width:0; flex-direction:column; align-items:flex-start; gap:4px; white-space:normal; }
 .searchable-select-option-copy > strong { font-weight:600; line-height:1.4; overflow-wrap:anywhere; }
 .searchable-select .searchable-select-caption.is-described { flex-direction:column; align-items:flex-start; justify-content:center; gap:2px; }
