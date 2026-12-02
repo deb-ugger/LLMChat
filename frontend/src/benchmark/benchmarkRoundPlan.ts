@@ -1,4 +1,5 @@
 import type { BenchmarkConfig } from "../gameTextBenchmark";
+import { normalizeGameOcrInputBudget } from "../gameImageRecognitionInput";
 
 export type BenchmarkRoundPlan = {
   configs: BenchmarkConfig[];
@@ -22,9 +23,10 @@ function ordered(value: unknown): unknown {
 }
 
 function signature(step: string, config: BenchmarkConfig, executionOnly = false) {
-  const { label, mosaic, prompts, ...fields } = config;
+  const { label, mosaic, prompts, imageOcrBudget, ...fields } = config;
   const normalized = {
     ...fields, label: executionOnly ? undefined : label, enabled: config.enabled !== false,
+    ...(step === "recognize" && config.models.text.id && { imageOcrBudget: normalizeGameOcrInputBudget(imageOcrBudget) }),
     prompts: Object.fromEntries(Object.entries(prompts ?? {}).filter(([scene, value]) => value && value !== "builtin:" + scene)),
     ...(mosaic && { mosaic: { ...mosaic, ...(step === "mosaicScreen" && {
       concurrency: mosaic.concurrency ?? 2, screenVisionModel: mosaic.screenVisionModel || undefined,

@@ -3,7 +3,12 @@ import type { PaddleOcrLine } from "./ocr/paddleOcr";
 type Crop = { left: number; top: number; width: number; height: number };
 const wholeImageSide = 1600;
 const compactSide = 1024;
-export const GAME_OCR_BUDGET_KEY = "llmchat-game-ocr-input-budget";
+export type GameOcrInputBudget = "original" | "adaptive";
+export const gameOcrInputBudgetLabels: Record<GameOcrInputBudget, string> = { original: "原始", adaptive: "自适应" };
+
+export function normalizeGameOcrInputBudget(value: unknown): GameOcrInputBudget {
+  return value === "adaptive" ? "adaptive" : "original";
+}
 
 export function gameOcrAlphaContent(pixels: Uint8ClampedArray, width: number, height: number) {
   const total = width * height;

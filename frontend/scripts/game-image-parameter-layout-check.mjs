@@ -28,7 +28,7 @@ const fixture = await build({
     import React,{useState} from 'react'; import {createRoot} from 'react-dom/client';
     import {GameFlowCard,GameFlowParameterGroup,GameFlowNumberChip} from './components/GameFlowCard';
     import {GameConcurrencyDraft,GameFlowPerformance} from './components/GameFlowSequence';
-    import {GameModelSelect,GameProcessingTabs,GameProcessingMethod,GameTranslationMethod} from './components/GameTranslationTabs';
+    import {GameModelSelect,GameOcrBudgetSelect,GameProcessingTabs,GameProcessingMethod,GameTranslationMethod} from './components/GameTranslationTabs';
     import {UnityEngineList} from './components/UnityEngineList';import {parseEngineKeys} from './translateEngines';
     import {UNITY_LANGUAGES} from './unityTranslation';
     import {GamePromptContext} from './gamePrompts';
@@ -41,6 +41,7 @@ const fixture = await build({
       const model='qwen3-vl:8b-instruct',models=[model,'qwen3.5:latest'];
       const [drafts,setStageModels]=useState({confidence:'50',refineConfidence:'50'});
       const stageModels={...drafts,[view.step]:view.llm?model:undefined};
+      const imageOcrBudget=drafts.imageOcrBudget??'original';
       const configured=view.step,configLocked=view.locked,busy=false;
       const configurationLockedFor=()=>configLocked;
       const [strategy,setStrategy]=useState('full'),[mode,setMode]=useState('manga'),[concurrency,setConcurrency]=useState(4);
@@ -101,6 +102,13 @@ try {
     assert.ok(geometry.prompts.every(delta=>delta<1),`model/prompt alignment ${step}/${llm}/${width}`);
     if (geometry.controls.length>1) assert.ok(Math.max(...geometry.controls)-Math.min(...geometry.controls)<1,`field alignment ${step}/${llm}/${width}`);
     assert.equal(await page.getByRole('button',{name:'编辑本步参数',exact:true}).count(),0);
+    const inputBudget = page.getByRole('combobox',{name:'视觉输入预算',exact:true});
+    if(step==='recognize'&&llm){
+      assert.equal(await inputBudget.inputValue(),'original');
+      await inputBudget.selectOption('adaptive');
+      assert.equal(await inputBudget.inputValue(),'adaptive');
+      await inputBudget.selectOption('original');
+    } else assert.equal(await inputBudget.count(),0);
     assert.equal(await page.locator('.game-flow-timing-summary > div').count(),4);
     const timingColumns=await page.locator('.game-flow-timing-summary').evaluate(element=>getComputedStyle(element).gridTemplateColumns.split(' ').length);
     assert.equal(timingColumns,width===360?2:4);

@@ -5,10 +5,11 @@ import { readDatasetCatalog } from "./trainingDatasets";
 import { readImageBenchmarkDetails } from "./imageBenchmarkHistory";
 import { readBenchmarkTextDetails } from "./benchmarkTextArchive";
 import { imageBenchmarkSteps, type ImageBenchmarkStep } from "../gameImageBenchmark";
+import { normalizeGameOcrInputBudget } from "../gameImageRecognitionInput";
 import { readMosaicSettings } from "../gameMosaic";
 import type { BenchmarkInput, BenchmarkSnapshot, BenchmarkRequest } from "./benchmarkRunner";
 import type { QueueControlCommand, TaskControlCommand } from "./benchmarkQueueControl";
-import type { BenchmarkResult } from "../gameTextBenchmark";
+import type { BenchmarkConfig, BenchmarkResult } from "../gameTextBenchmark";
 import { redactRuntimeMessage } from "../runtimeLog";
 
 export const benchmarkQueueProtocolVersion=1;
@@ -46,13 +47,18 @@ function performanceForExport(p:BenchmarkResult["performance"]) {
       outcomes:numeric(model.outcomes),usage:numeric(model.usage)}))};
 }
 export function exportBenchmarkQueueRuns(runs:readonly BenchmarkResult[],id:string) {
-  return runs.filter(run=>run.performance.benchmark?.queueId===id).map(run=>({
-    runId:run.performance.taskId,imageDetails:run.performance.benchmark?.imageDetails===true,
-    textDetails:run.performance.benchmark?.textDetails===true,
-    round:run.round,label:run.label,status:run.status,selected:run.selected,
-    translated:run.translated,failed:run.failed,detail:run.detail?redactRuntimeMessage(run.detail):undefined,
-    summary:run.summary?redactRuntimeMessage(run.summary):undefined,performance:performanceForExport(run.performance),
-  }));
+  return runs.filter(run=>run.performance.benchmark?.queueId===id).map(run=>{
+    const benchmark = run.performance.benchmark;
+    const config = benchmark?.config as BenchmarkConfig | undefined;
+    return {
+      runId:run.performance.taskId,imageDetails:benchmark?.imageDetails===true,textDetails:benchmark?.textDetails===true,
+      imageOcrBudget:run.performance.step==="recognize" && config?.models?.text?.id
+        ? normalizeGameOcrInputBudget(config.imageOcrBudget) : undefined,
+      round:run.round,label:run.label,status:run.status,selected:run.selected,
+      translated:run.translated,failed:run.failed,detail:run.detail?redactRuntimeMessage(run.detail):undefined,
+      summary:run.summary?redactRuntimeMessage(run.summary):undefined,performance:performanceForExport(run.performance),
+    };
+  });
 }
 function parseRequest(raw:unknown):Request {
   if(!raw||typeof raw!=="object"||Array.isArray(raw))fail("INVALID_REQUEST","请求须为JSON对象");
@@ -119,14 +125,17 @@ async function parsePlan(raw:string,input:BenchmarkInput,choice:Request["selecti
     return file.tasks.map((row:Record<string,unknown>)=>{
       const step=row.step as ImageBenchmarkStep;
       if(!Object.hasOwn(imageBenchmarkSteps,step)||!Object.hasOwn(setup.steps,step))fail("UNSUPPORTED_STEP","工程不支持该图片步骤");
-      if(Object.keys(row).some(key=>!["name","step","rounds","lanes","model","source","dataset"].includes(key)))fail("INVALID_PLAN","图片任务包含不支持的参数");
+      if(Object.keys(row).some(key=>!["name","step","rounds","lanes","model","source","dataset","imageOcrBudget"].includes(key)))fail("INVALID_PLAN","图片任务包含不支持的参数");
       const model=row.model??setup.steps[step]??"",lanes=Number(row.lanes??1),rounds=Number(row.rounds??1);
       if(typeof row.name!=="string"||!row.name.trim()||typeof model!=="string"||model&&!input.models.includes(model)||
         ![1,2,4].includes(lanes)||!Number.isInteger(rounds)||rounds<1||rounds>100)fail("INVALID_PLAN","图片任务名称、模型、并发或轮次无效");
       if(!["project","dataset"].includes(String(row.source)))fail("INVALID_PLAN","请明确选择project或dataset");
+      if(row.imageOcrBudget!==undefined&&(step!=="recognize"||!model||row.imageOcrBudget!=="original"&&row.imageOcrBudget!=="adaptive"))
+        fail("INVALID_PLAN","视觉输入预算仅适用于大模型识字，可选 original 或 adaptive");
       const config={...input.current,id:crypto.randomUUID(),label:row.name,models:{text:{id:model,lanes},dialogue:{id:"",lanes},names:{id:"",lanes}},
         source:setup.source,target:setup.target,prompts:setup.prompts,skipTarget:setup.skipTarget,imageMode:step==="refine"?setup.refineMode??"precise":setup.mode,
-        imageStrategy:setup.strategy,localLanes:lanes,imageConfidence:step==="refine"?setup.refineConfidence:setup.confidence};
+        imageStrategy:setup.strategy,localLanes:lanes,imageConfidence:step==="refine"?setup.refineConfidence:setup.confidence,
+        imageOcrBudget:step==="recognize"?normalizeGameOcrInputBudget(row.imageOcrBudget??setup.imageOcrBudget):undefined};
       return {scope:input.scope,step,rounds,configs:[config],sampleSetPath:row.source==="dataset"?registeredDataset(row.dataset):undefined};
     });
   }

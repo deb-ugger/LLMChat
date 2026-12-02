@@ -44,6 +44,8 @@ import { RunRecordTabs, type RunRecordMode } from "./RunRecordTabs";
 import { RunPerformanceDetails } from "./RunPerformanceDetails";
 import { formatBenchmarkParameters } from "../benchmark/benchmarkParameters";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
+import { normalizeGameOcrInputBudget } from "../gameImageRecognitionInput";
+import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { GameFlowPerformance } from "./GameFlowSequence";
 import { GameProgressBar } from "./GameStepProgress";
@@ -1060,8 +1062,12 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
             }} />
           </label>)}
         </div>}
-        {step === "recognize" && config.models.text.id && <label className="unity-inline-check">用 Manga OCR 复读日文竖排<input type="checkbox" checked={(config.imageMode || images?.mode) === "manga"}
-          onChange={event => update(config.id, previous => ({ ...previous, imageMode: event.target.checked ? "manga" : "precise" }))} /></label>}
+        {step === "recognize" && config.models.text.id && <div className="game-benchmark-toolbar">
+          <GameOcrBudgetSelect value={config.imageOcrBudget}
+            onChange={imageOcrBudget => update(config.id, previous => ({ ...previous, imageOcrBudget }))} />
+          <label className="unity-inline-check">用 Manga OCR 复读日文竖排<input type="checkbox" checked={(config.imageMode || images?.mode) === "manga"}
+            onChange={event => update(config.id, previous => ({ ...previous, imageMode: event.target.checked ? "manga" : "precise" }))} /></label>
+        </div>}
         {(step === "refine" || step === "recognize" && images?.confidence !== undefined) && <div className="game-benchmark-toolbar"><label>置信度阈值（%）
           <input type="number" min={0} max={100} value={config.imageConfidence ?? (step === "refine" ? images?.refineConfidence : images?.confidence) ?? 50}
             onChange={event => update(config.id, previous => ({ ...previous, imageConfidence: Math.min(100, Math.max(0, Number(event.target.value))) }))} />
@@ -1454,7 +1460,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     }
     return { ...settings, ...(step === "jasna" ? { jasna: { options: jasnaMaskOptions("mask-detect") } } : {}), ...(mosaicStep && mosaicSetup ? { mosaic: { ...mosaicSetup, sampleLimit: 0, selection: "checked" } } : {}), ...(images ? { source: images.source, target: images.target, skipTarget: images.skipTarget,
       imageMode: imageStep === "refine" ? images.refineMode || "precise" : images.mode, imageStrategy: images.strategy, localLanes: imageStep === "refine" ? images.refineConcurrency || 2 : images.concurrency,
-      imageConfidence: imageStep === "refine" ? images.refineConfidence : images.confidence, engines: images.engines } : {}),
+      imageConfidence: imageStep === "refine" ? images.refineConfidence : images.confidence, engines: images.engines,
+      imageOcrBudget: imageStep === "recognize" ? normalizeGameOcrInputBudget(images.imageOcrBudget) : undefined } : {}),
       prompts: { ...(images?.prompts || settings.prompts) }, id: crypto.randomUUID(), label: "配置 " + number, models: selectedModels };
   };
   const [saved] = useState<{ configs?: BenchmarkConfig[]; rounds?: number; sampleSetPath?: string; sampleLimit?: number; imagePaths?: string[] }>(() => {

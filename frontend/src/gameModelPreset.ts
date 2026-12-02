@@ -10,6 +10,7 @@ import type { GameTextOptions } from "./gameTextProject";
 import { loadUnityEngines, normalizeUnityEngines, UNITY_ENGINE_CHOICES_KEY, type UnityEngineChoice } from "./unityEnginePool";
 import type { UnityLineMode } from "./unityLineLayout";
 import { GAME_IMAGE_SCREENING_LANES } from "./gameImageScreening";
+import type { GameOcrInputBudget } from "./gameImageRecognitionInput";
 
 const defaultReviewModel = "qwen3.5:latest";
 const imageLayoutModel = "qwen3.5:4b";
@@ -23,7 +24,7 @@ export type GameTestTextOptions = Omit<GameTextOptions, "model" | "screeningMode
 export type GameTestImageOptions = {
   mosaic?: import("./gameMosaic").MosaicSettings;
   redrawProfile?: import("./gameImagePlacement").StyleRedrawProfileId;
-  mode: OcrMode; concurrency: number; confidence?: number; strategy?: "staged" | "full";
+  mode: OcrMode; concurrency: number; confidence?: number; strategy?: "staged" | "full"; imageOcrBudget?: GameOcrInputBudget;
   refine?: { method: "local" | "llm" | "off"; mode: Exclude<OcrMode, "manga" | "native">; concurrency: number; confidence: number };
   translation?: Pick<GameTextOptions, "source" | "target" | "onlySourceLanguage" | "skipTargetLanguage" | "kind"> & {
     provider: TranslateProvider; engines: UnityEngineChoice[];
@@ -196,6 +197,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";
+  images.options.imageOcrBudget = "original";
   images.options.concurrency = hasScreeningStep ? 2 : GAME_IMAGE_SCREENING_LANES;
   if (hasScreeningStep) {
     images.options.strategy = "full";

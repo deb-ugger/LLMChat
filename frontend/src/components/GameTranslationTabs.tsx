@@ -9,6 +9,18 @@ import { currentEffectivePresets, loadLocalModelProfiles, loadVendorProfiles, re
 import type { Settings } from "../api";
 import type { GameTranslationKind } from "../unityTranslation";
 import { SearchableSelect } from "./SearchableSelect";
+import { gameOcrInputBudgetLabels, normalizeGameOcrInputBudget, type GameOcrInputBudget } from "../gameImageRecognitionInput";
+
+export function GameOcrBudgetSelect({ value, onChange, disabled }: {
+  value?: GameOcrInputBudget; onChange: (value: GameOcrInputBudget) => void; disabled?: boolean;
+}) {
+  return <label data-tooltip="原始沿用原有识字尺寸。自适应按图像内容分配分辨率，结果不确定时用原始预算复核。">
+    视觉输入预算<select value={normalizeGameOcrInputBudget(value)} disabled={disabled}
+      onChange={event => onChange(normalizeGameOcrInputBudget(event.target.value))}>
+      {Object.entries(gameOcrInputBudgetLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </select>
+  </label>;
+}
 
 export function GameTranslationMethod({ kind, disabled, onChange, segmented = false }: {
   kind: GameTranslationKind; disabled: boolean; onChange: (kind: GameTranslationKind) => void; segmented?: boolean;

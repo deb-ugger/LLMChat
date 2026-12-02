@@ -22,6 +22,7 @@ const workspace = path.join(repo, "tmp", "formal-e2e-20261202");
 const holdout = path.join(workspace, "ocr-budget-holdout");
 const model = "qwen3-vl:4b-instruct";
 const modes = ["baseline", "adaptive"];
+const budgetForMode = mode => mode === "adaptive" ? "adaptive" : "original";
 const execute = promisify(execFile);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const json = file => JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/u, ""));
@@ -74,7 +75,7 @@ function checkCorpus() {
 
 function plan(mode) {
   return { kind: "llmchat-image-test-plan", version: 1, tasks: [
-    { name: "视觉识字输入预算 " + mode, step: "recognize", source: "project", model, lanes: 1, rounds: 1 },
+    { name: "视觉识字输入预算 " + mode, step: "recognize", source: "project", model, lanes: 1, rounds: 1, imageOcrBudget: budgetForMode(mode) },
   ] };
 }
 
@@ -251,9 +252,6 @@ async function relay(upstream) {
 function bootstrap({ mode, config, backend, trace, reportPath }) {
   const archiveUrl = value => /\.tar(?:$|[./?#])/iu.test(decodeURIComponent(value)) || /\/api\/ocr\/model-files\//iu.test(value);
   for (const [key, value] of Object.entries(config)) localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
-  const key = "llmchat-game-ocr-input-budget";
-  if (mode === "adaptive") localStorage.setItem(key, "adaptive");
-  else localStorage.removeItem(key);
   const nativeFetch = window.fetch.bind(window);
   const nativeOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
@@ -314,7 +312,7 @@ function bootstrap({ mode, config, backend, trace, reportPath }) {
         // Grouped lettering uses one lane and may encode a fresh PNG from the local helper.
         await report(trace + "\\" + body.taskId + ".json", { imageId, width: view.getUint32(16), height: view.getUint32(20),
           model: body.model, pngBytes, startedAt, requestMs: Date.now() - startedAt, httpStatus: response?.status ?? 0,
-          mode: localStorage.getItem(key) === "adaptive" ? "adaptive" : "baseline",
+          mode,
           grouped: Boolean(body.groupedImageOcr), performanceTaskId: body.performanceTaskId });
       }
     }
@@ -584,6 +582,7 @@ async function queueRun(instance, scope, mode) {
   const { run, pages } = await readArchive(app, taskId, scope);
   writeJson(path.join(arm, "ocr-archive.json"), { taskId, run, pages });
   assert.ok(run.performance.models.length === 1 && run.performance.models[0].model === model, "Unexpected archived VLM");
+  assert.equal(run.imageOcrBudget, budgetForMode(mode), "The desktop queue did not archive the requested budget");
   return { taskId, run, pages };
 }
 
@@ -698,6 +697,7 @@ async function run(root, corpus) {
 }
 
 async function checkLogic(corpus) {
+  assert.deepEqual(modes.map(mode => plan(mode).tasks[0].imageOcrBudget), ["original", "adaptive"]);
   assert.ok(allowedModelRequest("POST", "/api/chat", { model }));
   assert.ok(!allowedModelRequest("POST", "/api/pull", { model }));
   assert.ok(!allowedModelRequest("POST", "/api/chat", { model: "qwen3-vl:8b-instruct" }));

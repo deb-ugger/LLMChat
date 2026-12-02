@@ -22,7 +22,7 @@ const { values } = parseArgs({ options: {
 assert.equal(Boolean(values.predictions), Boolean(values.truth), "Pass --predictions and --truth together");
 assert.ok(!(values.predictions && values["paddle-cpu"]), "Use --paddle-cpu or score --predictions");
 
-async function exercise(recognizeGameImage, budgetKey, exportImages, paddleCpu) {
+async function exercise(recognizeGameImage, exportImages, paddleCpu) {
   const samples = [
     { id: "large-menu", mode: "compact", rows: [
       ["はじめから", 230, 230, 80], ["つづきから", 230, 420, 84], ["設定を開く", 230, 610, 76],
@@ -140,7 +140,6 @@ async function exercise(recognizeGameImage, budgetKey, exportImages, paddleCpu) 
     if (exportImages) images[sample.id] = toDataURL.call(canvas, "image/png").split(",")[1];
     const blob = await toBlob(canvas);
     const recognize = async (mode, probe, scene = "recognize") => {
-      localStorage.setItem(budgetKey, mode);
       const requests = [];
       globalThis.ocrRequest = async image => {
         const { rect, ...stats } = transmitted;
@@ -166,7 +165,8 @@ async function exercise(recognizeGameImage, budgetKey, exportImages, paddleCpu) 
         })) };
       };
       const start = performance.now();
-      const lines = await recognizeGameImage({}, "fixture", blob, new AbortController().signal, scene, undefined, { source: "ja" });
+      const lines = await recognizeGameImage({}, "fixture", blob, new AbortController().signal, scene, undefined,
+        { source: "ja", imageOcrBudget: mode === "legacy" ? undefined : mode === "adaptive" ? "adaptive" : "original" });
       return { lines, requests, elapsedMs: Math.round((performance.now() - start) * 100) / 100 };
     };
     if (runner && sampleIndex === 0) await recognize("baseline");
@@ -175,6 +175,10 @@ async function exercise(recognizeGameImage, budgetKey, exportImages, paddleCpu) 
     if (!runner && sample.id === "large-menu") {
       for (const probe of ["empty", "partial", "low", "invalid"]) probes[probe] = await recognize("adaptive", probe);
       probes.screen = await recognize("adaptive", undefined, "screen");
+      const retiredKey = "llmchat-game-ocr-input-budget";
+      localStorage.setItem(retiredKey, "adaptive");
+      try { probes.legacy = await recognize("legacy"); }
+      finally { localStorage.removeItem(retiredKey); }
     }
     if (!runner && sample.id === "tiny-edge-label") probes.detailEmpty = await recognize("adaptive", "empty");
   }
@@ -265,8 +269,8 @@ async function cpuReplay() {
     return ["/paddle/model-bytes/" + role, bytes.toString("base64")];
   }))) : new Map();
   const bundle = await build({
-    stdin: { contents: "import { recognizeGameImage } from './gameImageModel'; import { GAME_OCR_BUDGET_KEY } from './gameImageRecognitionInput';\n" +
-      "(" + exercise.toString() + ")(recognizeGameImage, GAME_OCR_BUDGET_KEY," + Boolean(values.output) + "," + paddleCpu +
+    stdin: { contents: "import { recognizeGameImage } from './gameImageModel';\n" +
+      "(" + exercise.toString() + ")(recognizeGameImage," + Boolean(values.output) + "," + paddleCpu +
       ").catch(error => ({error: error.stack})).then(data => fetch('/results', {method: 'POST', body: JSON.stringify(data)}));",
       resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "ts" },
     bundle: true, platform: "browser", format: "esm", write: false, external: ["fs", "path", "/paddle/index.mjs"],
@@ -388,10 +392,11 @@ const comparison = Object.fromEntries(Object.entries(result.truth).map(([id, sam
 }));
 if (result.probes) {
   for (const [probe, run] of Object.entries(result.probes)) {
-    assert.deepEqual(run.requests.map(request => Math.max(request.width, request.height)).slice(probe === "screen" ? 0 : 1), [1600], probe);
+    const wholeOnly = probe === "screen" || probe === "legacy";
+    assert.deepEqual(run.requests.map(request => Math.max(request.width, request.height)).slice(wholeOnly ? 0 : 1), [1600], probe);
     const expected = result.truth[probe === "detailEmpty" ? "tiny-edge-label" : "large-menu"];
     assert.equal(score(expected, run).hits, expected.regions.length, probe);
-    assert.equal(run.requests.length, probe === "screen" ? 1 : 2, probe);
+    assert.equal(run.requests.length, wholeOnly ? 1 : 2, probe);
   }
   // Make sure the scorer detects OCR regressions independently of the perfect-response replay.
   const gold = { regions: [{ text: "防御力", x0: 0, y0: 0, x1: 90, y1: 30 }, { text: "強化", x0: 0, y0: 30, x1: 90, y1: 60 }] };

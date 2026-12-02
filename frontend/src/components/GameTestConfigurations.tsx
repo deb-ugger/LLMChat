@@ -9,6 +9,7 @@ import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfiguratio
   type GameTestConfiguration, type GameTestConfigurationPart, type GameTestRole, type GameTestTextOptions, type SavedGameTestConfiguration } from "../gameModelPreset";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
+import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
@@ -253,6 +254,8 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
           {images.roles.recognize?.model === undefined && <><Select label="本地 OCR" value={imageOptions.mode} choices={ocrChoices} change={mode => updateImages({ mode })} />
             <Count label="识字并发" value={imageOptions.concurrency} choices={lanes} change={concurrency => updateImages({ concurrency })} /></>}
           <div className="game-test-options">
+            {images.roles.recognize?.model !== undefined && <GameOcrBudgetSelect value={imageOptions.imageOcrBudget}
+              onChange={imageOcrBudget => updateImages({ imageOcrBudget })} />}
             {images.roles.recognize?.model !== undefined && <Flag label="用 Manga OCR 复读日文竖排" value={imageOptions.mode === "manga"}
               change={enabled => updateImages({ mode: enabled ? "manga" : "precise" })} />}
             {imageOptions.confidence !== undefined && <label>翻译置信度阈值<input type="number" min={0} max={100} value={imageOptions.confidence} onChange={event => updateImages({ confidence: Math.max(0, Math.min(100, Number(event.target.value))) })} /></label>}

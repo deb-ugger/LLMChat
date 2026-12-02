@@ -29,7 +29,7 @@ type Execution = ReturnType<Parameters<typeof runTextBranch<RunCheckpoint>>[3]["
 type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
   "translationKind" | "llmModel" | "dialogueModel" | "nameModel" | "imageModel" | "imageReviewModel" | "engine" |
   "source" | "target" | "joinLines" | "wrapMode" | "textScreenModel" | "includeContext" | "skipTargetLanguage" |
-  "onlySourceLanguage" | "lineMode" | "lineModel" | "imageOcrMode" | "imageVisionModel" | "imageLayoutModel" |
+  "onlySourceLanguage" | "lineMode" | "lineModel" | "imageOcrMode" | "imageOcrBudget" | "imageVisionModel" | "imageLayoutModel" |
   "imageRedrawProfile" | "imageConcurrency" | "imageConfidenceThreshold" | "imageScreeningOptions" | "fontPath" | "extraCharacters"
 > & {
   root: string;
@@ -120,7 +120,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
       root, project, patch, checkpointRef, latest, taskWrites, projectWrites, elapsedOrigins,
       translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices,
       source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage,
-      lineMode, lineModel, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency,
+      lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency,
       imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters,
       picture, imagePart, imageTask, imageThreshold, imageMode, imageConfigurationCommit, textConfigurationCommit,
       retryFailureIds, textScreened, followProgress, dirty, settings, promptState, isTextReady, getExecution, logAction,
@@ -130,6 +130,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
     const controller = deployment?.controller ?? new AbortController(); abort.current = controller;
     let run: RunCheckpoint = resume && checkpointRef.current ? { ...checkpointRef.current, endStep } : {
       step: startStep, endStep, automatic, finished: false, imageOnly: startStep === 2 && (part ? part === "images" : automatic ? isTextReady() : imagePart), imageChain, imageScreeningOptions, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold,
+      imageOcrBudget, imageOcrBudgetSnapshot: imageOcrBudget ?? "original",
       projectFolder: startStep === 1 && endStep === 1 ? "" : project?.folder || "", scanFolder: "", patchFolder: "", patch: startStep === 4 ? patch : null,
       previousProjectFolder: startStep === 1 && endStep === 1 ? checkpointRef.current?.previousProjectFolder || project?.folder : undefined,
       translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters, scopeVersion: 1,

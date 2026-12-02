@@ -3,7 +3,7 @@ import { imageScreenOutcome, imageTranslationDelivery, imageTranslationOutcome, 
 import { API_BASE, type OcrMode, type Settings, type TranslateProvider } from "./api";
 import { classifyGameImagePresence, gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "./gameImageModel";
 import { gameImageCleanBase } from "./gameImagePlacement";
-import { recognizeLocalGameImage } from "./gameImageRecognitionInput";
+import { recognizeLocalGameImage, type GameOcrInputBudget } from "./gameImageRecognitionInput";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "./gameImageSemanticReview";
 import { classifyImageText, clearGameImageRefinement, gameImageAlreadyTarget, gameImageMatchesSource, needsGameImageRefinement, refineGameImages, screenGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, localGameImageScreeningLanes, type LocalRefineMode } from "./gameImageScreening";
 import { measureGameAsync, rememberBenchmarkExecution } from "./gameModelPerformance";
@@ -31,7 +31,7 @@ export const imageBenchmarkSteps = {
 export type ImageBenchmarkStep = keyof typeof imageBenchmarkSteps;
 export type ImageBenchmarkSetup = {
   scope: string; source: string; target: string; skipTarget: boolean;
-  prompts: BenchmarkConfig["prompts"]; mode: OcrMode; strategy: "staged" | "full";
+  prompts: BenchmarkConfig["prompts"]; mode: OcrMode; strategy: "staged" | "full"; imageOcrBudget?: GameOcrInputBudget;
   concurrency: number; refineMode?: LocalRefineMode; refineConcurrency?: number; refineConfidence?: number; confidence?: number; engines?: UnityEngineChoice[];
   steps: Partial<Record<ImageBenchmarkStep, string>>;
 };
@@ -210,7 +210,7 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
       recognize: (blob, stage, index = 0, image) => {
         if (!model) return measureGameAsync(scope, "ocrMs", () => recognizeLocalGameImage(blob,
           input => workers[workers[0].isGpu ? index % Math.min(2, workers.length) : index].recognize(input, stage), signal));
-        const placement = { source, target, assetName: image?.name,
+        const placement = { source, target, imageOcrBudget: config.imageOcrBudget, assetName: image?.name,
           cleanBase: image && gameImageCleanBase(image, workload.project!.images || [], read) };
         const worker = workers[index];
         return worker ? worker.recognizeVision(blob, stage, signal,

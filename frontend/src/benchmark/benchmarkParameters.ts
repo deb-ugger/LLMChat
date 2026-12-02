@@ -1,6 +1,7 @@
 import type { MosaicBenchmarkStep } from "../gameMosaicBenchmark";
 import type { BenchmarkTarget } from "./benchmarkRunner";
 import { LOCAL_REFINE_MODELS } from "../gameImageScreening";
+import { gameOcrInputBudgetLabels, normalizeGameOcrInputBudget } from "../gameImageRecognitionInput";
 import { imageBenchmarkSteps, type ImageBenchmarkSetup } from "../gameImageBenchmark";
 import { defaultMosaicSettings, mosaicModelLabels } from "../gameMosaic";
 import { normalizeMosaicScreening } from "../gameMosaicScreening";
@@ -93,7 +94,10 @@ export function formatBenchmarkParameters(step: BenchmarkTarget, config: Benchma
     }
     if (step === "recognize") {
       const mode = config.imageMode || imageSetup?.mode || "fast";
-      if (model.id) add("config", "用 Manga OCR 复读日文竖排", switchLabel(mode === "manga"));
+      if (model.id) {
+        add("config", "视觉输入预算", gameOcrInputBudgetLabels[normalizeGameOcrInputBudget(config.imageOcrBudget)]);
+        add("config", "用 Manga OCR 复读日文竖排", switchLabel(mode === "manga"));
+      }
       else add("config", "识别模式", GAME_OCR_MODE_OPTIONS.find(item => item.id === mode)?.title || "默认");
     }
     if (step === "refine" || step === "recognize") {

@@ -37,7 +37,8 @@ import type { GameStepConfigurationCommit } from "./GameFlowSequence";
 import { formatFlowThroughput } from "../gameFlowMetrics";
 import { GameProgressBar, gameProgressLabels } from "./GameStepProgress";
 import { GameFlowNumberChip, GameFlowParameterGroup, type GameFlowActivity } from "./GameFlowCard";
-import { gameAvailableModels, GameModelSelect, GameProcessingMethod, GameProcessingTabs, GameTranslationMethod } from "./GameTranslationTabs";
+import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessingMethod, GameProcessingTabs, GameTranslationMethod } from "./GameTranslationTabs";
+import { normalizeGameOcrInputBudget, type GameOcrInputBudget } from "../gameImageRecognitionInput";
 import { prepareUnityImageSources, readUnitySourceImage } from "../unityImagePreview";
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
 import { defaultGameTextFilters, matchesGameTextFilters, limitGameText } from "./GameTextFilterMenu";
@@ -154,6 +155,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [imagePart, setImagePart] = useState(false);
   const [imageResetRevision, setImageResetRevision] = useState(0);
   const [imageVisionModel,setImageVisionModel] = useState<string|undefined>(() => defaultGameImageVision(gameAvailableModels(settings))), [imageLayoutModel,setImageLayoutModel] = useState<string|undefined>(undefined);
+  const [imageOcrBudget, setImageOcrBudget] = useState<GameOcrInputBudget>("original");
   const { redrawingId, setRedrawingId, imageTask } = useImageOrchestration();
   const [imageRedrawProfile, setImageRedrawProfile] = useState<StyleRedrawProfileId>("turbo");
   const [imageOcrMode, setImageOcrMode] = useState<OcrMode>("fast");
@@ -266,7 +268,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     root, project, patch, checkpoint, checkpointRef, latest, running, taskWrites, projectWrites, elapsedOrigins,
     translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices,
     source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage,
-    lineMode, lineModel, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency,
+    lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency,
     imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters,
     picture, imagePart, imageTask, imageThreshold, imageMode, imageEditorAbort, imageEditorWork,
     imageConfigurationCommit, textConfigurationCommit, retryFailureIds, textScreened, followProgress,
@@ -324,6 +326,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       setSource("auto"); setTarget("zh-CN"); setOnlySourceLanguage(true); setSkipTargetLanguage(true);
       setLineMode("local"); setLineModel("");
       setImageConfidenceThreshold(50);
+      setImageOcrBudget("original");
       setGeneration(null); setApplied(false); setInstalled(false);
       setTextMode("smart"); setCodeAssemblies(null); setTypeDirectory(""); setExtraCharacters(""); setFontPlan(null);
       setPreparingRescan(false);
@@ -372,6 +375,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         if (!value.finished && value.progress.state !== "error" && !prepared) value.progress.state = "stopped";
         remember(value);
         setActiveStep(value.step); setImagePart(!!value.imageOnly); setImageVisionModel(value.imageVisionModel); setImageLayoutModel(value.imageLayoutModel); setImageRedrawProfile(value.imageRedrawProfile ?? "turbo"); setImageOcrMode(value.imageOcrMode || "fast"); imageTask.current = value.imageTask || "filter";
+        setImageOcrBudget(normalizeGameOcrInputBudget(value.imageOcrBudget));
         setImageConcurrency(value.imageConcurrency??2);setImageConfidenceThreshold(value.imageConfidenceThreshold ?? 50);
         setImageScreeningOptions(value.imageScreeningOptions ?? defaultUnityImageScreening);
         if (value.finished && value.endStep !== 4) setGeneration(null);
@@ -424,15 +428,15 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     const timer = window.setTimeout(() => setSaveComplete(false), 4500);
     return () => window.clearTimeout(timer);
   }, [saveComplete]);
-  const parameterSignature = JSON.stringify({ translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters });
+  const parameterSignature = JSON.stringify({ translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters });
   const saveConfiguration=async()=>{
     parameterWrite.current?.();const current=latest.current;if(!current)throw new Error("请先扫描资源");
-    remember({...(checkpointRef.current||projectCheckpoint(current)),translationKind,llmModel,dialogueModel,nameModel,imageModel,imageReviewModel,engine,engines:engineChoices,source,target,joinLines,wrapMode,textScreenModel,includeContext,skipTargetLanguage,onlySourceLanguage,lineMode,lineModel,imageOcrMode,imageVisionModel,imageLayoutModel,imageRedrawProfile,imageConcurrency,imageConfidenceThreshold, imageScreeningOptions,includeCode,fontPath,textMode,codeAssemblies,typeDirectory,extraCharacters});
+    remember({...(checkpointRef.current||projectCheckpoint(current)),translationKind,llmModel,dialogueModel,nameModel,imageModel,imageReviewModel,engine,engines:engineChoices,source,target,joinLines,wrapMode,textScreenModel,includeContext,skipTargetLanguage,onlySourceLanguage,lineMode,lineModel,imageOcrMode,imageOcrBudget,imageVisionModel,imageLayoutModel,imageRedrawProfile,imageConcurrency,imageConfidenceThreshold, imageScreeningOptions,includeCode,fontPath,textMode,codeAssemblies,typeDirectory,extraCharacters});
     await taskWrites.current;
   };
   const parameterWrite = useCheckpointParameterWrite(parameterSignature, restoring, project, () => {
     const current = latest.current; if (!current) return;
-    remember({ ...(checkpointRef.current || projectCheckpoint(current)), translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters });
+    remember({ ...(checkpointRef.current || projectCheckpoint(current)), translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters });
   });
 
   const { closing, closingPhase, showClosing, exitPrompt, resolveExitChoice } = useProjectSwitch({
@@ -970,7 +974,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       const cleanBase = gameImageCleanBase(image, current.images || [], candidate => readUnitySourceImage(current, candidate, controller.signal));
       const lines = imageVisionModel !== undefined ? await ocr.recognizeVision(blob, stage, controller.signal,
         fallback => recognizeGameImage(settings, gameImageVisionForAsset(imageVisionModel, image.name, gameModels), blob, controller.signal,
-          "recognize", promptState.selection, { source:picture.source, target:picture.target, assetName: image.name, cleanBase, names }, logAction, fallback),
+          "recognize", promptState.selection, { source:picture.source, target:picture.target, assetName: image.name, cleanBase, names, imageOcrBudget }, logAction, fallback),
         message => logAction(message, "warning")) : await ocr.recognize(blob, stage);
       controller.signal.throwIfAborted();
       editImage({ ...image, completed: false, ocrCompleted: true, renderedFile: "", renderedHash: "", error: "", regions: lines.filter(line => line.text.trim()).map(line => ({ ...line, translation: "", error: "", selected: line.confidence >= imageConfidenceThreshold })) });
@@ -1124,7 +1128,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         roles: captureGameTestRoles({ textScreen: textScreenModel, text: llmModel, dialogue: dialogueModel, names: nameModel, line: lineModel }, promptState,
           { textScreen: textScreenModel, text: llmModel || settings.model, dialogue: dialogueModel || llmModel || settings.model,
             names: nameModel || llmModel || settings.model, line: lineModel || settings.model }) },
-      images: { options: { translation: picture, mosaic: readMosaicSettings(root), redrawProfile: imageRedrawProfile, mode: imageOcrMode, concurrency: imageConcurrency, confidence: imageConfidenceThreshold,
+      images: { options: { translation: picture, mosaic: readMosaicSettings(root), redrawProfile: imageRedrawProfile, mode: imageOcrMode, imageOcrBudget, concurrency: imageConcurrency, confidence: imageConfidenceThreshold,
         strategy: imageScreeningOptions.strategy, refine: imageScreeningOptions.refine },
         roles: captureGameTestRoles({ screen: imageScreeningOptions.filterModel, refine: imageRefineModel, recognize: imageVisionModel, image: imageModel, review: imageReviewModel, layout: imageLayoutModel }, promptState,
           { screen: imageScreeningOptions.filterModel, refine: imageRefineModel, recognize: imageVisionModel, image: imageModel || settings.model, review: imageReviewModel, layout: imageLayoutModel }) },
@@ -1152,7 +1156,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       const imageKey = (value: typeof before.images) => configurationSignature({ ...value,
         roles: value && Object.fromEntries(Object.entries(value.roles).map(([scene, role]) => [scene,
           role && { ...role, model: scene === "image" || scene === "review" ? role.model || undefined : role.model }])),
-        options: { ...value?.options, mosaic: undefined, refine: value?.options.refine && {
+        options: { ...value?.options, imageOcrBudget: value?.options.imageOcrBudget ?? "original", mosaic: undefined, refine: value?.options.refine && {
           method: value.options.refine.method, mode: value.options.refine.mode,
           concurrency: value.options.refine.concurrency, confidence: value.options.refine.confidence,
         } } });
@@ -1189,6 +1193,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           } : imageScreeningOptions,
           imageRedrawProfile: images?.options.redrawProfile ?? imageRedrawProfile,
           imageOcrMode: images?.options.mode ?? imageOcrMode, imageConcurrency: images?.options.concurrency ?? imageConcurrency,
+          imageOcrBudget: images ? normalizeGameOcrInputBudget(images.options.imageOcrBudget) : imageOcrBudget,
           imageConfidenceThreshold: images?.options.confidence ?? imageConfidenceThreshold,
         };
         parameterWrite.current?.();
@@ -1210,6 +1215,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         if (images) {
           setImageModel(next.imageModel); setImageReviewModel(next.imageReviewModel); setImageVisionModel(next.imageVisionModel); setImageLayoutModel(next.imageLayoutModel);
           setImageOcrMode(next.imageOcrMode); setImageConcurrency(next.imageConcurrency); setImageConfidenceThreshold(next.imageConfidenceThreshold);
+          setImageOcrBudget(next.imageOcrBudget);
           setImageScreeningOptions(next.imageScreeningOptions);
           setImageRedrawProfile(next.imageRedrawProfile);
           applyGameTestRoles(images.roles, promptState, { image: next.imageModel || settings.model });
@@ -1243,7 +1249,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const currentExecution = {
     parameters: { translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices,
       source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage,
-      lineMode, lineModel, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions },
+      lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions },
     prompts: promptState.selection, translationOptions, translateImages, translateProject, imageArtifactsReady,
   };
   const execution = useRef(currentExecution);
@@ -1594,7 +1600,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       models: gameModels, onMessage: logAction, screenModel: textScreenModel, mosaicRoot: root, initialPart: mosaicPage ? "mosaic" : imagePart ? "images" : "text",
       images: {
         setup: { scope: promptState.scope, source: picture.onlySourceLanguage ? picture.source : "auto", target: picture.target, skipTarget: picture.skipTargetLanguage !== false,
-          prompts: promptState.selection, mode: imageOcrMode, strategy: imageScreeningOptions.strategy, concurrency: imageConcurrency,
+          prompts: promptState.selection, mode: imageOcrMode, imageOcrBudget, strategy: imageScreeningOptions.strategy, concurrency: imageConcurrency,
           confidence: imageConfidenceThreshold, refineMode: imageRefine.mode, refineConcurrency: imageRefine.concurrency, refineConfidence: imageRefine.confidence, engines: picture.engines,
           steps: { filter: imageScreeningOptions.filterModel || "", refine: imageRefineModel || "", recognize: imageVisionModel || "", imageTranslate: picture.kind === "engine" ? "" : imageModel,
             review: imageReviewModel, render: imageLayoutModel || "" } },
@@ -1654,7 +1660,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     render: JSON.stringify([imageLayoutModel, prompt("layout")]),
     redraw: JSON.stringify(imageRedrawProfile),
     recognize: JSON.stringify(imageVisionModel === undefined
-      ? [imageOcrMode, imageConcurrency, imageConfidenceThreshold] : [imageVisionModel, prompt("recognize"), imageOcrMode === "manga"]),
+      ? [imageOcrMode, imageConcurrency, imageConfidenceThreshold] : [imageVisionModel, prompt("recognize"), imageOcrMode === "manga", imageOcrBudget]),
     translate: JSON.stringify([picture, ...imageModels, includeContext]),
   } : {
     screen: JSON.stringify([source, onlySourceLanguage, target, skipTargetLanguage, textScreenModel ?? null, textScreenModel !== undefined ? prompt("textScreen") : null]),
@@ -1675,7 +1681,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       return;
     }
     if (step === "recognize") {
-      setImageVisionModel(imageVisionModel); setImageOcrMode(imageOcrMode);
+      setImageVisionModel(imageVisionModel); setImageOcrMode(imageOcrMode); setImageOcrBudget(imageOcrBudget);
       setImageConcurrency(imageConcurrency); setImageConfidenceThreshold(imageConfidenceThreshold);
       promptState.select("recognize", prompt("recognize"));
       return;
@@ -2299,10 +2305,13 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         }} />
     </label>
   </>;
-  const imageRecognitionBehavior = imageVisionModel !== undefined && <label className="unity-inline-check">
-    <input type="checkbox" role={flowConfig === "translate" ? "switch" : undefined} checked={imageOcrMode === "manga"} disabled={recognitionConfigLocked}
-      onChange={event => setImageOcrMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
-  </label>;
+  const imageRecognitionBehavior = imageVisionModel !== undefined && <>
+    <GameOcrBudgetSelect value={imageOcrBudget} disabled={recognitionConfigLocked} onChange={setImageOcrBudget} />
+    <label className="unity-inline-check">
+      <input type="checkbox" role={flowConfig === "translate" ? "switch" : undefined} checked={imageOcrMode === "manga"} disabled={recognitionConfigLocked}
+        onChange={event => setImageOcrMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
+    </label>
+  </>;
   const imageRecognitionHelp = imageVisionModel === undefined && <p className="hint">可用底图优先按原像素恢复</p>;
   const imageLayoutMethod = {
     label: "译图排版", localLabel: "保留底图排版", disabled: flowConfigLocked,

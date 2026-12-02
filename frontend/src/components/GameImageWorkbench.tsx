@@ -11,14 +11,14 @@ import { UnityProjectLoading } from "./UnityProjectLoading";
 import { translateGameWithOllama, prepareGameOllamaModels, prepareGameOllamaParallel, reportRefinementGpu } from "../gameOllama";
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageFieldLines, recognizeGameImage, renderGameImage } from "../gameImageModel";
-import { recognizeLocalGameImage } from "../gameImageRecognitionInput";
+import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameImageRecognitionInput";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
 import { createGameImageOcrReuse, savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, styleRedrawLabels, type StyleRedrawProfileId } from "../gameImagePlacement";
 import { readRpgGameImageNames, translateNamedImageText, type ImageNameMemory } from "../gameImageNames";
 import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameFlowNumberChip, GameFlowParameterGroup } from "./GameFlowCard";
 import { GameFlowSequence, type GameFlowStep, type GameStepConfigurationCommit } from "./GameFlowSequence";
-import { gameAvailableModels, GameModelSelect, GameProcessingMethod, GameProcessingTabs, GameTranslationMethod } from "./GameTranslationTabs";
+import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessingMethod, GameProcessingTabs, GameTranslationMethod } from "./GameTranslationTabs";
 import { logRuntimeError } from "../runtimeLog";
 import { useGameActionConfirm } from "./GameActionConfirm";
 import { registerAppCloseGuard } from "../appClose";
@@ -145,6 +145,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   useEffect(()=>{localStorage.setItem("llmchat-image-stage-models:"+gamePath,JSON.stringify(stageModels));},[gamePath,stageModels]);
   const [redrawingId, setRedrawingId] = useState<string>();
   const confidence = Number(stageModels.confidence ?? 50);
+  const imageOcrBudget = normalizeGameOcrInputBudget(stageModels.imageOcrBudget);
   const redrawProfile = (stageModels.redraw || "turbo") as StyleRedrawProfileId;
   const [reviewModel, setReviewModel] = useState(() => savedOptions.reviewModel ?? task.task?.options?.reviewModel ?? defaultGameImageReview(models) ?? "");
   useEffect(()=>{
@@ -455,7 +456,11 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       review: reviewModel ? (image: UnityImage, region: UnityImageRegion) => reviewGameImageTranslation(settings, reviewModel, image, region, target, signal, promptState.selection, onMessage) : undefined,
       concurrency: lanes, regions: pool ? 1 : stage === "combined" ? Math.max(translationLanes, reviewLanes) : lanes, dispose:()=>pool?.dispose()};
   };
-  const process=(phase:"recognize"|"translate",only?:UnityImage,ocrMode=mode, outputMode: "translate" | "translate-only" | "review" | "render" = "translate", signal?: AbortSignal)=>execute(phase==="recognize"?"识别图片":outputMode==="render"?"生成译图":outputMode==="review"?"复核与重译":"翻译图片",async()=>{
+  const process=(phase:"recognize"|"translate",only?:UnityImage,ocrMode=mode, outputMode: "translate" | "translate-only" | "review" | "render" = "translate", signal?: AbortSignal)=>{
+    const pending = task.pendingTask();
+    const taskBudget = phase === "recognize" ? normalizeGameOcrInputBudget(
+      pending?.kind === "recognize" && pending.imageId === only?.id ? pending.imageOcrBudget : imageOcrBudget) : undefined;
+    return execute(phase==="recognize"?"识别图片":outputMode==="render"?"生成译图":outputMode==="review"?"复核与重译":"翻译图片",async()=>{
     if(phase==="recognize"&&stageModels.recognize!==undefined&&!stageModels.recognize)throw new Error("请选择识字视觉模型");
     if(phase==="translate"&&outputMode==="render"&&stageModels.render!==undefined&&!stageModels.render)throw new Error("请选择断行排版模型");
     if (phase === "translate" && outputMode === "review" && !models.includes(reviewModel)) throw new Error("请选择可用的图片复核模型");
@@ -542,7 +547,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         const placement = { assetName: image?.name, cleanBase: image && gameImageCleanBase(image,base.images || [],row => readImage(row,false,false,controller.signal)) };
         if (model !== visionModel) report(`Logo 识字使用 ${model}`,"info");
         return ocrReuse.read(blob,model,placement,controller.signal,() => ocr[worker % ocr.length].recognizeVision(blob, stage, controller.signal,
-          fallback => recognizeGameImage(settings, model, blob, controller.signal, "recognize", promptState.selection, { source, target, ...placement, names }, report, fallback),
+          fallback => recognizeGameImage(settings, model, blob, controller.signal, "recognize", promptState.selection, { source, target, ...placement, names, imageOcrBudget: taskBudget }, report, fallback),
           message => report(message, "warning")));
       }
       return measureGameAsync(promptState.scope + ":images", "ocrMs", () => recognizeLocalGameImage(blob,
@@ -558,7 +563,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       renderedCandidates.set(rendered, renderedConfirmation(image, regions, target));
       return rendered;
     },write:(_project,image,blob)=>measureGameAsync(promptState.scope + ":images", "saveMs", () => write(image,blob,renderedCandidates.get(blob))),persist:async(_project,image)=>{const value=only ? {...image,selected:image.selected && only.selected} : image;pendingWrites.push(value);if(pendingWrites.length>=32||performance.now()-lastWrite>=750)await flushWrites();},validate:validateImageTranslation},publishProgress,confidence,phase === "recognize" ? phase : outputMode === "review" ? "translate-only" : outputMode);await flushWrites();if(ocrReuse.hits)onMessage(`已复用 ${ocrReuse.hits} 张相同图片的正式识别结果`,"info");onMessage(phase==="recognize"?"图片识别完成":"图片翻译完成","success");}finally{try{await flushWrites();}finally{translator.dispose();await Promise.all(ocr.map(engine=>engine.dispose()));}}
-  },{kind:phase==="recognize"?"recognize":outputMode==="review"?"review":outputMode==="render"?"render":"translate",imageId:only?.id,mode:ocrMode});
+    },{kind:phase==="recognize"?"recognize":outputMode==="review"?"review":outputMode==="render"?"render":"translate",imageId:only?.id,mode:ocrMode,imageOcrBudget:taskBudget});
+  };
   const importImageArchive=(items:ImageArchiveReplacement[])=>execute("导入图片压缩包",async()=>{
     await save(true);const failures:string[]=[];let imported=0;
     for(const item of items){const image=current.current?.images?.find(row=>row.id===item.image.id);
@@ -693,7 +699,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   });
   if (handle) handle.current = {
     captureTestConfiguration: () => ({
-      options: { mode, concurrency, confidence, redrawProfile, mosaic: readMosaicSettings(gamePath), strategy, refine: { method: refineMethod === "llm" || refineMethod === "local" ? refineMethod : "off", mode: refineOcr.id, concurrency: refineConcurrency, confidence: refineConfidence },
+      options: { mode, concurrency, confidence, imageOcrBudget, redrawProfile, mosaic: readMosaicSettings(gamePath), strategy, refine: { method: refineMethod === "llm" || refineMethod === "local" ? refineMethod : "off", mode: refineOcr.id, concurrency: refineConcurrency, confidence: refineConfidence },
         translation: { kind: translationKind, provider, source, target, onlySourceLanguage, skipTargetLanguage, engines } },
       roles: captureGameTestRoles({ screen: stageModels.filter, refine: stageModels.filterRefine, recognize: stageModels.recognize,
         image: translationModel, review: reviewModel, layout: stageModels.render }, promptState,
@@ -704,10 +710,11 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const key = (value: ImageTestConfiguration) => configurationSignature({ ...value,
         roles: Object.fromEntries(Object.entries(value.roles).map(([scene, role]) => [scene,
           role && { ...role, model: scene === "image" || scene === "review" ? role.model || undefined : role.model }])),
-        options: { ...value.options, mosaic: preset.options.mosaic ? value.options.mosaic : undefined } });
+        options: { ...value.options, imageOcrBudget: value.options.imageOcrBudget ?? "original", mosaic: preset.options.mosaic ? value.options.mosaic : undefined } });
       if (key(handle.current!.captureTestConfiguration()) === key(preset)) return;
       const { mode, concurrency, strategy, refine, translation } = preset.options;
-      const nextStages = { ...stageModels, confidence: String(preset.options.confidence ?? confidence) } as Record<string,string>;
+      const nextStages: Record<string, string> = { ...stageModels, confidence: String(preset.options.confidence ?? confidence),
+        imageOcrBudget: normalizeGameOcrInputBudget(preset.options.imageOcrBudget) };
       for (const [key, model] of [["filter", preset.roles.screen?.model], ["filterRefine", preset.roles.refine?.model], ["recognize", preset.roles.recognize?.model], ["render", preset.roles.layout?.model]] as const) {
         if (model === undefined) delete nextStages[key]; else nextStages[key] = model;
       }
@@ -729,7 +736,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     benchmark: () => ({
       setup: { scope: promptState.scope, source: onlySourceLanguage ? source : "auto", target, skipTarget: skipTargetLanguage,
         prompts: promptState.selection, mode, strategy, concurrency, engines, refineMode: refineOcr.id, refineConcurrency, refineConfidence,
-        steps: { filter: stageModels.filter || "", refine: refineModel || "", recognize: stageModels.recognize || "",
+        imageOcrBudget, steps: { filter: stageModels.filter || "", refine: refineModel || "", recognize: stageModels.recognize || "",
           imageTranslate: translationKind === "engine" ? "" : translationModel, review: reviewModel, render: stageModels.render || "" } },
       getWorkload: () => { flushImages(); const project = current.current; return { project, selected: project?.images?.filter(image => image.selected) || [], embedded: true }; },
     }),
@@ -929,7 +936,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     filter: JSON.stringify(stageModels.filter === undefined ? [strategy] : [stageModels.filter, prompt("screen")]),
     refine: JSON.stringify([refineMethod, refineOcr.id, refineConcurrency, refineConfidence, refineModel, refineMethod === "llm" ? prompt("refine") : null]),
     recognize: JSON.stringify([confidence, ...(stageModels.recognize === undefined
-      ? [mode, concurrency] : [stageModels.recognize, prompt("recognize"), mode === "manga"])]),
+      ? [mode, concurrency] : [stageModels.recognize, prompt("recognize"), mode === "manga", imageOcrBudget])]),
     translate: JSON.stringify([source, target, onlySourceLanguage, skipTargetLanguage,
       translationKind === "engine" ? ["engine", engines] : [translationKind, translationModel, prompt("image")]]),
     review: JSON.stringify([reviewModel, reviewModel ? prompt("review") : null]),
@@ -959,7 +966,10 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         const next = { ...current };
         if (stageModels[step] === undefined) delete next[step];
         else next[step] = stageModels[step];
-        if (step === "recognize") next.confidence = stageModels.confidence;
+        if (step === "recognize") {
+          next.confidence = stageModels.confidence;
+          next.imageOcrBudget = imageOcrBudget;
+        }
         return next;
       });
       if (step === "filter") { setStrategy(strategy); promptState.select("screen", prompt("screen")); }
@@ -1027,10 +1037,14 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
 {value:"full",label:"完整范围筛选",description:"逐张检测全部未完成图片，包括动画、角色和瓦片素材，使用更高分辨率的快速模型。",warning:"检测范围更广，耗时通常更长。"}
 ]} /></label>}
       </>,
-      behavior: step === "recognize" && model !== undefined && <label className="unity-inline-check">
-        <input type="checkbox" role={configured === "translate" ? "switch" : undefined} checked={mode === "manga"} disabled={configLocked}
-          onChange={event => setMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
-      </label>,
+      behavior: step === "recognize" && model !== undefined && <>
+        <GameOcrBudgetSelect value={imageOcrBudget} disabled={configLocked}
+          onChange={value => setStageModels(previous => ({ ...previous, imageOcrBudget: value }))} />
+        <label className="unity-inline-check">
+          <input type="checkbox" role={configured === "translate" ? "switch" : undefined} checked={mode === "manga"} disabled={configLocked}
+            onChange={event => setMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
+        </label>
+      </>,
       help: step === "render" && <p className="hint">
         {model !== undefined ? "模型规划译文断行，程序绘制到原文字区域。" : "纯色覆盖原文字区域后嵌入译文。"}
       </p>,

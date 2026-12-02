@@ -4,6 +4,7 @@ import type { OutputLevel } from "../../appOutput";
 import type { GameTestImageOptions } from "../../gameModelPreset";
 import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gameOllama";
 import { gameImageTranslationProblem, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
+import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
 import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, type redrawGameImages, type StyleRedrawProfileId } from "../../gameImagePlacement";
 import { translateNamedImageText, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
@@ -32,7 +33,7 @@ type ImageTranslationOptions = ReturnType<typeof buildUnityTranslateOptions> & {
 };
 type ImageRun = { source: string; target: string; onlySourceLanguage?: boolean; skipTargetLanguage?: boolean;
   translationKind: GameTranslationKind; engines?: UnityEngineChoice[]; imageTask?: UnityImagePhase;
-  imageOcrMode?: OcrMode; imageVisionModel?: string; imageLayoutModel?: string; imageRedrawProfile?: StyleRedrawProfileId;
+  imageOcrMode?: OcrMode; imageOcrBudgetSnapshot?: GameOcrInputBudget; imageVisionModel?: string; imageLayoutModel?: string; imageRedrawProfile?: StyleRedrawProfileId;
   imageConfidenceThreshold?: number; imageConcurrency?: number; imageScreeningOptions?: UnityImageScreeningOptions };
 type ImageRequestPorts = { translateGameWithOllama: typeof translateGameWithOllama; imageLog: ImageLog };
 type ImageBatchPorts<T extends ImageRun> = ImageRequestPorts & {
@@ -294,7 +295,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
           candidate => readUnitySourceImage(p, candidate, controller.signal)) };
         return ocrReuse.read(blob, model, placement, controller.signal, () => ocr[worker % ocr.length].recognizeVision(blob, stage, controller.signal,
           fallback => recognizeGameImage(settings, model, blob, controller.signal, "recognize", promptState.selection,
-            { source: run.source, target: run.target, ...placement, names: imageNames }, imageLog, fallback),
+            { source: run.source, target: run.target, ...placement, names: imageNames, imageOcrBudget: run.imageOcrBudgetSnapshot }, imageLog, fallback),
           message => imageLog(message, "warning")));
       },
       translate: text => pool ? pool.translate(text) : request(primaryProvider, text), render: (blob,regions,image)=>renderGameImage(settings,run.imageLayoutModel||"",blob,regions,controller.signal,promptState.selection,{source:run.source,target:run.target},(text,level)=>imageLog(`${image.name} · ${text}`,level),{assetName:image.name,cleanBase:gameImageCleanBase(image,p.images||[],candidate=>readUnitySourceImage(p,candidate,controller.signal))}),

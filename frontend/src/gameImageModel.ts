@@ -5,7 +5,7 @@ import type { Settings } from "./api";
 import { requestGameModelJson } from "./gameModelRequest";
 import { gameImageDigest, readImageCheckpoint, removeImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameJapaneseTextIssue } from "./gameDisplayText";
-import { GAME_OCR_BUDGET_KEY, gameLetteringProof, mapGameOcrCrop, prepareAdaptiveGameVisionOcrInput, prepareGameOcrCrop, prepareWholeGameOcrInput, recognizeLocalGameImage } from "./gameImageRecognitionInput";
+import { gameLetteringProof, mapGameOcrCrop, prepareAdaptiveGameVisionOcrInput, prepareGameOcrCrop, prepareWholeGameOcrInput, recognizeLocalGameImage, type GameOcrInputBudget } from "./gameImageRecognitionInput";
 import { decodeGameOcrSheet, gameOcrMissingTile, isGameLogoName, prepareGameOcrSheet, renderPlacedGameImage, type GameImagePlacement } from "./gameImagePlacement";
 import { correctGameLogoText, gameImageNameHint, gameLetteringCandidate, type ImageNameMemory } from "./gameImageNames";
 import { TRANSLATION_PROMPT_LEAK, unityTranslationProblem, unityTranslationTokens } from "./unityTokens";
@@ -160,13 +160,13 @@ export function mergeGameImageFieldLines<T extends PaddleOcrLine>(lines: T[], co
 }
 
 /** Coordinates are normalized to 0–1000 so resized model input retains original pixel bounds. */
-export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal, scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection, variables?:GameImagePlacement & {source?:string;target?:string;names?:ImageNameMemory}, report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<PaddleOcrLine[]> {
+export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal, scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection, variables?:GameImagePlacement & {source?:string;target?:string;names?:ImageNameMemory;imageOcrBudget?:GameOcrInputBudget}, report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<PaddleOcrLine[]> {
   const execution = gameModelExecution(selection, scene, model);
   const bitmap = await measureGameAsync(execution, "processingMs", () => createImageBitmap(blob));
   try {
     const logo = scene === "recognize" && isGameLogoName(variables?.assetName);
     const nameHint = scene === "recognize" ? gameImageNameHint(variables?.names,logo) : "";
-    const useAdaptive = scene === "recognize" && !logo && !variables?.cleanBase && localStorage.getItem(GAME_OCR_BUDGET_KEY) === "adaptive";
+    const useAdaptive = scene === "recognize" && !logo && !variables?.cleanBase && variables?.imageOcrBudget === "adaptive";
     const prepared = scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
       useAdaptive ? prepareAdaptiveGameVisionOcrInput(bitmap) : prepareGameOcrCrop(bitmap)) : undefined;
     const adaptive = prepared && "mode" in prepared ? prepared : undefined;
@@ -180,7 +180,8 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
           const mode = sheet.kind === "annotated" ? "对照无批注底图定位正文" : "透明花字分组旋平";
           report?.(`识字 · ${mode} · ${sheet.regions.length} 组`, "info");
           const groupPrompt = '抄录图中每个编号下方的原文。编号是定位标记，不能写进原文。保留同组文字的换行和句尾，箭头、爱心轮廓等独立装饰不抄成文字。不确定的字不要猜。只返回 {"regions":[{"index":1,"text":"原文","confidence":90}]}，每个编号至多一项，confidence 用 0–100 的百分数。' + nameHint;
-          const key = await gameImageDigest(new TextEncoder().encode(JSON.stringify(["group-ocr-v1", model, sheet.kind, groupPrompt, sheet.image, sheet.regions])));
+          const checkpointVersion = variables?.imageOcrBudget === "adaptive" ? "group-ocr-v1-adaptive" : "group-ocr-v1";
+          const key = await gameImageDigest(new TextEncoder().encode(JSON.stringify([checkpointVersion, model, sheet.kind, groupPrompt, sheet.image, sheet.regions])));
           const saved = await readImageCheckpoint("ocr", key);
           signal.throwIfAborted();
           const mapped = new Map<number, PaddleOcrLine>(saved?.lines);

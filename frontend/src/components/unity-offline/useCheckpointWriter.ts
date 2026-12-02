@@ -2,6 +2,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { OcrMode, TranslateProvider } from "../../api";
 import type { GameWrapMode } from "../../gameTextLayout";
 import type { StyleRedrawProfileId } from "../../gameImagePlacement";
+import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import type { UnityEngineChoice } from "../../unityEnginePool";
 import type { UnityImageScreeningOptions } from "../../unityImageFiltering";
 import type { UnityLineMode } from "../../unityLineLayout";
@@ -20,6 +21,7 @@ export type RunCheckpoint = {
   previousProjectFolder?: string; scopeVersion?: number; translationFailure?: string; scanElapsedMs?: number;
   translationRuns?: Record<UnityTranslationPart, GenerationProgress>;
   imageOnly?: boolean; imageVisionModel?:string; imageLayoutModel?:string; imageRedrawProfile?: StyleRedrawProfileId; imageOcrMode?: OcrMode; imageConcurrency?:number; imageConfidenceThreshold?: number; imageTask?: UnityImagePhase;
+  imageOcrBudget?: GameOcrInputBudget; imageOcrBudgetSnapshot?: GameOcrInputBudget;
   imageScreeningOptions?: UnityImageScreeningOptions;
   imageChain?: boolean;
   partial?: boolean; textScreenModel?: string; joinLines?: boolean; wrapMode?:GameWrapMode; includeContext?: boolean; skipTargetLanguage?: boolean; onlySourceLanguage?: boolean; lineMode?: UnityLineMode; lineModel?: string; layoutOnly?: boolean;

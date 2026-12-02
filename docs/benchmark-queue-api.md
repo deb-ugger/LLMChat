@@ -49,6 +49,8 @@ $task = $receipt.data.taskIds[0]
 {"kind":"llmchat-image-test-plan","version":1,"tasks":[{"name":"工程OCR","step":"recognize","source":"project","model":"","rounds":1,"lanes":1}]}
 ~~~
 
+大模型识字任务可指定 `imageOcrBudget`，`original` 为原始预算，`adaptive` 为自适应。省略时在导入时读取图片工作台的当前选项，并保存到任务快照。旧队列没有此字段时沿用原始预算。逐轮归档返回实际使用的预算，便于对照。
+
 **协议与错误**
 
 客户端也支持完整 JSON 字符串，包含正式工作流操作时由独立的正式处理器接管。

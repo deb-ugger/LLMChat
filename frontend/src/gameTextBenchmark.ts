@@ -7,6 +7,7 @@ import { mosaicWallClock, type MosaicScoreFreeze } from "./benchmark/mosaicScore
 import { mosaicBenchmarkScoreSummary, mosaicBenchmarkSteps, type MosaicBenchmarkSetup, type MosaicBenchmarkStep } from "./gameMosaicBenchmark";
 import { clearMosaicReviews } from "./gameMosaicRefine";
 import { api, type Settings, type OcrMode, type TranslateProvider } from "./api";
+import type { GameOcrInputBudget } from "./gameImageRecognitionInput";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { gameTextHasSpeaker, gameTextMatchesSource, gameTextNeedsNoTranslation, preserveTargetGameText, translateGameDisplayText, translateRpgSystemMessage } from "./gameDisplayText";
 import { validateGameNaturalLines, wrapGameTextToSource, type GameWrapMode } from "./gameTextLayout";
@@ -40,7 +41,7 @@ export type BenchmarkConfig = {
   models: Record<Role, { id: string; lanes: number }>;
   mosaic?: MosaicBenchmarkSetup;
   jasna?: { options: JasnaOptions; config?: JasnaConfig; reuseBaseline?: boolean };
-  imageMode?: OcrMode; imageStrategy?: "staged" | "full"; localLanes?: number; imageConfidence?: number; engines?: UnityEngineChoice[];
+  imageMode?: OcrMode; imageOcrBudget?: GameOcrInputBudget; imageStrategy?: "staged" | "full"; localLanes?: number; imageConfidence?: number; engines?: UnityEngineChoice[];
   prompts: GamePromptSelection; wrap: GameWrapMode; includeContext: boolean; skipTarget: boolean;
   glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string;
   localOllama?: boolean;

@@ -12,10 +12,11 @@ const runnerFile=new URL("../src/benchmark/benchmarkRunner.ts",import.meta.url);
 const mock=new Map();
 globalThis.window=globalThis;
 globalThis.localStorage={getItem:k=>mock.get(k)??null,setItem:(k,v)=>mock.set(k,v),removeItem:k=>mock.delete(k)};
-const recorded=[],archives=[];
+const recorded=[],archives=[],executedBudgets=new Map();
 let blockFirst=true;
 globalThis.worker=async(job,context)=>{
   recorded.push(job.id);
+  executedBudgets.set(job.id,job.imageOcrBudget);
   if(blockFirst) {
     blockFirst=false;
     await new Promise((_,reject)=>context.signal.addEventListener("abort",()=>reject(Error("pause")),{once:true}));
@@ -27,6 +28,7 @@ const binary=await build({
     'export * from "./benchmark/benchmarkQueueApi";',
     'export * from "./benchmark/benchmarkRunner";',
     'export * from "./benchmark/benchmarkQueueControl";',
+    'export {sameBenchmarkConfig} from "./benchmark/benchmarkRoundPlan";',
   ].join("\n")},bundle:true,write:false,format:"esm",platform:"node",
   plugins:[{name:"isolated-workers",setup(b){
     b.onLoad({filter:/benchmarkRunner\.ts$/},()=>{
@@ -34,7 +36,7 @@ const binary=await build({
       const start=raw.indexOf("async function prepareJob("),end=raw.indexOf("const jobs: QueuedJob[]",start);
       assert.ok(start>0&&end>start);
       return {loader:"ts",contents:raw.slice(0,start)+
-        'async function prepareJob(input,request){return {count:1,scope:input.scope,runScope:"test",checkpointId:()=>undefined,cleanup(){},run:ctx=>globalThis.worker({id:ctx.id,label:request.configs[0].label},ctx)}}\n'+
+        'async function prepareJob(input,request){return {count:1,scope:input.scope,runScope:"test",checkpointId:()=>undefined,cleanup(){},run:ctx=>globalThis.worker({id:ctx.id,label:request.configs[0].label,imageOcrBudget:request.configs[0].imageOcrBudget},ctx)}}\n'+
         raw.slice(end)+'\nexport function setFormal(state){formalWorkflows.set("formal",{id:"formal",game:"fixture",label:"formal",state});publish();pumpQueue()}\nexport {loadPausedTasks};'};
     });
     const modules=[
@@ -137,6 +139,29 @@ for(const step of Object.keys(input.images.setup.steps)) {
   assert.ok((await cmd("validate",{plan})).ok,step);
   assert.equal((await cmd("validate",{plan:plan.replace('"set"','"C:/external"')})).error.code,"UNKNOWN_DATASET");
 }
+const ocrPlan = tasks => JSON.stringify({kind:"llmchat-image-test-plan",version:1,tasks:tasks.map(fields=>({
+  step:"recognize",name:"视觉识字",source:"project",model:"local",...fields,
+}))});
+for (const fields of [{imageOcrBudget:["adaptive"]},{model:"",imageOcrBudget:"original"},{step:"refine",imageOcrBudget:"adaptive"}])
+  assert.equal((await cmd("validate",{plan:ocrPlan([fields])})).error.code,"INVALID_PLAN");
+input.images.setup.imageOcrBudget = "adaptive";
+const budgetJobs = (await cmd("import",{plan:ocrPlan([{imageOcrBudget:"original"},{imageOcrBudget:"adaptive"},{}])})).data.taskIds;
+input.images.setup.imageOcrBudget = "original";
+const budgets = ["original","adaptive","adaptive"];
+const restoredBudgets = (await import(moduleUrl+"#ocr-budget")).benchmarkRunner;
+restoredBudgets.bindProject(input);
+assert.deepEqual(budgetJobs.map(id=>restoredBudgets.requestFor(id).configs[0].imageOcrBudget),budgets);
+const priorConfig = runner.requestFor(budgetJobs[0]).configs[0];
+assert.ok(lib.sameBenchmarkConfig("recognize",priorConfig,{...priorConfig,imageOcrBudget:undefined}));
+assert.ok(!lib.sameBenchmarkConfig("recognize",priorConfig,{...priorConfig,imageOcrBudget:"adaptive"}));
+for (const [index,id] of budgetJobs.entries()) {
+  assert.ok((await cmd("start",{taskId:id})).ok);
+  await delay(10);
+  assert.equal(executedBudgets.get(id),budgets[index]);
+}
+archives.push({label:"OCR archive",round:1,status:"完成",performance:{step:"recognize",elapsedMs:25,models:{},
+  benchmark:{queueId:budgetJobs[1],config:{...priorConfig,imageOcrBudget:"adaptive"}}}});
+assert.equal((await cmd("results",{taskId:budgetJobs[1]})).data.runs[0].imageOcrBudget,"adaptive");
 const jasna={format:"llmchat-jasna-presets",version:1,presets:[{name:"preset",options:{}}],sampleSelection:{dataset:"C:/fixture/manifest.json"}};
 const plan=JSON.stringify(jasna);
 assert.equal((await cmd("validate",{plan})).error.code,"SELECTION_REQUIRED");
