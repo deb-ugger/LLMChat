@@ -65,8 +65,11 @@ pub mod broker {
                     state.pending.lock().unwrap().remove(&id);
                     reply
                 };
-                if let Err(cause)=super::pipe::serve(&name,handle) {
-                    let _=crate::runtime_log("benchmark-queue-ipc",&cause.to_string());
+                let log_failure = |cause: std::io::Error| {
+                    let _ = crate::runtime_log("benchmark-queue-ipc", &cause.to_string());
+                };
+                if let Err(cause) = super::pipe::serve(&name, handle, log_failure) {
+                    log_failure(cause);
                 }
             });
         }
@@ -79,8 +82,9 @@ pub use broker::install;
 #[cfg(windows)]
 pub mod pipe {
     use super::*;
-    use std::{ffi::c_void,io,sync::atomic::{AtomicBool,Ordering},thread,time::{Duration,Instant}};
+    use std::{ffi::c_void,io,sync::Arc,thread,time::{Duration,Instant}};
     type Handle=*mut c_void;
+    const PIPE_INSTANCES: u32 = 4;
     #[repr(C)] struct SecurityAttributes {length:u32,descriptor:*mut c_void,inherit:i32}
     #[repr(C)] struct SidAndAttributes {sid:*mut c_void,attributes:u32}
     #[link(name="kernel32")]
@@ -103,6 +107,8 @@ pub mod pipe {
         fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text:*const u16,revision:u32,descriptor:*mut *mut c_void,size:*mut u32)->i32;
     }
     struct OwnedHandle(Handle);
+    // A Win32 HANDLE belongs to the process, and this wrapper transfers its unique owner.
+    unsafe impl Send for OwnedHandle {}
     impl Drop for OwnedHandle {fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
     struct LocalMemory(*mut c_void);
     impl Drop for LocalMemory {fn drop(&mut self){unsafe{LocalFree(self.0);}}}
@@ -159,10 +165,11 @@ pub mod pipe {
         let _=transfer(handle,&mut [0u8;1],false,Instant::now()+Duration::from_secs(2));
         Ok(())
     }
-    pub fn serve(name:&str,handler:impl Fn(Value)->Value)->io::Result<()> {
-        serve_until(name,handler,&AtomicBool::new(false))
-    }
-    pub fn serve_until(name:&str,handler:impl Fn(Value)->Value,stop:&AtomicBool)->io::Result<()> {
+    pub fn serve(
+        name: &str,
+        handler: impl Fn(Value) -> Value + Send + Sync + 'static,
+        on_worker_error: impl Fn(io::Error) + Send + Sync + 'static,
+    ) -> io::Result<()> {
         let sid=current_sid()?;
         let mut descriptor=std::ptr::null_mut();
         unsafe {
@@ -172,11 +179,32 @@ pub mod pipe {
         }
         let _descriptor=LocalMemory(descriptor);
         let security=SecurityAttributes{length:std::mem::size_of::<SecurityAttributes>() as u32,descriptor,inherit:0};
-        // FIRST_PIPE_INSTANCE, PIPE_NOWAIT and PIPE_REJECT_REMOTE_CLIENTS.
-        let handle=unsafe{CreateNamedPipeW(wide(name).as_ptr(),3|0x00080000,8,1,65536,65536,0,&security)};
-        if handle as isize == -1{return Err(io::Error::last_os_error());}
-        let handle=OwnedHandle(handle);
-        while !stop.load(Ordering::SeqCst) {
+        let name = wide(name);
+        // Claim the endpoint before creating the remaining instances. Each instance
+        // blocks while listening and switches to nonblocking I/O for bounded transfers.
+        let mut instances = Vec::with_capacity(PIPE_INSTANCES as usize);
+        for index in 0..PIPE_INSTANCES {
+            let mode = 3 | if index == 0 { 0x00080000 } else { 0 }; // DUPLEX, FIRST_PIPE_INSTANCE
+            let handle = unsafe { CreateNamedPipeW(name.as_ptr(), mode, 8, PIPE_INSTANCES, 65536, 65536, 0, &security) };
+            if handle as isize == -1 { return Err(io::Error::last_os_error()); }
+            instances.push(OwnedHandle(handle));
+        }
+        let handler = Arc::new(handler);
+        let on_worker_error = Arc::new(on_worker_error);
+        for instance in instances {
+            let handler = Arc::clone(&handler);
+            let on_worker_error = Arc::clone(&on_worker_error);
+            thread::Builder::new().name("benchmark-queue-pipe".into()).spawn(move || {
+                if let Err(cause) = serve_instance(instance, handler.as_ref()) {
+                    on_worker_error(cause);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    fn serve_instance(handle: OwnedHandle, handler: &impl Fn(Value) -> Value) -> io::Result<()> {
+        loop {
             let connected=unsafe{ConnectNamedPipe(handle.0,std::ptr::null_mut())}!=0;
             let cause=io::Error::last_os_error();
             if !connected&&cause.raw_os_error()!=Some(535){
@@ -192,7 +220,6 @@ pub mod pipe {
             unsafe{DisconnectNamedPipe(handle.0);}
             if unsafe{SetNamedPipeHandleState(handle.0,&0,std::ptr::null(),std::ptr::null())}==0{return Err(io::Error::last_os_error());}
         }
-        Ok(())
     }
 }
 
