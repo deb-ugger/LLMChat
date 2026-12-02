@@ -112,13 +112,13 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const reportDevice=(text:string,fallback:boolean)=>{if(!deviceMessages.current.has(text)){deviceMessages.current.add(text);onMessage(text,fallback?"warning":"info");}};
   useEffect(()=>{if(workflowStage==="apply")setStep("restore");else if(workflowStage==="images")setStep(previous=>previous==="restore"?"filter":previous);},[workflowStage]);
   const [savedOptions] = useState<Partial<NonNullable<GameImageTask["options"]>>>(()=>{try{return JSON.parse(localStorage.getItem("llmchat-game-image-options:"+gamePath)||"{}");}catch{return {};}});
-  const [strategy,setStrategy]=useState<"staged"|"full">(task.task?.options?.strategy||savedOptions.strategy||"staged"),[concurrency,setConcurrency]=useState(()=>task.task?.options?.concurrency||savedOptions.concurrency||(navigator.hardwareConcurrency>=4?GAME_IMAGE_SCREENING_LANES:1));
-  const [mode,setMode]=useState<OcrMode>(task.task?.options?.mode||savedOptions.mode||settings.imageOcrMode as OcrMode||"fast");
-  const [provider,setProvider]=useState(task.task?.options?.provider||savedOptions.provider||settings.ocrTranslateProvider),[source,setSource]=useState(savedOptions.source||task.task?.options?.source||settings.ocrTranslateSource||"auto"),[target,setTarget]=useState(savedOptions.target||task.task?.options?.target||settings.ocrTranslateTarget||"zh-CN");
+  const [strategy,setStrategy]=useState<"staged"|"full">(savedOptions.strategy||task.task?.options?.strategy||"staged"),[concurrency,setConcurrency]=useState(()=>savedOptions.concurrency||task.task?.options?.concurrency||(navigator.hardwareConcurrency>=4?GAME_IMAGE_SCREENING_LANES:1));
+  const [mode,setMode]=useState<OcrMode>(savedOptions.mode||task.task?.options?.mode||settings.imageOcrMode as OcrMode||"fast");
+  const [provider,setProvider]=useState(savedOptions.provider||task.task?.options?.provider||settings.ocrTranslateProvider),[source,setSource]=useState(savedOptions.source||task.task?.options?.source||settings.ocrTranslateSource||"auto"),[target,setTarget]=useState(savedOptions.target||task.task?.options?.target||settings.ocrTranslateTarget||"zh-CN");
   const models = gameAvailableModels(settings);
   const recommendedTranslation = defaultGameImageTranslation(models);
-  const [translationKind,setTranslationKind]=useState<"llm"|"local"|"engine">(task.task?.options?.translationKind||savedOptions.translationKind||(recommendedTranslation?"local":provider==="llm"?"llm":"engine"));
-  const [translationModel,setTranslationModel]=useState(task.task?.options?.translationModel??savedOptions.translationModel??recommendedTranslation??"");
+  const [translationKind,setTranslationKind]=useState<"llm"|"local"|"engine">(savedOptions.translationKind||task.task?.options?.translationKind||(recommendedTranslation?"local":provider==="llm"?"llm":"engine"));
+  const [translationModel,setTranslationModel]=useState(savedOptions.translationModel??task.task?.options?.translationModel??recommendedTranslation??"");
   const [engines,setEngines]=useState(() => loadGameWorkflowEngines(promptState.scope)),[engineExpanded,setEngineExpanded]=useState(false);
   useEffect(() => { saveGameWorkflowEngines(promptState.scope, engines); }, [engines, promptState.scope]);
   const [onlySourceLanguage,setOnlySourceLanguage]=useState(savedOptions.onlySourceLanguage??false),[skipTargetLanguage,setSkipTargetLanguage]=useState(savedOptions.skipTargetLanguage??true);
@@ -127,7 +127,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const targetFilter = skipTargetLanguage ? target : "";
   const includesRegion = (text: string) => includesSource(text) && (!targetFilter || !gameImageAlreadyTarget(text, targetFilter));
   const validateImageTranslation = (original: string, translated: string) => gameImageTranslationProblem(original, translated, target);
-  const committedSource = useRef({ source, onlySourceLanguage, filter: sourceFilter, targetFilter, target });
+  const committedSource = useRef({ source, onlySourceLanguage, skipTargetLanguage, filter: sourceFilter, targetFilter, target });
   const groupByLanguage = (image: UnityImage) => skipGameImageOutsideSource(image, includesSource, sourceFilter, targetFilter);
   const mergeRecognizedRegions = (image: UnityImage) => {
     if (!image.ocrCompleted || image.completed || image.regions.length < 2) return image;
@@ -145,8 +145,13 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const [redrawingId, setRedrawingId] = useState<string>();
   const confidence = Number(stageModels.confidence ?? 50);
   const redrawProfile = (stageModels.redraw || "turbo") as StyleRedrawProfileId;
-  const [reviewModel, setReviewModel] = useState(() => task.task?.options?.reviewModel ?? savedOptions.reviewModel ?? defaultGameImageReview(models) ?? "");
-  useEffect(()=>{try{localStorage.setItem("llmchat-game-image-options:"+gamePath,JSON.stringify({strategy,concurrency,mode,provider,source:committedSource.current.source,target:committedSource.current.target,translationKind,translationModel,reviewModel,onlySourceLanguage:committedSource.current.onlySourceLanguage,skipTargetLanguage}));}catch(error){onMessage(`图片参数自动保存失败：${String(error)}`,"error");}},[gamePath,strategy,concurrency,mode,provider,source,target,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage]);
+  const [reviewModel, setReviewModel] = useState(() => savedOptions.reviewModel ?? task.task?.options?.reviewModel ?? defaultGameImageReview(models) ?? "");
+  useEffect(()=>{
+    try {
+      const { source, target, onlySourceLanguage, skipTargetLanguage } = committedSource.current;
+      localStorage.setItem("llmchat-game-image-options:"+gamePath, JSON.stringify({strategy,concurrency,mode,provider,source,target,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}));
+    } catch(error) { onMessage(`图片参数自动保存失败：${String(error)}`,"error"); }
+  },[gamePath,strategy,concurrency,mode,provider,translationKind,translationModel,reviewModel]);
   const imageSettings = () => ({ backend, strategy, concurrency, mode, provider, source, target, translationKind, translationModel, reviewModel, onlySourceLanguage, skipTargetLanguage });
   const saveConfiguration = async (options = imageSettings(), stages = stageModels) => {
     const filter = options.onlySourceLanguage && options.source !== "auto" ? options.source : "";
@@ -159,7 +164,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const rows = (current.current?.images || []).filter(image => image.selected || image.screening?.sourceSkip);
       const restored = rows.map(image => image.regions.some(region => includesNext(region.text)) ? restoreGameImageSourceSkip(image) : image);
       const rerender = restored.filter(image => options.target === previous.target && image.selected && (image.completed || image.renderedFile) && image.renderedKind !== "imported" &&
-        unityImageTranslationRegions(image.regions, confidence, image).some(region => region.selected &&
+        unityImageTranslationRegions(image.regions, Number(stages.confidence ?? 50), image).some(region => region.selected &&
           includesNext(region.text) !== ((!previous.filter || gameImageMatchesSource(region.text, previous.filter)) &&
             (!previous.targetFilter || !gameImageAlreadyTarget(region.text, previous.targetFilter)))));
       const rerenderIds = new Set(rerender.map(image => image.id));
@@ -170,7 +175,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     }
     localStorage.setItem("llmchat-game-image-options:" + gamePath, JSON.stringify(options));
     localStorage.setItem("llmchat-image-stage-models:" + gamePath, JSON.stringify(stages));
-    committedSource.current = { source: options.source, onlySourceLanguage: options.onlySourceLanguage, filter, targetFilter: targetLanguageFilter, target: options.target };
+    committedSource.current = { source: options.source, onlySourceLanguage: options.onlySourceLanguage, skipTargetLanguage: options.skipTargetLanguage, filter, targetFilter: targetLanguageFilter, target: options.target };
   };
   const post=useCallback(async <T,>(operation:string,body:unknown={},signal?:AbortSignal):Promise<T>=>{const response=await fetch(`${API_BASE}/api/game-images/${operation}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gamePath,...body as object}),signal});const value=await response.json();if(!response.ok)throw new Error(value.error||"图片操作失败");return value;},[gamePath]);
   const uiUpdates=useRef(new Map<string,UnityImage>()),uiTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
