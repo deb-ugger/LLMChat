@@ -1,3 +1,4 @@
+import { configurationSignature } from "../configurationSignature";
 import { hasMosaicDrafts, mosaicDraftsOf, saveMosaicDrafts, useHasMosaicDrafts } from "./game-mosaic/mosaicDrafts";
 import { GameTextParameters } from "./GameTextParameters";
 import { showAppNotice } from "./AppNotice";
@@ -1122,9 +1123,28 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       };
     },
     apply: async (preset, part, parts) => {
-      const requested = parts ?? (part ? [part] : ["text", "images", "mosaic"]);
+      let requested = parts ?? (part ? [part] : ["text", "images", "mosaic"]);
       const current = latest.current;
       if (testConfigurationDisabled || !current || requested.includes("text") && (translationJobs.current?.state("text") === "running" || textScreening) || requested.includes("images") && (translationJobs.current?.state("images") === "running" || imageEditorWork.current) || requested.includes("mosaic") && mosaicBusy) throw new Error("请先完成对应流程或等待工程读取结束");
+      const before = testConfigurations.capture();
+      const textKey = (value: typeof before.text) => configurationSignature({
+        options: Object.fromEntries(Object.keys(before.text.options).map(key => [key, value.options[key as keyof typeof value.options]])),
+        roles: Object.fromEntries(Object.keys(before.text.roles).map(key => {
+          const role = value.roles[key as keyof typeof value.roles];
+          return [key, role && { ...role, model: key === "textScreen" ? role.model : role.model || undefined }];
+        })),
+      });
+      const imageKey = (value: typeof before.images) => configurationSignature({ ...value,
+        roles: value && Object.fromEntries(Object.entries(value.roles).map(([scene, role]) => [scene,
+          role && { ...role, model: scene === "image" || scene === "review" ? role.model || undefined : role.model }])),
+        options: { ...value?.options, mosaic: undefined, refine: value?.options.refine && {
+          method: value.options.refine.method, mode: value.options.refine.mode,
+          concurrency: value.options.refine.concurrency, confidence: value.options.refine.confidence,
+        } } });
+      requested = requested.filter(section => section === "text" ? textKey(before.text) !== textKey(preset.text)
+        : section === "images" ? imageKey(before.images) !== imageKey(preset.images)
+        : configurationSignature(before.images?.options.mosaic) !== configurationSignature(preset.images?.options.mosaic));
+      if (!requested.length) return;
       setApplyingTestConfiguration(true);
       try {
         if (requested.length === 1 && requested[0] === "mosaic") {

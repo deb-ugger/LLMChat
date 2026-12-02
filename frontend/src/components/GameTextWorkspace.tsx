@@ -1,4 +1,5 @@
 import { benchmarkBlockingReason, isBenchmarkRunning, useBenchmarkRunning } from "../benchmark/benchmarkRunner";
+import { configurationSignature } from "../configurationSignature";
 import { planUnityLines, applyUnityLineBreaks, flattenUnityLines, parseUnityLineModel, unityLineModelInput, UNITY_LINE_MODEL_PROMPT } from "../unityLineLayout";
 import { formatUnityStructure, planUnityStructuredLines } from "../unityTextStructure";
 import { UnitySegmentation } from "../unitySegmentation";
@@ -303,15 +304,17 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       const next: GameTextOptions = { ...currentOptions, lineModel: preset.roles.line?.model, model: preset.roles.text?.model || "", dialogueModel: preset.roles.dialogue?.model,
         nameModel: preset.roles.names?.model, screeningModel: preset.roles.textScreen?.model, reviewModel: preset.roles.textReview?.model };
       const before = handle.current!.captureTestConfiguration();
-      const screeningKey = (value: GameTestConfiguration["text"]) => JSON.stringify([
+      const screeningKey = (value: GameTestConfiguration["text"]) => configurationSignature([
         value.options.source, value.options.target, value.options.onlySourceLanguage !== false, value.options.skipTargetLanguage !== false,
         value.roles.textScreen,
       ]);
       const screenChanged = screeningKey(before) !== screeningKey(preset);
-      const configurationKey = (value: unknown) => JSON.stringify(value, (_key, item) =>
-        item && typeof item === "object" && !Array.isArray(item)
-          ? Object.fromEntries(Object.entries(item).sort(([a],[b]) => a.localeCompare(b))) : item);
+      const configurationKey = (value: GameTestConfiguration["text"]) => configurationSignature({ ...value,
+        roles: Object.fromEntries(Object.entries(value.roles).map(([scene, role]) => [scene,
+          role && { ...role, model: scene === "textScreen" ? role.model : role.model || undefined }])),
+      });
       const translateChanged = configurationKey(before) !== configurationKey(preset);
+      if (!translateChanged) return;
       const reset = screenChanged;
       const changes = {
         ...configurationChangesRef.current,

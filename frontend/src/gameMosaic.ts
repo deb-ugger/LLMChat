@@ -1,4 +1,5 @@
 import { scanMosaicPixels } from "./gameMosaicGrid";
+import { configurationSignature } from "./configurationSignature";
 import { validateMosaicLocalModels } from "./gameMosaicCandidateInputs";
 import { openMosaicDetectorPool } from "./gameMosaicDetectorPool";
 import { defaultMosaicScreening, mosaicScreenZoomPolicy, normalizeMosaicScreening, usesMosaicPresenceProbes, type MosaicScreening } from "./gameMosaicScreening";
@@ -100,8 +101,11 @@ export function readMosaicSettings(root: string): MosaicSettings {
   return normalizeMosaicSettings(saved ? JSON.parse(saved) : undefined);
 }
 export function saveMosaicSettings(root: string, settings: MosaicSettings) {
-  localStorage.setItem("llmchat-mosaic-settings:" + root, JSON.stringify(normalizeMosaicSettings(settings)));
+  const next = normalizeMosaicSettings(settings);
+  if (configurationSignature(next) === configurationSignature(readMosaicSettings(root))) return false;
+  localStorage.setItem("llmchat-mosaic-settings:" + root, JSON.stringify(next));
   window.dispatchEvent(new CustomEvent("game-mosaic-settings", { detail: root }));
+  return true;
 }
 export function mosaicDetectorKey(kind: MosaicSettings["detector"], file?: File, options?: Partial<MosaicScreening>) {
   if (kind === "grid") return "grid-v2";

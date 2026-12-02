@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { build, transform } from "esbuild";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+const store = new Map(), events = [];
+globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value),
+  key: index => [...store.keys()][index], get length() { return store.size; } };
+globalThis.window = { location: { hostname: "localhost" }, addEventListener() {}, removeEventListener() {}, dispatchEvent: event => events.push(event.type) };
+const src = fileURLToPath(new URL("../src/", import.meta.url));
+const result = await build({ stdin: { resolveDir: src, loader: "ts", contents: `
+export {configurationSignature} from './configurationSignature';
+export {captureGameTestRoles,applyGameTestRoles,defaultGameTestConfiguration} from './gameModelPreset';
+export {normalizeUnityEngines} from './unityEnginePool';
+export {defaultMosaicSettings,saveMosaicSettings} from './gameMosaic';
+export {writeOutput,viewAppOutput} from './appOutput';` },
+  bundle: true, write: false, platform: "node", format: "esm", external: ["fs", "path"], define: { "import.meta.env.VITE_API_BASE": '""' } });
+const api = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const reorder = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(reorder)
+  : Object.fromEntries(Object.entries(value).reverse().map(([key, value]) => [key, reorder(value)])) : value;
+assert.equal(api.configurationSignature({ a: 1, nested: { b: 2, c: 3 } }), api.configurationSignature({ nested: { c: 3, b: 2 }, a: 1 }));
+
+async function callback(file, name, environment, variable) {
+  const text = await readFile(src + "components/" + file, "utf8");
+  const parsed = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let arrow;
+  function visit(node) {
+    if (variable && ts.isVariableDeclaration(node) && node.name.getText(parsed) === variable)
+      arrow = node.initializer.properties.find(prop => prop.name?.getText(parsed) === name).initializer;
+    if (!variable && ts.isPropertyAssignment(node) && node.name.getText(parsed) === name && ts.isArrowFunction(node.initializer)) arrow = node.initializer;
+    ts.forEachChild(node, visit);
+  }
+  visit(parsed); assert.ok(arrow, file + ":" + name);
+  const compiled = await transform("(" + arrow.getText(parsed) + ")", { loader: "ts", target: "es2022" });
+  return new Function("environment", "with(environment){return " + compiled.code + "}")(environment);
+}
+const writes = [];
+const textEnvironment = {
+  testConfigurationDisabled: false, loading: false, running: false, saving: false, controller: { current: null }, baseline: { current: { sourcePath: "fixture" } },
+  configurationSignature: api.configurationSignature, captureGameTestRoles: api.captureGameTestRoles, normalizeUnityEngines: api.normalizeUnityEngines,
+  latestOptions: { current: { source: "ja", target: "zh-CN", kind: "llm", model: "before", includeContext: true, joinLines: true, wrapMode: "natural", lineMode: "local" } },
+  settings: { model: "default" }, engines: api.normalizeUnityEngines([]), promptState: { scope: "fixture", selection: {}, select(scene, id) { this.selection[scene] = id; } },
+  handle: { current: {} }, screenComplete: true, textReady: true, configurationChangesRef: { current: {} },
+  saveConfiguration: async () => writes.push("save"), setOptions: options => { textEnvironment.latestOptions.current = options; },
+  setEngines: value => { textEnvironment.engines = value; }, setConfigurationChanges: value => { textEnvironment.configurationChangesRef.current = value; writes.push("notice"); },
+  applyGameTestRoles: (...args) => { writes.push("roles"); api.applyGameTestRoles(...args); },
+  setScreened: () => writes.push("reset-screen"), setScreenStarted() {}, setState() {}, setProgress() {}, setConfigurationRevision: () => writes.push("revision"),
+};
+textEnvironment.handle.current.captureTestConfiguration = await callback("GameTextWorkspace.tsx", "captureTestConfiguration", textEnvironment);
+const applyText = await callback("GameTextWorkspace.tsx", "applyTestConfiguration", textEnvironment);
+const preset = api.defaultGameTestConfiguration({ text: textEnvironment.handle.current.captureTestConfiguration() }).text;
+await applyText(preset);
+assert.ok(writes.includes("save"));
+writes.length = 0;
+await applyText(reorder(preset));
+assert.deepEqual(writes, [], "reapplying the same built-in must not save, reset progress, change flags or increment the revision");
+const translatedModel = structuredClone(preset); translatedModel.roles.text.model = "different";
+await applyText(translatedModel);
+assert.ok(writes.includes("save")); assert.ok(!writes.includes("reset-screen"), "translation-only model changes do not invalidate screening");
+writes.length = 0;
+const screen = structuredClone(translatedModel); screen.roles.textScreen.prompt = "custom-screen";
+await applyText(screen); assert.ok(writes.includes("reset-screen"), "a real screening change still takes effect");
+
+const picture = { options: { mode: "manga", concurrency: 1, confidence: 50, translation: { source: "ja", target: "zh-CN" }, mosaic: api.defaultMosaicSettings }, roles: { image: {model:"",concurrency:1,prompt:"builtin:image"} } };
+const imageEnvironment = { testConfigurationDisabled: false, busy: "", clearing: false, operationActive: { current: false }, configurationSignature: api.configurationSignature,
+  handle: { current: { captureTestConfiguration: () => picture } } };
+const applyImage = await callback("GameImageWorkbench.tsx", "applyTestConfiguration", imageEnvironment);
+await applyImage({ ...reorder(picture), options: { ...reorder(picture.options), mosaic: undefined } });
+await applyImage({ ...picture, roles: { image: { ...picture.roles.image, model: undefined } }, options: { ...picture.options, mosaic: undefined } });
+
+const current = { text: { ...preset, roles: { ...preset.roles, line: { ...preset.roles.line, model: "" } } }, images: picture };
+const unityEnvironment = { latest: { current: {} }, testConfigurationDisabled: false, translationJobs: { current: null }, textScreening: false, imageEditorWork: { current: null }, mosaicBusy: false,
+  configurationSignature: api.configurationSignature, testConfigurations: { capture: () => current }, setApplyingTestConfiguration: () => { throw Error("changed-configuration"); } };
+const applyUnity = await callback("UnityOfflineView.tsx", "apply", unityEnvironment, "testConfigurations");
+await applyUnity(reorder(current));
+await applyUnity({ text: preset, images: picture });
+await assert.rejects(applyUnity({ ...current, text: { ...preset, options: { ...preset.options, target: "en" } } }), /changed-configuration/);
+
+const mosaic = { ...api.defaultMosaicSettings, scope: "all" };
+assert.equal(api.saveMosaicSettings("fixture", mosaic), true);
+const eventCount = events.length;
+assert.equal(api.saveMosaicSettings("fixture", reorder(mosaic)), false);
+assert.equal(events.length, eventCount, "unchanged mosaic settings do not notify listeners");
+
+for (const level of ["info", "success", "step", "fail"]) api.writeOutput(["test"], "ordinary", level, true);
+const unread = () => Number(store.get("llmchat-output-unread-warning-error") || 0);
+assert.equal(unread(), 0);
+api.writeOutput(["test"], "summary\nimage A: timeout\nimage B: invalid response", "error");
+api.writeOutput(["test"], "warning", "warning"); assert.equal(unread(), 2, "a multiline error summary counts as one unread event");
+const stopViewing = api.viewAppOutput(); assert.equal(unread(), 0); stopViewing();
+console.log("PASS repeated text/image/Unity/mosaic configuration application, property order, real changes and warning/error-only unread counts");

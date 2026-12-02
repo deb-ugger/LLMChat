@@ -1,4 +1,5 @@
 import { isBenchmarkRunning } from "../benchmark/benchmarkRunner";
+import { configurationSignature } from "../configurationSignature";
 import { readMosaicSettings, saveMosaicSettings } from "../gameMosaic";
 import { GameMosaicWorkbench, type GameMosaicDeploymentHandle } from "./GameMosaicWorkbench";
 import type { MosaicOutput } from "./game-mosaic/mosaicWorkbenchTypes";
@@ -677,6 +678,11 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     }),
     applyTestConfiguration: async preset => {
       if (testConfigurationDisabled || busy || clearing || operationActive.current) throw new Error("请等待当前图片任务结束");
+      const key = (value: ImageTestConfiguration) => configurationSignature({ ...value,
+        roles: Object.fromEntries(Object.entries(value.roles).map(([scene, role]) => [scene,
+          role && { ...role, model: scene === "image" || scene === "review" ? role.model || undefined : role.model }])),
+        options: { ...value.options, mosaic: preset.options.mosaic ? value.options.mosaic : undefined } });
+      if (key(handle.current!.captureTestConfiguration()) === key(preset)) return;
       const { mode, concurrency, strategy, refine, translation } = preset.options;
       const nextStages = { ...stageModels, confidence: String(preset.options.confidence ?? confidence) } as Record<string,string>;
       for (const [key, model] of [["filter", preset.roles.screen?.model], ["filterRefine", preset.roles.refine?.model], ["recognize", preset.roles.recognize?.model], ["render", preset.roles.layout?.model]] as const) {
