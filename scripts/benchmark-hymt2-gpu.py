@@ -6,6 +6,8 @@ Requires Python with psutil, PowerShell 7 and NVIDIA SMI. From the repository:
 
 import argparse
 import contextlib
+import ctypes
+from ctypes import wintypes
 import http.client
 import json
 import math
@@ -81,12 +83,70 @@ def gpu_state():
     return {"vramMiB": used, "gpuPercent": utilization, "memoryControllerPercent": bandwidth, "computePids": processes}
 
 
+class PdhCounterValue(ctypes.Structure):
+    _fields_ = [("status", wintypes.DWORD), ("value", ctypes.c_double)]
+
+
+class PdhCounterItem(ctypes.Structure):
+    _fields_ = [("name", wintypes.LPWSTR), ("counter", PdhCounterValue)]
+
+
+class GpuProcessCounters:
+    """Windows Performance Data Helper counters for per-process WDDM telemetry."""
+
+    def __init__(self):
+        self.pdh = ctypes.WinDLL("pdh")
+        self.query = wintypes.HANDLE()
+        self.engine, self.memory = counters = [wintypes.HANDLE(), wintypes.HANDLE()]
+        self.check(self.pdh.PdhOpenQueryW(None, 0, ctypes.byref(self.query)))
+        for counter, path in zip(counters, (r"\GPU Engine(*)\Utilization Percentage",
+                                           r"\GPU Process Memory(*)\Dedicated Usage")):
+            self.check(self.pdh.PdhAddEnglishCounterW(self.query, path, 0, ctypes.byref(counter)))
+        self.check(self.pdh.PdhCollectQueryData(self.query))
+
+    @staticmethod
+    def check(code):
+        if code:
+            raise OSError(f"Windows GPU performance counters returned 0x{code & 0xffffffff:08x}")
+
+    def array(self, counter):
+        size, count = wintypes.DWORD(), wintypes.DWORD()
+        read = self.pdh.PdhGetFormattedCounterArrayW
+        code = read(counter, 0x200, ctypes.byref(size), ctypes.byref(count), None)  # PDH_FMT_DOUBLE
+        if code & 0xffffffff != 0x800007D2:  # PDH_MORE_DATA
+            self.check(code)
+            return []
+        buffer = ctypes.create_string_buffer(size.value)
+        self.check(read(counter, 0x200, ctypes.byref(size), ctypes.byref(count), buffer))
+        items = ctypes.cast(buffer, ctypes.POINTER(PdhCounterItem))
+        return [(items[index].name, items[index].counter.value) for index in range(count.value)
+                if items[index].counter.status in (0, 1)]
+
+    def collect(self):
+        self.check(self.pdh.PdhCollectQueryData(self.query))
+        rows = {}
+        for name, value in self.array(self.memory):
+            if (match := re.match(r"pid_(\d+)_", name)) and value > 0:
+                row = rows.setdefault(int(match[1]), {"dedicatedMiB": 0, "engines": {}})
+                row["dedicatedMiB"] += round(value / 1048576, 2)
+        for name, value in self.array(self.engine):
+            if (match := re.match(r"pid_(\d+)_.*_engtype_(.+)", name, re.I)) and value >= .1:
+                row = rows.setdefault(int(match[1]), {"dedicatedMiB": 0, "engines": {}})
+                engine = match[2].lower()
+                row["engines"][engine] = max(row["engines"].get(engine, 0), round(value, 2))
+        return rows
+
+    def close(self):
+        self.pdh.PdhCloseQuery(self.query)
+
+
 class HostMeter:
     BUILD = re.compile(r"^(cargo|rustc|cmake|ninja|msbuild|link|cl|clang|vbc|csc)(?:\.exe)?$", re.I)
     MODEL = re.compile(r"llama|ollama|python|jasna|copilot|comfy|ocr|torch", re.I)
 
     def __init__(self):
         self.owner = psutil.Process()
+        self.wddm = GpuProcessCounters()
         self.previous = self.counters()
         psutil.cpu_percent()
 
@@ -111,6 +171,7 @@ class HostMeter:
         owned = {self.owner.pid, *(proc.pid for proc in self.owner.children(recursive=True))}
         cpu = psutil.cpu_percent()
         gpu = gpu_state()
+        wddm = self.wddm.collect()
         rows = []
         flags = []
         for key, (name, total_cpu, total_io) in processes.items():
@@ -122,14 +183,20 @@ class HostMeter:
             io_mib = round(max(0, total_io - before_io) / seconds / 1048576, 2)
             build, model = self.BUILD.search(name), self.MODEL.search(name)
             memory = gpu["computePids"].get(pid)
-            if cpu_cores >= .15 or io_mib >= 5 or build or model:
+            gpu_process = wddm.get(pid)
+            engines = (gpu_process or {}).get("engines", {})
+            gpu_compute = max((value for engine, value in engines.items()
+                               if engine == "3d" or engine.startswith(("compute", "cuda"))), default=0)
+            if cpu_cores >= .15 or io_mib >= 5 or build or model or gpu_process:
                 rows.append({"pid": pid, "name": name, "cpuCores": cpu_cores, "processIoMiBps": io_mib,
                              "gpuComputeListed": pid in gpu["computePids"], "gpuMemoryMiB": memory,
-                             "buildTool": bool(build), "possibleModel": bool(model)})
+                             "buildTool": bool(build), "possibleModel": bool(model), "windowsGpu": gpu_process})
             if build and (cpu_cores >= .15 or io_mib >= 5):
                 flags.append(f"active build process {name} PID {pid}")
             if model and cpu_cores >= .35 and (pid in gpu["computePids"] or cpu_cores >= 1):
                 flags.append(f"active external model or Python workload {name} PID {pid}")
+            if gpu_compute >= (5 if model else 25):
+                flags.append(f"active external GPU process {name} PID {pid}")
         disk_read = round(max(0, reads - old_reads) / seconds / 1048576, 1)
         disk_write = round(max(0, writes - old_writes) / seconds / 1048576, 1)
         if cpu >= 65:
@@ -138,16 +205,20 @@ class HostMeter:
             flags.append("host disk at least 100 MiB/s with active external process I/O")
         return {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "monotonic": stamp, "cpuPercent": cpu,
                 "diskReadMiBps": disk_read, "diskWriteMiBps": disk_write, **gpu,
+                "windowsGpuByPid": wddm,
                 "externalProcesses": sorted(rows, key=lambda row: -row["cpuCores"]), "flags": flags}
 
 
 def host_survey(host, duration):
     result = []
     until = time.monotonic() + duration
-    while time.monotonic() < until:
-        time.sleep(2)
-        result.append(host.sample())
-    return result
+    try:
+        while time.monotonic() < until:
+            time.sleep(2)
+            result.append(host.sample())
+        return result
+    finally:
+        host.wddm.close()
 
 
 def request(port, method, endpoint, contents=None, headers=None, timeout=4):
@@ -365,6 +436,7 @@ class Meter:
         self.proxy.server_close()
         self.sampler.join(timeout=6)
         self.host_sampler.join(timeout=10)
+        self.host.wddm.close()
 
 
 def llama_metrics(port):
