@@ -208,7 +208,7 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
           const result=details.results[offset+i];
           return {id:sample.id,file:sample.file,width:sample.width,height:sample.height,category:result?.category,
             status:result?.status,reason:result?.reason&&redactRuntimeMessage(result.reason),boxes:result?.boxes,
-            outputs:result?.outputs,regions:result?.regions?.map(({box,text,translation,reason})=>({box,text,translation,reason}))};
+            outputs:result?.outputs,regions:result?.regions?.map(({box,text,confidence,translation,reason})=>({box,text,confidence,translation,reason}))};
         });
         return {taskId:r.taskId,runId:r.runId,state:"archived",offset,total:details.samples.length,items};
       }

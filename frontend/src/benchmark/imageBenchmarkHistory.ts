@@ -16,7 +16,7 @@ export type ImageBenchmarkOutcome = {
   status?: "完成" | "失败" | "跳过" | "待核对";
   mosaicReviewPolicy?: string;
   mosaicScreenPolicy?: string;
-  regions?: { box: MosaicBox; text: string; translation?: string; reason?: string }[];
+  regions?: { box: MosaicBox; text: string; confidence?: number; translation?: string; reason?: string }[];
 };
 export type RecordImageBenchmarkOutcome = (id: string, outcome: ImageBenchmarkOutcome) => void;
 export function languageFilteredRegion(region: { translation?: string; reason?: string }) {

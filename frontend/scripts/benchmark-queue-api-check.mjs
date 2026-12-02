@@ -57,7 +57,7 @@ const binary=await build({
       [/AppNotice\.tsx$/,'export const showAppNotice=()=>{};'],
       [/gameMosaicRefine\.ts$/,'export const clearMosaicReviews=()=>{};'],
       [/gameImageScreening\.ts$/,'export const clearGameImageRefinement=()=>{};'],
-      [/imageBenchmarkHistory\.ts$/,'export const readImageBenchmarkDetails=()=>{};'],
+      [/imageBenchmarkHistory\.ts$/,'export const readImageBenchmarkDetails=()=>globalThis.imageDetails;'],
     ];
     for(const [filter,contents] of modules)b.onLoad({filter},()=>({contents,loader:"ts"}));
   }}],
@@ -159,9 +159,14 @@ for (const [index,id] of budgetJobs.entries()) {
   await delay(10);
   assert.equal(executedBudgets.get(id),budgets[index]);
 }
-archives.push({label:"OCR archive",round:1,status:"完成",performance:{step:"recognize",elapsedMs:25,models:{},
-  benchmark:{queueId:budgetJobs[1],config:{...priorConfig,imageOcrBudget:"adaptive"}}}});
+const ocrRun = crypto.randomUUID();
+archives.push({label:"OCR archive",round:1,status:"完成",performance:{taskId:ocrRun,step:"recognize",elapsedMs:25,models:{},
+  benchmark:{imageDetails:true,queueId:budgetJobs[1],config:{...priorConfig,imageOcrBudget:"adaptive"}}}});
 assert.equal((await cmd("results",{taskId:budgetJobs[1]})).data.runs[0].imageOcrBudget,"adaptive");
+globalThis.imageDetails = {samples:[{id:"x",file:"menu.png",width:80,height:40}],
+  results:{0:{regions:[{text:"保存",confidence:90.39},{text:"低分",confidence:0},{text:"旧档"}]}}};
+const ocrPage = await cmd("results",{taskId:budgetJobs[1],runId:ocrRun});
+assert.deepEqual(ocrPage.data.items[0].regions.map(row=>row.confidence),[90.39,0,undefined]);
 const jasna={format:"llmchat-jasna-presets",version:1,presets:[{name:"preset",options:{}}],sampleSelection:{dataset:"C:/fixture/manifest.json"}};
 const plan=JSON.stringify(jasna);
 assert.equal((await cmd("validate",{plan})).error.code,"SELECTION_REQUIRED");
