@@ -1,3 +1,5 @@
+import { labelForModelId } from "./modelPresets";
+
 export const gameDefaultTextModel = {
   id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M",
   concurrency: 2,
@@ -13,12 +15,18 @@ export const gameDefaultOcrModel = {
 const preferredOcr = /^qwen3-vl:4b-instruct$/i;
 const legacyOcr = /^qwen3-vl:8b-instruct$/i;
 
+function matchesModel(pattern: RegExp, model: string) {
+  return pattern.test(model) || model.startsWith("llama-local-") && pattern.test(labelForModelId(model));
+}
+
 export function defaultGameImageTranslation(models: readonly string[]) {
-  return models.find(model => preferredText.test(model)) ?? models.find(model => legacyText.test(model));
+  return models.find(model => model === gameDefaultTextModel.id) ??
+    models.find(model => matchesModel(preferredText, model)) ?? models.find(model => matchesModel(legacyText, model));
 }
 
 export function defaultGameImageVision(models: readonly string[]) {
-  return models.find(model => preferredOcr.test(model)) ?? models.find(model => legacyOcr.test(model));
+  return models.find(model => model === gameDefaultOcrModel.id) ??
+    models.find(model => matchesModel(preferredOcr, model)) ?? models.find(model => matchesModel(legacyOcr, model));
 }
 
 export function defaultGameImageReview(models: readonly string[]) {
@@ -26,11 +34,11 @@ export function defaultGameImageReview(models: readonly string[]) {
 }
 
 export function gameTranslationDefaultConcurrency(model: string) {
-  return preferredText.test(model) ? gameDefaultTextModel.concurrency : legacyText.test(model) ? 4 : 1;
+  return matchesModel(preferredText, model) ? gameDefaultTextModel.concurrency : matchesModel(legacyText, model) ? 4 : 1;
 }
 
 export function gameVisionDefaultConcurrency(model: string) {
-  return preferredOcr.test(model) || legacyOcr.test(model) ? gameDefaultOcrModel.concurrency : 1;
+  return matchesModel(preferredOcr, model) || matchesModel(legacyOcr, model) ? gameDefaultOcrModel.concurrency : 1;
 }
 
 export function gameJapaneseTextDefaults(source: string, target: string, detectedSource?: string) {

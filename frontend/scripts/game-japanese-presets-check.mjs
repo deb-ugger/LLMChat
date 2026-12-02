@@ -11,11 +11,11 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
 assert.deepEqual(gameDefaultOcrModel, { id: "qwen3-vl:4b-instruct", concurrency: 2 });
@@ -56,6 +56,23 @@ assert.equal(fallback.images.roles.image.model, q8);
 assert.equal(fallback.images.roles.recognize.model, ocr8b);
 const customEndpoint = { apiUrl: "http://127.0.0.1:17814/v1/chat/completions", apiKey: "fixture", runtime: "llama.cpp" };
 const q4Alias = "Hy-MT2-7B-Q4_K_M.gguf";
+const managedQ4 = "llama-local-hf.co_2ftencent_2fHy-MT2-7B-GGUF_3aQ4_5fK_5fM";
+const managedQ8 = "llama-local-hf.co_2ftencent_2fHy-MT2-7B-GGUF_3aQ8_5f0";
+const managedOcr = "llama-local-qwen3-vl_3a4b-instruct";
+assert.equal(defaults.defaultGameImageTranslation([q8, managedQ4]), managedQ4);
+assert.equal(defaults.defaultGameImageTranslation([managedQ4, gameDefaultTextModel.id]), gameDefaultTextModel.id);
+assert.equal(defaults.defaultGameImageTranslation([managedQ8]), managedQ8);
+assert.equal(defaults.defaultGameImageVision([ocr8b, managedOcr]), managedOcr);
+for (const role of ["text", "dialogue", "image"]) {
+  assert.equal(modelConcurrency("new", role, gameDefaultTextModel.id), 2);
+  assert.equal(modelConcurrency("new", role, managedQ4), 2);
+  assert.equal(modelConcurrency("new", role, q8), 4);
+}
+assert.equal(modelConcurrency("new", "recognize", gameDefaultOcrModel.id), 2);
+assert.equal(modelConcurrency("new", "recognize", managedOcr), 2);
+assert.equal(modelConcurrency("new", "layout", gameDefaultOcrModel.id), 1);
+saveModelConcurrency("existing", "text", managedQ4, 3);
+assert.equal(modelConcurrency("existing", "text", managedQ4), 3);
 saveLocalModelProfiles({ [q8]: customEndpoint, [q4Alias]: customEndpoint, [ocr8b]: customEndpoint, [gameDefaultOcrModel.id]: customEndpoint });
 assert.equal(presets.recommendedGameModels().text, q4Alias);
 assert.equal(presets.recommendedGameModels().vision, gameDefaultOcrModel.id);
