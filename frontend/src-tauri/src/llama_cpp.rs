@@ -87,8 +87,12 @@ if (!$rows.Count) {
     } | Select-Object -Unique)
 }
 if ($rows.Count -ne 1) { exit 2 }
-$process = Get-Process -Id $rows[0]
-if (!$process.Path -or $process.Path -ine $env:LLMCHAT_LLAMA_STOP_EXE) { exit 3 }
+$process = Get-Process -Id $rows[0] -ErrorAction SilentlyContinue
+if (!$process.Path) { exit 4 }
+# PathBuf may keep forward slashes in the bundled program path.
+$expectedPath = [IO.Path]::GetFullPath($env:LLMCHAT_LLAMA_STOP_EXE)
+$actualPath = [IO.Path]::GetFullPath($process.Path)
+if ($actualPath -ine $expectedPath) { exit 3 }
 & taskkill.exe /PID $process.Id /T /F | Out-Null
 if ($LASTEXITCODE -ne 0 -and (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
     Stop-Process -InputObject $process
@@ -99,10 +103,14 @@ exit 0
     command.args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("LLMCHAT_LLAMA_STOP_PORT", port.to_string()).env("LLMCHAT_LLAMA_STOP_EXE", exe);
     hidden(&mut command);
-    if command.output().map_err(|e| e.to_string())?.status.success() {
-        return Ok(());
+    let status = command.output().map_err(|e| format!("无法查询监听进程：{e}"))?.status;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(2) => Err(format!("无法确定端口 {port} 的唯一监听进程。请在原启动位置关闭服务。")),
+        Some(3) => Err(format!("端口 {port} 的监听程序与本软件附带的 llama-server 路径不同。请在原启动位置关闭服务。")),
+        Some(4) => Err(format!("无法读取端口 {port} 的监听进程路径。请在原启动位置关闭服务。")),
+        _ => Err(format!("关闭端口 {port} 上的 llama.cpp 服务失败。请在原启动位置关闭服务。")),
     }
-    Err("无法核实或关闭该监听进程，请在原启动位置关闭 llama-server。".into())
 }
 
 fn stop_service(port: u16, owned: &mut Option<(u16, Child)>) -> Result<(), String> {
