@@ -72,10 +72,21 @@ assert.ok(semantics.gameTextSemanticIssues(rows[0], "zh-CN").some(issue => issue
 assert.ok(semantics.gameTextSemanticIssues(rows[1], "zh-CN").some(issue => issue.code === "perspective"));
 let requests = 0, persisted = 0;
 const result = await review.reviewGameText(rows, { target: "zh-CN", terms: [], signal: new AbortController().signal,
-  request: async items => { requests++; assert.equal(items.length, 4, "only risk entries go to review"); return items.map(({id,entry}) => ({id,verdict:entry.id === "2" ? "uncertain" : "revise",reason:"核对当前原文",translation:entry.id === "1" ? String.raw`\P[1]打开了书。` : entry.id === "3" ? "魔力增加了50。" : "不可以"})); },
+  request: async (items, prompt) => {
+    requests++;
+    if (items[0].candidates) {
+      const { entries } = JSON.parse(prompt.split("\n").at(-1));
+      assert.deepEqual(entries.map(x => x.candidates.map(y => y.translation)), [
+        [String.raw`\P[1]她打开了书。`,String.raw`\P[1]打开了书。`], ["魔力增加了50。","魔力增加了5。"], ["可以","不可以"],
+      ]);
+      assert.ok(entries.every(x => !Object.hasOwn(x, "translation") && !Object.hasOwn(x, "issues")));
+      return entries.map(({id}) => ({id, verdict:"revise", reason:"与原文一致", translation:id === 1 ? "A" : "B"}));
+    }
+    assert.equal(items.length, 4, "only risk entries go to review");
+    return items.map(({id,entry}) => ({id,verdict:entry.id === "2" ? "uncertain" : "revise",reason:"核对当前原文",translation:entry.id === "1" ? String.raw`\P[1]打开了书。` : entry.id === "3" ? "魔力增加了50。" : "不可以"})); },
   validate: project.gameTextProblem, persist: async () => { persisted++; },
 });
-assert.deepEqual(result, {total:4,changed:3,unresolved:1}); assert.equal(requests,1); assert.equal(persisted,1);
+assert.deepEqual(result, {total:4,changed:3,unresolved:1}); assert.equal(requests,2); assert.equal(persisted,2);
 assert.equal(rows[1].translation,"看见了我。"); assert.equal(rows[1].semanticReview.state,"uncertain");
 assert.equal(rows[0].semanticReview.previous,String.raw`\P[1]她打开了书。`);
 assert.equal(semantics.outstandingGameSemanticIssues(rows[0],"zh-CN").length,0);
@@ -138,8 +149,43 @@ assert.equal(termRow.semanticReview.state,"failed");assert.equal(termRow.transla
 assert.ok(semantics.gameTextSemanticIssues({...termRow,translation:"抵达青岚港青岚港。"},"zh-CN",
   [{src:"青風港",dst:"青岚港",target:"zh-CN"}]).some(issue=>issue.code==="term" && issue.detail.includes("重复")));
 const broken = row("control", String.raw`\P[1]は見た。`, String.raw`\P[1]她看见了。`);
-await review.reviewGameText([broken], {target:"zh-CN",terms:[],signal:new AbortController().signal,request:async()=>[{id:0,verdict:"revise",reason:"修订",translation:"看见了。"}],validate:project.gameTextProblem,persist:async()=>{}});
+let brokenAttempts = 0;
+await review.reviewGameText([broken], {target:"zh-CN",terms:[],signal:new AbortController().signal,request:async(items,prompt)=>{
+  brokenAttempts++;
+  assert.equal(items[0].candidates, undefined);
+  if (brokenAttempts === 2) assert.match(prompt, /候选未通过校验.*控制|候选未通过校验.*占位/);
+  return [{id:0,verdict:"revise",reason:"修订",translation:"看见了。"}];
+},validate:project.gameTextProblem,persist:async()=>{}});
 assert.equal(broken.translation,String.raw`\P[1]她看见了。`); assert.equal(broken.semanticReview.state,"failed");
+assert.equal(brokenAttempts,2);
+const manual = {...termRow, sceneContextPending:true, semanticReview:{translation:termRow.translation,target:"zh-CN",state:"checked",reason:"人工确认当前译文",issues:[]}};
+const preserve = row("preserve","魔力が五十増えた。","  魔力增加了50。");
+await review.reviewGameText([manual,preserve], {target:"zh-CN",terms:[{src:"青風港",dst:"青岚港",target:"zh-CN"}],signal:new AbortController().signal,
+  request:async items=>{assert.deepEqual(items.map(x=>x.entry.id),["preserve"]);return [{id:0,verdict:"keep",reason:"汉字和阿拉伯数字等值"}];},
+  validate:project.gameTextProblem,format:(_s,value)=>value.trim(),persist:async()=>{}});
+assert.equal(preserve.translation,"  魔力增加了50。");
+assert.equal(manual.semanticReview.reason,"人工确认当前译文");
+assert.deepEqual(semantics.outstandingGameSemanticIssues(manual,"zh-CN",[{src:"青風港",dst:"青岚港",target:"zh-CN"}]),[]);
+const tied = row("tie","弾が六つある。","还有6发子弹。");
+const lost = row("lost",String.raw`\P[1]が逃げた。`,"逃走了。");
+lost.error = "未保留控制符";
+const fallback = row("fallback","進入できない。","可以进入。");
+const rejected = await review.reviewGameText([tied,lost,fallback], {target:"zh-CN",terms:[],includeFailures:true,signal:new AbortController().signal,
+  request:async items=>items.map(({id,entry,candidates})=>{
+    if (candidates) {
+      if (entry === lost) assert.equal(candidates.length,1,"only the validated candidate reaches the judge");
+      if (entry === fallback) return {id,verdict:"revise", translation:"不采用标签的回答",reason:"无效"};
+      return {id,verdict:"keep",reason:"未发现改写更好"};
+    }
+    return {id,verdict:"revise",reason:"待独立复核",translation:entry === tied ? "还有六发子弹。" : entry === lost ? String.raw`\P[1]逃走了。` : "无法进入。"};
+  }),validate:project.gameTextProblem,persist:async()=>{}});
+assert.deepEqual(rejected,{total:3,changed:0,unresolved:2});
+assert.equal(tied.translation,"还有6发子弹。");
+assert.equal(tied.semanticReview.state,"checked");
+assert.equal(lost.translation,"逃走了。");
+assert.equal(lost.error,"未保留控制符");
+assert.equal(fallback.translation,"可以进入。");
+assert.equal(fallback.semanticReview.state,"failed");
 const aborted = new AbortController();
 await assert.rejects(review.reviewGameText([malformed], {target:"zh-CN",terms:[],signal:aborted.signal,request:async()=>{aborted.abort();return[];},validate:project.gameTextProblem,persist:async()=>{throw Error("must not persist after abort");}}), /abort/i);
 for (const preset of prompts.BUILTIN_GAME_PROMPTS.filter(row => row.scene === "textReview")) { assert.match(preset.prompt,/JSON/); assert.ok(!preset.prompt.includes(prompts.GAME_STRUCTURE_PROMPT),"review JSON protocol must not be contradicted by translation-only output rule"); }

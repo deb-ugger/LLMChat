@@ -11,13 +11,18 @@ export type GameSemanticEntry = UnityEntry & {
   rpgTerm?: boolean;
 };
 
-export function currentGameSemanticReview(entry: GameSemanticEntry, target: string) {
+type ReviewedText = Pick<GameSemanticEntry, "translation" | "semanticReview">;
+
+export function currentGameSemanticReview(entry: ReviewedText, target: string) {
   return entry.semanticReview?.translation === entry.translation && entry.semanticReview.target === target ? entry.semanticReview : undefined;
 }
 
-export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
-  if (!entry.translation.trim()) return entry.sceneContextPending ? [{ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" }] : [];
-  const source = entry.source.replace(gameFormatTokens(), ""), text = entry.translation.replace(gameFormatTokens(), "");
+export function gameTextManuallyConfirmed(entry: ReviewedText, target: string) {
+  const review = currentGameSemanticReview(entry, target);
+  return review?.state === "checked" && review.reason === "人工确认当前译文";
+}
+
+export function gameTextTermIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[]) {
   const issues: GameSemanticIssue[] = [];
   for (const term of terms) {
     if (term.target !== target || !(entry.source.trim() === term.src || term.src.length >= 2 && entry.source.includes(term.src))) continue;
@@ -26,8 +31,14 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
     else if (gameTermRepeated(entry.source, entry.translation, term.src, term.dst))
       issues.push({ code: "term", detail: `译文重复了术语「${term.dst}」` });
   }
+  return issues;
+}
+
+export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
+  const issues = entry.translation.trim() ? gameTextTermIssues(entry, target, terms) : [];
   if (entry.sceneContextPending) issues.push({ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" });
-  if (!target.startsWith("zh")) return issues;
+  if (!entry.translation.trim() || !target.startsWith("zh")) return issues;
+  const source = entry.source.replace(gameFormatTokens(), ""), text = entry.translation.replace(gameFormatTokens(), "");
   if (/\\(?:P|N)\[\d+\][他她它我你您]/i.test(entry.translation)) issues.push({ code: "subject", detail: "人物姓名参数后又补了代词，可能重复主语或猜错性别" });
   if (/こちら/.test(source) && /我|你/.test(text) && !/私|僕|俺|わたし|あなた|君|お前/.test(source)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
   const numbers = (value: string) => (value.normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
@@ -40,6 +51,7 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
 }
 
 export function outstandingGameSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []) {
+  if (gameTextManuallyConfirmed(entry, target)) return [];
   const review = currentGameSemanticReview(entry, target);
   if (review?.state === "checked" || review?.state === "changed") return gameTextSemanticIssues(entry, target, terms).filter(issue => issue.code === "term" || issue.code === "scene");
   return review?.issues.length ? review.issues : gameTextSemanticIssues(entry, target, terms);

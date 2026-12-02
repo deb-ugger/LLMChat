@@ -51,7 +51,7 @@ import { mergeGameGlossary } from "../gameProjectGlossary";
 import { GameProjectGlossary } from "./GameProjectGlossary";
 import { GameTextEntryEditor } from "./GameTextEntryEditor";
 import { createGameScenePlan, editGameScene, type GameSceneTranslation } from "../gameTextScenes";
-import { outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
+import { gameTextManuallyConfirmed, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
 import { gameTextReviewPrompt, reviewGameText } from "../gameTextReview";
 import { gameSystemMessageContext, semanticGameParameter } from "../gameTextParameters";
 import { requestGameModelJson } from "../gameModelRequest";
@@ -102,7 +102,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const selected = value.entries.filter(entry => entry.selected), sources = new Map(selected.map(entry => [entry.source, entry]));
     const scenes = (value.sceneTranslations || []).filter(scene => scene.target === options.target && sources.has(scene.source));
     const scoped = new Set(scenes.map(scene => scene.source));
-    return selected.filter(entry => !scoped.has(entry.source) && (options.sceneAware !== false && entry.dialoguePositions?.length && entry.translation || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
+    return selected.filter(entry => !scoped.has(entry.source) && !gameTextManuallyConfirmed(entry, options.target) && (options.sceneAware !== false && entry.dialoguePositions?.length && entry.translation || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
       scenes.filter(scene => !scene.contextKnown || scene.error || options.semanticReview !== false && outstandingGameSemanticIssues({ ...sources.get(scene.source)!, translation: scene.translation, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, options.target, value.glossary).length).length;
   };
   const latestOptions = useRef(options);
@@ -518,7 +518,13 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const next = { ...current.current, workflow: { ...current.current.workflow, screened, supplementalIds: [...gameTextSupplementIds(current.current)] }, entries: current.current.entries.map(entry => ({ ...entry })) };
     const retryIds = entryId ? new Set([entryId]) : failedOnly ? new Set(next.entries.filter(entry => entry.error || failureReasons.has(entry.id)).map(entry => entry.id)) : undefined;
     const selectedEntries = next.entries.filter(entry => retryIds ? retryIds.has(entry.id) : entry.selected);
-    const scenePlan = createGameScenePlan(next, selectedEntries, options.target, options.kind !== "engine" && options.sceneAware !== false);
+    const sceneEnabled = options.kind !== "engine" && options.sceneAware !== false;
+    const scenes = next.sceneTranslations?.filter(scene => scene.target === options.target) || [];
+    const sceneSources = new Set(scenes.map(scene => scene.source));
+    const confirmedSceneSources = new Set(scenes.filter(scene => gameTextManuallyConfirmed(scene, options.target)).map(scene => scene.source));
+    const scenePlan = createGameScenePlan(next, selectedEntries.filter(entry => sceneEnabled
+      ? !gameTextManuallyConfirmed(entry, options.target) || sceneSources.has(entry.source)
+      : !gameTextManuallyConfirmed(entry, options.target) && !confirmedSceneSources.has(entry.source)), options.target, sceneEnabled);
     const taskEntries = scenePlan.entries;
     report(failedOnly ? "开始重试失败文本" : "开始翻译文本");
     const errors = createTextRunErrors("翻译正文", report);
@@ -587,7 +593,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           }
         };
         measureGameWork(promptState.scope + ":text", "processingMs", () => {
-          if (options.screeningModel === undefined) preserveTargetGameText(selectedEntries.filter(entry => entry.selected && (!messageCore || !hasMessageCoreNameOverride(entry.source, entry.translation))),
+          if (options.screeningModel === undefined) preserveTargetGameText(selectedEntries.filter(entry => entry.selected && !gameTextManuallyConfirmed(entry, options.target) && (!messageCore || !hasMessageCoreNameOverride(entry.source, entry.translation))),
             options.target, sourceFilter, options.skipTargetLanguage !== false);
           for (const entry of next.entries)
             if (entry.selected && entry.translation === entry.source) entry.translationTarget = options.target;
@@ -680,6 +686,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           (detail, completed, total) => setProgress({ detail, completed, total, textStage: "names", model: options.kind !== "engine" ? options.nameModel || options.model : undefined }), gamePath, !next.workflow.freshTerms);
         terminology = preparedTerms.terms;
         for (const entry of taskEntries) {
+          if (gameTextManuallyConfirmed(entry, options.target)) continue;
           const term = glossary.find(term => term.src === entry.source.trim());
           if (term) { entry.translation = term.dst; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined; }
         }
