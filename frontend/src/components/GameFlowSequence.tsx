@@ -15,7 +15,6 @@ export type GameFlowStep = {
   title: string;
   groupedParameters?: boolean;
   configurationNotice?: string;
-  hideConfigurationShortcut?: boolean;
   summary?: string;
   models?: { role: string; id?: string }[];
   state: "done" | "current" | "waiting";
@@ -631,8 +630,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
           configurationActions={hasConfiguration ? configurationActions : undefined}
           configuration={hasConfiguration ? <div className="game-flow-field-wide game-flow-config-content">
             <GameConcurrencyDraft.Provider value={draftForStep(step.id)}>{children}</GameConcurrencyDraft.Provider>
-          </div> : expanded && children && !step.hideConfigurationShortcut && <button type="button" className="unity-btn game-flow-field-wide"
-            onClick={openConfiguration}>编辑本步参数</button>} /></li>;
+          </div> : undefined} /></li>;
       })}</ol>
     </div>
     {configurationError&&<p className="unity-offline-error" role="alert">配置保存失败：{configurationError}</p>}

@@ -4785,6 +4785,62 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
   }
 }
 
+/* Image steps share one label column and model/prompt row structure. */
+.game-flow-grouped-fields .game-image-parameters {
+  --image-parameter-label-width: 112px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-inline-size: 0;
+}
+.game-image-parameters :is(.game-flow-param-section, .game-flow-group-fields, .game-flow-parameter-group, .game-translation-page) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-inline-size: 0;
+}
+.game-image-parameters :is(.game-flow-param-section, .game-translation-page):empty { display: none; }
+.game-image-parameters label:has(> :is(select, input:not([type="checkbox"], [type="radio"]), .searchable-select, .unity-description-select)) {
+  display: grid;
+  grid-template-columns: var(--image-parameter-label-width) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  text-align: start;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+.game-image-parameters label > :is(select, .searchable-select, .unity-description-select) { inline-size: 100%; min-inline-size: 0; }
+.game-image-parameters label > input[type="number"] { box-sizing: border-box; inline-size: 84px; min-inline-size: 0; }
+.game-image-parameters label > select.game-image-numeric-control { inline-size: 84px; }
+.game-image-parameters .game-model-prompt-row {
+  display: grid;
+  grid-template-columns: var(--image-parameter-label-width) minmax(0, 1fr) 94px;
+  gap: 8px;
+  align-items: center;
+  min-inline-size: 0;
+}
+.game-image-parameters .game-model-prompt-row > .game-model-column,
+.game-image-parameters .game-model-controls { display: contents; }
+.game-image-parameters .game-model-head { display: block; grid-column: 1; grid-row: 1; min-inline-size: 0; max-inline-size: none; color: var(--text-muted); }
+.game-image-parameters .game-model-head > span { padding-inline-end: 24px; overflow-wrap: anywhere; }
+.game-image-parameters .game-model-filter { grid-column: 2; grid-row: 1; min-inline-size: 0; }
+.game-image-parameters .model-filter-select { position: relative; }
+.game-image-parameters .model-filter-select > .model-filter-trigger { position: absolute; inset-inline-end: calc(100% + 6px); inline-size: 22px; block-size: 100%; }
+.game-image-parameters .game-model-prompt-row .game-flow-chip { grid-column: 3; grid-row: 1; justify-content: flex-end; gap: 6px; white-space: nowrap; }
+.game-image-parameters .game-model-prompt-row .game-flow-chip-value { inline-size: 48px; box-sizing: border-box; }
+.game-image-parameters .game-model-prompt-row > label { grid-column: 1 / -1; grid-row: 2; }
+.game-image-parameters .unity-inline-check { display: flex; align-items: start; gap: 8px; margin: 0; }
+.game-image-parameters .hint { margin: 0; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-muted); }
+.game-image-parameters .game-translation-tabs { margin: 0; }
+@container game-flow-card (width < 480px) {
+  .game-image-parameters { --image-parameter-label-width: 100px; }
+  .game-image-parameters .game-model-prompt-row { grid-template-columns: var(--image-parameter-label-width) minmax(0, 1fr); }
+  .game-image-parameters .game-model-prompt-row .game-flow-chip { display: grid; grid-template-columns: var(--image-parameter-label-width) 48px; gap: 8px; grid-column: 1 / -1; grid-row: 2; justify-content: start; }
+  .game-image-parameters .game-model-prompt-row > label { grid-row: 3; }
+}
+
 .game-flow-configuration-row {
   display: flex;
   align-items: center;

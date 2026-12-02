@@ -889,6 +889,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       run: !flowBusy && textDone && complete.translate && redrawCount ? () => void redraw() : undefined },
   ] satisfies GameFlowStep[]).map(flow => ({
     ...flow,
+    groupedParameters: true,
     stop: busy && (operationStep.current === flow.id || reading.current && flow.id === "filter")
       ? () => { if (reading.current) void stopAndClear(); else abort.current?.abort(); } : undefined,
     runLabel: !project ? "读取" : ((stepProgress?.state === "stopped" || stepProgress?.state === "error") && operationStep.current === flow.id || task.task && (task.task.kind === "screen" || task.task.kind === "scan" ? flow.id === "filter" : task.task.kind === flow.id)) ? "继续" : "开始",
@@ -987,7 +988,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
             onChange={event => setConfidence(Math.min(100, Math.max(0, Number(event.target.value))))} /></label>
           {model === undefined && <>
             {ocrMode}
-            <label>识别并发<select aria-label="图片识别并发" data-tooltip="分级快筛最多使用四个独立识别通道。"
+            <label>识别并发<select className="game-image-numeric-control" aria-label="图片识别并发" data-tooltip="分级快筛最多使用四个独立识别通道。"
               value={concurrency} disabled={configLocked} onChange={event => setConcurrency(Number(event.target.value))}>
               {[1, 2, 3, 4, 6, 8].map(value => <option key={value}>{value}</option>)}
             </select></label>
@@ -1025,7 +1026,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       progress: { current: redrawSummary ? undefined : progressCount, total: redrawSummary ? undefined : stepProgress?.total || undefined,
         count: redrawSummary?.count, percent: redrawSummary?.percent ?? (stepProgress?.total ? Math.floor(progressCount / stepProgress.total * 100) : undefined),
         remainingMs: stepProgress?.etaMs, details: progressState === "running" ? progressDetails : undefined },
-      details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} configured={configured} onConfigure={setConfigured} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)}><div className="unity-translation-settings game-flow-parameter-layout">
+      details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} configured={configured} onConfigure={setConfigured} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)}><div className="unity-translation-settings game-flow-parameter-layout game-image-parameters">
       {configured === "translate" && <>
         <GameFlowParameterGroup kind="scope" title="范围与方式">
           <GameTranslationMethod kind={translationKind} disabled={configLocked} onChange={kind => {
@@ -1051,8 +1052,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
           </div>
         </GameFlowParameterGroup>
       </>}
-      {configured === "review" && <div className="unity-offline-fields"><GameModelSelect optional label="重译模型" promptKey="review" value={reviewModel} disabled={configLocked} models={models} onChange={setReviewModel}/></div>}
-      {configured === "refine" && <div className="unity-offline-fields">
+      {configured === "review" && <GameFlowParameterGroup kind="models"><GameModelSelect optional label="重译模型" promptKey="review" value={reviewModel} disabled={configLocked} models={models} onChange={setReviewModel}/></GameFlowParameterGroup>}
+      {configured === "refine" && <GameFlowParameterGroup kind="models">
         <label>复筛方式<select value={refineMethod} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, refineMethod: event.target.value }))}>
           <option value="off">关闭</option><option value="local">本地筛选</option><option value="llm">大模型</option>
         </select></label>
@@ -1060,7 +1061,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
           <label>本地模型<UnityDescriptionSelect label="复筛本地模型" value={refineOcr.id}
             disabled={configLocked} choices={LOCAL_REFINE_MODELS.map(item => ({ value: item.id, label: item.title, description: item.description }))}
             onChange={value => setStageModels(previous => ({ ...previous, refineOcr: value }))} /></label>
-          <label>本地并发<select value={refineConcurrency} disabled={configLocked}
+          <label>本地并发<select className="game-image-numeric-control" value={refineConcurrency} disabled={configLocked}
             onChange={event => setStageModels(previous => ({ ...previous, refineConcurrency: event.target.value }))}>
             {[1, 2, 3, 4].map(value => <option key={value} value={value}>{value}</option>)}
           </select></label>
@@ -1078,18 +1079,18 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
             }} />
         </label>}
         <p className="hint">复筛候选及待复核图片，同时补查初筛未发现文字和按素材目录跳过的图片。手动排除的图片保留选择。{refineMethod === "llm" && "先以 1024 尺寸判断文字是否存在，把握低时再以 1600 尺寸复查。"}</p>
-      </div>}
+      </GameFlowParameterGroup>}
       {processingSettings && <>
         <GameFlowParameterGroup kind="models">{processingSettings.models}</GameFlowParameterGroup>
         <GameFlowParameterGroup kind="runtime">{processingSettings.runtime}</GameFlowParameterGroup>
         <GameFlowParameterGroup kind="behavior">{processingSettings.behavior}</GameFlowParameterGroup>
         <GameFlowParameterGroup kind="help">{processingSettings.help}</GameFlowParameterGroup>
       </>}
-      {configured === "redraw" && <div className="unity-offline-fields">
+      {configured === "redraw" && <GameFlowParameterGroup kind="models">
         <label>模型工作流<select value={redrawProfile} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, redraw: event.target.value }))}>
           {Object.entries(styleRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label><span>勾选「识别到文字」中的图片即可批量重绘。</span>
-      </div>}
+        </select></label><p className="hint">勾选「识别到文字」中的图片即可批量重绘。</p>
+      </GameFlowParameterGroup>}
       </div></GameFlowSequence></GamePromptContext.Provider></div>
     </>;
   const readMosaicSource=useCallback((image:UnityImage,signal:AbortSignal)=>readImage(image,false,false,signal),[readImage]);

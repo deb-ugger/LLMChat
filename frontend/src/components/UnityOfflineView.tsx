@@ -2212,7 +2212,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               stop: textScreening ? () => abort.current?.abort() : undefined, runLabel: textScreenPaused ? "继续" : "开始",
               stopDisabled: !!abort.current?.signal.aborted,
               runDisabled: restoring || saving || !scanReady || !!busy && !textScreening, clear: !busy && (textScreenStarted || screenComplete) ? () => void clearTextScreening() : undefined },
-            { id: "translate", title: "翻译正文", groupedParameters: true, hideConfigurationShortcut: true,
+            { id: "translate", title: "翻译正文", groupedParameters: true,
               models: translationKind === "engine" ? [] : [{role:"names",id:nameModel || llmModel},{role:"text",id:llmModel},{role:"dialogue",id:dialogueModel || llmModel},{role:"line",id:lineMode === "model" ? lineModel : undefined}], summary: translationKind === "engine" ? "翻译引擎" : llmModel.split("/").pop(), state: textReady ? "done" : screenComplete ? "current" : "waiting", run: screenComplete && !textReady ? () => startTranslationPart("text") : undefined,
               stop: partRunning ? () => stopPart("text") : undefined,
               stopDisabled: partStopping,
