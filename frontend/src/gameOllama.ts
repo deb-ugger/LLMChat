@@ -4,6 +4,7 @@ import { api, type TranslateOptions } from "./api";
 import { showAppNotice } from "./components/AppNotice";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { readGameTranslationEnvelope } from "./unityTokens";
+import { gameLlamaReviewer } from "./gameLlamaReview";
 
 export type OllamaOutput = (message: string, level: "info" | "success" | "error") => void;
 export type GameTranslateOptions = TranslateOptions & { imageTranslationRole?: "image" | "review" };
@@ -12,7 +13,7 @@ type OllamaRuntime = { running: boolean; parallel: number | null; models: { name
 const starting = new Map<string, Promise<void>>();
 
 function ollamaAddress(connection: ModelConnection) {
-  if (!connection.localModel || !connection.apiUrl) return;
+  if (!connection.localModel || !connection.apiUrl || connection.model === gameLlamaReviewer.model) return;
   try {
     const url = new URL(connection.apiUrl);
     const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
