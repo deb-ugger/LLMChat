@@ -32,8 +32,17 @@ export async function validateLocalModels(requests:readonly BenchmarkRequest[]) 
     if(request.step==="jasna")continue;
     for(const config of [...request.configs,...Object.values(request.roundConfigs??{}).flat()]) {
       if(!config.models.text.id&&["translate","review","imageTranslate"].includes(request.step))throw new QueueError("MODEL_NOT_CONFIGURED","本机测试需要显式本地模型");
+      if(request.step==="translate"&&config.semanticReview!==false&&(config.semanticReview||config.reviewModel)) {
+        const model=config.reviewModel;
+        if(!model)throw new QueueError("MODEL_NOT_CONFIGURED","语义复核需要显式复核模型");
+        if(config.localOllama)throw new QueueError("INVALID_PLAN","直接 Ollama 模式不支持语义复核");
+        // The review request uses this resolver, even when the body uses a separate local profile.
+        const {apiUrl}=resolveFeatureLlm(settings,model);
+        if(!apiUrl?.trim())throw new QueueError("MODEL_UNAVAILABLE","复核模型未配置可用端点："+model);
+        if(!loopback(apiUrl))throw new QueueError("LOCAL_MODEL_REQUIRED","语义复核需要已配置的回环模型端点："+model);
+      }
       const models=new Set([config.models.text.id,config.models.dialogue.id,config.models.names.id,
-        config.reviewModel,request.step==="mosaicScreen"?config.mosaic?.screenVisionModel:undefined,
+        request.step==="translate"?undefined:config.reviewModel,request.step==="mosaicScreen"?config.mosaic?.screenVisionModel:undefined,
         ...(request.step==="mosaicRefine"?[config.mosaic?.refineModel,config.mosaic?.refineGuardModel]:[])].filter((id):id is string=>!!id));
       for(const model of models) {
         if(config.localOllama) {

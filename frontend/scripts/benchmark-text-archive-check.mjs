@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 
 const storage = new Map(), runs = [];
+const reviewModels = [];
+globalThis.window = globalThis;
 globalThis.localStorage = {
   getItem: key => storage.get(key) ?? null,
   setItem: (key, value) => storage.set(key, value),
+  removeItem: key => storage.delete(key),
 };
+globalThis.profileForArchive = {
+  "model-fixture": { apiUrl: "http://127.0.0.1:17001/v1/chat/completions", apiKey: "saved-body-key" },
+  "review-fixture": { apiUrl: "http://[::1]:17002/v1/chat/completions", apiKey: "saved-review-key" },
+  "remote-fixture": { apiUrl: "https://model.example.invalid/v1/chat/completions" },
+};
+globalThis.recordArchiveReviewModel = model => reviewModels.push(model);
 const translate = text => {
   if (text.includes("壊れ")) return { ok: false, error: "连接失败 api_key=fixture-secret" };
   if (text.includes("きます") && !globalThis.archiveRetried) {
@@ -26,37 +36,51 @@ globalThis.reviewForArchive = async prompt => {
 };
 const modules = new Map([
   [/^@tauri-apps\/api\/core$/, 'export const isTauri=()=>false;export const invoke=()=>{throw Error("Unexpected Tauri invoke")};export class Channel{}'],
-  [/^\.\/api$/, 'export const API_BASE="";export const api={getSettings:async()=>({})};'],
+  [/^(\.\/|\.\.\/)api$/, 'export const API_BASE="";export const api={getSettings:async()=>({}),listOllamaModels:async()=>["model-fixture"]};'],
   [/\/gameOllama$/, 'export const prepareGameOllamaModels=async()=>{};export const canDisableOllamaNameThinking=()=>false;export const translateGameWithOllama=text=>globalThis.translateForArchive(text);'],
-  [/\/gameModelRequest$/, 'export const requestGameModelJson=(settings,model,prompt)=>globalThis.reviewForArchive(prompt);'],
-  [/\/gameMosaicBenchmark$/, 'export const mosaicBenchmarkSteps={};export const mosaicBenchmarkScoreSummary=()=>"";'],
+  [/\/gameModelRequest$/, 'export const requestGameModelJson=(settings,model,prompt)=>{globalThis.recordArchiveReviewModel(model);return globalThis.reviewForArchive(prompt)};'],
+  [/\/gameMosaicBenchmark$/, 'export const mosaicBenchmarkSteps={};export const mosaicBenchmarkScoreSummary=()=>"";export const archivedMosaicSamples=()=>{},captureMosaicBenchmark=()=>{},readEmbeddedBenchmarkImage=()=>{},runMosaicBenchmark=()=>{};'],
   [/\/gameMosaicRefine$/, 'export const clearMosaicReviews=()=>{};'],
-  [/\/imageBenchmarkHistory$/, 'export const saveImageBenchmarkDetails=()=>{};export const readImageBenchmarkDetails=()=>({samples:[],results:{}});'],
-  [/\/gameImageBenchmark$/, 'export const imageBenchmarkSteps={};'],
+  [/\/imageBenchmarkHistory$/, 'export const saveImageBenchmarkDetails=()=>{};export const readImageBenchmarkDetails=()=>({samples:[],results:{}});export const benchmarkImageInput=()=>{};'],
+  [/\/gameImageBenchmark$/, 'export const imageBenchmarkSteps={};export const imageBenchmarkRows=()=>[],runGameImageSample=()=>{};'],
   [/\/jasnaRunHistory$/, 'export const latestJasnaRuns=()=>[];'],
   [/\/jasnaTaskImport$/, 'export const readJasnaSampleSelection=()=>{};export const resolveJasnaTaskSamples=()=>{};'],
   [/\/trainingDatasets$/, 'export const readDatasetCatalog=()=>[];'],
   [/\/gameMosaic$/, 'export const readMosaicSettings=()=>({});'],
-  [/\/benchmarkTaskPlan$/, 'export const readTextTaskPlan=()=>{};export const readJasnaTaskConfigs=()=>{};export const readMosaicTaskPlan=()=>{};'],
+  [/\/jasnaPresets$/, 'export const readJasnaPresetFile=()=>[];'],
+  [/\/jasnaBenchmark$/, 'export const prepareJasnaBenchmarkInputs=()=>{},runJasnaBenchmark=()=>{};'],
+  [/\/jasna$/, 'export const loadJasnaConfig=()=>{};'],
+  [/\/appClose$/, 'export const registerAppCloseGuard=async()=>()=>{};'],
+  [/\/benchmarkParameters$/, 'export const formatBenchmarkParameters=()=>[];'],
+  [/\/gameBenchmarkWindow$/, 'export const readProjectBenchmarkInput=()=>undefined;'],
+  [/\/gameImageScreening$/, 'export const clearGameImageRefinement=()=>{};'],
+  [/\/gameMosaicCandidateInputs$/, 'export const validateMosaicLocalModels=()=>{};'],
+  [/\/gameMosaicScreening$/, 'export const normalizeMosaicScreening=()=>({});'],
   [/\/gameTextScreening$/, 'export const screenGameText=()=>{};'],
   [/\/gamePrompts$/, 'export const gameTaskPrompt=()=>"";'],
-  [/\/unityTranslation$/, 'export const buildUnityTranslateOptions=(settings,provider,source,target,model)=>({model});export const localTextRequestGroup=()=>undefined;export const prepareUnityTranslationRequest=text=>text;'],
+  [/\/unityTranslation$/, 'export const buildUnityTranslateOptions=(settings,provider,source,target,model)=>({model});export const localTextRequestGroup=()=>undefined;export const prepareUnityTranslationRequest=text=>text;export const gameLocalModelConnection=model=>globalThis.profileForArchive[model];'],
   [/\/components\/AppNotice$/, 'export const showAppNotice=()=>{};'],
   [/\/gameModelPerformance$/, `
-    let value;
-    export const beginGameStep=(scope,step,benchmark)=>{value={taskId:crypto.randomUUID(),benchmark,models:{},elapsedMs:1}};
-    export const stepPerformance=()=>value??{models:{}};
-    export const clearGamePerformance=()=>{value=undefined};
-    export const completeGameStep=()=>{}, archivePausedGameStep=()=>{}, finishGameStep=()=>{}, flushGamePerformanceArchive=()=>{};
-    export const rememberBenchmarkExecution=()=>{}, pendingGameBenchmarkArchives=()=>[], modelServiceTimingLines=()=>[];
+    const values=new Map(), history=[];
+    const key=(scope,step)=>JSON.stringify([scope,step]);
+    export const beginGameStep=(scope,step,benchmark)=>values.set(key(scope,step),{scope,step,taskId:crypto.randomUUID(),benchmark,models:{},elapsedMs:1});
+    export const stepPerformance=(scope,step)=>values.get(key(scope,step))??{models:{},elapsedMs:0};
+    export const clearGamePerformance=(scope,steps)=>steps.forEach(step=>values.delete(key(scope,step)));
+    export const completeGameStep=(scope,step)=>history.push(structuredClone(stepPerformance(scope,step)));
+    export const archivePausedGameStep=completeGameStep, finishGameStep=()=>{}, flushGamePerformanceArchive=()=>{}, gameDuration=String;
+    export const rememberBenchmarkExecution=()=>{}, pendingGameBenchmarkArchives=()=>history, modelServiceTimingLines=()=>[];
     export const measureGameWork=(scope,key,fn)=>fn(), measureGameAsync=measureGameWork, startGameTiming=()=>()=>{};
   `],
 ]);
 const binary = await build({
   stdin: { resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "ts", contents: `
-    export { runGameTextBenchmarks } from "./gameTextBenchmark";
+    export { readGameBenchmarkHistory, runGameTextBenchmarks } from "./gameTextBenchmark";
     export { benchmarkTextSamples, createBenchmarkTextArchive } from "./benchmark/benchmarkTextArchive";
     export { createBenchmarkQueueApi } from "./benchmark/benchmarkQueueApi";
+    export { benchmarkRunner } from "./benchmark/benchmarkRunner";
+    export { validateLocalModels } from "./benchmark/benchmarkQueueIpc";
+    export { controlBenchmarkQueue } from "./benchmark/benchmarkQueueControl";
+    export { saveLocalModelProfiles } from "./modelPresets";
     export { createUnityEnginePool } from "./unityEnginePool";
   ` },
   write: false, bundle: true, format: "esm", platform: "node",
@@ -184,4 +208,72 @@ const paused = (await results(pausedQueue, { runId: pausedRun.performance.taskId
 assert.ok(paused.some(row => row.status === "cancelled"));
 assert.ok(paused.some(row => row.status === "pending"));
 
-console.log("正文归档通过：稳定 ID、场景、重试与复核、复用、失败脱敏、暂停、分页和旧档。");
+// The real plan parser, local-model validator, worker and results API share this queue.
+globalThis.translateForArchive = translate;
+lib.saveLocalModelProfiles(globalThis.profileForArchive);
+const { models: _models, ...current } = config;
+const { benchmarkRunner: runner } = lib;
+const queueInput = { scope: "queue-fixture", current: { ...current, modelIds: {}, semanticReview: true, reviewModel: "remote-fixture" },
+  models: [...Object.keys(globalThis.profileForArchive), "missing-profile-fixture"], getWorkload: () => ({ entries: [], selected: [] }),
+  onMessage() {} };
+const queueApi = lib.createBenchmarkQueueApi({ runner, getInput: () => queueInput, validateModels: lib.validateLocalModels,
+  control: lib.controlBenchmarkQueue, history: lib.readGameBenchmarkHistory, storage: localStorage });
+const request = (operation, args = {}) => queueApi({ version: 1, requestId: id(), operation, ...args });
+const fixturePlan = (...tasks) => ({ kind: "llmchat-text-test-plan", version: 1, step: "translate", samples: [rows[0].source], tasks });
+const throughput = { name: "吞吐", model: model.id, ollama: true };
+const quality = { name: "质量", model: model.id, semanticReview: true, reviewModel: "review-fixture" };
+const validate = (task, step = "translate") => request("validate", { plan: JSON.stringify({ ...fixturePlan(task), step }) });
+assert.equal((await validate(throughput)).ok, true);
+assert.equal((await validate({ ...quality, semanticReview: undefined })).ok, true);
+for (const [task, step, error] of [
+  [{ ...quality, reviewModel: "unknown" }, "translate", /复核模型不可用/],
+  [{ ...quality, reviewModel: "file:///tmp/review.json" }, "translate", /复核模型不可用/],
+  [{ ...quality, reviewModel: { apiUrl: "http://127.0.0.1" } }, "translate", /模型名称/],
+  [{ ...quality, reviewModel: undefined }, "translate", /明确指定 reviewModel/],
+  [{ ...quality, semanticReview: false }, "translate", /关闭语义复核/],
+  [{ ...quality, semanticReview: "true" }, "translate", /布尔值/],
+  [{ ...quality, ollama: true }, "translate", /直接 Ollama/],
+  [quality, "screen", /文本筛选/],
+]) {
+  const response = await validate(task, step);
+  assert.equal(response.error?.code, "INVALID_PLAN");
+  assert.match(response.error.message, error);
+}
+assert.equal((await validate({ ...quality, reviewModel: "remote-fixture" })).error.code, "LOCAL_MODEL_REQUIRED");
+assert.equal((await validate({ ...quality, reviewModel: "missing-profile-fixture" })).error.code, "MODEL_UNAVAILABLE");
+
+reviewModels.length = 0;
+const imported = await request("import", { plan: JSON.stringify(fixturePlan(throughput, quality)) });
+assert.equal(imported.ok, true, imported.error?.message);
+const [throughputId, qualityId] = imported.data.taskIds;
+assert.equal(runner.requestFor(throughputId).configs[0].semanticReview, false);
+assert.equal(runner.requestFor(throughputId).configs[0].reviewModel, undefined);
+assert.equal(runner.requestFor(qualityId).configs[0].reviewModel, "review-fixture");
+assert.equal((await request("start-all")).ok, true);
+const expires = Date.now() + 2_000;
+while (runner.snapshot().running && Date.now() < expires) await delay(5);
+assert.equal(runner.snapshot().running, false);
+assert.deepEqual(reviewModels, ["review-fixture", "review-fixture"]);
+
+async function archivedSample(taskId) {
+  const summary = await request("results", { taskId });
+  assert.equal(summary.ok, true, summary.error?.message);
+  const [archived] = summary.data.runs;
+  assert.equal(archived.textDetails, true);
+  const detail = await request("results", { taskId, runId: archived.runId, offset: 0, limit: 1 });
+  assert.equal(detail.ok, true, detail.error?.message);
+  assert.doesNotMatch(JSON.stringify(detail.data), /saved-(?:review|body)-key|1700[12]/);
+  return detail.data.items[0];
+}
+const throughputSample = await archivedSample(throughputId);
+const qualitySample = await archivedSample(qualityId);
+assert.equal(throughputSample.id, qualitySample.id);
+assert.equal(throughputSample.finalTranslation, "我会去。");
+assert.ok(throughputSample.variants[0].attempts.every(row => row.stage === "body"));
+assert.equal(qualitySample.finalTranslation, "我不会去。");
+const semanticAttempts = qualitySample.variants[0].attempts.filter(row => row.stage === "review");
+assert.deepEqual(semanticAttempts.map(row => row.reviewKind), ["proposal", "comparison"]);
+assert.ok(semanticAttempts.every(row => row.model === "review-fixture"));
+assert.equal(semanticAttempts[1].candidate, qualitySample.finalTranslation);
+
+console.log("正文归档与配置单队列通过：显式本机复核、提议和裁决、旧吞吐计划、稳定 ID、暂停、分页及旧档。");

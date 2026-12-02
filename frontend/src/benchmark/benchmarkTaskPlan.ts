@@ -19,8 +19,9 @@ export function readJasnaTaskConfigs(raw: string, current: BenchmarkInput["curre
 
 export function readTextTaskPlan(raw: string, scope: string, current: BenchmarkInput["current"],
   configuredModels: readonly string[]): BenchmarkRequest[] {
-  const file = JSON.parse(raw) as { kind?: string; version?: number; samples?: unknown[];
-    tasks?: { name?: string; model?: string; lanes?: number; rounds?: number; ollama?: boolean }[] } | null;
+  const file = JSON.parse(raw) as { kind?: string; version?: number; step?: unknown; samples?: unknown[];
+    tasks?: { name?: string; model?: string; lanes?: number; rounds?: number; ollama?: boolean;
+      semanticReview?: unknown; reviewModel?: unknown; step?: unknown }[] } | null;
   if (file?.kind !== "llmchat-text-test-plan" || file.version !== 1 ||
     !Array.isArray(file.tasks) || !file.tasks.length || file.tasks.length > 24)
     throw new Error("正文测试配置单须为版本 1，并包含 1 至 24 个任务");
@@ -38,13 +39,25 @@ export function readTextTaskPlan(raw: string, scope: string, current: BenchmarkI
       throw new Error("第 " + (index + 1) + " 项的名称、模型、并发或轮次无效");
     const model = task.model.trim();
     if (!task.ollama && !configuredModels.includes(model)) throw new Error("配置单中的模型不可用：" + model);
+    if (task.semanticReview !== undefined && typeof task.semanticReview !== "boolean")
+      throw new Error("semanticReview 须为布尔值");
+    const reviewModel = typeof task.reviewModel === "string" ? task.reviewModel.trim() : "";
+    if (task.reviewModel !== undefined && !reviewModel) throw new Error("reviewModel 须为已配置的模型名称");
+    if (task.semanticReview === false && reviewModel) throw new Error("关闭语义复核时不能指定 reviewModel");
+    if (task.semanticReview === true || reviewModel) {
+      if ([file.step, task.step].some(step => step !== undefined && step !== "translate") || task.ollama)
+        throw new Error("语义复核仅用于通过工程模型配置运行的正文翻译，不能用于文本筛选或直接 Ollama 模式");
+      if (!reviewModel) throw new Error("启用语义复核须明确指定 reviewModel");
+      if (!configuredModels.includes(reviewModel)) throw new Error("配置单中的复核模型不可用：" + reviewModel);
+    }
     const config: BenchmarkConfig = {
       ...structuredClone(defaults), id: crypto.randomUUID(), label: task.name.trim(), enabled: true,
       models: { text: { id: model, lanes }, dialogue: { id: "", lanes }, names: { id: "", lanes } },
-      localOllama: task.ollama, semanticReview: false, sceneAware: false,
+      localOllama: task.ollama, semanticReview: !!reviewModel, reviewModel: reviewModel || undefined, sceneAware: false,
       ...(samples ? { source: "ja", target: "zh-CN", wrap: "keep" as const, includeContext: false, skipTarget: false, glossary: [] } : {}),
     };
-    return { scope, step: "translate", configs: [config], rounds, textSamples: samples as string[] | undefined };
+    return { scope, step: "translate", configs: [config], rounds, textSamples: samples as string[] | undefined,
+      ...(reviewModel ? { localIpcOnly: true } : {}) };
   });
 }
 
