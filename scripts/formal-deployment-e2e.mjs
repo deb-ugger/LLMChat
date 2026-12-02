@@ -8,13 +8,13 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 
-// Use the merged Windows app and frontend preview supplied by the caller.
+// The script generates a synthetic RPG Maker MZ game and saves all output under tmp/.
+// node scripts/formal-deployment-e2e.mjs --check-fixture
 // node scripts/formal-deployment-e2e.mjs --app dist-portable --frontend frontend/dist
 const { values: args } = parseArgs({ options: {
   app: { type: "string" }, frontend: { type: "string" }, "check-fixture": { type: "boolean" },
 } });
 const repo = path.resolve(import.meta.dirname, "..");
-const samples = path.join(repo, "tmp/formal-e2e-20261202");
 const target = "deployment.workflow";
 const manual = "deployment.generate.text";
 const execute = promisify(execFile);
@@ -22,33 +22,59 @@ const readJson = file => JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const writeJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2));
 
-function readSamples() {
-  const archivedGame = path.join(samples, "rpg-mz");
-  const acceptance = readJson(path.join(samples, "推荐配置-验收.json"));
-  const imagePackage = path.join(samples, "one-click-packages", path.win32.basename(acceptance.package));
-  const originalHashes = readJson(path.join(samples, "originals.json"));
-  const files = Object.entries(originalHashes).map(([relative, hash]) => {
-    assert.match(relative, /^(?:[\w-]+\/)*[\w.-]+$/);
-    const imageReceipt = acceptance.images.receipt.files.find(row => row.relativePath === relative);
-    const candidates = [
-      path.join(archivedGame, relative),
-      path.join(archivedGame, "LLMChat-JSON/patches/text/original", relative),
-      ...(imageReceipt ? [path.join(imagePackage, imageReceipt.backupPath)] : []),
-    ];
-    for (const candidate of candidates) {
-      if (!existsSync(candidate)) continue;
-      const bytes = readFileSync(candidate);
-      if (sha(bytes) === hash) return [relative, bytes];
-    }
-    assert.fail("Archived original missing or does not match its SHA-256: " + relative);
-  });
-  const archived = readJson(path.join(samples, "kanji-after.json")).value;
-  const scan = path.win32.basename(path.win32.dirname(archived.sourcePath));
-  assert.match(scan, /^rpg-\d+$/);
-  const source = readFileSync(path.join(archivedGame, "LLMChat-JSON/work", scan, "MTool.json"));
-  assert.deepEqual(Object.keys(JSON.parse(source)).sort(), archived.entries.map(row => row.source).sort());
-  assert.ok(archived.entries.every(row => row.translation && !row.error));
-  return { files, originalHashes, archived, source };
+function createFixture() {
+  const text = {
+    title: ["星見の旅", "观星之旅"],
+    currency: ["金貨", "金币"],
+    victory: ["%1は勝利した！", "%1获得了胜利！"],
+    village: ["北の村", "北方之村"],
+    dialogue: ["薬草を\\V[2]個持ってきてください。", "请带上\\V[2]个药草过来。"],
+    medicine: ["回復薬", "回复药"],
+    effect: ["体力を30回復する。", "恢复30点体力。"],
+  };
+  const command = (code, ...parameters) => ({ code, indent: 0, parameters });
+  const scriptMarker = "const safetyMarker = 42;";
+  const files = {
+    "data/System.json": JSON.stringify({
+      gameTitle: text.title[0], currencyUnit: text.currency[0], hasEncryptedImages: false,
+      terms: { messages: { victory: text.victory[0] } },
+    }),
+    "data/Map001.json": JSON.stringify({
+      displayName: text.village[0], events: [null, { id: 1, pages: [{ list: [
+        command(101, "", 0, 0, 2, ""), command(401, text.dialogue[0]), command(355, scriptMarker), command(0),
+      ] }] }],
+    }),
+    "data/Items.json": JSON.stringify([null, { id: 1, name: text.medicine[0], description: text.effect[0], note: "<editor>" }]),
+    "js/rmmz_core.js": "// Synthetic RPG Maker MZ engine marker\n",
+    "save/file1.rmmzsave": "synthetic save marker\0\n",
+  };
+  const options = { kind: "llm", source: "ja", target: "zh-CN", semanticReview: false, sceneAware: false };
+  const dictionary = Object.fromEntries(Object.values(text));
+  // The backend assigns row IDs in sorted MTool key order.
+  const entries = Object.keys(dictionary).sort().map((source, index) => ({
+    id: String(index + 1), source, translation: dictionary[source], selected: true, error: "", translationTarget: options.target,
+  }));
+  const source = Object.fromEntries(entries.map(row => [row.source, ""]));
+  const workflow = { version: 2, screened: true, screenedIds: entries.map(row => row.id), skippedIds: [] };
+  return { files, text, scriptMarker, dictionary, source, entries, options, workflow };
+}
+
+function checkFixture(fixture) {
+  const system = JSON.parse(fixture.files["data/System.json"]);
+  const map = JSON.parse(fixture.files["data/Map001.json"]);
+  const commands = map.events[1].pages[0].list;
+  const [, item] = JSON.parse(fixture.files["data/Items.json"]);
+  const uses = [
+    system.gameTitle, system.currencyUnit, system.terms.messages.victory,
+    map.displayName, commands.find(command => command.code === 401).parameters[0], item.name, item.description,
+  ];
+  assert.deepEqual(Object.keys(fixture.source), uses.sort());
+  assert.deepEqual(fixture.entries.map(row => row.id), fixture.workflow.screenedIds);
+  for (const { source, translation } of fixture.entries) {
+    const controls = /%\d+|\\[A-Z]+\[\d+\]/g;
+    assert.ok(translation && translation !== source, source);
+    assert.deepEqual(source.match(controls), translation.match(controls), source);
+  }
 }
 
 async function waitFor(read, message, timeout = 30_000) {
@@ -110,7 +136,7 @@ function bootstrap({ backend, config }) {
   }, 250);
 }
 
-async function run(samplesData) {
+async function run(fixture) {
   assert.ok(args.app && args.frontend, "Supply --app and --frontend from the merged build, or use --check-fixture.");
   const sourceApp = path.resolve(args.app);
   const sourceFrontend = path.resolve(args.frontend);
@@ -118,8 +144,9 @@ async function run(samplesData) {
   for (const exe of executables) assert.ok(existsSync(path.join(sourceApp, exe)), "Missing " + exe);
   const entry = readFileSync(path.join(sourceFrontend, "index.html"), "utf8");
   assert.match(entry, /<script\b[^>]*\btype="module"/);
-  const tmp = realpathSync(path.join(repo, "tmp"));
-  assert.equal(tmp.toLowerCase(), path.join(realpathSync(repo), "tmp").toLowerCase());
+  const tmp = path.join(realpathSync(repo), "tmp");
+  mkdirSync(tmp, { recursive: true });
+  assert.equal(realpathSync(tmp).toLowerCase(), tmp.toLowerCase());
   const root = mkdtempSync(path.join(tmp, "formal-deployment-e2e-"));
   const game = path.join(root, "rpg-mz");
   const app = path.join(root, "app");
@@ -132,21 +159,22 @@ async function run(samplesData) {
   const report = [];
   console.log("Isolated test directory: " + root);
 
-  for (const [relative, bytes] of samplesData.files) {
+  for (const [relative, contents] of Object.entries(fixture.files)) {
     const out = path.join(game, relative);
     mkdirSync(path.dirname(out), { recursive: true });
-    writeFileSync(out, bytes);
+    writeFileSync(out, contents);
   }
+  const gameHashes = () => Object.fromEntries(Object.keys(fixture.files)
+    .map(relative => [relative, sha(readFileSync(path.join(game, relative)))]));
+  const originalHashes = gameHashes();
   const project = path.join(game, "LLMChat-JSON");
   const sourcePath = path.join(project, "work", "fixture", "MTool.json");
   mkdirSync(path.dirname(sourcePath), { recursive: true });
-  writeFileSync(sourcePath, samplesData.source);
-  const { entries, glossary, workflow, options } = samplesData.archived;
+  writeJson(sourcePath, fixture.source);
   writeJson(path.join(project, "text-project.json"), {
-    sourcePath, entries, glossary, workflow, options: { ...options, semanticReview: false, sceneAware: false }, sceneTranslations: [],
+    sourcePath, entries: fixture.entries, workflow: fixture.workflow, options: fixture.options,
   });
-  writeJson(path.join(project, "text-translation.json"),
-    Object.fromEntries(entries.filter(row => row.translation !== row.source).map(row => [row.source, row.translation])));
+  writeJson(path.join(project, "text-translation.json"), fixture.dictionary);
   writeJson(path.join(project, "workflow.json"), { sourcePath, textSkipped: false, imagesSkipped: true });
 
   const active = Object.fromEntries(["data", "projects", "ocr", "unity", "temp", "webview"].map(key => [key, path.join(app, key)]));
@@ -247,16 +275,16 @@ async function run(samplesData) {
     const completed = await status(target, "done", "start");
     await archive(completed.taskId, "完成");
     const system = readJson(path.join(game, "data/System.json"));
-    assert.equal(system.currencyUnit, "金币");
-    assert.match(system.terms.messages.victory, /%1/);
+    assert.equal(system.currencyUnit, fixture.text.currency[1]);
+    assert.equal(system.terms.messages.victory, fixture.text.victory[1]);
     const map = readJson(path.join(game, "data/Map001.json"));
     const commands = map.events[1].pages[0].list;
-    assert.ok(commands.some(command => command.code === 401 && command.parameters[0].includes("\\V[2]")));
-    assert.ok(commands.some(command => command.code === 355 && command.parameters[0] === "const safetyMarker = 42;"));
-    for (const [relative, original] of Object.entries(samplesData.originalHashes)) {
-      const hash = sha(readFileSync(path.join(game, relative)));
-      if (relative.startsWith("data/")) assert.notEqual(hash, original, relative);
-      else assert.equal(hash, original, relative);
+    assert.equal(commands.find(command => command.code === 401).parameters[0], fixture.text.dialogue[1]);
+    assert.equal(commands.find(command => command.code === 355).parameters[0], fixture.scriptMarker);
+    const appliedHashes = gameHashes();
+    for (const [relative, original] of Object.entries(originalHashes)) {
+      if (relative.startsWith("data/")) assert.notEqual(appliedHashes[relative], original, relative);
+      else assert.equal(appliedHashes[relative], original, relative);
     }
 
     await close();
@@ -271,6 +299,7 @@ async function run(samplesData) {
       return runs.some(row => row.scope.endsWith(":deployment:generate") && !previous.runs.some(old => old.taskId === row.taskId));
     }, "Manual text patch generation was not archived");
     assert.equal((await status(target, "done", "start")).taskId, completed.taskId);
+    assert.deepEqual(gameHashes(), appliedHashes, "Manual generation changed live game files");
 
     setControl({ fault: "pause" });
     await dispatch("start");
@@ -280,16 +309,24 @@ async function run(samplesData) {
     setControl();
     assert.equal((await status(target, "paused", "resume")).taskId, running.taskId);
     await archive(running.taskId, "已暂停");
+    assert.deepEqual(gameHashes(), appliedHashes, "Pausing changed live game files");
+    await close();
+    start();
+    await ready();
+    assert.equal((await status(target, "paused", "resume")).taskId, running.taskId);
+    await archive(running.taskId, "已暂停");
     await dispatch("resume", target, running.taskId);
     assert.equal((await status(target, "done", "start")).taskId, running.taskId);
     await archive(running.taskId, "完成");
 
+    const beforeFailure = gameHashes();
     setControl({ fault: "fail" });
     await dispatch("start");
     const failed = await status(target, "failed", "resume");
     assert.notEqual(failed.taskId, running.taskId);
     await archive(failed.taskId, "失败");
     await archive(completed.taskId, "完成");
+    assert.deepEqual(gameHashes(), beforeFailure, "Failed application changed live game files");
     console.log("PASS Windows formal IPC deployment lifecycle and RPG Maker MZ patch");
   } finally {
     writeJson(path.join(root, "formal-deployment-results.json"), report);
@@ -297,6 +334,7 @@ async function run(samplesData) {
   }
 }
 
-const fixture = readSamples();
-if (args["check-fixture"]) console.log(`PASS ${fixture.files.length} archived originals and ${fixture.archived.entries.length} saved translations`);
+const fixture = createFixture();
+checkFixture(fixture);
+if (args["check-fixture"]) console.log(`PASS ${Object.keys(fixture.files).length} synthetic game files and ${fixture.entries.length} saved translations`);
 else await run(fixture);
