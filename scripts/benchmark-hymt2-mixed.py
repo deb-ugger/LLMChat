@@ -51,16 +51,21 @@ def batch_proof(log_path, batch_size):
     return {"verified": True, **observed, "evidence": str(log_path)}
 
 
-def overlap_proof(rows, snapshots):
+def overlap_proof(rows, snapshots, server_log):
     long_tokens = {r["usage"]["prompt_tokens"] for r in rows if r["source"] == LONG_SOURCE}
     short_tokens = {r["usage"]["prompt_tokens"] for r in rows if r["source"] != LONG_SOURCE}
     if not long_tokens or not short_tokens or min(long_tokens) <= max(short_tokens):
         raise ValueError("Reported prompt lengths cannot distinguish long and short slot workloads")
+    # /slots n_prompt_tokens includes the growing sequence. Join the immutable
+    # initial prompt length from the server log by both slot and task identity.
+    initial_lengths = {(int(slot), int(task)): int(tokens) for slot, task, tokens in re.findall(
+        r"id\s+(\d+)\s*\| task\s+(\d+)\s*\| new prompt,.*?task\.n_tokens\s*=\s*(\d+)", server_log)}
     matches = []
     for snapshot in snapshots:
-        active = [s for s in snapshot["slots"] if s["is_processing"]]
-        long_slots = [s for s in active if s["n_prompt_tokens"] in long_tokens]
-        short_slots = [s for s in active if s["n_prompt_tokens"] in short_tokens]
+        active = [{**s, "initialPromptTokens": initial_lengths.get((s["id"], s["id_task"]))}
+                  for s in snapshot["slots"] if s["is_processing"]]
+        long_slots = [s for s in active if s["initialPromptTokens"] in long_tokens]
+        short_slots = [s for s in active if s["initialPromptTokens"] in short_tokens]
         for long_slot in long_slots:
             for short_slot in short_slots:
                 if long_slot["id"] != short_slot["id"]:
@@ -68,7 +73,7 @@ def overlap_proof(rows, snapshots):
     return {"verified": bool(matches), "matchingSamples": len(matches),
             "longPromptTokens": sorted(long_tokens), "shortPromptTokens": sorted(short_tokens),
             "firstConcurrentSlots": matches[0] if matches else None,
-            "evidence": "GET /slots reports two distinct is_processing slots with measured long/short prompt lengths"}
+            "evidence": "Two distinct active /slots entries joined by slot/task IDs to initial prompt lengths in llama.log and response usage"}
 
 
 class MixedTrial(CACHE["CacheTrial"]):
@@ -121,7 +126,7 @@ class MixedTrial(CACHE["CacheTrial"]):
                 "evaluatedPromptTokens": sum(row["timings"]["prompt_n"] for row in calls),
                 "cachedPromptTokens": sum(row["timings"]["cache_n"] for row in calls),
             }
-        concurrent = overlap_proof(rows, slots)
+        concurrent = overlap_proof(rows, slots, (folder / "llama.log").read_text(encoding="utf-8", errors="replace"))
         WRITE(folder / "mixed-measurements.json", {"groups": metrics, "overlap": concurrent, "batch": budget})
         if not concurrent["verified"]:
             raise ValueError("No server observation confirms a long and short request active together; see mixed-slots.jsonl")
