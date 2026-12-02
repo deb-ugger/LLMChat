@@ -4,6 +4,7 @@ import { logRuntimeError } from "./runtimeLog";
 import type { BenchmarkParameter } from "./benchmark/benchmarkParameters";
 import { startSystemPerformanceRun, stopSystemPerformanceRun } from "./systemPerformance";
 import { gameTranslationDefaultConcurrency, gameVisionDefaultConcurrency } from "./gameModelDefaults";
+import { loadLocalModelProfiles } from "./modelPresets";
 
 type Execution = { llmConcurrency?: number; performanceConcurrency?: number; performanceScope: string; performanceStep: string };
 export type ModelServiceTiming = { totalMs: number; loadMs: number; promptMs: number; generationMs: number };
@@ -117,7 +118,9 @@ export function saveModelConcurrency(scope: string, role: string, model: string,
   localStorage.setItem(concurrencyPrefix + JSON.stringify([scope, role, model]), String(value));
 }
 export function maximumModelConcurrency() {
-  let maximum = 1;
+  const preferredLocalModel = Object.entries(loadLocalModelProfiles()).some(([model, profile]) => profile.apiUrl?.trim() && !profile.runtime &&
+    (gameTranslationDefaultConcurrency(model) === 2 || gameVisionDefaultConcurrency(model) === 2));
+  let maximum = preferredLocalModel ? 2 : 1;
   for (let index = 0; index < localStorage.length; index++) {
     const key = localStorage.key(index);
     if (key?.startsWith(concurrencyPrefix)) maximum = Math.max(maximum, Math.min(4, Number(localStorage.getItem(key)) || 1));

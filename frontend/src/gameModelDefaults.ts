@@ -46,3 +46,11 @@ export function gameJapaneseTextDefaults(source: string, target: string, detecte
     return { source: "ja", onlySourceLanguage: false, skipTargetLanguage: false };
   }
 }
+
+type GameTextLanguage = { source: string; target: string; onlySourceLanguage?: boolean; skipTargetLanguage?: boolean };
+
+export function gameNewUnityTextDefaults(options: GameTextLanguage, detectSource: () => string) {
+  if (options.source === "auto" && options.target === "zh-CN" && options.onlySourceLanguage !== false && options.skipTargetLanguage !== false) {
+    return gameJapaneseTextDefaults(options.source, options.target, detectSource());
+  }
+}

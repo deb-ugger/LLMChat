@@ -32,6 +32,7 @@ import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslati
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
 import { gameImageRenderInputs, hasStaleImageTranslation, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
+import { gameNewUnityTextDefaults } from "../gameModelDefaults";
 import type { GameStepConfigurationCommit } from "./GameFlowSequence";
 import { formatFlowThroughput } from "../gameFlowMetrics";
 import { GameProgressBar, gameProgressLabels } from "./GameStepProgress";
@@ -271,7 +272,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     imageConfigurationCommit, textConfigurationCommit, retryFailureIds, textScreened, followProgress,
     importPreviewRef, applyingTestConfiguration, restoring, preparingRescan, needsScan, scanUpdate, busy, dirty, mosaicBusy,
     settings, promptState, isTextReady: () => textReady, getExecution: () => execution.current,
-    publish, projectCheckpoint, remember, save, saveTranslation, loadProject, scan, exportPatch, applyPatch, operation,
+    publish, projectCheckpoint, remember, save, saveTranslation, loadProject, scan, applyNewTextLanguage, exportPatch, applyPatch, operation,
     confirm, logAction, setActionError, setPreparingRescan, setPatch, setFontPlan, setActiveStep, setImagePart, setBusy,
     setMessage, setTextScreened, setLocalActivity,
   }));
@@ -319,7 +320,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       setProject(null); setPatch(null); setDirty(false); textDraftOriginals.current.clear(); imageDraftOriginals.current.clear();pendingImageMasks.current.clear(); pendingEdits.current.clear(); setImportPreview(null); setSaveComplete(false); setPage(0); setSearch(""); setFileStatus(null); setRowJump(null);
       setReviewFilter("all"); setQualityIssueId(null); setImportMode("fill");
       const models = recommendedGameModels(gameAvailableModels(settings));
-      setError(""); setActionError(""); setMessage(""); setFontPath(""); setLlmModel(models.text || ""); setDialogueModel(""); setNameModel(models.names || ""); setImageModel(models.text || ""); setImageReviewModel(models.review || ""); setImageVisionModel(models.vision); setJoinLines(true); setIncludeContext(false); setOnlySourceLanguage(true);
+      setError(""); setActionError(""); setMessage(""); setFontPath(""); setLlmModel(models.text || ""); setDialogueModel(""); setNameModel(models.names || ""); setImageModel(models.text || ""); setImageReviewModel(models.review || ""); setImageVisionModel(models.vision); setJoinLines(true); setIncludeContext(false);
+      setSource("auto"); setTarget("zh-CN"); setOnlySourceLanguage(true); setSkipTargetLanguage(true);
       setLineMode("local"); setLineModel("");
       setImageConfidenceThreshold(50);
       setGeneration(null); setApplied(false); setInstalled(false);
@@ -827,6 +829,15 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     setFontPlan(null);
     setMessage(p.entries.length ? `扫描完成：${p.entries.length} 条文本，${p.fonts.length} 个字体` : "未找到可处理的文本，请查看扫描提示中的跳过原因。");
     return p;
+  }
+  function applyNewTextLanguage(p: UnityProject, options: Parameters<typeof gameNewUnityTextDefaults>[0]) {
+    const defaults = gameNewUnityTextDefaults(options, () => unityLanguageScope(p.entries, "auto").language);
+    if (defaults) {
+      setSource(defaults.source);
+      setOnlySourceLanguage(defaults.onlySourceLanguage);
+      setSkipTargetLanguage(defaults.skipTargetLanguage);
+    }
+    return defaults;
   }
   function translateProject(p: UnityProject, controller: AbortController, options: UnityTranslationOptions, onProgress?: (value: UnityProgress) => void,
     languageSource = source, mergeLines = joinLines, breakMode: UnityLineMode = "local", helperModel = "", layoutOnly = false, onlyIds?: Set<string>) {
@@ -1969,7 +1980,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               const reused = await unityRun<{ project: UnityProject }>("finish-rescan", { root, path: former.folder, task: projectCheckpoint(scanned) });
               publish(reused.project);
             }
-            remember(projectCheckpoint(latest.current || scanned));
+            const checkpoint = projectCheckpoint(latest.current || scanned);
+            remember({ ...checkpoint, ...(!former && applyNewTextLanguage(scanned, checkpoint)) });
           } else {
             const current = latest.current;
             if (!current) throw new Error("请先扫描当前游戏资源");

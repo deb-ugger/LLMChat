@@ -11,11 +11,11 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
 assert.deepEqual(gameDefaultOcrModel, { id: "qwen3-vl:4b-instruct", concurrency: 2 });
@@ -71,8 +71,14 @@ for (const role of ["text", "dialogue", "image"]) {
 assert.equal(modelConcurrency("new", "recognize", gameDefaultOcrModel.id), 2);
 assert.equal(modelConcurrency("new", "recognize", managedOcr), 2);
 assert.equal(modelConcurrency("new", "layout", gameDefaultOcrModel.id), 1);
+assert.equal(maximumModelConcurrency(), 1);
+saveLocalModelProfiles({ [managedQ4]: customEndpoint });
+assert.equal(maximumModelConcurrency(), 1, "llama.cpp profiles do not change Ollama startup");
+saveLocalModelProfiles({ [gameDefaultTextModel.id]: { apiUrl: "http://127.0.0.1:11434/v1/chat/completions", apiKey: "" } });
+assert.equal(maximumModelConcurrency(), 2);
 saveModelConcurrency("existing", "text", managedQ4, 3);
 assert.equal(modelConcurrency("existing", "text", managedQ4), 3);
+assert.equal(maximumModelConcurrency(), 3);
 saveLocalModelProfiles({ [q8]: customEndpoint, [q4Alias]: customEndpoint, [ocr8b]: customEndpoint, [gameDefaultOcrModel.id]: customEndpoint });
 assert.equal(presets.recommendedGameModels().text, q4Alias);
 assert.equal(presets.recommendedGameModels().vision, gameDefaultOcrModel.id);
@@ -104,6 +110,13 @@ const customText = { ...fresh, model: q8, reviewModel: "", source: "en", onlySou
 assert.deepEqual(presets.gameTextProjectOptions(customText, "ja", [gameDefaultTextModel.id]), customText);
 assert.equal(presets.gameTextProjectOptions({}, "en", [q8]).source, "auto");
 assert.equal(presets.gameTextProjectOptions({}, "en", [q8]).model, q8);
+const freshUnity = { source: "auto", target: "zh-CN", onlySourceLanguage: true, skipTargetLanguage: true };
+assert.deepEqual(defaults.gameNewUnityTextDefaults(freshUnity, () => unityLanguageScope(freshEntries, "auto").language),
+  { source: "ja", onlySourceLanguage: false, skipTargetLanguage: false });
+assert.equal(defaults.gameNewUnityTextDefaults(freshUnity, () => "en"), undefined);
+for (const options of [{ ...freshUnity, source: "en" }, { ...freshUnity, onlySourceLanguage: false }, { ...freshUnity, skipTargetLanguage: false }]) {
+  assert.equal(defaults.gameNewUnityTextDefaults(options, () => assert.fail("preserve custom configuration")), undefined);
+}
 console.log("PASS new Japanese projects retain shared Han entries and saved project options take precedence");
 assert.equal(JSON.stringify(current), original);
 const textScenes = ["textScreen", "text", "dialogue", "names", "textReview", "line"];

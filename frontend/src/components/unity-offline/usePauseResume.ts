@@ -75,6 +75,7 @@ type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
   saveTranslation: (project: UnityProject, part: UnityTranslationPart) => Promise<void>;
   loadProject: (folder: string, previousFolder?: string) => Promise<UnityProject>;
   scan: (report?: Progress, signal?: AbortSignal, checkpoint?: RunCheckpoint) => Promise<UnityProject>;
+  applyNewTextLanguage: (project: UnityProject, options: RunCheckpoint) => Partial<RunCheckpoint> | undefined;
   exportPatch: (project: UnityProject, report?: Progress, signal?: AbortSignal, checkpoint?: RunCheckpoint) => Promise<DeploymentPatch>;
   applyPatch: (patch: UnityPatch, report?: Progress, signal?: AbortSignal) => Promise<unknown>;
   operation: (label: string, task: () => Promise<void>, keepProgress?: boolean) => Promise<boolean>;
@@ -123,7 +124,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
       imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters,
       picture, imagePart, imageTask, imageThreshold, imageMode, imageConfigurationCommit, textConfigurationCommit,
       retryFailureIds, textScreened, followProgress, dirty, settings, promptState, isTextReady, getExecution, logAction,
-      publish, projectCheckpoint, remember, save, saveTranslation, loadProject, scan, exportPatch, applyPatch,
+      publish, projectCheckpoint, remember, save, saveTranslation, loadProject, scan, applyNewTextLanguage, exportPatch, applyPatch,
       setPatch, setFontPlan, setActiveStep, setImagePart, setBusy, setMessage, setTextScreened,
     } = getOptions();
     const controller = deployment?.controller ?? new AbortController(); abort.current = controller;
@@ -179,6 +180,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
         await taskWrites.current;
         if (controller.signal.aborted) throw new UnityPaused("");
         if (index === 1) {
+          const newProject = !p?.folder && !run.projectFolder && !run.previousProjectFolder;
           const reuse = run.projectFolder && !run.scanFolder && p;
           if (reuse) p = reuse;
           else {
@@ -194,6 +196,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
           }
           const previousFolder = run.previousProjectFolder;
           run.projectFolder = p.folder; run.scanFolder = "";
+          if (newProject) Object.assign(run, applyNewTextLanguage(p, run));
           if (previousFolder && !sameUnityGamePath(previousFolder, p.folder)) {
             remember(run); await taskWrites.current;
             const reused = await unityRun<{ project: UnityProject; reusedText: number; reusedImages: number }>("finish-rescan", { root, path: previousFolder, task: { ...run, previousProjectFolder: undefined } }, onProgress);
