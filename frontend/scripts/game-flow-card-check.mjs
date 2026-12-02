@@ -16,6 +16,7 @@ const performance = { name: "card-performance-format", setup(builder) {
 const output = await build({
   stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard';", resolveDir: src, loader: "tsx" },
   jsx: "automatic", bundle: true, write: false, platform: "node", format: "esm", packages: "external", plugins: [performance],
+  loader: { ".css": "empty" },
 });
 const code = output.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?)"/g,
   (_, name) => `from ${JSON.stringify(import.meta.resolve(name))}`);
@@ -101,10 +102,11 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
   const fixture = await build({
     stdin: { resolveDir: src, loader: "tsx", contents: `
       import React,{useState} from 'react'; import{createRoot}from'react-dom/client';
-      import{GameFlowCard}from'./components/GameFlowCard';
+      import{GameFlowCard,GameFlowNumberChip}from'./components/GameFlowCard';
       import './styles/foundation.css'; import './styles/unity.css'; import './unityOffline.css';
       const first=${JSON.stringify(first)},second=${JSON.stringify(second)},file=${JSON.stringify(file)};
       const meter=model=>({model,concurrency:2,tokens:100,requestMs:1000,generationTokens:100,generationMs:500,requests:1});
+      window.edits=[];
       function Fixture(){
         const [options,setOptions]=useState({expanded:false,model:second,width:600,single:false,unknown:false,state:'running',phase:'run'});
         window.setCard=patch=>setOptions(value=>({...value,...patch}));
@@ -120,6 +122,12 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
           performance={<table aria-label="模型性能"><tbody><tr><td>模型性能</td></tr></tbody></table>}
           actions={options.notice ? <><button type="button" className="unity-btn">重新筛选</button><button type="button" className="unity-btn">清理</button></>
             : <button type="button" className="unity-btn">中止</button>} />
+          {options.controls&&<div>
+            <GameFlowNumberChip label="置信度" ariaLabel="数字置信度" value={options.number??50} min={0} max={100} disabled={options.disabled}
+              onChange={value=>{window.edits.push(['number',value]);setOptions(previous=>({...previous,number:value}));}}/>
+            <GameFlowNumberChip label="并发" ariaLabel="测试并发" choices={[1,2,4]} unit="路" value={options.lanes??1} disabled={options.disabled}
+              onChange={value=>{window.edits.push(['lanes',value]);setOptions(previous=>({...previous,lanes:value}));}}/>
+          </div>}
         </div>;
       }
       createRoot(document.getElementById('root')).render(<Fixture/>);
@@ -211,6 +219,26 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
       await page.locator("article").screenshot({ path: process.env.GAME_FLOW_NOTICE_SCREENSHOT });
     }
     await page.evaluate(() => window.setCard({ notice: false, state: "running" }));
+    await page.evaluate(() => window.setCard({ controls: true }));
+    const number = page.getByRole('spinbutton', {name:'数字置信度',exact:true});
+    await number.waitFor({state:'visible'});
+    await number.fill('75'); await number.press('Tab');
+    check(JSON.stringify(await page.evaluate(()=>window.edits))===JSON.stringify([['number',75]]),'numeric input commits valid value on blur');
+    for(const invalid of ['150','']){
+      await number.fill(invalid);await number.press('Tab');
+      await page.waitForFunction(()=>document.querySelector('input[aria-label="数字置信度"]').value==='75');
+      check((await page.evaluate(()=>window.edits)).length===1,'invalid numeric drafts keep the committed value');
+    }
+    await number.fill('12');await number.press('Escape');
+    check(await number.inputValue()==='75','Escape restores numeric value');
+    const lanes=page.getByRole('combobox',{name:'测试并发',exact:true});
+    check(await lanes.locator('option').count()===3&&await lanes.locator('option').last().textContent()==='4 路','discrete numeric choices show every option with its unit');
+    await lanes.selectOption('4');
+    check(JSON.stringify(await page.evaluate(()=>window.edits.at(-1)))===JSON.stringify(['lanes',4]),'discrete numeric control preserves change binding');
+    check(await page.locator('datalist').count()===0,'numeric controls have no filtered suggestion popup');
+    await page.evaluate(()=>window.setCard({disabled:true}));
+    check(await number.isDisabled()&&await lanes.isDisabled(),'numeric controls preserve disabled state');
+    await page.evaluate(()=>window.setCard({controls:false}));
     check(errors.length === 0, "browser has no runtime errors: " + errors.join(", "));
     if (process.env.GAME_FLOW_SCREENSHOT) {
       await page.evaluate(() => window.setCard({ unknown: false, model: "qwen3.5:4b" }));

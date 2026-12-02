@@ -264,50 +264,43 @@ export function GameFlowParameterValue({ label, value }: { label: string; value:
   return <span className="game-flow-chip">{label}<span className="game-flow-chip-value">{value}</span></span>;
 }
 
-export function GameFlowNumberChip({ label, value, onChange, disabled, choices, min, max, step = 1, hint, ariaLabel = label }: {
+export function GameFlowNumberChip({ label, value, onChange, disabled, choices, min, max, step = 1, hint, unit, ariaLabel = label }: {
   label: string; value: number; onChange: (value: number) => void; disabled?: boolean;
-  choices?: readonly number[]; min?: number; max?: number; step?: number; hint?: string; ariaLabel?: string;
+  choices?: readonly number[]; min?: number; max?: number; step?: number; hint?: string; unit?: string; ariaLabel?: string;
 }) {
-  const list = useId();
-  const [editing, setEditing] = useState(false);
-  const editor = useRef<HTMLInputElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  const showEditor = editing && !disabled;
-  useLayoutEffect(() => {
-    if (showEditor) {
-      editor.current?.focus();
-      editor.current?.select();
-    } else if (returnFocus.current) {
-      returnFocus.current = false;
-      button.current?.focus();
-    }
-  }, [showEditor]);
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
   const allowed = choices ? "可选值 " + choices.join("、") : undefined;
   return <span className="game-flow-chip" data-tooltip={[hint, allowed].filter(Boolean).join("。") || undefined}>
     {label}
-    {showEditor ? <>
-      <input ref={editor} type="number" className="game-flow-chip-value" aria-label={ariaLabel}
-        defaultValue={value} min={min} max={max} step={step} list={choices ? list : undefined}
+    {choices ? <select className="game-flow-chip-value" aria-label={ariaLabel} disabled={disabled} value={value}
+      onChange={event => onChange(Number(event.target.value))}>
+      {choices.map(choice => <option key={choice} value={choice}>{choice}{unit ? " " + unit : ""}</option>)}
+    </select> : <>
+      <input type="number" className="game-flow-chip-value" aria-label={ariaLabel} disabled={disabled}
+        value={draft} min={min} max={max} step={step} onChange={event => setDraft(event.target.value)}
         onBlur={event => {
-          setEditing(false);
           const input = event.currentTarget;
           const next = input.valueAsNumber;
-          if (input.matches(":disabled") || next === value || !input.value && !input.validity.badInput) return;
-          if (input.validity.valid && (!choices || choices.includes(next))) onChange(next);
-          else showAppNotice(ariaLabel + (allowed ? "的" + allowed : "超出可用范围"), "error");
+          if (disabled || next === value) return;
+          if (input.value && input.validity.valid) onChange(next);
+          else {
+            setDraft(String(value));
+            showAppNotice(ariaLabel + (input.value ? "超出可用范围" : "请填写数字"), "error");
+          }
         }}
         onKeyDown={event => {
           if (event.key !== "Enter" && event.key !== "Escape") return;
           event.preventDefault();
           event.stopPropagation();
-          returnFocus.current = true;
-          if (event.key === "Escape") event.currentTarget.value = String(value);
+          if (event.key === "Escape") {
+            event.currentTarget.value = String(value);
+            setDraft(String(value));
+          }
           event.currentTarget.blur();
         }} />
-      {choices && <datalist id={list}>{choices.map(choice => <option key={choice} value={choice} />)}</datalist>}
-    </> : <button type="button" ref={button} className="game-flow-chip-value" aria-label={ariaLabel + " " + value}
-      disabled={disabled} onClick={() => setEditing(true)}>{value}</button>}
+      {unit && <span className="game-flow-chip-unit">{unit}</span>}
+    </>}
   </span>;
 }
 

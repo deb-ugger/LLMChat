@@ -13,14 +13,14 @@ import { SearchableSelect } from "./SearchableSelect";
 export function GameTranslationMethod({ kind, disabled, onChange, segmented = false }: {
   kind: GameTranslationKind; disabled: boolean; onChange: (kind: GameTranslationKind) => void; segmented?: boolean;
 }) {
-  return <GameProcessingMethod segmented={segmented} modelFirst={segmented} label={segmented ? "翻译引擎" : "翻译方式"} localLabel={segmented ? "本地引擎" : "翻译引擎"} value={kind !== "engine" ? "llm" : "local"}
+  return <GameProcessingMethod segmented={segmented} hideLabel={segmented} modelFirst={segmented} label="翻译方式" localLabel="翻译引擎" value={kind !== "engine" ? "llm" : "local"}
     disabled={disabled} onChange={value => onChange(value === "llm" ? "llm" : "engine")} />;
 }
 
-export function GameProcessingMethod({ label, localLabel, value, disabled, onChange, segmented = false, modelFirst = false }: {
-  label: string; localLabel: string; value: "local" | "llm"; disabled: boolean; onChange: (value: "local" | "llm") => void; segmented?: boolean; modelFirst?: boolean;
+export function GameProcessingMethod({ label, localLabel, value, disabled, onChange, segmented = false, modelFirst = false, hideLabel = false }: {
+  label: string; localLabel: string; value: "local" | "llm"; disabled: boolean; onChange: (value: "local" | "llm") => void; segmented?: boolean; modelFirst?: boolean; hideLabel?: boolean;
 }) {
-  if (segmented) return <div className="game-processing-segment"><span>{label}</span>
+  if (segmented) return <div className={"game-processing-segment" + (hideLabel ? " is-unlabelled" : "")}>{!hideLabel && <span>{label}</span>}
     <div className="game-processing-segment-options" role="group" aria-label={label}>
       {(modelFirst ? ["llm", "local"] as const : ["local", "llm"] as const).map(option =>
         <button type="button" key={option} aria-pressed={value === option} disabled={disabled}

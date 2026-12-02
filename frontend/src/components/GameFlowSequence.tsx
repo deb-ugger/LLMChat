@@ -242,12 +242,11 @@ export function GameFlowPerformance({ measured = emptyPerformance, models = [], 
       {segments.map(({ metric, color }) => <span key={metric.key} style={{ color }} data-tooltip={metricDetails[metric.key]}>
         {metric.label} <b className="game-flow-metric">{metric.value}</b>
       </span>)}
-    </small> : <p className="game-flow-timing-summary" aria-label="分项用时">
-      {segments.map(({ metric }, index) => <span key={metric.key} data-tooltip={metricDetails[metric.key]}>
-        {index > 0 && <span aria-hidden="true"> · </span>}
-        {metric.label} <b>{metric.value}</b>
-      </span>)}
-    </p>)}
+    </small> : <dl className="game-flow-timing-summary" aria-label="分项用时">
+      {segments.map(({ metric }) => <div key={metric.key} data-tooltip={metricDetails[metric.key]}>
+        <dt>{metric.label}</dt><dd>{metric.value}</dd>
+      </div>)}
+    </dl>)}
   </section>;
 }
 

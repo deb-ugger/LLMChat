@@ -977,10 +977,15 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       modelField,
       ocrMode,
       runtimeChips: step === "recognize" && <>
-        <GameFlowNumberChip label="翻译置信度阈值（%）" min={0} max={100} value={confidence} disabled={configLocked}
-          onChange={setConfidence} />
-        {model === undefined && <GameFlowNumberChip label="识别并发" ariaLabel="图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
-          hint="分级快筛最多使用四个独立识别通道。" value={concurrency} disabled={configLocked} onChange={setConcurrency} />}
+        <div className="game-image-runtime-field">
+          <GameFlowNumberChip label="翻译置信度阈值" unit="%" min={0} max={100} value={confidence} disabled={configLocked} onChange={setConfidence} />
+          <small>参与翻译的文字置信度门槛</small>
+        </div>
+        {model === undefined && <div className="game-image-runtime-field">
+          <GameFlowNumberChip label="识别并发" ariaLabel="图片识别并发" unit="张" choices={[1, 2, 3, 4, 6, 8]}
+            hint="分级快筛最多使用四个独立识别通道。" value={concurrency} disabled={configLocked} onChange={setConcurrency} />
+          <small>图片识别的并发上限</small>
+        </div>}
       </>,
       runtime: <>
         {step === "recognize" && <>
@@ -1028,13 +1033,16 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         remainingMs: stepProgress?.etaMs, details: progressState === "running" ? progressDetails : undefined },
       details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} configured={configured} onConfigure={setConfigured} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)}><div className="unity-translation-settings game-flow-parameter-layout game-image-parameters">
       {configured === "translate" && <>
-        <GameFlowParameterGroup kind="scope" title="范围与方式">
-          <GameTranslationMethod kind={translationKind} disabled={configLocked} onChange={kind => {
+        <GameFlowParameterGroup kind="scope">
+          <GameTranslationMethod segmented kind={translationKind} disabled={configLocked} onChange={kind => {
             setTranslationKind(kind); setProvider(kind === "engine" ? "bing" : "llm");
           }} />
+          <div className="game-image-field-pair">
           <label>原文语言<select aria-label="原文语言" value={source} disabled={configLocked || !!busy} onChange={e=>setSource(e.target.value)}><option value="auto">自动检测</option>{UNITY_LANGUAGES.map(language=><option key={language.value} value={language.value}>{language.label}</option>)}</select></label>
           <label>目标语言<select aria-label="目标语言" value={target} disabled={configLocked || !!busy} onChange={e=>setTarget(e.target.value)}>{UNITY_LANGUAGES.map(language=><option key={language.value} value={language.value}>{language.label}</option>)}</select></label>
-          {recognizeSettings.method}{recognizeSettings.ocrMode}{renderSettings.method}
+          </div>
+          <div className="game-image-field-pair">{recognizeSettings.method}{recognizeSettings.ocrMode}</div>
+          {renderSettings.method}
           {renderSettings.help}
         </GameFlowParameterGroup>
         <GameFlowParameterGroup kind="models" title="模型">
@@ -1044,7 +1052,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
           {recognizeSettings.modelField}{renderSettings.modelField}
         </GameFlowParameterGroup>
         <GameFlowParameterGroup kind="runtime" title="运行">
-          <div className="game-flow-chip-row">{recognizeSettings.runtimeChips}</div>
+          <div className="game-image-runtime-fields">{recognizeSettings.runtimeChips}</div>
           <div className="game-flow-chip-row">
             <label><input type="checkbox" role="switch" disabled={configLocked || !!busy} checked={onlySourceLanguage} onChange={e=>setOnlySourceLanguage(e.target.checked)}/>仅翻源语言</label>
             <label><input type="checkbox" role="switch" disabled={configLocked || !!busy} checked={skipTargetLanguage} onChange={e=>setSkipTargetLanguage(e.target.checked)}/>跳过目标语言</label>
