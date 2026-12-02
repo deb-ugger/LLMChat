@@ -90,17 +90,28 @@ def gpu_memory():
     return int(result.strip())
 
 
+def optional_gpu_reading(value, convert):
+    try:
+        return convert(value)
+    except ValueError:
+        return None
+
+
 def gpu_state():
-    output = subprocess.check_output(["nvidia-smi", "--id=0",
-        "--query-gpu=memory.used,utilization.gpu,utilization.memory", "--format=csv,noheader,nounits"],
+    fields = ("memory.used,utilization.gpu,utilization.memory,power.draw,temperature.gpu,"
+              "clocks.current.sm,clocks.current.memory")
+    output = subprocess.check_output(["nvidia-smi", "--id=0", f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
         creationflags=FLAGS, timeout=4, text=True)
-    used, utilization, bandwidth = map(int, output.strip().split(","))
+    used, utilization, bandwidth, power, temperature, sm_clock, memory_clock = output.strip().split(",")
     output = subprocess.check_output(["nvidia-smi", "--id=0", "--query-compute-apps=pid,used_gpu_memory",
         "--format=csv,noheader,nounits"], creationflags=FLAGS, timeout=4, text=True)
     processes = {}
     for pid, memory in re.findall(r"(?m)^(\d+),\s*(.*)$", output):
         processes[int(pid)] = int(memory) if memory.isdecimal() else None
-    return {"vramMiB": used, "gpuPercent": utilization, "memoryControllerPercent": bandwidth, "computePids": processes}
+    return {"vramMiB": int(used), "gpuPercent": int(utilization), "memoryControllerPercent": int(bandwidth),
+            "powerDrawW": optional_gpu_reading(power, float), "gpuTempC": optional_gpu_reading(temperature, int),
+            "smClockMHz": optional_gpu_reading(sm_clock, int), "memoryClockMHz": optional_gpu_reading(memory_clock, int),
+            "computePids": processes}
 
 
 class PdhCounterValue(ctypes.Structure):
