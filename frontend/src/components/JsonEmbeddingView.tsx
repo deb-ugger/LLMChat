@@ -12,7 +12,7 @@ import { formatFlowThroughput } from "../gameFlowMetrics";
 import { showAppNotice } from "./AppNotice";
 import type { GameTestConfigurationAccess } from "../gameModelPreset";
 import { gameAvailableModels } from "./GameTranslationTabs";
-import { openGameTextBenchmark, type BenchmarkInput } from "./GameTextBenchmarkDialog";
+import { openGameTextBenchmark, type BenchmarkInput } from "./GameTextBenchmarkHost";
 import { useProjectBenchmarkLauncher } from "../gameBenchmarkWindow";
 import { GameMosaicPatchButton } from "./GameMosaicPatchButton";
 import { GameMosaicCompletionContext, type GameMosaicDeploymentHandle } from "./GameMosaicWorkbench";

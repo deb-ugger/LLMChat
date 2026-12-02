@@ -8,7 +8,7 @@ import { currentFormalProject, readFormalWorkflowTargets } from "./benchmark/for
 import { registerFormalQueueHandler } from "./benchmark/benchmarkQueueIpc";
 import { readGameFormalHistory } from "./gameTextBenchmark";
 import { ApplicationHelpPage } from "./components/GameWorkflowHelp";
-import { openGameTextBenchmark } from "./components/GameTextBenchmarkDialog";
+import { openGameTextBenchmark } from "./components/GameTextBenchmarkHost";
 import { GlobalOutputView, OutputBadge } from "./components/GlobalOutputView";
 import { initializeAppOutput, writeOutput } from "./appOutput";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";

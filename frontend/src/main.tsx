@@ -55,7 +55,7 @@ async function loadWindow() {
     return <GameTextBenchmarkWindow />;
   }
   const [{ default: App }, { GameTextBenchmarkHost }, { GameAuxiliaryHost }] = await Promise.all([
-    import("./App"), import("./components/GameTextBenchmarkDialog"), import("./components/GameAuxWindows"),
+    import("./App"), import("./components/GameTextBenchmarkHost"), import("./components/GameAuxiliaryHost"),
   ]);
   return <><App /><GameTextBenchmarkHost /><GameAuxiliaryHost /></>;
 }

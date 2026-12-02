@@ -20,7 +20,7 @@ import { mosaicStepLabels, type MosaicOutput } from "./game-mosaic/mosaicWorkben
 import { canDisableOllamaNameThinking, prepareGameOllamaModels, translateGameWithOllama } from "../gameOllama";
 import { screenGameText } from "../gameTextScreening";
 import { GAME_CONTEXT_HINT } from "../gameTranslationContext";
-import { openGameTextBenchmark, type BenchmarkInput } from "./GameTextBenchmarkDialog";
+import { openGameTextBenchmark, type BenchmarkInput } from "./GameTextBenchmarkHost";
 import { useProjectBenchmarkLauncher } from "../gameBenchmarkWindow";
 import { sameTextEdit } from "../gameTextProject";
 import { beginGameStep, finishGameStep, gameModelExecution, modelConcurrency, clearGamePerformance, stepPerformance, measureGameAsync, measureGameWork, recordGameCacheHit, reportGameStepItems, gameStepSelections } from "../gameModelPerformance";

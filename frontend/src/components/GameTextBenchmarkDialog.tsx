@@ -1,3 +1,5 @@
+import { setupFor, controlQueue, type BenchmarkSetup } from "./GameTextBenchmarkHost";
+export { GameTextBenchmarkHost, openGameTextBenchmark } from "./GameTextBenchmarkHost";
 import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { MosaicScreeningFields } from "./game-mosaic/MosaicScreeningFields";
 import { allBenchmarkRecordStatuses, BenchmarkRecordStatusFilter, BenchmarkRecordStepFilter,
@@ -12,7 +14,6 @@ import { JasnaTaskImages } from "./JasnaTaskImages";
 import { writeOutput } from "../appOutput";
 import { SchemeTestPage } from "./SchemeTestPage";
 import { TrainingDatasetsPage } from "./TrainingDatasetsPage";
-import { writeTrainingDatasetFile } from "../benchmark/trainingDatasets";
 import { benchmarkRoundChanges } from "../benchmark/benchmarkRoundPlan";
 import { imageTranslationSummary, imageTranslationOutcome, languageFilteredRegion, readImageBenchmarkDetails, type ImageBenchmarkDetails } from "../benchmark/imageBenchmarkHistory";
 import { scoreMosaicComparisonRuns } from "../benchmark/benchmarkMosaicReport";
@@ -23,17 +24,16 @@ import { formalHistoryResults, formalRecordProject, formalRecordStep } from "../
 import { ImageSampleSetBrowser } from "./ImageSampleSetBrowser";
 import { defaultModelFilter, ModelFilterSelect, usePersistedModelFilter } from "./ModelFilterSelect";
 import { createMosaicRefinePresetConfigs, mosaicBenchmarkSteps, type MosaicBenchmarkStep } from "../gameMosaicBenchmark";
-import { mosaicDefaultSteps, mosaicModelChoices, mosaicRefineConcurrencyChoices, mosaicUsesFixedSteps, readMosaicSettings, type MosaicSettings } from "../gameMosaic";
+import { mosaicDefaultSteps, mosaicModelChoices, mosaicRefineConcurrencyChoices, mosaicUsesFixedSteps, type MosaicSettings } from "../gameMosaic";
 import { LOCAL_REFINE_MODELS } from "../gameImageScreening";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { benchmarkChannelName, benchmarkHistoryForRecords, readProjectBenchmarkInput, requestBenchmarkWindow, type BenchmarkQueueArgument, type BenchmarkQueueCommand } from "../gameBenchmarkWindow";
+import { benchmarkChannelName, benchmarkHistoryForRecords, requestBenchmarkWindow, type BenchmarkQueueArgument, type BenchmarkQueueCommand } from "../gameBenchmarkWindow";
 import { BenchmarkQueueActions } from "./BenchmarkQueueActions";
-import { controlBenchmarkQueue, benchmarkQueueAvailability } from "../benchmark/benchmarkQueueControl";
-import { useBenchmarkQueueIpc } from "../benchmark/benchmarkQueueIpc";
-import { benchmarkRunner, benchmarkSampleCounts, benchmarkTargetLabel, emptyBenchmarkSnapshot, formalBlockingReason, isMosaicBenchmarkStep as isMosaicStep, type BenchmarkTarget as Target, canEditBenchmarkTask, type BenchmarkInput, type BenchmarkJob, type BenchmarkRequest, type BenchmarkSnapshot, type BenchmarkTaskConfig, type BenchmarkTaskDecision } from "../benchmark/benchmarkRunner";
+import { benchmarkQueueAvailability } from "../benchmark/benchmarkQueueControl";
+import { benchmarkRunner, benchmarkTargetLabel, emptyBenchmarkSnapshot, formalBlockingReason, isMosaicBenchmarkStep as isMosaicStep, type BenchmarkTarget as Target, canEditBenchmarkTask, type BenchmarkInput, type BenchmarkJob, type BenchmarkRequest, type BenchmarkSnapshot, type BenchmarkTaskConfig, type BenchmarkTaskDecision } from "../benchmark/benchmarkRunner";
 export type { BenchmarkInput, BenchmarkImageSource } from "../benchmark/benchmarkRunner";
 import { benchmarkRoles, groupBenchmarkTasks, inspectBenchmarkSample, readGameBenchmarkHistory, readGameFormalHistory, type ArchivedBenchmarkRef, type BenchmarkConfig, type BenchmarkResult, type BenchmarkSample } from "../gameTextBenchmark";
 import { gameDuration, modelConcurrency } from "../gameModelPerformance";
@@ -52,9 +52,6 @@ import { GameDialog, useGameActionConfirm } from "./GameActionConfirm";
 import { AuxiliaryWindowChrome, positionWindowPopover } from "./WindowControls";
 
 const roleLabels = { text: "正文", dialogue: "对白", names: "术语" };
-type BenchmarkSetup = Pick<BenchmarkInput, "scope" | "current" | "models" | "screenModel" | "initialPart"> & {
-  selectedCount: number; imageSetup?: ImageBenchmarkSetup; mosaicSetup?: MosaicSettings; mosaicRoot?: string;
-} & ReturnType<typeof benchmarkSampleCounts>;
 type BenchmarkPageInput = BenchmarkSetup & {
   requestSelection: () => Promise<UnityEntry[]>;
   enqueue: (request: BenchmarkRequest | BenchmarkRequest[]) => Promise<unknown>;
@@ -62,35 +59,6 @@ type BenchmarkPageInput = BenchmarkSetup & {
   snapshot: BenchmarkSnapshot;
 };
 type QueueDraft = { configs: BenchmarkConfig[]; rounds: string; sampleLimit: number; sampleSetPath?: string; useSampleSet?: boolean; imagePaths?: string[] };
-const setupFor = (input: BenchmarkInput): BenchmarkSetup => ({
-  scope: input.scope, current: input.current, models: input.models, screenModel: input.screenModel,
-  initialPart: input.initialPart, selectedCount: input.getWorkload().selected.length,
-  mosaicSetup: input.mosaicRoot ? readMosaicSettings(input.mosaicRoot) : undefined, mosaicRoot: input.mosaicRoot,
-  imageSetup: input.images?.setup, ...benchmarkSampleCounts(input),
-});
-const openEvent = "llmchat-open-game-benchmark";
-export function openGameTextBenchmark(input?: BenchmarkInput) {
-  if (input) benchmarkRunner.bindProject(input);
-  window.dispatchEvent(new CustomEvent(openEvent, { detail: input }));
-}
-
-function controlQueue(kind: BenchmarkQueueCommand, data?: BenchmarkQueueArgument, input?: BenchmarkInput) {
-  if (kind === "benchmark-start-queue" || kind === "benchmark-pause-queue") return controlBenchmarkQueue(kind);
-  if (kind === "benchmark-continue-batch" && data && typeof data !== "string" && "queueId" in data && input)
-    return benchmarkRunner.continueArchivedBatch(input, data);
-  if (kind === "benchmark-show-task" && typeof data === "string") return benchmarkRunner.showTask(data);
-  if (kind === "benchmark-hide-task" && typeof data === "string") return benchmarkRunner.hideTask(data);
-  if (kind === "benchmark-release-task" && (data === undefined || typeof data === "string")) return benchmarkRunner.releaseTask(data);
-  if (data && typeof data !== "string" && "taskId" in data) {
-    if (kind === "benchmark-decide-task" && "decision" in data) return benchmarkRunner.decideTask(data.taskId, data.decision, data.round, data.configs, data.confirmed);
-    if (kind === "benchmark-save-task" && "configs" in data && "round" in data && data.round !== undefined && data.configs) return benchmarkRunner.saveTask(data.taskId, data.round, data.configs, data.confirmed);
-    if (kind === "benchmark-set-task-dirty" && "dirty" in data) return benchmarkRunner.setTaskDirty(data.taskId, data.dirty);
-  }
-  if (kind === "benchmark-restart" && typeof data === "string") return benchmarkRunner.restart(data);
-  if ((kind === "benchmark-start" || kind === "benchmark-stop" || kind === "benchmark-remove") && typeof data === "string")
-    return controlBenchmarkQueue(kind, data);
-}
-
 const BenchmarkHeader = createContext<HTMLDivElement | null>(null);
 const recordModeKey = "llmchat-benchmark-record-mode";
 
@@ -191,89 +159,8 @@ function LocalGameBenchmark({ input }: { input?: BenchmarkInput }) {
     control={async (kind, data) => controlQueue(kind, data, source)} />;
 }
 
-export function GameTextBenchmarkHost() {
-  useBenchmarkQueueIpc();
-  const [local, setLocal] = useState<{ input?: BenchmarkInput }>();
-  useEffect(() => {
-    let active: BenchmarkInput | undefined;
-    const standalone = createStandaloneJasnaBenchmark((text, level) => writeOutput(["测试任务", "Jasna"], text, level));
-    if (!isTauri()) {
-      const open = (event: Event) => {
-        const input = (event as CustomEvent<BenchmarkInput | null>).detail;
-        active = input ?? active;
-        setLocal({ input: active });
-      };
-      window.addEventListener(openEvent, open);
-      return () => { active = undefined; window.removeEventListener(openEvent, open); };
-    }
-    const channel = new BroadcastChannel(benchmarkChannelName);
-    let opening: Promise<void> | undefined;
-    const open = (event: Event) => {
-      if (opening) return;
-      const previous = active;
-      const requested = (event as CustomEvent<BenchmarkInput | null>).detail;
-      const input = requested ?? readProjectBenchmarkInput() ?? standalone;
-      active = input;
-      benchmarkRunner.bindProject(input);
-      opening = invoke<boolean>("open_game_benchmark_window").then(created => {
-        if (active !== input) return;
-        if (!created) channel.postMessage({ type: "refresh-setup", setup: input && setupFor(input), snapshot: benchmarkRunner.snapshot() });
-      }).catch(error => {
-        active = previous;
-        showAppNotice("打开测试队列失败：" + String(error), "error");
-      }).finally(() => { opening = undefined; });
-    };
-    channel.onmessage = async (event: MessageEvent) => {
-      const message = event.data;
-      if (message?.type !== "request") return;
-      try {
-        let value: unknown = true;
-        if (message.kind === "setup") {
-          active = readProjectBenchmarkInput() ?? standalone;
-          benchmarkRunner.bindProject(active);
-          value = setupFor(active);
-        }
-        else if (message.kind === "benchmark-snapshot") value = benchmarkRunner.snapshot();
-        else if (message.kind === "training-dataset-write") await writeTrainingDatasetFile(message.data);
-        else if (message.kind === "benchmark-import-text-plan") {
-          const input=readProjectBenchmarkInput();
-          if(!input)throw new Error("请在主窗口打开对应游戏工程");
-          const raw=message.data?.plan;
-          if(typeof raw!=="string"||new TextEncoder().encode(raw).length>8*1024*1024)throw new Error("配置单须为8MiB以内的文本");
-          const requests=readTextTaskPlan(raw,input.scope,input.current,input.models);
-          active=input;
-          value=await benchmarkRunner.enqueue(input,requests,{deferStart:true});
-        }
-        else if (typeof message.kind === "string" && message.kind.startsWith("benchmark-") &&
-            message.kind !== "benchmark-enqueue" && message.kind !== "benchmark-continue-batch")
-          value = await controlQueue(message.kind, message.data);
-        else {
-          const source = active?.scope===standalone.scope ? standalone : readProjectBenchmarkInput();
-          if(!source || (active&&source.scope!==active.scope))throw new Error("游戏工程已切换，请重新打开测试队列");
-          if (message.kind === "benchmark-continue-batch") value = await controlQueue(message.kind, message.data, source);
-          else if (message.kind === "selection") value = source.getWorkload().selected;
-          else if (message.kind === "benchmark-enqueue") value = await benchmarkRunner.enqueue(source, message.data);
-          else throw new Error("未知的测试队列请求");
-        }
-        channel.postMessage({ type: "response", id: message.id, value });
-      } catch (error) {
-        channel.postMessage({ type: "response", id: message.id, error: String(error) });
-      }
-    };
-    const unsubscribe = benchmarkRunner.subscribe(() => {
-      const state = benchmarkRunner.snapshot();
-      channel.postMessage({ type: "benchmark-queue", ...state });
-    });
-    window.addEventListener(openEvent, open);
-    return () => { active = undefined; unsubscribe(); window.removeEventListener(openEvent, open); channel.close(); };
-  }, []);
-  if (!local) return null;
-  const close = () => {
-    benchmarkRunner.releaseTask();
-    setLocal(undefined);
-  };
-  return <RecordsAndTestsPage browser onClose={close}
-    gameView={<LocalGameBenchmark key={local.input?.scope} input={local.input} />} />;
+export function BrowserBenchmark({ input, onClose }: { input?: BenchmarkInput; onClose: () => void }) {
+  return <RecordsAndTestsPage browser onClose={onClose} gameView={<LocalGameBenchmark key={input?.scope} input={input} />} />;
 }
 
 export function GameTextBenchmarkWindow() {
