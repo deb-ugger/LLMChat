@@ -94,6 +94,7 @@ assert.equal(JSON.parse(store.get(imageStorageKey)).skipTargetLanguage, true);
 
 const translator = await callback("GameImageWorkbench.tsx", null, {
   translationKind:"llm", translationModel:"initial", reviewModel:"reviewer", settings:{}, promptState:{scope:"fixture", selection:{}},
+  target:"zh-CN", gameTaskPrompt: () => "复核",
   modelConcurrency: (_scope, role) => role === "review" ? 1 : 4,
 }, "createTranslator");
 assert.equal(translator(new AbortController().signal, "initial").concurrency, 4);
