@@ -2,6 +2,7 @@ import { resourceDir } from "@tauri-apps/api/path";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { beginGameStep, finishFormalGameStep, finishGameStep, stepPerformance } from "../gameModelPerformance";
 import { showAppNotice } from "../components/AppNotice";
 import type { useGameActionConfirm } from "../components/GameActionConfirm";
 import {
@@ -160,6 +161,7 @@ async function readDisposition(gamePath: string, packagePath: string, signal: Ab
 }
 
 export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry, locked, candidates, mosaicIds, onBusyChange, confirm, legacyRevision }: Options) {
+  const performanceScope = gamePath + ":package";
   const storageKey = "llmchat-game-image-export:" + gamePath.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
   const [record, setRecord] = useState(() => readRecord(storageKey));
   const latest = useRef(record);
@@ -195,11 +197,22 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
   const receiptState = packageReceipt?.state;
   const applied = hasAppliedImages(receiptState);
 
+  const recordPackageRun = useCallback((kind: ExportJobKind | "remove", outcome: "running" | "完成" | "失败" | "已暂停", detail?: string) => {
+    if (kind !== "generate" && kind !== "apply") return;
+    if (outcome === "running") { beginGameStep(performanceScope, kind); return; }
+    // A terminal poll can also reject the automatic caller. Archive that operation once.
+    if (stepPerformance(performanceScope, kind).started === undefined) return;
+    finishFormalGameStep(performanceScope, kind, {
+      label: kind === "generate" ? "生成图片成品包" : "应用图片成品包", total: 1,
+      completed: outcome === "完成" ? 1 : 0, failed: outcome === "失败" ? 1 : 0, status: outcome, detail,
+    });
+  }, [performanceScope]);
+
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    return () => controller.abort();
-  }, []);
+    return () => { controller.abort(); finishGameStep(performanceScope); };
+  }, [performanceScope]);
 
   useEffect(() => {
     onBusyChange(busy);
@@ -272,8 +285,12 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
   }, [gamePath, scanLegacyOnEntry, migrating, legacyScanRevision, legacyRevision]);
 
   const finish = useCallback((pending: ExportJob, terminal: GameImageExportTerminalStatus, migratedReceipt?: PackageReceipt) => {
-    const { pending: _pending, ...previous } = latest.current;
     const result = terminal.result;
+    const appliedAfterCancel = pending.kind === "apply" && terminal.state === "cancelled" &&
+      result && "transactionId" in result && result.state === "applied";
+    recordPackageRun(pending.kind, terminal.state === "succeeded" || appliedAfterCancel ? "完成" : terminal.state === "cancelled" ? "已暂停" : "失败",
+      terminal.state === "failed" ? terminal.error.message : undefined);
+    const { pending: _pending, ...previous } = latest.current;
     if (terminal.state === "succeeded" && result && "packagePath" in result) {
       const migrated = pending.kind === "migrate";
       if (migrated) {
@@ -308,12 +325,13 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
     } else if (terminal.state === "succeeded" && pending.reapply && "alreadyApplied" in terminal.result) {
       showAppNotice(terminal.result.alreadyApplied ? "目标文件已与包一致，已重新校验" : "已写回剩余图层");
     }
-  }, [persist]);
+  }, [persist, recordPackageRun]);
 
   useEffect(() => {
     if (automaticPolling.current) return;
     const pending = record.pending;
     if (!pending) { setStatus(null); setCancelRequest(undefined); return; }
+    recordPackageRun(pending.kind, "running");
     const controller = new AbortController();
     let reconnect: number | undefined;
     void pollGameImageExport(pending.id, { signal: controller.signal, onStatus: setStatus }).then(async terminal => {
@@ -333,25 +351,30 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
     }).catch(cause => {
       if (controller.signal.aborted) return;
       if (code(cause) === "OPERATION_NOT_FOUND") {
+        recordPackageRun(pending.kind, "失败", "图片成品包任务已不存在，请重新执行");
         const { pending: _pending, ...previous } = latest.current;
         persist(previous);
+        notify("图片成品包任务已不存在，请重新执行");
         return;
       }
       if (pollWarning.current !== pending.id) { pollWarning.current = pending.id; notify(cause); }
       reconnect = window.setTimeout(() => setRetry(value => value + 1), 1500);
     });
     return () => { controller.abort(); window.clearTimeout(reconnect); };
-  }, [record.pending, finish, gamePath, persist, retry]);
+  }, [record.pending, finish, gamePath, persist, retry, recordPackageRun]);
 
   async function start(kind: ExportJobKind | "remove", work: (signal: AbortSignal) => Promise<(GameImageExportQueued & { outputDir?: string; selectionKey?: string }) | void>, reapply = false) {
     const signal = lifetime.current?.signal;
     if (locked || submittingRef.current || latest.current.pending || !signal || signal.aborted) return;
     submittingRef.current = true;
+    recordPackageRun(kind, "running");
     setSubmitting(kind);
     try {
       const queued = await work(signal);
       if (queued && kind !== "remove") persist({ ...latest.current, outputDir: queued.outputDir ?? latest.current.outputDir, pending: { id: queued.operationId, kind, selectionKey: queued.selectionKey, ...(reapply ? { reapply } : {}) } });
+      else recordPackageRun(kind, "已暂停");
     } catch (cause) {
+      recordPackageRun(kind, signal.aborted ? "已暂停" : "失败", cause instanceof Error ? cause.message : String(cause));
       if (!signal.aborted) {
         if (kind === "apply" && code(cause) === "TARGET_CHANGED") {
           persist({ ...latest.current, targetChanged: true });
@@ -434,6 +457,8 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
     if (!sources.length) return false;
     const scoped = AbortSignal.any([signal, stop]);
     submittingRef.current = automaticPolling.current = true;
+    let operation: "generate" | "apply" = "generate";
+    recordPackageRun(operation, "running");
     try {
       setSubmitting("generate");
       let path = latest.current.package?.packagePath;
@@ -454,7 +479,7 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
       }
       const selected = reuse ? { images: reuse.images, needsConfirmation: 0 } : await readConfirmations(gamePath, sources, scoped);
       if (selected.needsConfirmation) throw new Error(`有 ${selected.needsConfirmation} 张图需要重新确认，先在图片翻译或去码页确认。`);
-      if (!selected.images.length) return false;
+      if (!selected.images.length) { recordPackageRun(operation, "已暂停"); return false; }
       const wait = async (kind: "generate" | "apply", job: GameImageExportQueued & { outputDir?: string; selectionKey?: string }) => {
         const pending = { id: job.operationId, kind, selectionKey: job.selectionKey };
         persist({ ...latest.current, pending, outputDir: job.outputDir ?? latest.current.outputDir });
@@ -484,12 +509,18 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
       }
 
       scoped.throwIfAborted();
+      recordPackageRun(operation, "完成");
+      operation = "apply";
+      recordPackageRun(operation, "running");
       setSubmitting("apply");
       const packagePath = path;
       if (!packagePath) throw new Error("成品包生成未返回目录");
       // Once queued, wait for the atomic apply to finish even if the workflow is stopped.
       await wait("apply", await withExportLockRetry(() => gameImageExportApi.apply({ gamePath, packagePath, reuse }, signal), signal));
       return true;
+    } catch (cause) {
+      recordPackageRun(operation, scoped.aborted ? "已暂停" : "失败", cause instanceof Error ? cause.message : String(cause));
+      throw cause;
     } finally {
       submittingRef.current = automaticPolling.current = false;
       if (!signal.aborted) {

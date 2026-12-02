@@ -11,7 +11,7 @@ import { StandaloneGameFlowCard, type GameFlowActivity } from "./GameFlowCard";
 import { GameProgressBar } from "./GameStepProgress";
 import { gameImageExportWarning, subscribeGameImageExportWarnings, type GameImageExportKind } from "../gameImageExport";
 import type { ImageExportActions, ImageExportPackage, LegacyImagePatch } from "../hooks/useGameImageExportPackage";
-import { modelServiceTimingLines } from "../gameModelPerformance";
+import { modelServiceTimingLines, stepPerformance } from "../gameModelPerformance";
 
 export function LegacyImagePatchSection({ legacy, state, actions, locked }: {
   legacy: LegacyImagePatch;
@@ -73,14 +73,25 @@ export function ImageExportPackageSection({ state, actions, locked, scope }: {
   const { activity, path, confirmed, needsConfirmation, percent, layers, applied, needsRecovery } = state;
   const warning = useSyncExternalStore(subscribeGameImageExportWarnings, () => gameImageExportWarning(path));
   const ready = !locked && !activity && state.canUsePackage;
-  useFormalWorkflowTargets(scope, () => [
-    { id: "package.generate", label: "生成图片成品包", state: activity === "generate" ? "running" : path ? "done" : "ready",
-      progress: { percent: percent ?? undefined }, start: !activity && !path && !locked && state.canGenerate && !state.legacyInstalled ? actions.generate : undefined,
-      pause: activity === "generate" && state.canCancel ? actions.cancel : undefined },
-    { id: "package.apply", label: "应用图片成品包", state: activity === "apply" ? "running" : applied ? "done" : "ready",
-      start: ready && !!path && !needsRecovery && !state.targetChanged && (applied || !state.used && !state.legacyInstalled) ? actions.apply : undefined,
-      pause: activity === "apply" && state.canCancel ? actions.cancel : undefined },
-  ]);
+  useFormalWorkflowTargets(scope, () => {
+    const performanceScope = scope ? scope + ":package" : undefined;
+    const target = (kind: "generate" | "apply", label: string, completed: boolean, action?: () => void) => {
+      const measurement = performanceScope ? stepPerformance(performanceScope, kind) : undefined;
+      const outcome = measurement?.formalRun?.status;
+      const taskState: FormalTaskState = activity === kind ? "running" : outcome === "失败" ? "failed" :
+        outcome === "已暂停" ? "paused" : outcome === "完成" || completed ? "done" : "ready";
+      return { id: "package." + kind, label, state: taskState, taskId: measurement?.taskId, performanceScope,
+        progress: kind === "generate" || activity === kind ? { percent: percent ?? undefined } : undefined,
+        start: action, resume: taskState === "paused" || taskState === "failed" ? action : undefined,
+        pause: activity === kind && state.canCancel ? actions.cancel : undefined };
+    };
+    return [
+      target("generate", "生成图片成品包", !!path,
+        !activity && !path && !locked && state.canGenerate && !state.legacyInstalled ? actions.generate : undefined),
+      target("apply", "应用图片成品包", applied,
+        ready && !!path && !needsRecovery && !state.targetChanged && (applied || !state.used && !state.legacyInstalled) ? actions.apply : undefined),
+    ];
+  });
   const button = (label: string, variant: "" | "primary" | "danger", disabled: boolean, onClick?: () => void) =>
     <button type="button" className={"dpl-btn" + (variant ? " dpl-btn-" + variant : "")} disabled={disabled} onClick={onClick}>{label}</button>;
   const layerLabel = (kind: GameImageExportKind) => {
