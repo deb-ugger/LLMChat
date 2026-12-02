@@ -894,14 +894,15 @@ def remap_mosaic_nodes(graph, ids):
     return result
 
 
-async def mosaic_region_graphs(original, areas, profile, steps, upload):
+async def mosaic_region_graphs(original, areas, profile, steps, upload, indices=None):
     source_name = await upload(original, workflow_input_name(profile.get("name", "")))
     graph = {"original": {"class_type": "LoadImage", "inputs": {"image": source_name},
                            "_meta": {"title": "目标原图"}}}
     outputs = []
     illustrious = profile["kind"] == "illustrious"
     reference = profile.get("referenceImage")
-    for index, (bounds, crop, generation, blend, _) in enumerate(areas):
+    numbers = range(len(areas)) if indices is None else indices
+    for index, (bounds, crop, generation, blend, _) in zip(numbers, areas):
         if illustrious:
             # Apply the full sampling mask in the core and taper through the blend and overscan.
             noise_mask = np.where(generation, np.rint(51 + np.asarray(blend) * .8), 0).astype(np.uint8)
@@ -995,6 +996,101 @@ async def prepare_mosaic_workflow(original, data, steps):
         return remap_mosaic_nodes(graph, ids)
 
 
+def mosaic_patch_cache_signature(directory, profile, steps):
+    if profile.get("benchmark") or "seed" not in profile:
+        return None
+    kind = profile["kind"]
+    root = Path(directory) / "ComfyUI" / "models"
+    if kind == "illustrious":
+        names = [(name,) for name in ILLUSTRIOUS_WEIGHTS]
+    elif kind == "diffusion-cream":
+        names = [("checkpoints/animagine-xl-4.0-opt.safetensors",), ("controlnet/controlnet-union-sdxl-1.0.safetensors",)]
+    else:
+        names = [tuple(f"{folder}/{profile[field]}" for folder in folders)
+                 for field, folders in (("model", ("diffusion_models", "unet")), ("clip", ("text_encoders", "clip")), ("vae", ("vae",)))]
+        if kind == "2511-lightning":
+            names.append(("loras/" + EDIT_LIGHTNING_LORA,))
+    if profile.get("referenceImage") and kind in ("illustrious", "diffusion-cream"):
+        names.extend((name,) for name in SDXL_REFERENCE_WEIGHTS)
+    weights = []
+    try:
+        for alternatives in names:
+            path = next((root / name for name in alternatives if (root / name).is_file()), None)
+            if path is None:
+                return None
+            stat = path.stat()
+            weights.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+        return json.dumps([MOSAIC_WORKFLOW_KEYS[kind], mosaic_worker_digest(), steps, profile["seed"],
+                           bool(profile.get("preserveContours")), mosaic_target_prompt(profile), weights], ensure_ascii=False)
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=1)
+def mosaic_worker_digest():
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def mosaic_patch_cache_path(cache, signature, area, reference):
+    _, crop, generation, blend, _ = area
+    digest = hashlib.sha256(signature.encode("utf-8"))
+    digest.update(str((crop.size, crop.mode)).encode())
+    digest.update(crop.tobytes())
+    digest.update(generation.tobytes())
+    digest.update(blend.tobytes())
+    if reference is not None:
+        digest.update(str((reference.size, reference.mode)).encode())
+        digest.update(reference.tobytes())
+    return cache / (digest.hexdigest() + ".patch")
+
+
+def read_mosaic_patch_cache(path):
+    try:
+        saved = path.read_bytes()
+        raw = saved[32:]
+        if hashlib.sha256(raw).digest() != saved[:32]:
+            return None
+        with Image.open(io.BytesIO(raw)) as image:
+            image.verify()
+        os.utime(path, None)
+        return raw
+    except (OSError, ValueError, SyntaxError):
+        return None
+
+
+def write_mosaic_patch_cache(path, raw):
+    if len(raw) > (64 << 20):
+        return
+    temp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix("." + uuid.uuid4().hex + ".partial")
+        temp.write_bytes(hashlib.sha256(raw).digest() + raw)
+        os.replace(temp, path)
+    except OSError as error:
+        emit("status", f"无法保存局部重绘缓存：{error}")
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError as error:
+                emit("status", f"无法清理局部重绘缓存临时文件：{error}")
+
+
+def trim_mosaic_patch_cache(cache):
+    try:
+        entries = sorted(((path.stat(), path) for path in cache.glob("*.patch")
+                          if len(path.stem) == 64 and all(char in "0123456789abcdef" for char in path.stem)),
+                         key=lambda item: item[0].st_mtime_ns, reverse=True)
+        total = 0
+        for index, (stat, path) in enumerate(entries):
+            total += stat.st_size
+            if index >= 128 or total > (256 << 20):
+                path.unlink(missing_ok=True)
+    except OSError as error:
+        emit("status", f"无法整理局部重绘缓存：{error}")
+
+
 async def repair_mosaic(original, data, steps, workflow_times):
     profile = data["profile"]
     if profile["kind"] not in MOSAIC_WORKFLOW_KEYS:
@@ -1003,53 +1099,73 @@ async def repair_mosaic(original, data, steps, workflow_times):
     preserve_edges = profile["kind"] in ("diffusion-cream", "illustrious")
     areas = mosaic_redraw_areas(original, data["regions"], profile)
     mosaic_redraw_diagnostic("redraw_prepare", model=profile["kind"], regions=len(areas), requestedSteps=steps)
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
-        root = Path(data["directory"])
-        cancel_path = data.get("cancelPath")
-        argv = await ready(session, root, cancel_path, True)
-        async with benchmark_redraw_storage(session, root, argv, profile.get("benchmark")) as (subfolder, prompt_ids):
-            prompt_id = profile.get("promptId")
-            workflow_key = MOSAIC_WORKFLOW_KEYS[profile["kind"]]
-            if profile["kind"] == "illustrious" and profile.get("preserveContours"):
-                workflow_key = ILLUSTRIOUS_CONTOUR_WORKFLOW_KEY
-            resume_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:llmchat:mosaic:{workflow_key}:{prompt_id}")) if prompt_id else None
-            raw, history = await recover_image_graph(session, resume_id, "15", "蒙版重绘", workflow_times, cancel_path)
-            patches = [raw] if raw is not None else []
-            if raw is not None:
-                for index in range(1, len(areas)):
-                    await check_mosaic_cancel(session, cancel_path)
-                    extra = await graph_history_image(session, history, f"region_{index}_15", [], allow_missing=True)
-                    if extra is None:
-                        patches = []
-                        workflow_times.clear()
-                        break
-                    patches.append(extra)
-            if not patches:
-                async def upload(image, filename=None):
-                    return await upload_image(session, image, filename=filename, subfolder=subfolder)
-
-                graph, outputs = await mosaic_region_graphs(original, areas, profile, steps, upload)
-                if subfolder:
-                    for output, node in list(graph.items()):
-                        if node["class_type"] == "PreviewImage":
-                            graph[output] = {"class_type": "SaveImage", "inputs": {
-                                "images": node["inputs"]["images"], "filename_prefix": subfolder + "/" + output}}
-                submitted = prompt_ids if prompt_ids is not None else []
-                raw, history = await run_image_graph(session, graph, "15", "蒙版重绘", workflow_times, submitted,
-                                                     resume_id=resume_id, old_history=history, cancel_path=cancel_path, trace=True)
-                patches = [raw]
-                if len(areas) > 1:
-                    for output in outputs[1:]:
+    root = Path(data["directory"])
+    cancel_path = data.get("cancelPath")
+    await check_mosaic_cancel(None, cancel_path)
+    cache = root / "ComfyUI" / "user" / "llmchat-mosaic-regions"
+    signature = mosaic_patch_cache_signature(root, profile, steps)
+    paths = []
+    patches = [None] * len(areas)
+    if signature:
+        for index, area in enumerate(areas):
+            reference = None
+            if profile.get("referenceImage"):
+                reference, _ = mosaic_reference_input(profile["referenceImage"], original, area[0], profile["kind"])
+            path = mosaic_patch_cache_path(cache, signature, area, reference)
+            paths.append(path)
+            patches[index] = read_mosaic_patch_cache(path)
+    missing = [index for index, data in enumerate(patches) if data is None]
+    if len(missing) < len(areas):
+        emit("status", f"已复用 {len(areas) - len(missing)} 个重绘区域")
+    if missing:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
+            argv = await ready(session, root, cancel_path, True)
+            async with benchmark_redraw_storage(session, root, argv, profile.get("benchmark")) as (subfolder, prompt_ids):
+                prompt_id = profile.get("promptId")
+                workflow_key = MOSAIC_WORKFLOW_KEYS[profile["kind"]]
+                if profile["kind"] == "illustrious" and profile.get("preserveContours"):
+                    workflow_key = ILLUSTRIOUS_CONTOUR_WORKFLOW_KEY
+                resume_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"urn:llmchat:mosaic:{workflow_key}:{prompt_id}")) if prompt_id else None
+                recovered, history = await recover_image_graph(session, resume_id, "15", "蒙版重绘", workflow_times, cancel_path)
+                if recovered is not None:
+                    for index in missing:
                         await check_mosaic_cancel(session, cancel_path)
-                        patches.append(await graph_history_image(session, history, output, []))
+                        patches[index] = await graph_history_image(session, history, f"region_{index}_15", [], allow_missing=True)
+                if not signature and any(patches[index] is None for index in missing):
+                    patches = [None] * len(areas)
+                unfinished = [index for index in missing if patches[index] is None]
+                if unfinished:
+                    if recovered is not None:
+                        workflow_times.clear()
+                    async def upload(image, filename=None):
+                        return await upload_image(session, image, filename=filename, subfolder=subfolder)
+
+                    graph, outputs = await mosaic_region_graphs(original, [areas[i] for i in unfinished], profile, steps, upload, unfinished)
+                    if subfolder:
+                        for output, node in list(graph.items()):
+                            if node["class_type"] == "PreviewImage":
+                                graph[output] = {"class_type": "SaveImage", "inputs": {
+                                    "images": node["inputs"]["images"], "filename_prefix": subfolder + "/" + output}}
+                    submitted = prompt_ids if prompt_ids is not None else []
+                    raw, history = await run_image_graph(session, graph, "15", "蒙版重绘", workflow_times, submitted,
+                                                resume_id=resume_id, old_history=history, cancel_path=cancel_path, trace=True)
+                    patches[unfinished[0]] = raw
+                    if len(unfinished) > 1:
+                        for index, output in zip(unfinished[1:], outputs[1:]):
+                            await check_mosaic_cancel(session, cancel_path)
+                            patches[index] = await graph_history_image(session, history, output, [])
     result = original.copy()
-    for raw, (bounds, crop, generation, blend, samples) in zip(patches, areas):
+    for index, (raw, (bounds, crop, generation, blend, samples)) in enumerate(zip(patches, areas)):
         with Image.open(io.BytesIO(raw)) as output:
             restored = output.convert("RGB").resize(crop.size, Image.Resampling.LANCZOS)
         if not preserve_edges:
             restored = match_mosaic_colors(crop, restored, generation, samples)
         restored.putalpha(crop.getchannel("A"))
         result.paste(Image.composite(restored, result.crop(bounds), blend), bounds)
+        if paths and index in missing:
+            write_mosaic_patch_cache(paths[index], raw)
+    if paths and missing:
+        trim_mosaic_patch_cache(cache)
     return result
 
 
