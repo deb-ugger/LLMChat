@@ -114,6 +114,17 @@ export type GameImageExportImageSelection = {
   | { translation?: never; mosaic: MosaicSelection }
 );
 
+export function sameGameImageExportInputs(sources: readonly { imageId: string; sourceHash: string; renderedHash?: string; mosaic: boolean }[],
+  images: readonly GameImageExportImageSelection[]) {
+  const entries = new Map(sources.map(source => [source.imageId, source]));
+  return entries.size === sources.length && images.length === entries.size && images.every(image => {
+    const source = entries.get(image.imageId);
+    if (!source || source.sourceHash !== image.sourceHash || source.renderedHash !== image.translation?.renderedHash ||
+      source.mosaic !== !!image.mosaic) return false;
+    return entries.delete(image.imageId);
+  });
+}
+
 export type GameImageExportGenerateRequest = {
   gamePath: string;
   outputDir: string;
@@ -123,9 +134,10 @@ export type GameImageExportGenerateRequest = {
 export type GameImageExportApplyRequest = {
   gamePath: string;
   packagePath: string;
+  reuse?: { manifestSha256: string; images: GameImageExportImageSelection[] };
 };
 
-export type GameImageExportReceiptLookup = GameImageExportApplyRequest;
+export type GameImageExportReceiptLookup = Pick<GameImageExportApplyRequest, "gamePath" | "packagePath">;
 export type GameImageExportKind = GameImageExportFile["kind"];
 export type GameImageExportReceiptState = "applied" | "partiallyRestored" | "restored";
 export type GameImageExportLayerStates = Partial<Record<GameImageExportKind, {

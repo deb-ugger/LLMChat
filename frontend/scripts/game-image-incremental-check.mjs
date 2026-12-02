@@ -5,14 +5,14 @@ import { fileURLToPath } from "node:url";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export {processUnityImages} from './unityImages'; export * from './gameImageArtifacts'; export {reconcileImageEdit} from './unityImageEdits';",
+  stdin: { contents: "export {processUnityImages} from './unityImages'; export * from './gameImageArtifacts'; export {reconcileImageEdit} from './unityImageEdits'; export {sameGameImageExportInputs} from './gameImageExport';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
 const {
   processUnityImages, gameImageTranslationInputs, gameImageRenderInputs,
-  hasStaleImageTranslation, imageRegionRenderInputs, reconcileImageEdit,
+  hasStaleImageTranslation, imageRegionRenderInputs, reconcileImageEdit, sameGameImageExportInputs,
 } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 const region = (text, x0) => ({ x0, y0: 0, x1: x0 + 30, y1: 20, text, translation: "", confidence: 99, selected: true, error: "" });
@@ -77,5 +77,13 @@ assert.equal(renders, 3);
 const config = { model: "a", apiUrl: "http://fixture" };
 const layoutInput = gameImageRenderInputs(config, "", {}, { target: "zh-CN" }, () => undefined);
 assert.notEqual(await layoutInput(image, image.regions), await layoutInput({ ...image, sourceHash: "new" }, image.regions));
+const sources = [{ imageId: "sprite", sourceHash: "10-20", renderedHash: "30-40", mosaic: true }];
+const images = [{ imageId: "sprite", sourceHash: "10-20", translation: { renderedHash: "30-40", confirmationId: "t" },
+  mosaic: { pngSha256: "m0", confirmationId: "m" } }];
+assert.equal(sameGameImageExportInputs(sources, images), true);
+for (const effect of [{ sourceHash: "10-21" }, { renderedHash: "31-40" }, { mosaic: false }])
+  assert.equal(sameGameImageExportInputs([{ ...sources[0], ...effect }], images), false);
+assert.equal(sameGameImageExportInputs([sources[0], sources[0]], images), false);
+console.log("成品包选择一致性通过：范围、原图、译图或去码图层变化均拒绝复用。");
 console.log("图像增量通过：3 区域仅重译 1，人工定稿保留；重复生成 0 次，缺失产物和布局更改各重排 1 次。");
 

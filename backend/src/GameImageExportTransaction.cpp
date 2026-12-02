@@ -868,10 +868,17 @@ Application checkApplication(const Transaction& tx, const Manifest& manifest) {
 }
 
 Json applyLocked(const Transaction& tx, const ApplyControl& control) {
-    const auto json = readJson(tx.package.path, manifestName, "INVALID_MANIFEST");
+    // Keep the same bytes for both manifest parsing and comparison with the generated package digest.
+    const auto raw = control.verifyReuse ? read(openSource(tx.package.path, manifestName), tx.package.path / manifestName) : std::string{};
+    const auto json = control.verifyReuse ? Json::parse(raw) : readJson(tx.package.path, manifestName, "INVALID_MANIFEST");
     const auto manifest = parseManifest(json, true);
     auto application = checkApplication(tx, manifest);
     verifyPayload(tx, manifest);
+    if (control.verifyReuse) {
+        if (!application.plan) throw Error("RECOVERY_REQUIRED", "应用收据已变更，请重新读取成品包");
+        control.verifyReuse(json, hash(raw));
+        tx.verifyBackups(*application.plan, allFiles(manifest));
+    }
     if (application.plan) {
         if (!anyFiles(application.pending)) {
             checkpoint(control, ApplyPhase::BeginMutation, 0);
@@ -879,7 +886,7 @@ Json applyLocked(const Transaction& tx, const ApplyControl& control) {
             result["alreadyApplied"] = true;
             return result;
         }
-        tx.verifyBackups(*application.plan, application.pending);
+        if (!control.verifyReuse) tx.verifyBackups(*application.plan, application.pending);
         auto result = updateReceipt(tx, *application.plan, application.receipt,
             {application.pending, true}, control, true);
         result["alreadyApplied"] = false;

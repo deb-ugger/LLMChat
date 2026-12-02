@@ -11,6 +11,7 @@ struct ApplyControl {
     // Called synchronously. Throwing aborts the operation and triggers rollback.
     std::function<void(ApplyPhase, size_t)> checkpoint;
     std::function<bool()> cancelRequested;
+    std::function<void(const nlohmann::json&, std::string_view)> verifyReuse;
 };
 
 enum class Recovery { Clean, Applied, RolledBack, Restored, PartiallyRestored };

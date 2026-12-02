@@ -249,11 +249,11 @@ async function appliedFixture(name, layers) {
         assert.equal(entry.state, "applied");
     }
     assert.deepEqual(tree(body.gamePath), expected);
-    return { body, data, manifest, receipt, expected };
+    return { body, data, manifest, receipt, expected, generated };
 }
 
 async function layeredRestore() {
-    const { body, data, manifest, expected, receipt } = await appliedFixture("layered", ["translation", "mosaic", "composed"]);
+    const { body, data, manifest, expected, receipt, generated } = await appliedFixture("layered", ["translation", "mosaic", "composed"]);
     for (const kinds of [[], "mosaic", ["unknown"], ["mosaic", 1]]) {
         expectError(await post("/restore", { ...body, kinds }), 400, "INVALID_KINDS");
         assert.deepEqual(tree(body.gamePath), expected);
@@ -280,6 +280,13 @@ async function layeredRestore() {
     assert.deepEqual(tree(body.gamePath), expected);
     assert.deepEqual((await post("/receipts/query", body)).value, query.value);
     console.log("PASS T084 D repeated layer restore is byte- and receipt-idempotent");
+
+    const reuse = { manifestSha256: generated.manifestSha256, images: data.input.images };
+    const reapply = await completed(await post("/apply", { ...body, reuse }), "reapply verified remaining layers");
+    assert.equal(reapply.alreadyApplied, false);
+    assert.equal(reapply.transactionId, receipt.transactionId);
+    assert.deepEqual(tree(body.gamePath), { ...expected, [mosaic.relativePath]: mosaic.sha256 });
+    await completed(await post("/restore", { ...body, kinds: ["mosaic"] }), "restore mosaic again");
 
     const both = await completed(await post("/restore", { ...body, kinds: ["image", "composed"] }), "restore others");
     assert.equal(both.state, "restored");
@@ -529,14 +536,26 @@ try {
     assert.equal(receiptA.state, "applied");
     assert.deepEqual(tree(first.gamePath), a.patchedTree);
     const packageTree = tree(a.body.packagePath);
-    const repeatedApply = await completed(await post("/apply", a.body), "idempotent apply");
+    const reuse = { manifestSha256: generatedFirst.manifestSha256, images: first.input.images };
+    const repeatedApply = await completed(await post("/apply", { ...a.body, reuse }), "verified idempotent apply");
     assert.equal(repeatedApply.alreadyApplied, true);
     assert.equal(repeatedApply.transactionId, receiptA.transactionId);
     assert.equal(repeatedApply.bytes, packageSize(a.body.packagePath));
     assert.deepEqual(tree(a.body.packagePath), packageTree);
 
+    const firstImage = first.input.images[0];
+    const candidatePath = path.join(first.gamePath, "LLMChat-JSON/images/mosaic", firstImage.imageId + "-" + firstImage.sourceHash + ".png");
+    const candidateBytes = fs.readFileSync(candidatePath);
+    fs.writeFileSync(candidatePath, corrupted);
+    await completed(await post("/apply", { ...a.body, reuse }), "verify candidate", "INPUT_STALE");
+    fs.writeFileSync(candidatePath, candidateBytes);
+    await completed(await post("/apply", { ...a.body, reuse: { ...reuse, manifestSha256: "0".repeat(64) } }), "verify manifest", "TARGET_CHANGED");
+    const changedConfirmation = { ...firstImage, mosaic: { ...firstImage.mosaic, confirmationId: randomUUID() } };
+    await completed(await post("/apply", { ...a.body, reuse: { ...reuse, images: [changedConfirmation] } }), "verify confirmation", "INPUT_STALE");
+    assert.deepEqual(tree(a.body.packagePath), packageTree);
+
     fs.writeFileSync(first.target, corrupted);
-    expectError(await post("/apply", a.body), 409, "TARGET_CHANGED");
+    expectError(await post("/apply", { ...a.body, reuse }), 409, "TARGET_CHANGED");
     fs.writeFileSync(first.target, payload);
     assert.deepEqual(tree(first.gamePath), a.patchedTree);
     const receiptB = await completed(await post("/apply", b.body), "apply");

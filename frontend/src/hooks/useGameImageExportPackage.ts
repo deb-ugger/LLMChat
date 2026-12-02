@@ -5,7 +5,7 @@ import { api } from "../api";
 import { showAppNotice } from "../components/AppNotice";
 import type { useGameActionConfirm } from "../components/GameActionConfirm";
 import {
-  gameImageExportApi, pollGameImageExport, type GameImageExportGenerateResult, type GameImageExportImageSelection,
+  gameImageExportApi, pollGameImageExport, sameGameImageExportInputs, type GameImageExportApplyRequest, type GameImageExportGenerateResult, type GameImageExportImageSelection,
   type GameImageExportOperationStatus, type GameImageExportQueued, type GameImageExportReceiptStatus,
   type GameImageExportFailure, type GameImageExportLegacyScan, type GameImageExportMigrationResult, type GameImageExportProgress,
   type GameImageExportKind, type GameImageExportLayerStates, type GameImageExportReceiptState, type GameImageExportTerminalStatus,
@@ -439,14 +439,20 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
       let path = latest.current.package?.packagePath;
       const current = path ? await readDisposition(gamePath, path, scoped) : undefined;
       if (current?.status?.needsRecovery) throw new Error("上次图片应用或恢复未完成，请先在应用面板恢复原图。");
-      if (current?.state) throw new Error(hasAppliedImages(current.state)
-        ? "已有图片成品包正在使用，请先恢复并删除旧包。"
-        : "请先删除已恢复的旧成品包，再生成当前版本。");
+      if (current?.state === "restored") throw new Error("请先删除已恢复的旧成品包，再生成当前版本。");
+      let reuse: GameImageExportApplyRequest["reuse"];
+      if (hasAppliedImages(current?.state)) {
+        const previous = latest.current.package;
+        const images = JSON.parse(latest.current.selectionKey || "[]") as GameImageExportImageSelection[];
+        if (!previous || !("skipped" in previous) || previous.skipped || !sameGameImageExportInputs(sources, images))
+          throw new Error("图片范围或版本与已应用成品包不一致，请先恢复并删除旧包。");
+        reuse = { manifestSha256: previous.manifestSha256, images };
+      }
       if ((await withExportLockRetry(() => gameImageExportApi.legacyStatus(gamePath, scoped), scoped)).installed) {
         setLegacyInstalled(true);
         throw new Error(migrationHint);
       }
-      const selected = await readConfirmations(gamePath, sources, scoped);
+      const selected = reuse ? { images: reuse.images, needsConfirmation: 0 } : await readConfirmations(gamePath, sources, scoped);
       if (selected.needsConfirmation) throw new Error(`有 ${selected.needsConfirmation} 张图需要重新确认，先在图片翻译或去码页确认。`);
       if (!selected.images.length) return false;
       const wait = async (kind: "generate" | "apply", job: GameImageExportQueued & { outputDir?: string; selectionKey?: string }) => {
@@ -482,7 +488,7 @@ export function useGameImageExportPackage({ gamePath, active, scanLegacyOnEntry,
       const packagePath = path;
       if (!packagePath) throw new Error("成品包生成未返回目录");
       // Once queued, wait for the atomic apply to finish even if the workflow is stopped.
-      await wait("apply", await withExportLockRetry(() => gameImageExportApi.apply({ gamePath, packagePath }, signal), signal));
+      await wait("apply", await withExportLockRetry(() => gameImageExportApi.apply({ gamePath, packagePath, reuse }, signal), signal));
       return true;
     } finally {
       submittingRef.current = automaticPolling.current = false;

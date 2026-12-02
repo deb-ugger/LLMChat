@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <deque>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -180,6 +181,48 @@ void checkConfirmation(const Path& game, const export_game::ImageSelection& imag
             throw Error("INPUT_STALE", "确认快照已变化或格式无效", image.imageId);
     } catch (const Json::exception&) {
         throw Error("INPUT_STALE", "确认快照字段缺失或格式无效", image.imageId);
+    }
+}
+
+void checkReusablePackage(const export_game::Request& request, const Json& manifest) {
+    const auto& files = manifest.at("files");
+    std::map<std::string, const Json*> byId;
+    for (const auto& file : files) {
+        const auto id = file.at("sourceImage").at("id").get<std::string>();
+        if (!byId.emplace(id, &file).second)
+            throw Error("INVALID_MANIFEST", "成品图片编号重复", id);
+    }
+    if (byId.size() != request.images.size())
+        throw Error("INPUT_STALE", "当前图片范围与已应用成品包不同");
+    for (const auto& image : request.images) {
+        const auto entry = byId.find(image.imageId);
+        if (entry == byId.end()) throw Error("INPUT_STALE", "当前图片未包含在已应用成品包中", image.imageId);
+        const auto& file = *entry->second;
+        const auto& source = file.at("sourceImage");
+        const auto sourceSha = file.at("original").at("sha256").get<std::string>();
+        const auto& layers = source.at("layers");
+        if (source.at("sourceHash") != image.sourceHash ||
+            layers.size() != static_cast<size_t>(image.translation.has_value()) + static_cast<size_t>(image.mosaic.has_value()))
+            throw Error("INPUT_STALE", "原图版本或导出图层已变化", image.imageId);
+        const auto verify = [&](bool translated, const export_game::LayerSelection& selection) {
+            const char* layer = translated ? "translation" : "mosaic";
+            const auto found = std::find_if(layers.begin(), layers.end(), [&](const Json& value) { return value.at("layer") == layer; });
+            const auto record = export_game::confirmation::readVerified(request.gamePath,
+                {image.imageId, image.sourceHash, sourceSha, source.at("width").get<uint32_t>(), source.at("height").get<uint32_t>()},
+                layer, selection);
+            const auto expected = export_game::confirmation::manifestLayer(record);
+            if (found == layers.end() || *found != expected)
+                throw Error("INPUT_STALE", "图片确认和成品包中的图层不一致", image.imageId);
+            const Path folder("LLMChat-JSON/images");
+            const auto relativeName = translated ? folder / "rendered" / (image.imageId + ".png") :
+                folder / "mosaic" / (image.imageId + "-" + image.sourceHash + ".png");
+            const auto parents = pinParents(request.gamePath, relativeName);
+            const auto candidate = openSource(request.gamePath, relativeName, true);
+            if (!candidate || hash(read(candidate, request.gamePath / relativeName, maxImageBytes)) != expected.at("pngSha256"))
+                throw Error("INPUT_STALE", "已确认的候选图已改变或缺失", image.imageId);
+        };
+        if (image.translation) verify(true, *image.translation);
+        if (image.mosaic) verify(false, *image.mosaic);
     }
 }
 
@@ -493,10 +536,24 @@ void registerExportRoutes(httplib::Server& svr, RpgImageProject& gameImages, con
         const auto body = Json::parse(req.body);
         const auto package = locate(body, "packagePath", true);
         const auto game = locate(body, "gamePath");
+        std::optional<export_game::Request> reuse;
+        std::string expectedManifest;
+        if (body.contains("reuse")) {
+            const auto& input = body.at("reuse");
+            expectedManifest = input.at("manifestSha256").get<std::string>();
+            if (expectedManifest.size() != 64 || !hexString(expectedManifest))
+                throw Error("INVALID_REQUEST", "成品包摘要无效");
+            reuse = generationInput(input, game, package);
+        }
         queued(res, jobs->submit(Operation::Apply, game, package,
             [&] { transaction::checkApply(package.path, game.path); },
-            [game, package](Jobs& active, Job& job) {
-                auto result = transaction::apply(package.path, game.path, active.transactionControl(job));
+            [game, package, reuse = std::move(reuse), expectedManifest = std::move(expectedManifest)](Jobs& active, Job& job) {
+                auto control = active.transactionControl(job);
+                if (reuse) control.verifyReuse = [&](const Json& manifest, std::string_view checksum) {
+                    if (checksum != expectedManifest) throw Error("TARGET_CHANGED", "已应用成品包的清单已发生变化");
+                    checkReusablePackage(*reuse, manifest);
+                };
+                auto result = transaction::apply(package.path, game.path, control);
                 addPackageBytes(result, package.path);
                 return result;
             }));
