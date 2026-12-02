@@ -1,4 +1,5 @@
 use crate::llama_catalog::{self, LlamaCatalog};
+use serde_json::Value;
 use std::{fs, io::{Read, Write}, net::{SocketAddr, TcpStream}, path::{Path, PathBuf},
     process::{Child, Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
@@ -6,36 +7,125 @@ use tauri::{AppHandle, Manager};
 use std::os::windows::process::CommandExt;
 
 #[derive(Default)]
-pub struct LlamaCppService(Mutex<Option<(u16, Child)>>);
+pub struct LlamaCppService(Mutex<Option<ManagedService>>);
+
+struct ManagedService { port: u16, child: Child, config: ServiceConfig }
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServiceConfig { slots: u8, context_per_slot: u32 }
+
+impl ServiceConfig {
+    fn new(slots: Option<u8>, context_per_slot: u32) -> Result<Self, String> {
+        let slots = slots.unwrap_or(1);
+        if !matches!(slots, 1 | 2) { return Err("服务槽数只能为 1 或 2".into()); }
+        if context_per_slot != 0 && !(1024..=131072).contains(&context_per_slot) {
+            return Err("每槽上下文长度应为 0 或 1024–131072".into());
+        }
+        Ok(Self { slots, context_per_slot })
+    }
+
+    fn apply(self, command: &mut Command) {
+        command.args(["--parallel", &self.slots.to_string()]);
+        if self.slots == 2 { command.arg("--no-kv-unified"); }
+        if self.context_per_slot != 0 {
+            let total = self.context_per_slot * u32::from(self.slots);
+            command.args(["--ctx-size", &total.to_string()]);
+        }
+    }
+}
 
 #[derive(serde::Serialize)]
-pub struct ServiceStatus { running: bool, managed: bool }
+#[serde(rename_all = "camelCase")]
+pub struct ServiceStatus {
+    running: bool,
+    managed: bool,
+    config: Option<ServiceConfig>,
+    runtime: Option<WorkerStatus>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerStatus {
+    model: Option<String>,
+    state: String,
+    slots: Option<u64>,
+    context_per_slot: Option<u64>,
+}
+
+impl WorkerStatus {
+    fn new(model: Option<&str>, state: &str, props: &Value) -> Self {
+        let positive = |value: &Value| value.as_u64().filter(|&number| number > 0);
+        Self {
+            model: model.map(str::to_owned),
+            state: state.to_owned(),
+            slots: positive(&props["total_slots"]),
+            context_per_slot: positive(&props["default_generation_settings"]["n_ctx"]),
+        }
+    }
+}
 
 fn address(port: u16) -> Result<SocketAddr, String> {
     if port < 1024 || port == 11434 { return Err("请选择与 Ollama 不同的本地端口（1024–65535）".into()); }
     Ok(SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
-fn probe(port: u16) -> Result<bool, String> {
+fn service_json(port: u16, endpoint: &str) -> Result<Option<Value>, String> {
     let address = address(port)?;
     let timeout = Duration::from_secs(2);
     let mut stream = match TcpStream::connect_timeout(&address, timeout) {
         Ok(stream) => stream,
-        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(None),
         Err(e) => return Err(format!("无法连接 llama.cpp：{e}")),
     };
     stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-    write!(stream, "GET /props HTTP/1.0\r\nHost: {address}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+    write!(stream, "GET {endpoint} HTTP/1.0\r\nHost: {address}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
     let mut buf = String::new();
     stream.take(1024 * 1024).read_to_string(&mut buf).map_err(|e| e.to_string())?;
     let (headers, body) = buf.split_once("\r\n\r\n").ok_or("服务返回了无效 HTTP 响应")?;
-    let props: serde_json::Value = serde_json::from_str(body).map_err(|_| "端口已占用，未识别为 llama.cpp")?;
-    let identified = props["build_info"].is_string() || props["role"] == "router";
-    if !headers.lines().next().unwrap_or("").contains(" 200 ") || !identified {
+    if !headers.lines().next().unwrap_or("").contains(" 200 ") {
         return Err("端口已占用，或 llama.cpp 正在加载".into());
     }
-    Ok(true)
+    serde_json::from_str(body).map(Some).map_err(|_| "端口已占用，未识别为 llama.cpp".into())
+}
+
+fn probe(port: u16) -> Result<Option<Value>, String> {
+    let props = service_json(port, "/props")?;
+    if props.as_ref().is_some_and(|value| !value["build_info"].is_string() && value["role"] != "router") {
+        return Err("端口已占用，或 llama.cpp 正在加载".into());
+    }
+    Ok(props)
+}
+
+fn router_worker_port(args: &Value, router_port: u16) -> Option<u16> {
+    let args = args.as_array()?;
+    let argument = |flag| args.windows(2).find(|pair| pair[0] == flag)?.get(1)?.as_str();
+    if argument("--host")? != "127.0.0.1" { return None; }
+    let port: u16 = argument("--port")?.parse().ok()?;
+    (port != router_port && address(port).is_ok()).then_some(port)
+}
+
+fn read_worker_status(port: u16, router: &Value, managed: bool) -> Option<WorkerStatus> {
+    if router["role"] != "router" {
+        let state = if router["is_sleeping"] == true { "sleeping" } else { "loaded" };
+        return Some(WorkerStatus::new(router["model_alias"].as_str(), state, router));
+    }
+    let models = service_json(port, "/models").ok()??;
+    let entries = models["data"].as_array()?;
+    let active = entries.iter().find(|entry| entry["status"]["value"] == "loaded")
+        .or_else(|| entries.iter().find(|entry|
+            matches!(entry["status"]["value"].as_str(), Some("sleeping" | "loading" | "unloading"))));
+    let Some(active) = active else { return Some(WorkerStatus::new(None, "unloaded", &Value::Null)); };
+    let model = active["id"].as_str()?;
+    let state = active["status"]["value"].as_str()?;
+    // A router request for model props can auto-load a worker. Read the existing child directly.
+    let worker = if managed && matches!(state, "loaded" | "sleeping") {
+        router_worker_port(&active["status"]["args"], port)
+            .and_then(|worker_port| probe(worker_port).ok().flatten())
+            .filter(|props| props["model_alias"].as_str() == Some(model))
+    } else { None };
+    Some(WorkerStatus::new(Some(model), state, worker.as_ref().unwrap_or(&Value::Null)))
 }
 
 fn program() -> Result<PathBuf, String> {
@@ -113,16 +203,16 @@ exit 0
     }
 }
 
-fn stop_service(port: u16, owned: &mut Option<(u16, Child)>) -> Result<(), String> {
-    if let Some((_, child)) = owned.as_mut().filter(|(owned_port, _)| *owned_port == port) {
-        if child.try_wait().map_err(|e| e.to_string())?.is_none() {
-            stop_child(child)?;
+fn stop_service(port: u16, owned: &mut Option<ManagedService>) -> Result<(), String> {
+    if let Some(service) = owned.as_mut().filter(|service| service.port == port) {
+        if service.child.try_wait().map_err(|e| e.to_string())?.is_none() {
+            stop_child(&mut service.child)?;
             *owned = None;
             return Ok(());
         }
         *owned = None;
     }
-    if !probe(port)? { return Ok(()); }
+    if probe(port)?.is_none() { return Ok(()); }
     #[cfg(windows)]
     return stop_portable_listener(port);
     #[cfg(not(windows))]
@@ -138,28 +228,33 @@ pub async fn llama_cpp_catalog(directory: String) -> Result<LlamaCatalog, String
 #[tauri::command]
 pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let running = probe(port)?;
+        let props = probe(port)?;
+        let running = props.is_some();
         let state = app.state::<LlamaCppService>();
-        let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-        let managed = running && match &mut *guard {
-            Some((owned_port, child)) if *owned_port == port => child.try_wait().map_err(|e| e.to_string())?.is_none(),
-            _ => false,
+        let config = {
+            let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+            match guard.as_mut().filter(|service| running && service.port == port) {
+                Some(service) => service.child.try_wait().map_err(|e| e.to_string())?.is_none().then_some(service.config),
+                None => None,
+            }
         };
-        Ok(ServiceStatus { running, managed })
+        let managed = config.is_some();
+        let runtime = props.as_ref().and_then(|props| read_worker_status(port, props, managed));
+        Ok(ServiceStatus { running, managed, config, runtime })
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, restart: Option<bool>) -> Result<(), String> {
+pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, slots: Option<u8>, restart: Option<bool>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if context_size != 0 && !(1024..=131072).contains(&context_size) { return Err("上下文长度应为 0 或 1024–131072".into()); }
+        let config = ServiceConfig::new(slots, context_size)?;
         let state = app.state::<LlamaCppService>();
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-        let running = probe(port)?;
+        let running = probe(port)?.is_some();
         let restart = restart.unwrap_or(false);
-        if running && !restart { return Err("服务已开启。更改目录或上下文后，请重启服务。".into()); }
-        if let Some((owned_port, child)) = guard.as_mut() {
-            if !(restart && *owned_port == port) && child.try_wait().map_err(|e| e.to_string())?.is_none() {
+        if running && !restart { return Err("服务已开启。更改模型目录或运行参数后，请重启服务。".into()); }
+        if let Some(service) = guard.as_mut() {
+            if !(restart && service.port == port) && service.child.try_wait().map_err(|e| e.to_string())?.is_none() {
                 return Err("请先关闭已由本软件启动的 llama.cpp 服务".into());
             }
         }
@@ -175,9 +270,9 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         let output = fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
         let mut command = Command::new(exe);
         command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--cors-origins", "localhost",
-            "--no-cors-credentials", "--models-max", "1", "--parallel", "1", "--sleep-idle-seconds", "30",
+            "--no-cors-credentials", "--models-max", "1", "--sleep-idle-seconds", "30",
             "--models-preset"]).arg(ini);
-        if context_size != 0 { command.args(["--ctx-size", &context_size.to_string()]); }
+        config.apply(&mut command);
         command.stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
         hidden(&mut command);
         if restart {
@@ -195,7 +290,10 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
             if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
                 return Err(format!("llama.cpp 启动后退出（{exit}）。日志：{}", log.display()));
             }
-            if probe(port).unwrap_or(false) { *guard = Some((port, child)); return Ok(()); }
+            if probe(port).is_ok_and(|props| props.is_some()) {
+                *guard = Some(ManagedService { port, child, config });
+                return Ok(());
+            }
             if Instant::now() >= deadline {
                 stop_child(&mut child)?;
                 return Err(format!("llama.cpp 启动后未就绪。日志：{}", log.display()));
@@ -212,4 +310,43 @@ pub async fn llama_cpp_stop(app: AppHandle, port: u16) -> Result<(), String> {
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
         stop_service(port, &mut guard)
     }).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn args(slots: Option<u8>, context: u32) -> Vec<String> {
+        let mut command = Command::new("llama-server");
+        ServiceConfig::new(slots, context).unwrap().apply(&mut command);
+        command.get_args().map(|arg| arg.to_str().unwrap().to_owned()).collect()
+    }
+
+    #[test]
+    fn llama_slots_keep_legacy_context_and_allocate_each_slot() {
+        assert_eq!(args(None, 8192), ["--parallel", "1", "--ctx-size", "8192"]);
+        assert_eq!(args(Some(2), 8192), ["--parallel", "2", "--no-kv-unified", "--ctx-size", "16384"]);
+        assert_eq!(args(Some(2), 0), ["--parallel", "2", "--no-kv-unified"]);
+        assert!(ServiceConfig::new(Some(3), 8192).is_err());
+        assert!(ServiceConfig::new(Some(1), 512).is_err());
+    }
+
+    #[test]
+    fn llama_worker_context_comes_from_props() {
+        let status = WorkerStatus::new(Some("test-model"), "loaded", &json!({
+            "context_length": 131072, "total_slots": 2, "default_generation_settings": {"n_ctx": 2048}
+        }));
+        assert_eq!(status.slots, Some(2));
+        assert_eq!(status.context_per_slot, Some(2048));
+        let status = WorkerStatus::new(None, "unloaded", &json!({"default_generation_settings": {"n_ctx": 0}}));
+        assert_eq!(status.context_per_slot, None);
+    }
+
+    #[test]
+    fn llama_worker_port_is_distinct_and_loopback() {
+        assert_eq!(router_worker_port(&json!(["exe","--host","127.0.0.1","--port","19001"]), 19000), Some(19001));
+        assert_eq!(router_worker_port(&json!(["exe","--host","127.0.0.1","--port","19000"]), 19000), None);
+        assert_eq!(router_worker_port(&json!(["exe","--host","0.0.0.0","--port","19001"]), 19000), None);
+    }
 }

@@ -9,9 +9,12 @@ export const gameLlamaReviewer = {
 const llamaCppUrlKey = "llmchat-llama-cpp-url";
 export const llamaCppDirectoryKey = "llmchat-llama-cpp-directory";
 export const llamaCppContextKey = "llmchat-llama-cpp-context";
+export const llamaCppSlotsKey = "llmchat-llama-cpp-slots";
+export type LlamaCppSlots = 1 | 2;
 export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean }[]; skipped: string[] };
 
 export const loadLlamaCppUrl = () => localStorage.getItem(llamaCppUrlKey) || gameLlamaReviewer.apiUrl;
+export const loadLlamaCppSlots = (): LlamaCppSlots => localStorage.getItem(llamaCppSlotsKey) === "2" ? 2 : 1;
 
 export function isLlamaCppProfile(model: string, profile?: ModelProfile) {
   return profile?.runtime === "llama.cpp" ||
@@ -44,7 +47,7 @@ export function localLlamaCppUrl(value: string) {
   return url.origin + "/v1/chat/completions";
 }
 
-export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog, restart?: (apiUrl: string) => Promise<void>) {
+export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog, restart?: (apiUrl: string) => Promise<boolean>) {
   const apiUrl = localLlamaCppUrl(address);
   let models: string[];
   let served = true;
@@ -62,8 +65,7 @@ export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppC
 
   const missingFromService = () => catalog?.models.filter(item => !models.includes(item.id)).length ?? 0;
   let restarted = false;
-  if (served && restart && missingFromService()) {
-    await restart(apiUrl);
+  if (served && restart && missingFromService() && await restart(apiUrl)) {
     models = await api.listOllamaModels("", apiUrl);
     if (!models.length) throw new Error("llama.cpp 重启后没有返回可用模型");
     restarted = true;

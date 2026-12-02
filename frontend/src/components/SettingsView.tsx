@@ -7,7 +7,7 @@ import { FeatureIcon } from "./FeatureIcon";
 import { GamePromptPoolPanel } from "./GamePromptPoolPanel";
 import { createPortal } from "react-dom";
 import { OllamaServiceControl } from "./OllamaServiceControl";
-import { gameLlamaReviewer, isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppUrl,
+import { gameLlamaReviewer, isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, llamaCppSlotsKey, loadLlamaCppSlots, loadLlamaCppUrl,
 localLlamaCppUrl, refreshLlamaCppModels, type LlamaCppCatalog } from "../gameLlamaReview";
 import { LlamaCppServiceControl } from "./LlamaCppServiceControl";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -731,10 +731,12 @@ export function SettingsView({
   const [llamaBusy, setLlamaBusy] = useState(false);
   const [llamaDirectory, setLlamaDirectory] = useState(() => localStorage.getItem(llamaCppDirectoryKey) ?? ollamaDirectory);
   const [llamaContext, setLlamaContext] = useState(() => localStorage.getItem(llamaCppContextKey) || "8192");
-  const [savedLlama, setSavedLlama] = useState(() => ({ apiUrl: llamaUrl, directory: llamaDirectory, context: llamaContext }));
+  const [llamaSlots, setLlamaSlots] = useState(loadLlamaCppSlots);
+  const [savedLlama, setSavedLlama] = useState(() => ({ apiUrl: llamaUrl, directory: llamaDirectory, context: llamaContext, slots: llamaSlots }));
   const [llamaSkipped, setLlamaSkipped] = useState<string[]>([]);
   const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort(compareModelLabels);
-  const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory || llamaContext !== savedLlama.context;
+  const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory ||
+    llamaContext !== savedLlama.context || llamaSlots !== savedLlama.slots;
   const readLlamaCatalog = () => {
     if (!llamaDirectory || !isTauri()) return;
     return invoke<LlamaCppCatalog>("llama_cpp_catalog", { directory: llamaDirectory });
@@ -742,16 +744,17 @@ export function SettingsView({
   const validatedLlamaContext = () => {
     const size = Number(llamaContext);
     if (!llamaContext.trim() || !Number.isInteger(size) || size !== 0 && (size < 1024 || size > 131072))
-      throw new Error("上下文长度请填写 0 或 1024–131072 之间的整数");
+      throw new Error("每槽上下文长度请填写 0 或 1024–131072 之间的整数");
     return size;
   };
   const storeLlamaSettings = (apiUrl: string, size: number) => {
     localStorage.setItem(llamaCppDirectoryKey, llamaDirectory);
     localStorage.setItem(llamaCppContextKey, String(size));
+    localStorage.setItem(llamaCppSlotsKey, String(llamaSlots));
     localStorage.setItem("llmchat-llama-cpp-url", apiUrl);
     setLlamaUrl(apiUrl);
     setLlamaContext(String(size));
-    setSavedLlama({ apiUrl, directory: llamaDirectory, context: String(size) });
+    setSavedLlama({ apiUrl, directory: llamaDirectory, context: String(size), slots: llamaSlots });
   };
   const saveLlama = async () => {
     if (!llamaDirty) return;
@@ -762,7 +765,7 @@ export function SettingsView({
       const catalog = await readLlamaCatalog();
       setLlamaSkipped(catalog?.skipped ?? []);
       storeLlamaSettings(apiUrl, size);
-      notify("llama.cpp 设置已保存。目录和上下文在下次启动服务时生效");
+      notify("llama.cpp 设置已保存，下次启动或重启时生效");
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error), false);
     } finally { setLlamaBusy(false); }
@@ -774,8 +777,14 @@ export function SettingsView({
       setLlamaSkipped(catalog?.skipped ?? []);
       const restart = catalog?.models.length ? async (apiUrl: string) => {
         const contextSize = validatedLlamaContext();
-        await invoke("llama_cpp_start", { port: Number(new URL(apiUrl).port), directory: llamaDirectory, contextSize, restart: true });
+        if (!await confirmAction({
+          title: "重启 llama.cpp 服务",
+          description: "模型目录里有新模型。重启会中断正在使用 llama.cpp 的请求，并应用当前槽数和每槽上下文。",
+          confirmLabel: "重启服务",
+        })) return false;
+        await invoke("llama_cpp_start", { port: Number(new URL(apiUrl).port), directory: llamaDirectory, contextSize, slots: llamaSlots, restart: true });
         storeLlamaSettings(apiUrl, contextSize);
+        return true;
       } : undefined;
       const { apiUrl, imported, skipped, profiles: next, served, pending, restarted } = await refreshLlamaCppModels(llamaUrl, catalog, restart);
       setProfiles(next);
@@ -784,7 +793,7 @@ export function SettingsView({
         setSavedLlama(previous => ({ ...previous, apiUrl }));
       }
       const conflicts = skipped.length ? "；同名模型保留原服务：" + skipped.join("、") : "";
-      const state = pending ? `；重启后还有 ${pending} 个目录模型未出现在服务列表` : !served ? "；启动服务后可用" : "";
+      const state = pending ? `；${restarted ? "重启后仍有" : "还有"} ${pending} 个目录模型待服务加载` : !served ? "；启动服务后可用" : "";
       notify(`llama.cpp ${restarted ? "已重启并" : "已"}读取 ${imported.length} 个模型${state}${conflicts}`, !!imported.length && !pending);
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error), false);
@@ -2944,13 +2953,13 @@ export function SettingsView({
                               <span className="settings-engine-card-hint">{llamaEntries.length} 个模型 · 共用服务地址</span>
                             </button>
                             <LlamaCppServiceControl apiUrl={savedLlama.apiUrl} directory={savedLlama.directory}
-                              contextSize={Number(savedLlama.context)} active={active && tab === "general"} notify={notify}
+                              contextSize={Number(savedLlama.context)} slots={savedLlama.slots} active={active && tab === "general"} notify={notify}
                               disabled={llamaBusy || isTesting("llama-all") || llamaEntries.some(model => isCardTesting("model:" + model))} />
                           </div>
                           <div className="settings-ollama-header-actions">
                             <button type="button" className="settings-card-mini-test is-refresh"
                               disabled={llamaBusy || isTesting("llama-all") || llamaEntries.some(model => isCardTesting("model:" + model))}
-                              data-tooltip="目录里有新模型时会重启 llama.cpp，正在使用该服务的请求会中断。"
+                              data-tooltip="目录里有新模型时，可确认重启 llama.cpp 以加载模型。"
                               aria-label="更新 llama.cpp 模型列表" onClick={() => { setLlamaOpen(true); void refreshLlama(); }}>
                               {llamaBusy ? "更新中…" : "更新模型列表"}
                             </button>
@@ -2976,10 +2985,16 @@ export function SettingsView({
                               <input aria-label="llama.cpp 服务地址" value={llamaUrl} onChange={event => setLlamaUrl(event.target.value)}
                                 placeholder={gameLlamaReviewer.apiUrl} disabled={llamaBusy} />
                             </label>
-                            <label className="settings-engine-field">上下文长度（token）
+                            <label className="settings-engine-field">并行槽数
+                              <select value={llamaSlots} disabled={llamaBusy} onChange={event => setLlamaSlots(event.target.value === "2" ? 2 : 1)}>
+                                <option value={1}>1 槽</option>
+                                <option value={2}>2 槽</option>
+                              </select>
+                            </label>
+                            <label className="settings-engine-field">每槽上下文长度（token）
                               <input type="number" min={0} max={131072} step={1} value={llamaContext} disabled={llamaBusy}
                                 onChange={event => setLlamaContext(event.target.value)} />
-                              <span className="settings-engine-card-hint">0 使用 llama-server 默认值。修改目录和上下文后重新启动服务。</span>
+                              <span className="settings-engine-card-hint">0 由模型决定。双槽按此长度分别分配上下文，保存后重启服务生效。</span>
                             </label>
                             <div className="settings-engine-panel-actions">
                               <button type="button" className="settings-panel-save" disabled={!llamaDirty || llamaBusy} onClick={() => void saveLlama()}>保存设置</button>
