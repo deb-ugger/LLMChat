@@ -14,8 +14,10 @@ inline std::optional<fs::path> resolve(const fs::path& input) {
         std::error_code error;
         const bool manifests = fs::is_directory(root / "manifests", error);
         error.clear();
+        const bool manifestsV2 = fs::is_directory(root / "manifests-v2", error);
+        error.clear();
         const bool blobs = fs::is_directory(root / "blobs", error);
-        if (!manifests && !blobs) continue;
+        if (!manifests && !manifestsV2 && !blobs) continue;
         auto canonical = fs::canonical(root, error);
         if (!error) return canonical;
     }

@@ -136,7 +136,7 @@ void registerLlmCatalogRoutes(httplib::Server& svr, const ConfigStore& config_, 
             const auto path = ollamadirectories::resolve(utf8path::pathFromUtf8(directory));
             result["valid"] = path.has_value();
             if (path) result["directories"].push_back(utf8path::pathUtf8(*path));
-            else result["error"] = "目录无效或不可访问：未找到 Ollama 的 manifests 或 blobs 模型目录。";
+            else result["error"] = "目录无效或不可访问：未找到 Ollama 的 manifests、manifests-v2 或 blobs 模型目录。";
         }
         res.set_content(result.dump(), "application/json");
     }));
@@ -147,28 +147,31 @@ void registerLlmCatalogRoutes(httplib::Server& svr, const ConfigStore& config_, 
             if (!directory.empty()) {
                 const auto root = ollamadirectories::resolve(utf8path::pathFromUtf8(directory));
                 if (!root) throw std::runtime_error("所选目录无效，请选择包含 Ollama 模型的目录");
-                const auto manifests = *root / "manifests";
-                json models = json::array();
-                if (!fs::is_directory(manifests)) { res.set_content(models.dump(), "application/json"); return; }
-                for (const auto& file : fs::recursive_directory_iterator(manifests)) {
-                    if (!file.is_regular_file()) continue;
-                    std::ifstream input(file.path());
-                    const auto manifest = json::parse(input);
-                    if (!manifest.contains("layers")) continue;
-                    const auto relative = fs::relative(file.path(), manifests);
-                    auto parts = relative.begin();
-                    if (parts == relative.end()) continue;
-                    const auto registry = utf8path::pathUtf8(*parts);
-                    ++parts; // Registry host is not part of an Ollama model ID.
-                    fs::path model;
-                    for (; parts != relative.end(); ++parts) model /= *parts;
-                    const auto tag = utf8path::pathUtf8(model.filename());
-                    auto name = utf8path::pathUtf8(model.parent_path());
-                    std::replace(name.begin(), name.end(), '\\', '/');
-                    if (name.starts_with("library/")) name.erase(0, 8);
-                    if (registry != "registry.ollama.ai") name = registry + "/" + name;
-                    if (!name.empty() && !tag.ends_with("cloud")) models.push_back(name + ":" + tag);
+                std::set<std::string> names;
+                for (const auto* folder : {"manifests", "manifests-v2"}) {
+                    const auto manifests = *root / folder;
+                    if (!fs::is_directory(manifests)) continue;
+                    for (const auto& file : fs::recursive_directory_iterator(manifests)) {
+                        if (!file.is_regular_file()) continue;
+                        std::ifstream input(file.path());
+                        const auto manifest = json::parse(input);
+                        if (!manifest.contains("layers") && !manifest.contains("manifests")) continue;
+                        const auto relative = fs::relative(file.path(), manifests);
+                        auto parts = relative.begin();
+                        if (parts == relative.end()) continue;
+                        const auto registry = utf8path::pathUtf8(*parts);
+                        ++parts; // Registry host is not part of an Ollama model ID.
+                        fs::path model;
+                        for (; parts != relative.end(); ++parts) model /= *parts;
+                        const auto tag = utf8path::pathUtf8(model.filename());
+                        auto name = utf8path::pathUtf8(model.parent_path());
+                        std::replace(name.begin(), name.end(), '\\', '/');
+                        if (name.starts_with("library/")) name.erase(0, 8);
+                        if (registry != "registry.ollama.ai" && registry != "ollama.com") name = registry + "/" + name;
+                        if (!name.empty() && !tag.ends_with("cloud")) names.insert(name + ":" + tag);
+                    }
                 }
+                const json models = names;
                 res.set_content(models.dump(), "application/json");
                 return;
             }
