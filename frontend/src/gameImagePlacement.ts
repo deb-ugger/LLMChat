@@ -3,7 +3,7 @@ import type { UnityImage, UnityImageRegion, UnityProgress } from "./unityOffline
 import type { OllamaOutput } from "./gameOllama";
 import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerformance";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
-import type { PaddleOcrLine } from "./ocr/paddleOcr";
+import type { GameOcrLine } from "./imageTextRules";
 import { UnityImageLayoutError } from "./unityImages";
 export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
 
@@ -41,11 +41,11 @@ export function gameImageVisionForAsset(standard: string, name: string, models: 
 }
 
 export function createGameImageOcrReuse(timingScope?: string) {
-  const records = new Map<string, Promise<PaddleOcrLine[]>>();
+  const records = new Map<string, Promise<GameOcrLine[]>>();
   let hits = 0;
   return {
     get hits() { return hits; },
-    async read(blob: Blob, model: string, placement: GameImagePlacement, signal: AbortSignal, recognize: () => Promise<PaddleOcrLine[]>) {
+    async read(blob: Blob, model: string, placement: GameImagePlacement, signal: AbortSignal, recognize: () => Promise<GameOcrLine[]>) {
       if (placement.cleanBase || !globalThis.crypto?.subtle) return recognize();
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
       signal.throwIfAborted();

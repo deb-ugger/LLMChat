@@ -322,7 +322,7 @@ const imageListGroups = [
 ] as const;
 const imageListPageSize = 60;
 function regionNeedsReview(region: UnityImageRegion, threshold: number) {
-  return !!region.reviewReason || region.confidence < threshold;
+  return !!region.reviewReason || region.confidence === null || region.confidence < threshold;
 }
 
 function imageListStatus(image: UnityImage, threshold: number) {
@@ -926,8 +926,9 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                 const expanded = openRegionDetails.has(index);
                 const error = expanded && (region.error || (region.selected ? gameImageJapaneseTextIssue(region.text, region.translation, region.translationTarget) : ""));
                 const detailId = `${imageListId}-region-${index}`;
-                const confidence = region.confidence >= 95 ? "high" : region.confidence >= 90 ? "medium" : "low";
-                const checked = region.selected && (region.confidence >= confidenceThreshold || !!region.manualSelected);
+                const confidence = region.confidence === null ? "unknown" : region.confidence >= 95 ? "high" : region.confidence >= 90 ? "medium" : "low";
+                const checked = region.selected && (region.confidence !== null && region.confidence >= confidenceThreshold ||
+                  !!region.manualSelected || region.confidence === null && !!region.ocrConfirmed);
                 return <Fragment key={index}>
                   <tr data-region-index={index} className={activeRegion === index || selectedRegions.has(index) ? "is-active" : undefined}
                     tabIndex={tabRegion === index ? 0 : -1}
@@ -948,7 +949,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                     </div></td>
                     <td><span className="unity-image-region-cell" title={region.text}><SearchHighlight text={region.text || "—"} query={deferredSearch} /></span></td>
                     <td><span className="unity-image-region-cell" title={region.translation}><SearchHighlight text={region.translation || "—"} query={deferredSearch} /></span></td>
-                    <td className="unity-image-region-confidence" data-confidence={confidence}>{(Math.floor(region.confidence * 10) / 10).toFixed(1)}%</td>
+                    <td className="unity-image-region-confidence" data-confidence={confidence}>{region.confidence === null ? "未评分" : (Math.floor(region.confidence * 10) / 10).toFixed(1) + "%"}</td>
                   </tr>
                   {expanded && <tr className="unity-image-region-expanded"><td colSpan={4}>
                     <div id={detailId} className="unity-image-region-editor">
@@ -966,7 +967,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                       {onTranslate && <button type="button" className="unity-btn" disabled={testing || disabled || !!archiveBusy || !checked || !region.text.trim()}
                         onClick={() => onTranslate(image,index)}>{filtered ? "确认原文并仅翻译此区域" : "仅翻译此区域"}</button>}
                       {needsReview && <p className="unity-image-region-notes">
-                        {[filtered && "语言筛除，待核对原图", region.reviewReason && `待复核：${region.reviewReason}`, region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}
+                        {[filtered && "语言筛除，待核对原图", region.reviewReason && `待复核：${region.reviewReason}`, region.confidence !== null && region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}
                       </p>}
                       {error && <p className="unity-offline-error">{error}</p>}
                     </div>

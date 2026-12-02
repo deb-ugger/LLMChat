@@ -1,4 +1,5 @@
-export type TextRegion = {text:string;confidence:number;x0:number;y0:number;x1:number;y1:number;selected:boolean;manualSelected?:boolean;ocrConfirmed?:boolean;reviewReason?:string;translation?:string};
+export type GameOcrLine = { text: string; confidence: number | null; x0: number; y0: number; x1: number; y1: number };
+export type TextRegion = GameOcrLine & {selected:boolean;manualSelected?:boolean;ocrConfirmed?:boolean;reviewReason?:string;translation?:string};
 export const IMAGE_TEXT_RULE_VERSION = 2;
 type ImageTextSize = { width: number; height: number; kind?: string };
 export function usesUnityImageTextEvidence(size?: ImageTextSize) {
@@ -18,6 +19,7 @@ export function imageTextReviewReason(region:TextRegion,size?:{width:number;heig
   return undefined;
 }
 function unityTextEvidenceIssue(region: TextRegion, hasContext: boolean) {
+  if (region.confidence === null) return "模型未提供置信度，请核对原文与定位";
   const letters = [...region.text.normalize("NFKC")].filter(char => /\p{L}/u.test(char)).join("");
   const count = [...letters].length;
   if (count < 2) return "孤立字符，需核对是否为图案误识";
@@ -32,15 +34,18 @@ function unityTextEvidenceIssue(region: TextRegion, hasContext: boolean) {
 
 export function applyImageTextRules<T extends TextRegion>(regions: T[], threshold: number, size?: ImageTextSize): T[] {
   if (!usesUnityImageTextEvidence(size)) return regions.map(region => {
-    const reviewReason = imageTextReviewReason(region, size);
-    return { ...region, reviewReason, selected: region.selected && (region.manualSelected === true || region.confidence >= threshold && !reviewReason) };
+    const reviewReason = imageTextReviewReason(region, size) ||
+      (region.confidence === null && !region.manualSelected && !region.ocrConfirmed ? "模型未提供置信度，请核对原文与定位" : undefined);
+    return { ...region, reviewReason, selected: region.selected && (region.manualSelected === true ||
+      region.confidence === null && region.ocrConfirmed === true || region.confidence !== null && region.confidence >= threshold && !reviewReason) };
   });
   const originalIssues = regions.map(region => imageTextReviewReason(region, size));
-  const trusted = (region: TextRegion) => region.manualSelected === true || region.ocrConfirmed === true || !!region.translation?.trim();
+  const trusted = (region: TextRegion) => region.manualSelected === true || region.ocrConfirmed === true ||
+    region.confidence !== null && !!region.translation?.trim();
   const anchors = regions.filter((region, index) => region.selected && (trusted(region) ||
-    region.confidence >= threshold && !originalIssues[index] && !unityTextEvidenceIssue(region, false))).length;
+    region.confidence !== null && region.confidence >= threshold && !originalIssues[index] && !unityTextEvidenceIssue(region, false))).length;
   return regions.map((region, index) => {
     const reviewReason = region.ocrConfirmed ? undefined : originalIssues[index] || unityTextEvidenceIssue(region, anchors >= 2);
-    return { ...region, reviewReason, selected: region.selected && (trusted(region) || region.confidence >= threshold && !reviewReason) };
+    return { ...region, reviewReason, selected: region.selected && (trusted(region) || region.confidence !== null && region.confidence >= threshold && !reviewReason) };
   });
 }

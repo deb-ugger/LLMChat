@@ -4,7 +4,7 @@ import { measureGameAsync, recordGameCacheHit } from "./gameModelPerformance";
 import { classifyImageText, createLocalImageRefiner, needsGameImageRefinement, refineGameImages, screenGameImages, type ImageScreening, type LocalRefineMode } from "./gameImageScreening";
 import type { OllamaOutput } from "./gameOllama";
 import type { GamePromptSelection } from "./gamePrompts";
-import { applyImageTextRules, IMAGE_TEXT_RULE_VERSION, usesUnityImageTextEvidence } from "./imageTextRules";
+import { applyImageTextRules, IMAGE_TEXT_RULE_VERSION, usesUnityImageTextEvidence, type GameOcrLine } from "./imageTextRules";
 import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
 import type { UnityImage, UnityImageRegion, UnityProject } from "./unityOffline";
 
@@ -39,14 +39,14 @@ export function unityImageReviewCrops(image: UnityImage) {
     const eastAsian = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u.test(letters.join(""));
     const confidence = eastAsian ? (letters.length >= 2 ? 65 : 83) : (letters.length >= 2 ? 70 : 90);
     const width = region.x1 - region.x0, height = region.y1 - region.y0;
-    return letters.length > 0 && Math.min(width, height) >= 7 && width * height <= area * .12 && region.confidence >= confidence;
-  }).sort((first, second) => second.confidence - first.confidence).slice(0, 8);
+    return letters.length > 0 && Math.min(width, height) >= 7 && width * height <= area * .12 && region.confidence !== null && region.confidence >= confidence;
+  }).sort((first, second) => (second.confidence ?? 0) - (first.confidence ?? 0)).slice(0, 8);
 }
 
 function screenUnityResult(image: UnityImage, regions: UnityImageRegion[], options: ScreenOptions) {
   const checked = applyImageTextRules(regions, 50, image);
   const accepted = checked.some(region => region.selected);
-  const needsCheck = !accepted && unityImageReviewCrops({ ...image, regions }).length > 0;
+  const needsCheck = !accepted && (regions.some(region => region.confidence === null) || unityImageReviewCrops({ ...image, regions }).length > 0);
   const state: ImageScreening["state"] = accepted ? "candidate" : needsCheck ? "review" : "no-text";
   const reason = accepted ? "检测到可信的文字" : needsCheck ? "检测到疑似文字，待自动复筛" : "未发现可确认的文字迹象";
   const initial = { state, reason, boxes: regions.length };
@@ -65,7 +65,7 @@ function initialEvidence(regions: readonly UnityImageRegion[]): NonNullable<Imag
 }
 
 export async function screenUnityImages(project: UnityProject, signal: AbortSignal, options: ScreenOptions,
-  io: ImageServices & { recognize?: (blob: Blob) => Promise<PaddleOcrLine[]> },
+  io: ImageServices & { recognize?: (blob: Blob) => Promise<GameOcrLine[]> },
   progress: ImageProgress, onDevice?: (message: string, fallback: boolean) => void) {
   const settings = { ...defaultUnityImageScreening, strategy: options.strategy || "staged", filterModel: options.model };
   const pending = (project.images || []).filter(image => needsUnityImageScreening(image, options.source, options.target, settings));

@@ -138,7 +138,7 @@ export function prepareAdaptiveGameVisionOcrInput(bitmap: ImageBitmap) {
   return prepareGameOcrCrop(bitmap, sample) ?? adaptiveGameOcrInput(bitmap, sample);
 }
 
-export function mapGameOcrCrop<T extends PaddleOcrLine>(lines: T[], crop: Crop, width: number, height: number): T[] {
+export function mapGameOcrCrop<T extends Pick<PaddleOcrLine, "x0" | "y0" | "x1" | "y1">>(lines: T[], crop: Crop, width: number, height: number): T[] {
   const x = (value: number) => crop.left + Math.max(0, Math.min(width, value)) * crop.width / width;
   const y = (value: number) => crop.top + Math.max(0, Math.min(height, value)) * crop.height / height;
   return lines.map(line => ({ ...line, x0: x(line.x0), x1: x(line.x1), y0: y(line.y0), y1: y(line.y1) }))

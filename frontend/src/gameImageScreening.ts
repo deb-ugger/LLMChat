@@ -2,7 +2,7 @@ import { LocalPaddleOcr } from "./ocr/paddleOcr";
 import type { OcrMode } from "./api";
 import { measureGameAsync, measureGameWork, recordGameCacheHit } from "./gameModelPerformance";
 import {applyImageTextRules, IMAGE_TEXT_RULE_VERSION} from "./imageTextRules";
-import type { PaddleOcrLine } from "./ocr/paddleOcr";
+import type { GameOcrLine } from "./imageTextRules";
 import type { UnityImage, UnityProject } from "./unityOffline";
 import { gameImageAlreadyTarget } from "./gameDisplayText";
 export { gameImageMatchesSource, gameImageAlreadyTarget, gameImageRegionLanguageFilter } from "./gameDisplayText";
@@ -20,7 +20,7 @@ export const IMAGE_PRESENCE_REVIEW_HINT = "可将「复筛方式」切换为「�
 export type ImageScreening = {
   rules?:number; strategy?: "staged"|"full"; model?: string; version: 1; sourceHash: string; source: string; target: string;
   state: "candidate" | "no-text" | "review" | "not-needed" | "failed";
-  recognition?:{profile:string;lines:PaddleOcrLine[];detectedBoxes:number};
+  recognition?:{profile:string;lines:GameOcrLine[];detectedBoxes:number};
   boxes: number; reason: string;
   refineKey?: string; refineFailed?: boolean;
   manualGroup?: boolean;
@@ -40,7 +40,7 @@ export type ImagePresence = { textProbability: number };
 export function imagePresenceThresholds(threshold: number) {
   return { text: Math.max(50, threshold), noText: Math.min(50, 100 - threshold) };
 }
-type Recognition = { profile?:string;lines:PaddleOcrLine[];detectedBoxes:number; presence?: ImagePresence };
+type Recognition = { profile?:string;lines:GameOcrLine[];detectedBoxes:number; presence?: ImagePresence };
 const language=(value:string)=>value.trim().toLowerCase().replace(/_/g,"-");
 
 export function classifyImageText(result:Recognition,options:Options):Pick<ImageScreening,"state"|"reason"> {
@@ -49,7 +49,8 @@ export function classifyImageText(result:Recognition,options:Options):Pick<Image
   if(!text)return {state:"review",reason:"检测到区域，但未识别出文字"};
   if(!/\p{L}/u.test(text))return {state:"not-needed",reason:"仅数字或符号"};
   const threshold = options.confidenceThreshold ?? 50;
-  const confident=result.lines.filter(line=>line.confidence>=threshold&&/\p{L}/u.test(line.text)).map(line=>line.text).join(" ");
+  const confident=result.lines.filter(line=>line.confidence!==null&&line.confidence>=threshold&&/\p{L}/u.test(line.text)).map(line=>line.text).join(" ");
+  if(!confident&&result.lines.some(line=>line.confidence===null))return {state:"review",reason:"模型未提供置信度，请核对原文与定位"};
   if(!confident)return {state:"review",reason:`文字置信度低于 ${threshold}%`};
   const source=language(options.source),target=language(options.target),src=source.split("-")[0],dst=target.split("-")[0];
   if(src!=="auto"&&source===target)return {state:"not-needed",reason:"源语言与目标语言相同"};
@@ -97,6 +98,7 @@ export function skipGameImageOutsideSource(image: UnityImage, matches: (text: st
   const screening = image.screening;
   if (!screening || !image.ocrCompleted || image.renderedKind === "imported" || (!source && !skipTarget)) return image;
   const recognized = image.regions.filter(region => region.text.trim());
+  if (recognized.some(region => region.confidence === null && !region.manualSelected && !region.ocrConfirmed)) return image;
   if (!recognized.length || recognized.some(region => matches(region.text) &&
       (!skipTarget || !gameImageAlreadyTarget(region.text, skipTarget)))) return image;
   return { ...image, selected: false, error: "", screening: { ...screening, sourceSkip: source || skipTarget } };

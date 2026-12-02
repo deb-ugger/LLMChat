@@ -1,6 +1,6 @@
 import { measureGameWork } from "./gameModelPerformance";
 import { ImageRecognitionCache } from "./imageRecognitionCache";
-import {applyImageTextRules, usesUnityImageTextEvidence} from "./imageTextRules";
+import {applyImageTextRules, usesUnityImageTextEvidence, type GameOcrLine} from "./imageTextRules";
 import type { OcrMode } from "./api";
 import type { UnityImage, UnityImageRegion, UnityProject, UnityProgress } from "./unityOffline";
 import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
@@ -32,9 +32,9 @@ async function png(canvas: HTMLCanvasElement) {
   return blob;
 }
 
-function localOcrReadingOrder(lines: PaddleOcrLine[]) {
+function localOcrReadingOrder<T extends GameOcrLine>(lines: T[]) {
   const ordered = [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-  const verticalCjk = (line: PaddleOcrLine) => line.y1 - line.y0 >= 1.4 * (line.x1 - line.x0) &&
+  const verticalCjk = (line: GameOcrLine) => line.y1 - line.y0 >= 1.4 * (line.x1 - line.x0) &&
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(line.text);
   for (let start = 0; start < ordered.length;) {
     const first = ordered[start];
@@ -53,8 +53,8 @@ function localOcrReadingOrder(lines: PaddleOcrLine[]) {
   return ordered;
 }
 
-export function mergeUnityOcrLines(lines: PaddleOcrLine[]): PaddleOcrLine[] {
-  const blocks: { box: PaddleOcrLine; tail: PaddleOcrLine }[] = [];
+export function mergeUnityOcrLines<T extends GameOcrLine>(lines: T[]): T[] {
+  const blocks: { box: T; tail: T }[] = [];
   const token = (text: string) => /^[\d\s.,%+\-/:０-９]+$/u.test(text);
   for (const line of localOcrReadingOrder(lines)) {
     const height = Math.max(1, line.y1 - line.y0); let match = -1, distance = Infinity;
@@ -69,7 +69,9 @@ export function mergeUnityOcrLines(lines: PaddleOcrLine[]): PaddleOcrLine[] {
     if (match < 0) { blocks.push({ box: { ...line }, tail: line }); continue; }
     const block = blocks[match], cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
     const separator = cjk.test([...block.box.text.trim()].at(-1) || "") && cjk.test([...line.text.trim()][0] || "") ? "" : " ";
-    block.box = { text: block.box.text.trim() + separator + line.text.trim(), confidence: Math.min(block.box.confidence, line.confidence), x0: Math.min(block.box.x0, line.x0), y0: Math.min(block.box.y0, line.y0), x1: Math.max(block.box.x1, line.x1), y1: Math.max(block.box.y1, line.y1) }; block.tail = line;
+    block.box = { ...block.box, text: block.box.text.trim() + separator + line.text.trim(),
+      confidence: block.box.confidence === null || line.confidence === null ? null : Math.min(block.box.confidence, line.confidence),
+      x0: Math.min(block.box.x0, line.x0), y0: Math.min(block.box.y0, line.y0), x1: Math.max(block.box.x1, line.x1), y1: Math.max(block.box.y1, line.y1) }; block.tail = line;
   }
   return blocks.map(block => block.box);
 }
@@ -91,7 +93,7 @@ export async function maskUnityImageRegions(source: Blob, translated: Blob, regi
   } finally { original.close(); rendered?.close(); }
 }
 const mangaCache=new ImageRecognitionCache<PaddleOcrLine[]>();
-async function readMangaRegion(manga: LocalMangaOcr, bitmap: ImageBitmap, box: PaddleOcrLine, padding = 0) {
+async function readMangaRegion(manga: LocalMangaOcr, bitmap: ImageBitmap, box: GameOcrLine, padding = 0) {
   const x = Math.max(0, box.x0 - padding), y = Math.max(0, box.y0 - padding);
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.min(bitmap.width - x, Math.ceil(box.x1 - x + padding)));
@@ -102,7 +104,7 @@ async function readMangaRegion(manga: LocalMangaOcr, bitmap: ImageBitmap, box: P
   return manga.recognize(await createImageBitmap(canvas));
 }
 
-function isVerticalJapaneseRegion(box: PaddleOcrLine) {
+function isVerticalJapaneseRegion(box: GameOcrLine) {
   return box.y1 - box.y0 >= 1.4 * Math.max(1, box.x1 - box.x0) &&
     /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(box.text) && !/[\p{Script=Latin}\p{N}]/u.test(box.text);
 }
@@ -131,7 +133,7 @@ export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"
       });
     },
     async recognizeVision(blob: Blob, stage: (value: string) => void, signal: AbortSignal,
-      vision: (fallback: (blob: Blob) => Promise<PaddleOcrLine[]>) => Promise<PaddleOcrLine[]>, onRereadError: (message: string) => void) {
+      vision: (fallback: (blob: Blob) => Promise<PaddleOcrLine[]>) => Promise<GameOcrLine[]>, onRereadError: (message: string) => void) {
       let usedLocal = false;
       const lines = await vision(async source => {
         usedLocal = true;
@@ -257,7 +259,7 @@ export async function translateCurrentUnityImage(image:UnityImage,signal:AbortSi
 }
 export type UnityImageServices = ImageSemanticReview & {
   trackReview?: boolean;
-  cachedRecognition?: (image: UnityImage) => PaddleOcrLine[] | undefined;
+  cachedRecognition?: (image: UnityImage) => GameOcrLine[] | undefined;
   recognitionGroup?: (image: UnityImage) => string;
   timingScope?: string;
   concurrency?: number;
@@ -271,7 +273,7 @@ export type UnityImageServices = ImageSemanticReview & {
   targetLanguage?: string;
   onTranslationFailures?: (count: number, details: string) => void;
   read: (image: UnityImage) => Promise<Blob>;
-  recognize: (source: Blob, stage: (value: string) => void, worker?:number,image?:UnityImage) => Promise<PaddleOcrLine[]>;
+  recognize: (source: Blob, stage: (value: string) => void, worker?:number,image?:UnityImage) => Promise<GameOcrLine[]>;
   translate: (text: string) => Promise<string>;
   render: (source: Blob, regions: UnityImageRegion[], image: UnityImage) => Promise<Blob>;
   write: (project: UnityProject, image: UnityImage, blob: Blob) => Promise<{ path: string; hash: string }>;
@@ -290,8 +292,10 @@ export function unityImageResultGroup(image: UnityImage) {
   if (image.screening?.sourceSkip || image.screening?.state === "not-needed") return "excluded";
   if (image.screening?.state === "no-text") return "empty";
   if (image.renderedKind === "imported" && image.renderedFile) return "text";
-  if(image.screening?.state==="candidate"&&!image.ocrCompleted)return "candidate";
   if(image.screening?.state==="failed")return "failed";
+  if (image.ocrCompleted && image.regions.some(region => region.confidence === null))
+    return image.regions.some(region => region.selected && (region.manualSelected || region.ocrConfirmed)) ? "text" : "manual-review";
+  if(image.screening?.state==="candidate"&&!image.ocrCompleted)return "candidate";
   if (image.screening?.state === "review" && image.ocrCompleted && !image.screening.manualGroup && !hasRecognizedLetters(image))
     return "empty";
   if (image.screening?.state === "review") return !image.screening.manualGroup &&
@@ -394,7 +398,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   let completed = 0;
   const samples=[{time:performance.now(),completed}];
   const report = (detail: string) => {if(completed!==samples[samples.length-1].completed){samples.push({time:performance.now(),completed});if(samples.length>64)samples.shift();}const first=samples[0],last=samples[samples.length-1],rate=(last.completed-first.completed)/(last.time-first.time);const etaMs=completed===images.length?0:samples.length>=3&&rate>0?(images.length-completed)/rate:undefined;progress({ completed, total: images.length, detail,etaMs });};
-  const runImage=async(image:UnityImage,worker=0,prefetch?:Promise<{blob?:Blob;error?:unknown}>,cached?:PaddleOcrLine[])=>{
+  const runImage=async(image:UnityImage,worker=0,prefetch?:Promise<{blob?:Blob;error?:unknown}>,cached?:GameOcrLine[])=>{
     signal.throwIfAborted();
     const publish = async () => services.persist(next, image);
     try {
@@ -424,18 +428,19 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       let source:Blob|undefined;if(!image.ocrCompleted && !cached)source=await(async()=>{if(!prefetch)return services.read(image);const value=await prefetch;if(value.error)throw value.error;return value.blob!;})();signal.throwIfAborted();
       if (!image.ocrCompleted) {
         const lines = cached ?? await services.recognize(source!, stage => report(`${image.name} · ${stage}`),worker,image); signal.throwIfAborted();
-        image.regions = lines.filter(line => line.text.trim()).map(line => ({ ...line, translation: "", error: "", selected: line.confidence >= confidenceThreshold }));
+        image.regions = lines.filter(line => line.text.trim()).map(line => ({ ...line, translation: "", error: "",
+          selected: line.confidence !== null && line.confidence >= confidenceThreshold }));
         image.regions = measureGameWork(services.timingScope, "processingMs", () => unityImageTranslationRegions(image.regions, confidenceThreshold, image));
         image.ocrCompleted = true;
         image.error = "";
         if (image.screening) {
           const screening = image.screening;
           const candidate = image.regions.some(region => region.selected);
-          const hasLetters = hasRecognizedLetters(image);
+          const needsReview = hasRecognizedLetters(image) || image.regions.some(region => region.confidence === null);
           image.screening = { ...screening, reviewSelected: false,
             beforeRecognition: screening.beforeRecognition ?? { state: screening.state, reason: screening.reason },
-            state: candidate ? "candidate" : hasLetters ? "review" : "no-text",
-            reason: candidate ? "正式识别完成" : hasLetters ? "识别结果需复核" : "未识别出可翻译文字" };
+            state: candidate ? "candidate" : needsReview ? "review" : "no-text",
+            reason: candidate ? "正式识别完成" : needsReview ? "识别结果需复核" : "未识别出可翻译文字" };
         }
         if (mode !== "recognize") await publish();
       }
@@ -485,10 +490,11 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       const failedRegions = selectedRegions.filter(region => region.error && (mode !== "translate-only" || region.error !== imageSemanticReviewPending));
       if (failedRegions.length) throw new Error(`${failedRegions.length} 个文字区域翻译失败，已保留成功译文和失败详情`);
       if (!selectedRegions.length) {
-        image.completed = true; image.noTranslationNeeded = true; image.renderedTarget = target;
+        const pendingReview = image.regions.some(region => region.confidence === null && !region.manualSelected && !region.ocrConfirmed);
+        image.completed = !pendingReview; image.noTranslationNeeded = !pendingReview; image.renderedTarget = target;
         image.selected = false; image.selectionManual = false;
         image.renderedFile = ""; image.renderedHash = ""; image.renderedInput = undefined; image.error = "";
-        completed++; await publish(); report(`无需生成译图：${image.name}`); return;
+        completed++; await publish(); report(`${pendingReview ? "未评分文字待人工确认" : "无需生成译图"}：${image.name}`); return;
       }
       if (mode === "translate-only") {
         if (previousRender !== JSON.stringify(imageRegionRenderInputs(image.regions))) image.completed = false;
@@ -548,6 +554,8 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     report(`已处理 ${images.length} 张图片，${failed.length} 张未完成，失败详情已保存`);
     const details = failed.map(image => {
       const regions = mode === "recognize" ? [] : image.regions.flatMap((region, index) => {
+        if (region.confidence === null && !region.manualSelected && !region.ocrConfirmed)
+          return [`  区域 ${index + 1}：模型未提供置信度，请核对原文与定位后勾选`];
         if (!selectedForTranslation(region)) return [];
         const reason = region.error || (!region.translation.trim() ? "未返回该区域的译文，可重新翻译"
           : !matchesTarget(region.translationTarget) ? `译文目标语言不匹配：${region.translationTarget}，需要 ${target}`

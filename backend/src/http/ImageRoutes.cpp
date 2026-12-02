@@ -117,6 +117,17 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                 else request.options["response_format"] = {{"type","json_schema"},
                     {"json_schema", {{"name",name},{"strict",true},{"schema",std::move(schema)}}}};
             };
+            const auto ocrProtocol = body.value("imageOcrProtocol", "");
+            const bool hunyuanOcr = ocrProtocol == "hunyuan-1.5";
+            if (!ocrProtocol.empty()) {
+                auto normalizedModel = request.model;
+                std::transform(normalizedModel.begin(), normalizedModel.end(), normalizedModel.begin(),
+                    [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+                if (!hunyuanOcr || !llamaReview || normalizedModel.find("hunyuanocr-1.5") == std::string::npos ||
+                    body.value("gameModelRole", "") != "recognize" || image.empty() || imageClassification ||
+                    !body.value("imageOcr", false) || body.value("groupedImageOcr", false))
+                    throw std::runtime_error("HunyuanOCR 协议仅支持本机 llama.cpp 识字与定位");
+            }
             if (textReview && (request.nativeOllama || llamaReview) && image.empty()) {
                 if (request.nativeOllama && qwenReviewThinking)
                     request.options["reasoning_effort"] = "none";
@@ -171,7 +182,15 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     })schema");
                 }
             }
-            if ((request.nativeOllama || llamaReview) && !imageClassification && !image.empty() && body.value("groupedImageOcr", false)) {
+            if (hunyuanOcr) {
+                request.options["temperature"] = 0;
+                setReviewFormat("hunyuan_image_ocr", json::parse(R"schema({
+                    "type":"array","items":{"type":"object","required":["box","text"],"additionalProperties":false,
+                        "properties":{"box":{"type":"array","minItems":4,"maxItems":4,
+                            "items":{"type":"number","minimum":0,"maximum":1000}},
+                            "text":{"type":"string","minLength":1}}}
+                })schema"));
+            } else if ((request.nativeOllama || llamaReview) && !imageClassification && !image.empty() && body.value("groupedImageOcr", false)) {
                 request.options["temperature"] = 0;
                 setReviewFormat("game_grouped_ocr", json::parse(R"schema({
                     "type":"object","required":["regions"],"additionalProperties":false,
@@ -205,6 +224,7 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                 if (image.rfind("data:image/png;base64,", 0) != 0 || image.size() > 20000000) throw std::runtime_error("图片输入须为不超过 20 MB 的 PNG 数据");
                 content.push_back(json{{"type","image_url"},{"image_url",json{{"url",image}}}});
             }
+            if (hunyuanOcr) std::swap(content.front(), content.back());
             request.messages = json::array({json{{"role","user"},{"content",textScreening ? json(prompt) : content}}});
             const auto task = translationTasks.begin(id);
             if (!task) { res.status = 429; res.set_content(errorJson("在线任务较多，请稍后重试").dump(), "application/json"); return; }

@@ -10,6 +10,9 @@ import { decodeGameOcrSheet, gameOcrMissingTile, isGameLogoName, prepareGameOcrS
 import { correctGameLogoText, gameImageNameHint, gameLetteringCandidate, type ImageNameMemory } from "./gameImageNames";
 import { TRANSLATION_PROMPT_LEAK, unityTranslationProblem, unityTranslationTokens } from "./unityTokens";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
+import type { GameOcrLine } from "./imageTextRules";
+import { hunyuanOcrPrompt, isLocalHunyuanOcr, parseHunyuanOcrRegions } from "./gameHunyuanOcr";
+import { loadLocalModelProfiles } from "./modelPresets";
 import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import type { UnityImageRegion } from "./unityOffline";
 import { IMAGE_PRESENCE_CONFLICT, IMAGE_PRESENCE_REVIEW_HINT, type ImagePresence } from "./gameImageScreening";
@@ -119,7 +122,7 @@ export function parseGameImageRegions(value: unknown, width: number, height: num
 }
 
 // Join wrapped fields and clearly continuous CJK lines while keeping separate boxes intact.
-export function mergeGameImageFieldLines<T extends PaddleOcrLine>(lines: T[], compatible?: (first: T, next: T) => boolean): T[] {
+export function mergeGameImageFieldLines<T extends GameOcrLine>(lines: T[], compatible?: (first: T, next: T) => boolean): T[] {
   const fieldStart = /^[^：:\r\n。！？]{1,24}[:：]/u;
   const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
   const endsSentence = /[。！？!?…]$/u;
@@ -151,7 +154,8 @@ export function mergeGameImageFieldLines<T extends PaddleOcrLine>(lines: T[], co
     if (!match) { blocks.push({ box: line, tail: line }); continue; }
     const previous = match.box.text.trimEnd(), following = line.text.trimStart();
     const separator = cjk.test(previous.at(-1) || "") && (cjk.test(following[0] || "") || /^[，、。！？]/u.test(following)) ? "" : " ";
-    match.box = { ...match.box, text: previous + separator + following, confidence: Math.min(match.box.confidence, line.confidence),
+    match.box = { ...match.box, text: previous + separator + following,
+      confidence: match.box.confidence === null || line.confidence === null ? null : Math.min(match.box.confidence, line.confidence),
       x0: Math.min(match.box.x0, line.x0), y0: Math.min(match.box.y0, line.y0),
       x1: Math.max(match.box.x1, line.x1), y1: Math.max(match.box.y1, line.y1) };
     match.tail = line;
@@ -160,7 +164,9 @@ export function mergeGameImageFieldLines<T extends PaddleOcrLine>(lines: T[], co
 }
 
 /** Coordinates are normalized to 0–1000 so resized model input retains original pixel bounds. */
-export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal, scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection, variables?:GameImagePlacement & {source?:string;target?:string;names?:ImageNameMemory;imageOcrBudget?:GameOcrInputBudget}, report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<PaddleOcrLine[]> {
+export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal, scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection, variables?:GameImagePlacement & {source?:string;target?:string;names?:ImageNameMemory;imageOcrBudget?:GameOcrInputBudget}, report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<GameOcrLine[]> {
+  const hunyuan = isLocalHunyuanOcr(model, loadLocalModelProfiles()[model]);
+  if (hunyuan && scene !== "recognize") throw new Error("HunyuanOCR-1.5 仅用于识字与定位，请为筛选和复筛选择对应模型");
   const execution = gameModelExecution(selection, scene, model);
   const bitmap = await measureGameAsync(execution, "processingMs", () => createImageBitmap(blob));
   try {
@@ -170,6 +176,26 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     const prepared = scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
       useAdaptive ? prepareAdaptiveGameVisionOcrInput(bitmap) : prepareGameOcrCrop(bitmap)) : undefined;
     const adaptive = prepared && "mode" in prepared ? prepared : undefined;
+    if (hunyuan) {
+      const read = async (input?: typeof prepared) => {
+        const { canvas, crop } = input ?? measureGameWork(execution, "processingMs", () => prepareWholeGameOcrInput(bitmap));
+        const image = measureGameWork(execution, "processingMs", () => canvas.toDataURL("image/png"));
+        const value = await requestGameModelJson(settings, model, hunyuanOcrPrompt, signal, image, "game-images", report,
+          { selection, role: "recognize" });
+        signal.throwIfAborted();
+        return measureGameWork(execution, "processingMs", () => {
+          const lines = parseHunyuanOcrRegions(value, crop ? canvas.width : bitmap.width, crop ? canvas.height : bitmap.height);
+          return crop ? mapGameOcrCrop(lines, crop, canvas.width, canvas.height) : lines;
+        });
+      };
+      let lines = await read(prepared);
+      if (adaptive && lines.length < adaptive.minimumLines) {
+        report?.("动态输入识字结果不完整，改用原始预算核对", "info");
+        lines = await read();
+      }
+      report?.("HunyuanOCR 未提供置信度，识字结果已保留，请在待复核中核对", "info");
+      return lines;
+    }
     let emptyGroupCheckpoint: string | undefined;
     if (scene === "recognize" && !logo && (prepared?.crop && !adaptive || variables?.cleanBase) && variables?.assetName) {
       const started = performance.now();

@@ -977,7 +977,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           "recognize", promptState.selection, { source:picture.source, target:picture.target, assetName: image.name, cleanBase, names, imageOcrBudget }, logAction, fallback),
         message => logAction(message, "warning")) : await ocr.recognize(blob, stage);
       controller.signal.throwIfAborted();
-      editImage({ ...image, completed: false, ocrCompleted: true, renderedFile: "", renderedHash: "", error: "", regions: lines.filter(line => line.text.trim()).map(line => ({ ...line, translation: "", error: "", selected: line.confidence >= imageConfidenceThreshold })) });
+      editImage({ ...image, completed: false, ocrCompleted: true, renderedFile: "", renderedHash: "", error: "", regions: lines.filter(line => line.text.trim()).map(line => ({ ...line, translation: "", error: "", selected: line.confidence !== null && line.confidence >= imageConfidenceThreshold })) });
       setMessage("图片识别完成");
     } finally { controller.signal.removeEventListener("abort", cancel); await ocr.dispose(); imageEditorAbort.current = null; }
   });

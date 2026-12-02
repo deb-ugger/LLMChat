@@ -12,7 +12,8 @@ function sameImageData(left: unknown, right: unknown): boolean {
 
 export function reconcileImageEdit(value: UnityImage, previous: UnityImage, saved: UnityImage, threshold: number, fromEditor = true) {
   if (!fromEditor) return sameImageData(value, saved) ? saved : sameImageData(value, previous) ? previous : value;
-  const checked = (region: UnityImageRegion) => region.selected && (region.confidence >= threshold || !!region.manualSelected);
+  const checked = (region: UnityImageRegion) => region.selected && (region.confidence !== null && region.confidence >= threshold || !!region.manualSelected ||
+    region.confidence === null && !!region.ocrConfirmed);
   const regions = value.regions === saved.regions ? value.regions : value.regions.map((region, index) => {
     const original = saved.regions[index];
     if (original && checked(region) === checked(original) &&

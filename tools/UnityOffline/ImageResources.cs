@@ -22,7 +22,7 @@ public sealed class ImageRegion
     public string? TranslationTarget { get; set; }
     public string? TranslationInput { get; set; }
     public bool? TranslationManual { get; set; }
-    public double Confidence { get; set; }
+    public double? Confidence { get; set; } = 0;
     public double X0 { get; set; } public double Y0 { get; set; }
     public double X1 { get; set; } public double Y1 { get; set; }
     public bool Selected { get; set; } = true;

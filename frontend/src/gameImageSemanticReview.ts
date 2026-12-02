@@ -11,7 +11,7 @@ export function needsImageSemanticReview(region: UnityImageRegion, model: string
   const previous = region.beforeReview;
   if (previous?.reviewedSource === region.text && previous.reviewedTranslation === region.translation &&
       previous.reviewedTarget === target && previous.reviewedModel === model && previous.reviewedPrompt === prompt) return false;
-  return region.confidence < 85 || [...region.text.trim()].length >= 8 ||
+  return region.confidence === null || region.confidence < 85 || [...region.text.trim()].length >= 8 ||
     /\d|攻撃|防御|回復|増|減|上昇|下降|禁止|無効|有効|不可|必須|消費|獲得|attack|guard|defen[cs]e|increase|decrease|not\b|damage|\b(?:save|load|cancel|equip|sell|buy|enable|disable|heal|yes|no|on|off)\b/i.test(region.text);
 }
 

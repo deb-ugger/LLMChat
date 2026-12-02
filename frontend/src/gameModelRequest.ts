@@ -5,6 +5,7 @@ import { API_BASE, type Settings } from "./api";
 import { resolveFeatureLlm, loadLocalModelProfiles } from "./modelPresets";
 import { ollamaRequestContext } from "./ollamaContext";
 import { isLlamaCppProfile } from "./gameLlamaReview";
+import { isLocalHunyuanOcr } from "./gameHunyuanOcr";
 
 export async function prepareMosaicReviewModel(settings: Settings, model: string, lanes: number, signal: AbortSignal, report: OllamaOutput) {
   if (lanes <= 2 || !loadLocalModelProfiles()[model]) return;
@@ -20,6 +21,9 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
   const profile = profiles[model];
   const localModel = !!profile;
   const llamaCpp = isLlamaCppProfile(model, profile);
+  const hunyuanOcr = isLocalHunyuanOcr(model, profile);
+  if (hunyuanOcr && (endpoint !== "game-images" || execution?.role !== "recognize" || !image || execution.groupedImageOcr))
+    throw new Error("HunyuanOCR-1.5 仅用于图片识字与定位，请为其他步骤选择对应模型");
   const result = await withGameOllama({ ...connection, localModel }, signal, report, () => runModelRequest({ ...connection, localModel }, signal, async signal => {
     const taskId = crypto.randomUUID();
     const cancel = () => { void fetch(`${API_BASE}/api/translate/cancel`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId})}).catch(() => {}); };
@@ -33,6 +37,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
           imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,
           imageClassification: execution?.imageClassification === true,
           groupedImageOcr: execution?.groupedImageOcr === true,
+          ...(hunyuanOcr && { imageOcrProtocol: "hunyuan-1.5" }),
           imageLayout: execution?.role === "layout",
           imageOcr: !!image && !execution?.imageClassification && (execution?.role === "recognize" || execution?.role === "screen" || execution?.role === "refine"),
           ollamaNative: gameOllamaNative({ ...connection, localModel }), ...(localModel && !llamaCpp ? ollamaRequestContext(connection.apiUrl) : {}),
