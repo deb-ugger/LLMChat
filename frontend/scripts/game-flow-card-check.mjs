@@ -30,6 +30,15 @@ const base = { title: "复筛打码图片", state: "running", groupedParameters:
 const render = patch => renderToStaticMarkup(createElement(GameFlowCard, { ...base, ...patch }));
 const failures = [];
 const check = (condition, message) => { if (!condition) failures.push(message); };
+for (const expanded of [false, true]) {
+  const notice = "筛选配置已修改，下次运行使用新配置。";
+  const html = render({ state: "done", headerSummary: "按语言规则筛选", configurationNotice: notice,
+    disclosure: { expanded, toggle() {} } });
+  check(html.includes(notice), "configuration notice renders its complete text");
+  check(!html.split("</header>")[0].includes(notice), "notice does not compete with header actions");
+  check(html.indexOf(notice) < html.indexOf('<div id='), "notice stays visible outside collapsed details");
+  check(html.split("按语言规则筛选").length === 2, "the summary is rendered once");
+}
 const active = html => html.match(/game-flow-fold-lane is-active[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "";
 check(active(render({})).includes(second), "waiting refinement must show the current model, not the sample filename");
 check(active(render({})).includes("200.0"), "the current model retains its pure-generation rate");
@@ -100,14 +109,17 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
         const [options,setOptions]=useState({expanded:false,model:second,width:600,single:false,unknown:false,state:'running',phase:'run'});
         window.setCard=patch=>setOptions(value=>({...value,...patch}));
         const models=options.single?{second:meter(second)}:{first:meter(first),second:meter(second)};
-        return <div style={{width:options.width,maxWidth:'100%'}}><GameFlowCard title="复筛打码图片" state={options.state}
-          label="正在处理" current groupedParameters elapsed="00:02:00" stepMeasurement={{elapsedMs:10000,models}}
+        return <div style={{width:options.width,maxWidth:'100%'}}><GameFlowCard title={options.noticeTitle || "复筛打码图片"} state={options.state}
+          label={options.notice ? "已完成" : "正在处理"} current groupedParameters elapsed="00:02:00" stepMeasurement={{elapsedMs:10000,models}}
+          headerSummary={options.notice ? '按语言规则筛选' : undefined}
+          configurationNotice={options.notice ? options.noticeText : undefined}
           disclosure={{expanded:options.expanded,toggle:()=>setOptions(value=>({...value,expanded:!value.expanded}))}}
-          progress={{phase:options.phase,prepared:options.phase==='prepare'?407:663,sample:file,current:options.unknown?undefined:18,total:options.unknown?undefined:663,remainingMs:60000,configuration:{current:1,total:1}}}
+          progress={options.notice ? undefined : {phase:options.phase,prepared:options.phase==='prepare'?407:663,sample:file,current:options.unknown?undefined:18,total:options.unknown?undefined:663,remainingMs:60000,configuration:{current:1,total:1}}}
           foldedSummary={{models:Object.values(models).map(value=>value.model)}}
           statusLine={options.phase==='prepare'?'扫描复筛候选区域…':options.model+' · '+file+' · 合并复核 · 3 个候选 · 等待模型返回'}
           performance={<table aria-label="模型性能"><tbody><tr><td>模型性能</td></tr></tbody></table>}
-          actions={<button type="button" className="unity-btn">中止</button>} />
+          actions={options.notice ? <><button type="button" className="unity-btn">重新筛选</button><button type="button" className="unity-btn">清理</button></>
+            : <button type="button" className="unity-btn">中止</button>} />
         </div>;
       }
       createRoot(document.getElementById('root')).render(<Fixture/>);
@@ -173,6 +185,32 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
     await page.evaluate(() => window.setCard({ expanded: false, unknown: true }));
     await page.locator(".game-flow-fold-bar .is-indeterminate").waitFor({ state: "visible" });
     check(await page.locator(".game-flow-fold-bar .is-indeterminate").count() === 1, "unknown totals retain indeterminate progress");
+    for (const theme of ["light", "ink"]) for (const width of [320, 650]) for (const expanded of [false, true]) {
+      const noticeText = "筛选配置已修改，下次运行使用新配置。";
+      await page.evaluate(({ theme, width, expanded, noticeText }) => {
+        document.documentElement.dataset.theme = theme;
+        window.setCard({ notice: true, noticeTitle: "筛选文本", noticeText, state: "done", width, expanded });
+      }, { theme, width, expanded, noticeText });
+      await page.waitForTimeout(60);
+      const note = page.locator(".game-flow-configuration-note-text");
+      check(await note.isVisible() && await note.textContent() === noticeText, `notice text visible: ${theme}, ${width}px, expanded=${expanded}`);
+      const geometry = await page.locator(".game-flow-configuration-row").evaluate(row => {
+        const card = row.closest("article"), note = row.querySelector(".game-flow-configuration-note");
+        return { overflow: card.scrollWidth - card.clientWidth, clipped: note.scrollWidth - note.clientWidth,
+          rowTop: row.getBoundingClientRect().top, headerBottom: card.querySelector("header").getBoundingClientRect().bottom };
+      });
+      check(geometry.overflow <= 1 && geometry.clipped <= 1 && geometry.rowTop >= geometry.headerBottom,
+        `notice wraps below header without clipping: ${theme}, ${width}px, expanded=${expanded}`);
+    }
+    if (process.env.GAME_FLOW_NOTICE_SCREENSHOT) {
+      await page.evaluate(() => {
+        document.documentElement.dataset.theme = "light";
+        window.setCard({ width: 650, expanded: false, notice: true, state: "done" });
+      });
+      await page.waitForTimeout(60);
+      await page.locator("article").screenshot({ path: process.env.GAME_FLOW_NOTICE_SCREENSHOT });
+    }
+    await page.evaluate(() => window.setCard({ notice: false, state: "running" }));
     check(errors.length === 0, "browser has no runtime errors: " + errors.join(", "));
     if (process.env.GAME_FLOW_SCREENSHOT) {
       await page.evaluate(() => window.setCard({ unknown: false, model: "qwen3.5:4b" }));

@@ -4780,15 +4780,31 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
   }
 }
 
-.game-flow-configuration-note {
-  --workflow-tone-alert: #b8790a;
-  display: inline-flex;
-  flex: none;
+.game-flow-configuration-row {
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-block-start: 10px;
+}
+.game-flow-configuration-row > .game-flow-header-summary {
+  flex: 0 1 auto;
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.game-flow-configuration-note {
+  --workflow-tone-alert: #966008;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: flex-start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   gap: 5px;
   box-sizing: border-box;
   padding: 3px 7px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   border: 1px solid color-mix(in srgb, var(--workflow-tone-alert) 30%, transparent);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--workflow-tone-alert) 8%, transparent);
@@ -4796,13 +4812,7 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
   font-size: var(--fs-caption);
   line-height: 1.5;
 }
-.game-flow-configuration-note svg { flex: none; inline-size: 14px; block-size: 14px; }
-.game-flow-head.is-collapsible > .game-flow-configuration-note { pointer-events: auto; }
-.game-flow-configuration-note:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-@container game-flow-card (width < 560px) {
-  .game-flow-configuration-note-text { display: none; }
-  .game-flow-configuration-note { padding: 4px; }
-}
+.game-flow-configuration-note svg { flex: none; inline-size: 14px; block-size: 14px; margin-block-start: 2px; }
 :root[data-theme="ink"] .game-flow-configuration-note { --workflow-tone-alert: #f0b23c; }
 
 .game-action-confirm.game-test-apply-confirm { inline-size: min(520px, calc(100vw - 32px)); padding: 24px; }
