@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,8 +11,12 @@ import { parseArgs, promisify } from "node:util";
 // The script generates a synthetic RPG Maker MZ game and saves all output under tmp/.
 // node scripts/formal-deployment-e2e.mjs --check-fixture
 // node scripts/formal-deployment-e2e.mjs --app dist-portable --frontend frontend/dist
+// node scripts/formal-deployment-e2e.mjs --api-regression --check-fixture
+// node scripts/formal-deployment-e2e.mjs --api-regression --app dist-portable --frontend frontend/dist
+// Add --candidate-fixture <cross-module-evidence-directory> to reuse a verified translated PNG.
 const { values: args } = parseArgs({ options: {
   app: { type: "string" }, frontend: { type: "string" }, "check-fixture": { type: "boolean" },
+  "api-regression": { type: "boolean" }, "candidate-fixture": { type: "string" },
 } });
 const repo = path.resolve(import.meta.dirname, "..");
 const target = "deployment.workflow";
@@ -21,6 +25,43 @@ const execute = promisify(execFile);
 const readJson = file => JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const writeJson = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2));
+
+function packageFixture(directory) {
+  let original, candidate, provenance;
+  if (directory) {
+    const fixtureRoot = realpathSync(path.resolve(directory));
+    const evidence = readJson(path.join(fixtureRoot, "acceptance.json"));
+    const packageDir = path.join(fixtureRoot, "packages", path.win32.basename(evidence.checked.packageDir));
+    const manifest = readJson(path.join(packageDir, "manifest.json"));
+    const row = manifest.files.find(file => file.kind === "translated");
+    assert.ok(row, "The fixture must contain a verified translated PNG");
+    const receipt = evidence.checked.receiptState.receipt.files.find(file => file.relativePath === row.relativePath);
+    assert.ok(receipt?.state === "applied");
+    const withinPackage = relative => {
+      const filename = path.resolve(packageDir, relative);
+      const inside = path.relative(packageDir, filename);
+      assert.ok(inside && !inside.startsWith("..") && !path.isAbsolute(inside), relative);
+      return filename;
+    };
+    original = readFileSync(withinPackage(receipt.backupPath));
+    candidate = readFileSync(withinPackage(path.join("payload", row.relativePath)));
+    assert.equal(sha(original), row.original.sha256);
+    assert.equal(sha(original), receipt.before.sha256);
+    assert.equal(sha(candidate), row.sha256);
+    assert.equal(sha(candidate), receipt.after.sha256);
+    provenance = { kind: "verified-historical-translation", packageId: evidence.checked.receiptState.receipt.packageId,
+      relativePath: row.relativePath };
+  } else {
+    original = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAYAAAB3AH1ZAAAAKElEQVR4nO3OMQEAAAiEQLR/3N81xi9QgJskR7FtzgUIECBAgAABAA+W3QP7ttDswwAAAABJRU5ErkJggg==", "base64");
+    candidate = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAYAAAB3AH1ZAAAAKUlEQVR4nGOs2HLpP8MAAqaBtHzUAaMOGHXAqANGHTDqgFEHMDAwMAAAmfYDHcRW00UAAAAASUVORK5CYII=", "base64");
+    provenance = { kind: "synthetic-imported-candidate" };
+  }
+  for (const png of [original, candidate]) assert.equal(png.subarray(0, 16).toString("hex"), "89504e470d0a1a0a0000000d49484452");
+  assert.equal(original.readUInt32BE(16), candidate.readUInt32BE(16));
+  assert.equal(original.readUInt32BE(20), candidate.readUInt32BE(20));
+  assert.notEqual(sha(original), sha(candidate));
+  return { original, candidate, provenance, relativePath: "img/pictures/api-menu.png" };
+}
 
 function createFixture() {
   const text = {
@@ -75,6 +116,11 @@ function checkFixture(fixture) {
     assert.ok(translation && translation !== source, source);
     assert.deepEqual(source.match(controls), translation.match(controls), source);
   }
+  if (fixture.image) {
+    assert.deepEqual(fixture.files[fixture.image.relativePath], fixture.image.original);
+    console.log("PASS package input " + JSON.stringify({ ...fixture.image.provenance,
+      originalSha256: sha(fixture.image.original), candidateSha256: sha(fixture.image.candidate) }));
+  }
 }
 
 async function waitFor(read, message, timeout = 30_000) {
@@ -98,21 +144,51 @@ async function freePort() {
 
 // Runs before the app mounts. Only deployment's inspect/apply requests can be
 // interrupted, and all real backend requests use the isolated loopback port.
-function bootstrap({ backend, config }) {
+function bootstrap({ backend, config, reportPath, packageDirectory }) {
   if (!localStorage.getItem("llmchat-formal-e2e-configured")) {
     for (const [key, value] of Object.entries(config)) localStorage.setItem(key, JSON.stringify(value));
     localStorage.setItem("llmchat-formal-e2e-configured", "1");
   }
   const nativeFetch = window.fetch.bind(window);
   const control = () => nativeFetch("./e2e-control.json?t=" + Date.now()).then(response => response.json());
+  const probe = JSON.parse(localStorage.getItem("llmchat-formal-e2e-probe") || '{"requests":{},"operations":[],"inferenceRequests":0}');
+  const saveProbe = () => localStorage.setItem("llmchat-formal-e2e-probe", JSON.stringify(probe));
+  if (reportPath) {
+    const nativeInvoke = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
+    window.__TAURI_INTERNALS__.invoke = (command, input, ...rest) => {
+      if (command === "plugin:dialog|open" && input?.options?.directory && input.options.title === "选择成品包输出目录") {
+        probe.directorySelections = (probe.directorySelections || 0) + 1;
+        saveProbe();
+        return Promise.resolve(packageDirectory);
+      }
+      return nativeInvoke(command, input, ...rest);
+    };
+  }
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     if (url.hostname === "127.0.0.1" && url.port === "17800") {
       url.port = new URL(backend).port;
       input = input instanceof Request ? new Request(url, input) : url;
     }
+    if (reportPath && url.origin === backend && /\/(?:game-images\/model|game-text\/model|translate|chat)(?:\/|$)/u.test(url.pathname)) {
+      probe.inferenceRequests++;
+      saveProbe();
+      throw new Error("API regression requested unexpected model inference");
+    }
+    const tracked = reportPath && url.origin === backend && init?.method === "POST" &&
+      ["/api/json-embedding/start", "/api/game-image-exports/generate", "/api/game-image-exports/apply"].includes(url.pathname);
+    const action = url.pathname === "/api/json-embedding/start" && typeof init?.body === "string" ? JSON.parse(init.body).action : undefined;
+    const key = action || url.pathname;
+    if (tracked) {
+      probe.requests[key] = (probe.requests[key] || 0) + 1;
+      saveProbe();
+      const { fault } = await control();
+      if ((fault === "hold-package-generate" && url.pathname.endsWith("/generate")) ||
+          (fault === "hold-package-apply" && url.pathname.endsWith("/apply"))) {
+        while ((await control()).fault === fault) await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
     if (url.origin === backend && url.pathname === "/api/json-embedding/start" && typeof init?.body === "string") {
-      const { action } = JSON.parse(init.body);
       const { fault } = await control();
       if (fault === "pause" && action === "inspect") {
         while ((await control()).fault === "pause") await new Promise(resolve => setTimeout(resolve, 100));
@@ -120,19 +196,35 @@ function bootstrap({ backend, config }) {
       }
       if (fault === "fail" && action === "apply")
         return Response.json({ error: "E2E: apply failed" }, { status: 503 });
+      if (fault === "inspect-fail" && action === "inspect")
+        return Response.json({ error: "E2E: inspection failed" }, { status: 503 });
     }
-    return nativeFetch(input, init);
+    const response = await nativeFetch(input, init);
+    if (tracked && url.pathname.startsWith("/api/game-image-exports/")) {
+      const body = await response.clone().json();
+      if (body.operationId) { probe.operations.push({ path: url.pathname, operationId: body.operationId }); saveProbe(); }
+    }
+    return response;
   };
   setInterval(async () => {
-    const { close } = await control();
-    if (close) {
+    const command = await control();
+    if (command.close) {
       await window.__TAURI_INTERNALS__.invoke("finish_app_close");
       return;
     }
+    if (command.reload && sessionStorage.getItem("formal-e2e-reload") !== command.id) {
+      sessionStorage.setItem("formal-e2e-reload", command.id);
+      location.reload();
+      return;
+    }
+    if (command.reload) { probe.reloaded = command.id; saveProbe(); }
     const dialogs = [...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(node => node.getClientRects().length);
     const update = dialogs.flatMap(dialog => [...dialog.querySelectorAll("button")])
-      .find(button => !button.disabled && button.textContent.trim() === "继续更新");
+      .find(button => !button.disabled && ["继续更新", ...(reportPath ? ["应用成品包", "重新应用"] : [])].includes(button.textContent.trim()));
     update?.click();
+    if (reportPath) await window.__TAURI_INTERNALS__.invoke("write_file_bytes", {
+      path: reportPath, contents: Array.from(new TextEncoder().encode(JSON.stringify(probe))),
+    });
   }, 250);
 }
 
@@ -178,8 +270,10 @@ async function run(fixture) {
   writeJson(path.join(project, "workflow.json"), { sourcePath, textSkipped: false, imagesSkipped: true });
 
   const active = Object.fromEntries(["data", "projects", "ocr", "unity", "temp", "webview"].map(key => [key, path.join(app, key)]));
+  const packages = path.join(root, "packages");
   mkdirSync(active.data, { recursive: true });
   mkdirSync(active.temp);
+  mkdirSync(packages);
   for (const exe of executables) copyFileSync(path.join(sourceApp, exe), path.join(app, exe));
   writeJson(path.join(app, "storage-paths.json"), { active });
   writeFileSync(path.join(active.data, "config.ini"), `[General]\nport=${backendPort}\napiUrl=http://127.0.0.1:1/v1/chat/completions\napiKey=\nproxyMode=direct\n`);
@@ -192,13 +286,18 @@ async function run(fixture) {
       edges: [{ from: "scan", to: "text" }, { from: "text", to: "apply" }], disabled: ["scan", "image", "mosaic"],
     },
     ["llmchat-game-launch-after-apply:" + game]: false,
+    ["llmchat-game-image-export:" + game.replaceAll("\\", "/").toLowerCase()]: { outputDir: packages },
   };
-  writeFileSync(path.join(version, "e2e-bootstrap.js"), "(" + bootstrap.toString() + ")(" + JSON.stringify({ backend, config }) + ");");
+  const reportPath = args["api-regression"] ? path.join(root, "webview-probe.json") : undefined;
+  writeFileSync(path.join(version, "e2e-bootstrap.js"), "(" + bootstrap.toString() + ")(" +
+    JSON.stringify({ backend, config, reportPath, packageDirectory: packages }) + ");");
   writeFileSync(path.join(version, "index.html"), entry.replace(/<script\b[^>]*\btype="module"/, '<script src="./e2e-bootstrap.js"></script>$&'));
   const setControl = (value = {}) => {
     const controlPath = path.join(version, "e2e-control.json");
-    writeJson(controlPath + ".tmp", value);
+    const id = randomUUID();
+    writeJson(controlPath + ".tmp", { id, ...value });
     renameSync(controlPath + ".tmp", controlPath);
+    return id;
   };
 
   let child, exited;
@@ -207,11 +306,12 @@ async function run(fixture) {
     child = spawn(path.join(app, "llmchat.exe"), [], {
       cwd: app, windowsHide: true, stdio: "ignore", env: {
         ...process.env, LLMCHAT_FRONTEND_PREVIEW: preview,
-        APPDATA: path.join(root, "roaming"), LOCALAPPDATA: path.join(root, "local"), TEMP: active.temp, TMP: active.temp,
+        TEMP: active.temp, TMP: active.temp,
       },
     });
     exited = once(child, "exit");
     void exited.catch(() => {});
+    report.push({ kind: "desktop-start", pid: child.pid });
   }
 
   async function close() {
@@ -220,6 +320,7 @@ async function run(fixture) {
     const result = await Promise.race([exited, delay(15_000, null, { ref: false })]);
     assert.ok(result, "Isolated desktop did not close normally. PID " + child.pid);
     assert.equal(result[0], 0, "Isolated desktop exit code");
+    report.push({ kind: "desktop-closed", pid: child.pid, exitCode: result[0] });
   }
 
   async function cli(operation, fields = {}, expectedErrors = []) {
@@ -268,9 +369,170 @@ async function run(fixture) {
     report.push(run);
   }
 
+  async function apiRegression() {
+    const image = fixture.image;
+    const generateTarget = "package.generate", applyTarget = "package.apply";
+    report.push({ kind: "api-regression-input", ...image.provenance, originalSha256: sha(image.original),
+      candidateSha256: sha(image.candidate), injectedFaults: ["held inspection followed by pause", "HTTP inspection failure"],
+      directorySelection: "preview supplies the isolated package directory to the normal dialog callback" });
+    async function probe() {
+      return waitFor(async () => existsSync(reportPath) && readJson(reportPath), "WebView probe was not written");
+    }
+    async function count(key, expected) {
+      return waitFor(async () => (await probe()).requests[key] === expected, key + " request count did not reach " + expected);
+    }
+    async function once(operation, id, taskId) {
+      const fields = { scope, target: id, taskId, requestId: randomUUID() };
+      const first = await cli(operation, fields);
+      const repeated = await cli(operation, fields);
+      assert.equal(first.accepted, true);
+      assert.deepEqual(repeated, first, "idempotent request returned a different receipt");
+      report.push({ kind: "idempotent-operation", operation, ...fields });
+    }
+    async function archived(taskId, outcome, step) {
+      const run = await waitFor(async () => {
+        const result = await cli("results", { scope, taskId }, ["RESULT_NOT_ARCHIVED"]);
+        const matches = result?.runs.filter(row => row.status === outcome);
+        if (!matches?.length) return;
+        assert.equal(matches.length, 1, "same operation was archived more than once");
+        return matches[0];
+      }, "Missing " + step + " archive for " + taskId + "/" + outcome);
+      const expected = game + (step === "generateText" ? ":deployment:generateText" : ":package");
+      assert.equal(path.win32.normalize(run.scope).toLowerCase(), expected.toLowerCase());
+      assert.equal(run.step, step);
+      assert.equal(run.completed, outcome === "完成" ? 1 : 0);
+      assert.equal(run.failed, outcome === "失败" ? 1 : 0);
+      report.push(run);
+    }
+    async function http(endpoint, body, png = false) {
+      const response = await fetch(backend + endpoint, {
+        method: "POST", headers: { "Content-Type": png ? "image/png" : "application/json" },
+        body: png ? body : JSON.stringify(body),
+      });
+      const value = await response.json();
+      assert.ok(response.ok, endpoint + " " + JSON.stringify(value));
+      return value;
+    }
+
+    setControl({ fault: "pause" });
+    await once("start", manual);
+    const inspecting = await status(manual, "running", "pause");
+    assert.match(inspecting.taskId, /^[\da-f-]{36}$/i);
+    await count("inspect", 1);
+    await once("pause", manual, inspecting.taskId);
+    setControl();
+    assert.equal((await status(manual, "paused", "resume")).taskId, inspecting.taskId);
+    await archived(inspecting.taskId, "已暂停", "generateText");
+    assert.deepEqual(gameHashes(), originalHashes);
+    await once("resume", manual, inspecting.taskId);
+    assert.equal((await status(manual, "done", "start")).taskId, inspecting.taskId);
+    await archived(inspecting.taskId, "完成", "generateText");
+    await count("inspect", 2);
+    await count("embed", 1);
+    assert.deepEqual(gameHashes(), originalHashes);
+
+    setControl({ fault: "inspect-fail" });
+    await once("start", manual);
+    const failed = await status(manual, "failed", "resume");
+    assert.notEqual(failed.taskId, inspecting.taskId);
+    await archived(failed.taskId, "失败", "generateText");
+    await count("inspect", 3);
+    assert.equal((await probe()).requests.embed, 1, "failed inspection dispatched patch generation");
+    assert.deepEqual(gameHashes(), originalHashes);
+    setControl();
+    console.log("PASS manual inspect state, pause/resume, failure archive and request replay");
+
+    const project = await http("/api/game-images/scan", { gamePath: game });
+    assert.equal(project.images.length, 1);
+    const [source] = project.images;
+    const query = new URLSearchParams({ gamePath: game, id: source.id });
+    const rendered = await http("/api/game-images/render?" + query, image.candidate, true);
+    await http("/api/game-images/save", { gamePath: game, image: { ...source, selected: true, selectionManual: true,
+      ocrCompleted: true, completed: true, renderedKind: "imported", renderedTarget: "zh-CN", regions: [], error: "",
+      screening: { state: "candidate", sourceHash: source.sourceHash, manualGroup: true, reason: "API regression fixture" } } });
+    const confirmation = await http("/api/game-image-exports/confirm", { gamePath: game, imageId: source.id,
+      sourceHash: source.sourceHash, layer: "translation", renderedKind: "imported", targetLanguage: "zh-CN",
+      maskMode: "whole-image", boxes: [], candidateVersion: rendered.hash, pngSha256: sha(image.candidate) });
+    assert.equal(confirmation.state, "confirmed");
+    report.push({ kind: "fixture-candidate-confirmed", confirmationId: confirmation.confirmationId,
+      candidateVersion: rendered.hash, pngSha256: confirmation.pngSha256, importedForApiTest: true });
+    const reloadId = setControl({ reload: true });
+    await waitFor(async () => (await probe()).reloaded === reloadId, "Candidate fixture reload did not complete");
+    await ready();
+    await status(generateTarget, "ready", "start");
+    await archived(failed.taskId, "失败", "generateText");
+
+    setControl({ fault: "hold-package-generate" });
+    await once("start", generateTarget);
+    const generating = await status(generateTarget, "running");
+    assert.match(generating.taskId, /^[\da-f-]{36}$/i);
+    await count("/api/game-image-exports/generate", 1);
+    setControl();
+    assert.equal((await status(generateTarget, "done")).taskId, generating.taskId);
+    await archived(generating.taskId, "完成", "generate");
+    assert.deepEqual(gameHashes(), originalHashes, "package generation modified the game");
+    const directories = readdirSync(packages, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.endsWith(".llmchat-images"));
+    assert.equal(directories.length, 1, "idempotent start created more than one package");
+    const packageDir = path.join(packages, directories[0].name);
+    const manifest = readJson(path.join(packageDir, "manifest.json"));
+    assert.equal(manifest.files.length, 1);
+    const [file] = manifest.files;
+    assert.equal(file.relativePath, image.relativePath);
+    assert.equal(file.original.sha256, sha(image.original));
+    assert.equal(file.sha256, sha(image.candidate));
+    assert.equal(file.sourceImage.layers[0].confirmationId, confirmation.confirmationId);
+
+    await close();
+    start();
+    await ready();
+    assert.equal((await status(generateTarget, "done")).taskId, generating.taskId);
+    await archived(generating.taskId, "完成", "generate");
+    await status(applyTarget, "ready", "start");
+    setControl({ fault: "hold-package-apply" });
+    await once("start", applyTarget);
+    const applying = await status(applyTarget, "running");
+    assert.match(applying.taskId, /^[\da-f-]{36}$/i);
+    assert.notEqual(applying.taskId, generating.taskId);
+    await count("/api/game-image-exports/apply", 1);
+    setControl();
+    assert.equal((await status(applyTarget, "done", "start")).taskId, applying.taskId);
+    await archived(applying.taskId, "完成", "apply");
+    const receipt = await http("/api/game-image-exports/receipts/query", { gamePath: game, packagePath: packageDir });
+    assert.equal(receipt.applied, true);
+    assert.equal(receipt.receipt.files.length, 1);
+    const [applied] = receipt.receipt.files;
+    assert.equal(applied.state, "applied");
+    assert.equal(applied.before.sha256, sha(image.original));
+    assert.equal(applied.after.sha256, sha(image.candidate));
+    const backup = path.resolve(packageDir, applied.backupPath);
+    const relativeBackup = path.relative(packageDir, backup);
+    assert.ok(relativeBackup && !relativeBackup.startsWith("..") && !path.isAbsolute(relativeBackup));
+    assert.equal(sha(readFileSync(backup)), applied.before.sha256);
+    const expectedHashes = { ...originalHashes, [image.relativePath]: sha(image.candidate) };
+    assert.deepEqual(gameHashes(), expectedHashes, "application changed unrelated text, script or save files");
+    await close();
+    start();
+    await ready();
+    assert.equal((await status(generateTarget, "done")).taskId, generating.taskId);
+    assert.equal((await status(applyTarget, "done", "start")).taskId, applying.taskId);
+    await archived(generating.taskId, "完成", "generate");
+    await archived(applying.taskId, "完成", "apply");
+    const finalProbe = await probe();
+    assert.equal(finalProbe.requests["/api/game-image-exports/generate"], 1);
+    assert.equal(finalProbe.requests["/api/game-image-exports/apply"], 1);
+    assert.equal(finalProbe.directorySelections, 1);
+    assert.equal(finalProbe.inferenceRequests, 0);
+    report.push({ kind: "api-regression-completed", packageDir, manifest, receipt, originalHashes, finalHashes: gameHashes(),
+      taskIds: { manual: inspecting.taskId, failedInspection: failed.taskId, generate: generating.taskId, apply: applying.taskId },
+      probe: finalProbe });
+    console.log("PASS independent package generation/application, stable IDs, reopen, archives, receipt and file hashes");
+  }
+
   try {
     start();
     await ready();
+    if (args["api-regression"]) { await apiRegression(); return; }
     await status(target, "ready", "start");
     await dispatch("start");
     const completed = await status(target, "done", "start");
@@ -330,12 +592,17 @@ async function run(fixture) {
     assert.deepEqual(gameHashes(), beforeFailure, "Failed application changed live game files");
     console.log("PASS Windows formal IPC deployment lifecycle and RPG Maker MZ patch");
   } finally {
-    writeJson(path.join(root, "formal-deployment-results.json"), report);
-    await close();
+    try { await close(); }
+    finally { writeJson(path.join(root, "formal-deployment-results.json"), report); }
   }
 }
 
 const fixture = createFixture();
+assert.ok(!args["candidate-fixture"] || args["api-regression"], "--candidate-fixture requires --api-regression");
+if (args["api-regression"]) {
+  fixture.image = packageFixture(args["candidate-fixture"]);
+  fixture.files[fixture.image.relativePath] = fixture.image.original;
+}
 checkFixture(fixture);
 if (args["check-fixture"]) console.log(`PASS ${Object.keys(fixture.files).length} synthetic game files and ${fixture.entries.length} saved translations`);
 else await run(fixture);
