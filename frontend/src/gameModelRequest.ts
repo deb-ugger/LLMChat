@@ -14,9 +14,10 @@ export async function prepareMosaicReviewModel(settings: Settings, model: string
 
 export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string, endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: { selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; maxOutputTokens?: number }): Promise<unknown> {
   if (!model) throw new Error("请选择处理模型");
-  const connection = { ...resolveFeatureLlm(settings, model), ...(execution ? gameModelExecution(execution.selection, execution.role, model) : {}) };
+  const profiles = loadLocalModelProfiles();
+  const connection = { ...resolveFeatureLlm(settings, model, profiles), ...(execution ? gameModelExecution(execution.selection, execution.role, model) : {}) };
   if (!connection.apiUrl) throw new Error("所选模型未配置接口地址");
-  const profile = loadLocalModelProfiles()[model];
+  const profile = profiles[model];
   const localModel = !!profile;
   const llamaCpp = isLlamaCppProfile(model, profile);
   const result = await withGameOllama({ ...connection, localModel }, signal, report, () => runModelRequest({ ...connection, localModel }, signal, async signal => {

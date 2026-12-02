@@ -173,9 +173,16 @@ export function effectivePresets(
 
 /** In-memory cache of dataDir vendor-models.json (kept in sync by Settings). */
 let vendorModelsOverrideCache: VendorModelsOverride = {};
+const builtinsByModel = new Map(MODEL_PRESETS.map(preset => [preset.model, preset]));
+let activePresetsByModel = builtinsByModel;
 
 export function setVendorModelsOverrideCache(overrides: VendorModelsOverride) {
   vendorModelsOverrideCache = overrides || {};
+  const index = new Map<string, ModelPreset>();
+  for (const preset of effectivePresets(vendorModelsOverrideCache)) {
+    if (!index.has(preset.model)) index.set(preset.model, preset);
+  }
+  activePresetsByModel = index;
 }
 
 export function currentEffectivePresets(): ModelPreset[] {
@@ -184,16 +191,16 @@ export function currentEffectivePresets(): ModelPreset[] {
 
 export function presetForModel(
   model: string,
-  presets: ModelPreset[] = currentEffectivePresets(),
+  presets?: ModelPreset[],
 ): ModelPreset | undefined {
-  return presets.find((p) => p.model === model);
+  return presets ? presets.find(p => p.model === model) : activePresetsByModel.get(model);
 }
 
 export function vendorOfModel(
   model: string,
-  presets: ModelPreset[] = currentEffectivePresets(),
+  presets?: ModelPreset[],
 ): string | null {
-  return presetForModel(model, presets)?.group ?? MODEL_PRESETS.find(preset => preset.model === model)?.group ?? null;
+  return presetForModel(model, presets)?.group ?? builtinsByModel.get(model)?.group ?? null;
 }
 
 export function defaultApiUrlForVendor(group: string): string {
@@ -207,15 +214,15 @@ export function defaultApiUrlForVendor(group: string): string {
 export function labelForModelId(modelId: string, group?: string): string {
   if (modelId === "qwen3.5-llama-review") return labelForModelId("qwen3.5:latest", group);
   if (modelId.startsWith("llama-local-")) {
-    const source = modelId.slice("llama-local-".length).replace(/_([0-9a-f]{2})/g, (_, byte) => String.fromCharCode(parseInt(byte, 16)));
+    const encoded = modelId.slice("llama-local-".length).replace(/_([0-9a-f]{2})/g, "%$1");
+    let source: string;
+    try { source = decodeURIComponent(encoded); } catch { return modelId; }
     return labelForModelId(source, group);
   }
   const id = (modelId || "").trim();
   if (!id) return "";
-  const fromBuiltin = MODEL_PRESETS.find(
-    (p) => p.model === id && (!group || p.group === group),
-  );
-  if (fromBuiltin) return fromBuiltin.label;
+  const fromBuiltin = builtinsByModel.get(id);
+  if (fromBuiltin && (!group || fromBuiltin.group === group)) return fromBuiltin.label;
   const known: Record<string, string> = {
     "qwen3.5:latest": "Qwen 3.5",
     "deepseek-v4-flash": "DeepSeek V4 Flash",
@@ -224,12 +231,13 @@ export function labelForModelId(modelId: string, group?: string): string {
     "deepseek-reasoner": "DeepSeek Reasoner（旧别名）",
     "deepseek-v3": "DeepSeek V3（旧）",
   };
-  return known[id] || id.split("/").pop()!.replace(/:latest$/, "");
+  return Object.hasOwn(known, id) ? known[id] : id.split("/").pop()!.replace(/:latest$/, "");
 }
 
+const labelOrder = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+const idOrder = new Intl.Collator("zh-CN", { numeric: true });
 export function compareModelLabels(left: string, right: string) {
-  return labelForModelId(left).localeCompare(labelForModelId(right), "zh-CN", { numeric: true, sensitivity: "base" }) ||
-    left.localeCompare(right, "zh-CN", { numeric: true });
+  return labelOrder.compare(labelForModelId(left), labelForModelId(right)) || idOrder.compare(left, right);
 }
 
 const LEGACY_PROFILES_KEY = "llmchat-model-profiles";
@@ -299,10 +307,9 @@ export function saveVendorProfiles(profiles: Record<string, VendorProfile>) {
 /** Local / custom model credentials (not part of a preset vendor). */
 export function loadLocalModelProfiles(): Record<string, ModelProfile> {
   const all = parseProfilesObject(localStorage.getItem(LEGACY_PROFILES_KEY));
-  const presetIds = new Set(MODEL_PRESETS.map((p) => p.model));
   const out: Record<string, ModelProfile> = {};
   for (const [k, v] of Object.entries(all)) {
-    if (!presetIds.has(k)) out[k] = v;
+    if (!builtinsByModel.has(k)) out[k] = v;
   }
   return out;
 }
@@ -319,9 +326,9 @@ export function resolveModelApi(
   model: string,
   localProfiles: Record<string, ModelProfile>,
   vendorProfiles?: Record<string, VendorProfile>,
-  presets: ModelPreset[] = currentEffectivePresets(),
+  presets?: ModelPreset[],
 ): ModelProfile {
-  const preset = presetForModel(model, presets) || MODEL_PRESETS.find(item => item.model === model);
+  const preset = presetForModel(model, presets) || builtinsByModel.get(model);
   if (preset) {
     const vendors = vendorProfiles ?? loadVendorProfiles();
     const v = vendors[preset.group];
@@ -350,7 +357,7 @@ export function resolveFeatureLlm(
   featureModel: string | undefined,
   localProfiles?: Record<string, ModelProfile>,
   vendorProfiles?: Record<string, VendorProfile>,
-  presets: ModelPreset[] = currentEffectivePresets(),
+  presets?: ModelPreset[],
 ): { model: string; apiUrl: string; apiKey: string } {
   const model = (featureModel || "").trim() || settings.model;
   if (model === settings.model) {
@@ -360,27 +367,12 @@ export function resolveFeatureLlm(
       apiKey: settings.apiKey,
     };
   }
-  const locals = localProfiles || loadLocalModelProfiles();
-  const vendors = vendorProfiles || loadVendorProfiles();
-  const localsWithCurrent = { ...locals };
-  const chatVendor = vendorOfModel(settings.model, presets);
-  const vendorsWithCurrent = { ...vendors };
-  if (chatVendor) {
-    vendorsWithCurrent[chatVendor] = {
-      apiUrl: settings.apiUrl,
-      apiKey: settings.apiKey,
-    };
-  } else if (settings.model) {
-    localsWithCurrent[settings.model] = {
-      apiUrl: settings.apiUrl,
-      apiKey: settings.apiKey,
-    };
+  const preset = presetForModel(model, presets) || builtinsByModel.get(model);
+  if (preset) {
+    const profile = vendorOfModel(settings.model, presets) === preset.group
+      ? settings : (vendorProfiles ?? loadVendorProfiles())[preset.group];
+    return { model, apiUrl: profile?.apiUrl?.trim() || preset.apiUrl, apiKey: profile?.apiKey ?? "" };
   }
-  const resolved = resolveModelApi(
-    model,
-    localsWithCurrent,
-    vendorsWithCurrent,
-    presets,
-  );
-  return { model, apiUrl: resolved.apiUrl, apiKey: resolved.apiKey };
+  const profile = (localProfiles ?? loadLocalModelProfiles())[model];
+  return { model, apiUrl: profile?.apiUrl ?? "", apiKey: profile?.apiKey ?? "" };
 }
