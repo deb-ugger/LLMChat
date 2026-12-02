@@ -28,6 +28,7 @@ export type GameImagePlacement = { assetName?: string; cleanBase?: () => Promise
 type OcrSheet = { kind?: "lettering" | "annotated"; image?: string; contextImage?: string; regions: { box: Box; angle: number; tile?: Box }[] };
 let detectedDirectory: Promise<string> | undefined;
 let programQueue: Promise<unknown> = Promise.resolve();
+let ocrPreparationQueue: Promise<unknown> = Promise.resolve();
 
 export function defaultGameImageVision(models: string[]) {
   return models.find(model => model === "qwen3-vl:8b-instruct");
@@ -109,16 +110,35 @@ async function runProgram<T>(blob: Blob, mode: "layout" | "ocr-prepare" | "model
   if (!isTauri()) return undefined;
   const programDirectory = directory ?? await redrawProgramDirectory();
   if (!programDirectory) return undefined;
-  const image = await toBase64(blob);
-  const task = programQueue.then(async () => {
+  const preparingOcr = mode === "ocr-prepare";
+  const encodedImage = preparingOcr ? undefined : await toBase64(blob);
+  const task = (preparingOcr ? ocrPreparationQueue : programQueue).then(async () => {
+    signal.throwIfAborted();
+    const image = encodedImage ?? await toBase64(blob);
     signal.throwIfAborted();
     const progress = new Channel<string>();
     progress.onmessage = message => { if (!signal.aborted) report?.(message, "info"); };
-    const result = await invoke<T>("run_style_redraw", { directory: programDirectory, image, steps, regions, mode, profile, progress });
-    if (mode !== "model") signal.throwIfAborted();
-    return result;
+    const promptId = preparingOcr ? crypto.randomUUID() : undefined;
+    const cancel = () => {
+      void invoke("cancel_mosaic_redraw", { promptId, comfyJobId: promptId, markerOnly: true }).catch(error => {
+        console.warn("无法取消 OCR 预处理", error);
+      });
+    };
+    if (promptId) signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await invoke<T>("run_style_redraw", { directory: programDirectory, image, steps, regions, mode,
+        profile: promptId ? { ...profile, promptId } : profile, progress });
+      if (mode !== "model") signal.throwIfAborted();
+      return result;
+    } catch (error) {
+      if (preparingOcr) signal.throwIfAborted();
+      throw error;
+    } finally {
+      if (promptId) signal.removeEventListener("abort", cancel);
+    }
   });
-  programQueue = task.catch(() => {});
+  if (preparingOcr) ocrPreparationQueue = task.catch(() => {});
+  else programQueue = task.catch(() => {});
   return task;
 }
 
@@ -231,7 +251,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: StyleRed
 }
 
 export async function prepareGameOcrSheet(blob: Blob, placement: GameImagePlacement, signal: AbortSignal) {
+  signal.throwIfAborted();
   const clean = await placement.cleanBase?.();
+  signal.throwIfAborted();
   return runProgram<OcrSheet>(blob, "ocr-prepare",
     { assetName: placement.assetName, cleanImage: clean && await toBase64(clean) }, [], signal);
 }

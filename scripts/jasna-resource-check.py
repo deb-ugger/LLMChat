@@ -72,6 +72,38 @@ class ResourceContracts(unittest.TestCase):
             value=resources.ResourceMonitor(directory,provider=Provider(),interval=100).start().stop()
             self.assertEqual(value['metrics'],{});self.assertIn('counter unavailable',value['issues']['sampling'])
 
+    def test_completed_stage_intervals_are_archived_without_sampling(self):
+        class Provider:
+            def sample(self):return {'metrics':{},'gpus':[],'processes':[]}
+            def close(self):pass
+        with tempfile.TemporaryDirectory() as directory:
+            monitor=resources.ResourceMonitor(directory,provider=Provider(),interval=100).start()
+            started=monitor.started
+            monitor.record_timing('cropPreparation',started,started+.125)
+            monitor.record_timing('cropPreparation',started+.150,started+.375)
+            monitor.record_timing('pasteback',started+.300,started+.400)
+            result=monitor.stop()
+            expected={'cropPreparation':{'count':2,'elapsedMs':350},'pasteback':{'count':1,'elapsedMs':100}}
+            self.assertEqual(result['stageTimings'],expected)
+            self.assertEqual(json.loads(Path(result['summaryPath']).read_text(encoding='utf-8'))['stageTimings'],expected)
+            timeline=[json.loads(row) for row in Path(result['stageTimingsPath']).read_text(encoding='utf-8').splitlines()]
+            self.assertEqual(timeline[-1],{'stage':'pasteback','startMs':300,'endMs':400})
+            monitor.record_timing('pasteback',started,started+1)
+            self.assertEqual(result['stageTimings'],expected)
+
+    def test_official_command_split_requires_an_observed_processing_marker(self):
+        with tempfile.TemporaryDirectory() as directory,patch.object(worker,'_RESOURCE_MONITOR') as monitor,patch.object(worker,'emit'):
+            worker.run_jasna_command([sys.executable,'-u','-c',"print('Restorer loaded')"],directory)
+            records=[call.args for call in monitor.record_timing.call_args_list]
+            self.assertEqual([stage for stage,_,_ in records],['officialProcess'])
+            monitor.reset_mock()
+            script="import time; print('[1/1] Processing fixture.png -> output.png',flush=True); time.sleep(.35)"
+            worker.run_jasna_command([sys.executable,'-u','-c',script],directory)
+            whole,startup,processing=[call.args for call in monitor.record_timing.call_args_list]
+            self.assertEqual([whole[0],startup[0],processing[0]],['officialProcess','officialStartup','officialProcessing'])
+            self.assertEqual((startup[1],startup[2],processing[2]),(whole[1],processing[1],whole[2]))
+            self.assertGreater(processing[2],processing[1])
+
     def test_worker_embeds_resources_before_result_and_failure(self):
         source='''class ResourceMonitor:
  def __init__(self,directory):pass

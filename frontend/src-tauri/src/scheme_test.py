@@ -93,6 +93,12 @@ def resource_phase(phase):
     if monitor is not None:monitor.set_phase(phase)
 
 
+def resource_timing(stage, started, ended):
+    monitor = _RESOURCE_MONITOR
+    if monitor is not None:
+        monitor.record_timing(stage, started, ended)
+
+
 def finish_jasna_resources(status="done"):
     global _RESOURCE_MONITOR, _RESOURCE_REPORT
     with _RESOURCE_FINISH_LOCK:
@@ -110,6 +116,7 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
     tail = bytearray()
     resource_phase("initializing")
     started = time.monotonic()
+    first_processing = None
     next_heartbeat = started + 5
     with subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=flags, env=environment) as process:
@@ -118,7 +125,12 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             buffered = ""
             def deliver(line):
-                if re.match(r"\[\d+/\d+\] Processing ",line) or re.search(r"Sampling:.*\d+%|Restorer loaded",line):resource_phase("processing")
+                nonlocal first_processing
+                processing = re.match(r"\[\d+/\d+\] Processing ", line) or re.search(r"Sampling:.*\d+%", line)
+                if processing and first_processing is None:
+                    first_processing = time.monotonic()
+                if processing or "Restorer loaded" in line:
+                    resource_phase("processing")
                 for secret in secrets: line = line.replace(secret, "[许可证码]")
                 if line.strip() and not secrets: emit("status", line[-1200:], sys.__stdout__)
                 if on_line and not callback_errors:
@@ -140,6 +152,7 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
         while True:
             try:
                 code = process.wait(timeout=.25 if on_tick else 5)
+                ended = time.monotonic()
                 break
             except subprocess.TimeoutExpired:
                 if on_tick: on_tick()
@@ -147,6 +160,10 @@ def run_jasna_command(command, directory, secrets=(), environment=None, on_line=
                     emit("status", f"官方 Jasna 处理中 · {round(time.monotonic()-started)} 秒", sys.__stdout__)
                     next_heartbeat = time.monotonic() + 5
         reader.join()
+        resource_timing("officialProcess", started, ended)
+        if first_processing is not None and first_processing <= ended:
+            resource_timing("officialStartup", started, first_processing)
+            resource_timing("officialProcessing", first_processing, ended)
         if on_tick: on_tick()
         if callback_errors: raise callback_errors[0]
     logs = tail.decode("utf-8", errors="replace")
@@ -1460,6 +1477,7 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
     with tempfile.TemporaryDirectory(prefix="preprocess-",dir=state) as directory:
         root=Path(directory);inputs=root/"input";outputs=root/"output";inputs.mkdir();outputs.mkdir()
         for entry_index,entry in enumerate(entries):
+            started = time.monotonic()
             original=None
             try:
                 settings=jasna_preprocess_settings(entry["profile"])
@@ -1484,6 +1502,7 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
             except Exception as error:complete(entry,{"error":str(error)})
             finally:
                 if original is not None:original.close()
+                resource_timing("cropPreparation", started, time.monotonic())
         if not prepared:return outcomes
         args=jasna_arguments(first,image=True)
         for flag in ("--working-directory","--output-pattern"):
@@ -1514,6 +1533,7 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
                     verified.add(path)
             return True
         def finish(entry,logs,error=None):
+            started = time.monotonic()
             original=None
             try:
                 if error:raise RuntimeError(error)
@@ -1545,6 +1565,8 @@ def jasna_preprocess_batch_once(entries, *, on_item=None, on_progress=None):
             except Exception as failure:result={"error":str(failure),"log":logs}
             finally:
                 if original is not None:original.close()
+                if not error:
+                    resource_timing("pasteback", started, time.monotonic())
             complete(entry,result)
         def publish_ready():
             for entry in prepared:

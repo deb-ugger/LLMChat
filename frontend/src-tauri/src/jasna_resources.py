@@ -268,12 +268,34 @@ class ResourceMonitor:
         self.overall=Accumulator();self.phases={};self.devices={};self.device_meta={};self.issues={}
         self.started=time.monotonic();self.started_at=int(time.time()*1000);self.phase="preparing";self.previous_phase=None;self.official_calls=0;self.processing_observed=False
         self.stop_event=threading.Event();self.thread=None;self.result=None;self.lock=threading.RLock();self.stream=None
+        self.stage_timings = {}
+        self.stage_path = self.directory / "stage-timings.jsonl"
+        self.stage_stream = None
 
     def set_phase(self,value):
         with self.lock:
             self.phase=value
             if value=="initializing":self.official_calls+=1
             if value=="processing":self.processing_observed=True
+
+    def record_timing(self, stage, started, ended):
+        with self.lock:
+            if self.result is not None:
+                return
+            elapsed = round((ended - started) * 1000)
+            total = self.stage_timings.setdefault(stage, {"count": 0, "elapsedMs": 0})
+            total["count"] += 1
+            total["elapsedMs"] += elapsed
+            if "stageTimings" in self.issues:
+                return
+            try:
+                if self.stage_stream is None:
+                    self.stage_stream = self.stage_path.open("w", encoding="utf-8", buffering=1)
+                self.stage_stream.write(json.dumps({"stage": stage,
+                    "startMs": round((started - self.started) * 1000),
+                    "endMs": round((ended - self.started) * 1000)}) + "\n")
+            except OSError as error:
+                self.issues["stageTimings"] = f"无法写入阶段计时明细：{error}"
 
     def start(self):
         if not self.directory.is_absolute():raise ValueError("资源记录目录必须是绝对路径")
@@ -320,6 +342,12 @@ class ResourceMonitor:
                 self.issues.update(getattr(self.provider,'issues',{}))
                 try:self.provider.close()
                 except Exception as error:self.issues["close"]=str(error)
+            if self.stage_stream is not None:
+                try:
+                    self.stage_stream.close()
+                except OSError as error:
+                    self.issues["stageTimings"] = f"无法保存阶段计时明细：{error}"
+                self.stage_stream = None
             self.result={"version":1,"status":status,"startedAt":self.started_at,"endedAt":int(time.time()*1000),
                          "elapsedMs":round((time.monotonic()-self.started)*1000),"intervalMs":round(self.interval*1000),
                          "systemMemoryTotalBytes":getattr(self.provider,"memory_total",None),"logicalCpuCount":os.cpu_count(),
@@ -329,6 +357,10 @@ class ResourceMonitor:
                          "metrics":{key:value for key,value in stats.items() if not key.startswith('gpu:')},"gpus":gpu_rows,
                          "phases":{key:{"samples":value.samples,"metrics":value.summary()} for key,value in self.phases.items()},
                          "issues":dict(self.issues),"summaryPath":str(self.directory/'resources.json'),"timelinePath":str(self.directory/'resource-samples.jsonl')}
+            if self.stage_timings:
+                self.result["stageTimings"] = self.stage_timings
+                if "stageTimings" not in self.issues:
+                    self.result["stageTimingsPath"] = str(self.stage_path)
             if self.stream:self.stream.close();self.stream=None
             target=self.directory/'resources.json';temporary=target.with_suffix('.tmp')
             try:

@@ -1,4 +1,4 @@
-import { readJasnaResources,resourceThroughput,resourcePair,resourceBytes,resourceValue,resourceTaskMetrics,resourcePhaseLabel,type JasnaResourceSummary,type JasnaResourceStats } from "../jasnaResources";
+import { readJasnaResources,resourceThroughput,resourcePair,resourceBytes,resourceValue,resourceTaskMetrics,resourcePhaseLabel,jasnaMeasuredStages,type JasnaResourceSummary,type JasnaResourceStats } from "../jasnaResources";
 
 import "../styles/jasna.css";
 
@@ -23,6 +23,16 @@ function ResourceDetails({value}:{value:JasnaResourceSummary}) {
         <td>{value.gpus.map(gpu=><div key={gpu.uuid||gpu.index}>GPU {gpu.index}：{resourcePair(row.metrics["gpu:"+(gpu.uuid||gpu.index)+":utilizationPercent"],"percent")}</div>)}</td>
       </tr>)}
     </tbody></table>
+    {value.stageTimings&&<>
+      <table><thead><tr><th>实测阶段</th><th>累计时长</th><th>记录次数</th></tr></thead><tbody>
+        {jasnaMeasuredStages.map(([key,label])=>{
+          const timing=value.stageTimings?.[key];
+          return <tr key={key}><th>{label}</th><td>{timing?(timing.elapsedMs/1000).toFixed(2)+" 秒":"未记录"}</td><td>{timing?.count??"—"}</td></tr>;
+        })}
+      </tbody></table>
+      <p>官方处理区间按程序日志计时，涵盖检测、推理和输出。不同阶段可能重叠。</p>
+      {value.stageTimingsPath&&<p className="jasna-resource-path">阶段明细 {value.stageTimingsPath}</p>}
+    </>}
     {!!Object.keys(value.issues??{}).length&&<p role="status">采样说明：{Object.values(value.issues!).join("；")}</p>}
     {value.summaryPath&&<p className="jasna-resource-path">记录：{value.summaryPath}</p>}
   </details>;

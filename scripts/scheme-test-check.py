@@ -1770,10 +1770,17 @@ Path(sys.argv[4]).write_text('done')
                     with Image.open(path) as image:self.assertEqual(image.size,(512,256))
                 completed.append(event["id"])
                 if len(completed)==1:self.assertFalse(marker.exists(),"first original must complete while the official process is still running")
-            with patch.object(worker,"run_jasna_command",side_effect=official),patch.object(worker,"emit",side_effect=emitted):
+            with (patch.object(worker,"run_jasna_command",side_effect=official),
+                  patch.object(worker,"emit",side_effect=emitted),patch.object(worker,"_RESOURCE_MONITOR") as monitor):
                 result=worker.jasna_batch(profile)
             self.assertEqual(len(calls),1);self.assertEqual(completed,["one","two"])
             self.assertTrue(all("error" not in item for item in result["items"]))
+            timings=[call.args for call in monitor.record_timing.call_args_list]
+            self.assertEqual([stage for stage,_,_ in timings].count("cropPreparation"),2)
+            self.assertEqual([stage for stage,_,_ in timings].count("pasteback"),2)
+            whole=next(record for record in timings if record[0]=="officialProcess")
+            first_pasteback=next(record for record in timings if record[0]=="pasteback")
+            self.assertLess(first_pasteback[2],whole[2])
 
     def test_preprocessed_progress_waits_for_all_variants_and_keeps_completed_on_failure(self):
         with tempfile.TemporaryDirectory() as directory:

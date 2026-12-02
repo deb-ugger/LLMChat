@@ -14,6 +14,7 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 
 static RENDER: Mutex<()> = Mutex::new(());
+static OCR_PREPARATION: Mutex<()> = Mutex::new(());
 const COMFY_URL: &str = "http://127.0.0.1:8188";
 const HISTORY_LIMIT: usize = 30;
 const REDRAW_WORKER: &str = include_str!("style_redraw.py");
@@ -74,7 +75,7 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
         }
         return Ok(json!({ "environments": {}, "globalPython": global_python, "softwareDirectory": software_directory }));
     }
-    let marker = profile["promptId"].as_str().filter(|id| (mode == "mosaic" || mode == "scheme-test") && valid_mosaic_prompt_id(id))
+    let marker = profile["promptId"].as_str().filter(|id| matches!(mode.as_str(), "mosaic" | "scheme-test" | "ocr-prepare") && valid_mosaic_prompt_id(id))
         .map(mosaic_cancel_marker);
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
         "profile": profile, "cancelPath": marker.as_deref(),
@@ -204,7 +205,11 @@ pub async fn sync_redraw_editor(app: tauri::AppHandle, game: bool, bounds: Optio
 
 async fn run_worker(directory: String, mut payload: Value, progress: Channel<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _active = RENDER.try_lock().map_err(|_| "已有 AI 风格重绘任务正在运行")?;
+        let _active = if payload["mode"] == "ocr-prepare" {
+            OCR_PREPARATION.try_lock().map_err(|_| "已有 OCR 预处理任务正在运行")?
+        } else {
+            RENDER.try_lock().map_err(|_| "已有 AI 风格重绘任务正在运行")?
+        };
         let experiment = payload["mode"] == "scheme-test";
         let (root, python) = if experiment {
             let root = PathBuf::from(&directory);

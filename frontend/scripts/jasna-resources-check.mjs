@@ -15,6 +15,14 @@ const html=api.render([{id:'one',label:'配置1',resources},{id:'one',label:'配
 assert.ok(html.includes('1/2'));assert.ok(html.includes('历史记录未采样'));assert.ok(html.includes('75.0%'));assert.ok(html.includes('16.00 GiB'));
 assert.ok(html.includes('任务共享GPU内存'));assert.ok(html.includes('整卡显存控制器利用率'));assert.ok(html.includes('图片处理'));
 assert.ok(html.includes('0.0%'));assert.ok(!html.includes('NaN'));
+assert.ok(!html.includes('实测阶段'));
+const measured=api.render([{id:'timing',label:'实测',resources:{...resources,
+  stageTimings:{officialProcess:{count:2,elapsedMs:1570},pasteback:{count:4,elapsedMs:200}},
+  stageTimingsPath:'record/stage-timings.jsonl'}}]);
+assert.match(measured,/<th>官方进程总时长<\/th><td>1\.57 秒<\/td><td>2<\/td>/);
+assert.match(measured,/<th>启动至首个处理标记<\/th><td>未记录<\/td>/);
+assert.match(measured,/<th>回贴与写出<\/th><td>0\.20 秒<\/td><td>4<\/td>/);
+assert.ok(measured.includes('record/stage-timings.jsonl'));
 console.log('Jasna resource checks passed: scoped metrics, missing vs zero, units, archive deduplication and phase rendering');
 
 assert.equal(api.resourceThroughput({processedImagesPerSecond:2.5,firstOutputMs:1500}),'2.50 张/秒 · 首张 1.5 秒');

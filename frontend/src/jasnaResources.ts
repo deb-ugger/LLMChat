@@ -1,9 +1,18 @@
 export type JasnaResourceStats = { average:number|null; peak:number|null; minimum:number|null; samples:number; observedMs:number };
 export type JasnaResourceGpu = { index:number; name:string; uuid:string; totalBytes:number|null; metrics:Record<string,JasnaResourceStats> };
+export const jasnaMeasuredStages = [
+  ["officialProcess", "官方进程总时长"],
+  ["officialStartup", "启动至首个处理标记"],
+  ["officialProcessing", "首个处理标记至进程退出"],
+  ["cropPreparation", "裁块准备"],
+  ["pasteback", "回贴与写出"],
+] as const;
+type JasnaMeasuredStage = typeof jasnaMeasuredStages[number][0];
 export type JasnaResourceSummary = { version:1; status:string; startedAt?:number; endedAt?:number; elapsedMs?:number;
   intervalMs?:number; officialCalls?:number; processingObserved?:boolean; samples:number; rootPid?:number; scope?:string; systemMemoryTotalBytes?:number; logicalCpuCount?:number;
   metrics:Record<string,JasnaResourceStats>; gpus:JasnaResourceGpu[];
   phases?:Record<string,{samples:number;metrics:Record<string,JasnaResourceStats>}>;
+  stageTimings?:Partial<Record<JasnaMeasuredStage,{count:number;elapsedMs:number}>>; stageTimingsPath?:string;
   issues?:Record<string,string>; summaryPath?:string; timelinePath?:string };
 
 export function readJasnaResources(value:unknown):JasnaResourceSummary|undefined {

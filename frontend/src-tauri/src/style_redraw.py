@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -250,7 +251,7 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
     # A complete Japanese reference tends to replace the Chinese draft on transparent sprites.
     ref_name = None if matte and profile["kind"] == "turbo" else await upload_image(session, reference)
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
-    raw = await run_image_graph(session, graph, profile.get("output"), label, workflow_times)
+    raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times)
     with Image.open(io.BytesIO(raw)) as output:
         return extract(output, matte, crop.size)
 
@@ -286,23 +287,43 @@ async def graph_history_image(session, record, output_id, workflow_times, allow_
     return raw
 
 
-async def recover_image_graph(session, prompt_id, output_id, label, workflow_times, cancel_path=None):
+async def recover_image_graph(session, prompt_id, output_id, label, workflow_times, cancel_path=None,
+                              *, submitted=False, deadline=None, old_history=None):
     if not prompt_id:
         return None, None
-    deadline = time.monotonic() + 3600
+    deadline = deadline if deadline is not None else time.monotonic() + 3600
     waiting = False
+    missing = 0
+
+    def has_result(record):
+        return record and record != old_history and (
+            record.get("status", {}).get("status_str") == "success"
+            or submitted and record.get("status", {}).get("status_str") == "error"
+        )
+
     while time.monotonic() < deadline:
-        await check_mosaic_cancel(session, cancel_path, prompt_id)
-        record = await read_graph_history(session, prompt_id)
-        if record and record.get("status", {}).get("status_str") == "success":
-            return await graph_history_image(session, record, output_id, workflow_times, allow_missing=True), record
-        queue = await request(session, "GET", "/queue")
-        jobs = [*queue["queue_running"], *queue["queue_pending"]]
-        if not any(job[1] == prompt_id for job in jobs):
-            latest = await read_graph_history(session, prompt_id)
-            if latest and latest.get("status", {}).get("status_str") == "success":
-                return await graph_history_image(session, latest, output_id, workflow_times, allow_missing=True), latest
-            return None, latest or record
+        try:
+            await check_mosaic_cancel(session, cancel_path, prompt_id)
+            record = await read_graph_history(session, prompt_id)
+            if has_result(record):
+                return await graph_history_image(session, record, output_id, workflow_times, allow_missing=True), record
+            queue = await request(session, "GET", "/queue")
+            jobs = [*queue["queue_running"], *queue["queue_pending"]]
+            if any(job[1] == prompt_id for job in jobs):
+                missing = 0
+            else:
+                latest = await read_graph_history(session, prompt_id)
+                if has_result(latest):
+                    return await graph_history_image(session, latest, output_id, workflow_times, allow_missing=True), latest
+                missing += 1
+                if not submitted or missing >= 3:
+                    return None, latest or record
+        except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as error:
+            if not submitted:
+                raise
+            if mosaic_cancelled(cancel_path):
+                raise RuntimeError("重绘任务已取消") from error
+            missing = 0
         if not waiting:
             emit("status", f"{label} · 正在接回 ComfyUI 中的任务")
             waiting = True
@@ -333,13 +354,13 @@ async def run_image_graph(session, graph, output_id, label, workflow_times, prom
         log("submit")
         job = await request(session, "POST", "/prompt", json=payload)
         pid = job["prompt_id"]
+        if prompt_ids is not None:
+            prompt_ids.append(pid)
         if trace:
             sampling_steps = sorted({node["inputs"]["steps"] for node in graph.values()
                                      if node["class_type"] == "KSampler"})
             log("queued", samplingSteps=sampling_steps)
         await check_mosaic_cancel(session, cancel_path, pid)
-        if prompt_ids is not None:
-            prompt_ids.append(pid)
         emit("status", f"{label} · 已提交，等待 ComfyUI")
         last_activity = time.monotonic()
         deadline = last_activity + 3600
@@ -351,6 +372,9 @@ async def run_image_graph(session, graph, output_id, label, workflow_times, prom
                 packet = await ws.receive(timeout=4)
             except asyncio.TimeoutError:
                 packet = None
+            except aiohttp.ClientConnectionError:
+                log("socket_closed", nodeType=node_type)
+                break
             if trace and not stalled and time.monotonic() - last_activity >= 30:
                 log("waiting", nodeType=node_type, idleMs=round((time.monotonic() - last_activity) * 1000))
                 stalled = True
@@ -358,7 +382,7 @@ async def run_image_graph(session, graph, output_id, label, workflow_times, prom
             if packet is not None:
                 if packet.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
                     log("socket_closed", nodeType=node_type)
-                    raise RuntimeError("ComfyUI 进度连接已关闭")
+                    break
                 if packet.type != aiohttp.WSMsgType.TEXT:
                     continue
                 event = packet.json()
@@ -384,12 +408,32 @@ async def run_image_graph(session, graph, output_id, label, workflow_times, prom
                     raise RuntimeError("ComfyUI 任务已中止")
                 if kind not in ("execution_success", "executing") or data.get("node") is not None:
                     continue
-            record = await read_graph_history(session, pid)
-            if record and record != old_history:
-                log("history_ready", status=record.get("status", {}).get("status_str"))
-                return await graph_history_image(session, record, output_id, workflow_times)
-        log("wait_timeout", nodeType=node_type)
+            try:
+                record = await read_graph_history(session, pid)
+                if record and record != old_history:
+                    log("history_ready", status=record.get("status", {}).get("status_str"))
+                    return await graph_history_image(session, record, output_id, workflow_times), record
+            except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+                break
+        else:
+            log("wait_timeout", nodeType=node_type)
+            raise TimeoutError("等待 ComfyUI 结果超时")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
         raise TimeoutError("等待 ComfyUI 结果超时")
+    log("recovering")
+    emit("status", f"{label} · 连接中断，正在查询原任务")
+    try:
+        raw, record = await asyncio.wait_for(recover_image_graph(
+            session, pid, output_id, label, workflow_times, cancel_path,
+            submitted=True, deadline=deadline, old_history=old_history,
+        ), timeout=remaining)
+    except asyncio.TimeoutError as error:
+        raise TimeoutError("等待 ComfyUI 恢复任务超时") from error
+    if raw is None:
+        raise RuntimeError("ComfyUI 队列或历史中未找到原任务的可读结果")
+    log("recovered")
+    return raw, record
 
 
 def mosaic_region_boxes(original, regions):
@@ -991,11 +1035,10 @@ async def repair_mosaic(original, data, steps, workflow_times):
                             graph[output] = {"class_type": "SaveImage", "inputs": {
                                 "images": node["inputs"]["images"], "filename_prefix": subfolder + "/" + output}}
                 submitted = prompt_ids if prompt_ids is not None else []
-                raw = await run_image_graph(session, graph, "15", "蒙版重绘", workflow_times, submitted,
-                                            resume_id=resume_id, old_history=history, cancel_path=cancel_path, trace=True)
+                raw, history = await run_image_graph(session, graph, "15", "蒙版重绘", workflow_times, submitted,
+                                                     resume_id=resume_id, old_history=history, cancel_path=cancel_path, trace=True)
                 patches = [raw]
                 if len(areas) > 1:
-                    history = await read_graph_history(session, submitted[-1])
                     for output in outputs[1:]:
                         await check_mosaic_cancel(session, cancel_path)
                         patches.append(await graph_history_image(session, history, output, []))
@@ -2208,9 +2251,26 @@ async def run(data):
                     **({"workflowMs": sum(workflow_times)} if workflow_times else {})})
 
 
+def watch_ocr_cancellation(cancel_path):
+    marker = Path(cancel_path)
+    if marker.exists():
+        raise RuntimeError("OCR 预处理已取消")
+
+    def watch():
+        while not marker.exists():
+            time.sleep(0.1)
+        emit("error", "OCR 预处理已取消")
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 if __name__ == "__main__":
     try:
-        asyncio.run(run(json.load(sys.stdin)))
+        data = json.load(sys.stdin)
+        if data.get("mode") == "ocr-prepare" and data.get("cancelPath"):
+            watch_ocr_cancellation(data["cancelPath"])
+        asyncio.run(run(data))
     except Exception as exc:
         emit("error", str(exc) or type(exc).__name__)
         sys.exit(1)

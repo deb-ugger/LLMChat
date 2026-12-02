@@ -2,10 +2,13 @@
 import base64
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 from PIL import Image
@@ -421,10 +424,7 @@ class RegionGraphs(unittest.IsolatedAsyncioTestCase):
             history["complete"] = True
             times.append(123)
             submitted.append("fixture-prompt")
-            return images["15"]
-
-        async def read_history(*args):
-            return history
+            return images["15"], history
 
         async def read_image(session, record, output, times, allow_missing=False):
             return None if allow_missing and output in missing else images[output]
@@ -440,7 +440,7 @@ class RegionGraphs(unittest.IsolatedAsyncioTestCase):
             patch.object(worker.aiohttp, "ClientSession", return_value=Session()),
             patch.object(worker, "validate_mosaic_weights"),
             patch.multiple(worker, ready=ready, upload_image=upload, recover_image_graph=recovered,
-                           run_image_graph=run, read_graph_history=read_history, graph_history_image=read_image),
+                           run_image_graph=run, graph_history_image=read_image),
         ):
             times = []
             repaired = np.asarray(await worker.repair_mosaic(source, data, 8, times))
@@ -476,6 +476,104 @@ class RegionGraphs(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "fixture cancellation"):
                     await worker.repair_mosaic(source, data, 8, [])
             self.assertEqual(len(submissions), 2)
+
+
+class ComfyReconnectContracts(unittest.IsolatedAsyncioTestCase):
+    async def run_disconnected(self, history, queues, *, previous=None):
+        session = MagicMock()
+        socket = session.ws_connect.return_value.__aenter__.return_value
+        socket.receive = AsyncMock(side_effect=[
+            SimpleNamespace(type=worker.aiohttp.WSMsgType.TEXT, json=lambda: {
+                "type": "execution_error", "data": {"prompt_id": "another-job", "exception_message": "unrelated"}}),
+            SimpleNamespace(type=worker.aiohttp.WSMsgType.CLOSED),
+        ])
+        response = session.get.return_value.__aenter__.return_value
+        response.status = 200
+        response.raise_for_status = MagicMock()
+        response.read = AsyncMock(return_value=b"fixture-image")
+        calls = []
+        queued = iter(queues)
+        histories = iter(history)
+
+        async def request(_, method, route, **kwargs):
+            calls.append((method, route))
+            if route == "/prompt":
+                return {"prompt_id": "accepted-id"}
+            if route == "/history/accepted-id":
+                value = next(histories)
+                if isinstance(value, Exception):
+                    raise value
+                return {"accepted-id": value}
+            if route == "/queue":
+                return {"queue_running": [], "queue_pending": [[0, job] for job in next(queued)]}
+            self.fail(f"unexpected request: {method} {route}")
+
+        self.calls = calls
+        submitted = []
+        times = []
+        with (
+            patch.object(worker, "request", request),
+            patch.object(worker.asyncio, "sleep", AsyncMock()),
+            patch.object(worker, "emit"),
+        ):
+            try:
+                return await worker.run_image_graph(session, {"15": {"class_type": "PreviewImage"}}, "15",
+                                                    "模拟修复", times, submitted, resume_id="client-id", old_history=previous)
+            finally:
+                self.assertEqual(submitted, ["accepted-id"])
+                self.assertEqual(calls.count(("POST", "/prompt")), 1)
+                self.times = times
+
+    async def test_reconnect_reads_same_accepted_id_and_skips_stale_history(self):
+        old = {"status": {"status_str": "success"}}
+        finished = {
+            "status": {"status_str": "success", "messages": [
+                ["execution_start", {"timestamp": 20}], ["execution_success", {"timestamp": 55}]]},
+            "outputs": {"15": {"images": [{"filename": "fixture.png", "subfolder": "", "type": "temp"}]}},
+        }
+        output, record = await self.run_disconnected(
+            [worker.aiohttp.ClientConnectionError("transient"), old, finished], [["accepted-id"]], previous=old)
+        self.assertEqual(output, b"fixture-image")
+        self.assertIs(record, finished)
+        self.assertEqual(self.times, [35])
+
+    async def test_failed_history_reports_only_the_accepted_job(self):
+        failed = {"status": {"status_str": "error", "messages": ["fixture job failed"]}}
+        with self.assertRaisesRegex(RuntimeError, "fixture job failed"):
+            await self.run_disconnected([failed], [])
+
+    async def test_absent_accepted_job_has_bounded_polling(self):
+        with self.assertRaisesRegex(RuntimeError, "未找到原任务"):
+            await self.run_disconnected([None] * 6, [["another-job"], [], []])
+        self.assertEqual(self.calls.count(("GET", "/queue")), 3)
+
+
+class OcrPreparationContracts(unittest.TestCase):
+    def test_worker_prepares_transparent_sheet_without_a_comfy_service(self):
+        image = Image.new("RGBA", (80, 80))
+        image.paste((0, 0, 0, 255), (14, 20, 22, 31))
+        payload = worker.json.dumps({
+            "mode": "ocr-prepare", "image": base64.b64encode(worker.png(image)).decode(), "steps": 1,
+            "profile": {"assetName": "fixture.png"}, "directory": "no-service-required",
+        })
+        result = subprocess.run([sys.executable, "-B", "-X", "utf8", worker.__file__], input=payload,
+                                capture_output=True, text=True, encoding="utf-8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = {"type": "result", "value": worker.transparent_ocr_sheet(image, "fixture.png")}
+        self.assertEqual(worker.json.loads(result.stdout), worker.json.loads(worker.json.dumps(expected)))
+
+    def test_running_cpu_worker_exits_when_cancellation_marker_appears(self):
+        script = ("import runpy,sys,time; worker=runpy.run_path(sys.argv[1]); "
+                  "worker['watch_ocr_cancellation'](sys.argv[2]); print('ready',flush=True); time.sleep(15)")
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "cancel"
+            with subprocess.Popen([sys.executable, "-B", "-X", "utf8", "-c", script, worker.__file__, str(marker)],
+                                  stdout=subprocess.PIPE, text=True, encoding="utf-8") as child:
+                self.assertEqual(child.stdout.readline().strip(), "ready")
+                marker.touch()
+                output, _ = child.communicate(timeout=5)
+                self.assertEqual(child.returncode, 1)
+                self.assertEqual(worker.json.loads(output), {"type": "error", "value": "OCR 预处理已取消"})
 
 
 if __name__ == "__main__":
