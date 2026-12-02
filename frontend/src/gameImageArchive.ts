@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { invoke } from "@tauri-apps/api/core";
 import type {UnityImage} from "./unityOffline";
 export type ImageArchiveReplacement={image:UnityImage;blob:Blob};
 type Entry={id:string;file:string;container:string;objectId:string;sourceHash:string;width:number;height:number;path:string};
@@ -25,29 +26,62 @@ export type GameImageExportControl = {
 const archiveChunkSize = 1024 * 1024;
 const manifestPath = "llmchat-images.json";
 
+export const gameImageExportFormats = ["png", "webp", "jpeg"] as const;
+export type GameImageExportFormat = typeof gameImageExportFormats[number];
+const extensions: Record<GameImageExportFormat, string> = { png: "png", webp: "webp", jpeg: "jpg" };
+type ConvertedFormat = Exclude<GameImageExportFormat, "png">;
+type SourceImage = { original: Uint8Array; variants?: Record<ConvertedFormat, Uint8Array> };
+
+async function encodeImageVariants(original: Uint8Array, formats: readonly ConvertedFormat[]) {
+  const raw = await invoke<ArrayBuffer>("encode_game_image_download", original, {
+    headers: { "llmchat-image-formats": formats.join(",") },
+  });
+  if (raw.byteLength < 8) throw new Error("图片转换结果不完整");
+  const lengths = new DataView(raw);
+  const webpLength = lengths.getUint32(0, true);
+  const jpegLength = lengths.getUint32(4, true);
+  if (webpLength + jpegLength + 8 !== raw.byteLength ||
+      Boolean(webpLength) !== formats.includes("webp") || Boolean(jpegLength) !== formats.includes("jpeg")) {
+    throw new Error("图片转换结果格式或大小不符");
+  }
+  return {
+    webp: new Uint8Array(raw, 8, webpLength),
+    jpeg: new Uint8Array(raw, 8 + webpLength, jpegLength),
+  };
+}
+
 export async function exportGameImages(
   images: readonly UnityImage[],
   read: (image: UnityImage, signal: AbortSignal) => Promise<Blob>,
   progress: (value: GameImageExportProgress) => void,
   control: GameImageExportControl,
   write: (chunk: Uint8Array) => Promise<void>,
+  requestedFormats: readonly GameImageExportFormat[] = ["png"],
 ): Promise<number> {
-  if (images.length + 1 >= 0xffff) throw new Error("图片数量超过单个 ZIP 的上限，请按筛选范围分批下载");
+  const formats = gameImageExportFormats.filter(format => requestedFormats.includes(format));
+  const convertedFormats = formats.filter(format => format !== "png");
+  const includesPng = formats.includes("png");
+  if (!formats.length) throw new Error("请至少勾选一种图片格式");
+  if (images.length * formats.length + Number(includesPng) >= 0xffff) {
+    throw new Error("图片文件数量超过单个 ZIP 的上限，请按筛选范围分批下载");
+  }
   await control.checkpoint();
   const zip = new JSZip();
   const entries: Entry[] = [];
-  const sources = new Map<string, { image: UnityImage; index: number; supply: (bytes: ArrayBuffer) => void }>();
+  const sources = new Map<string, { image: UnityImage; index: number; format: GameImageExportFormat; supply: (bytes: Uint8Array) => void }>();
   for (const [index, image] of images.entries()) {
     if (!image.sourceFile) throw new Error(`无法导出 ${image.name}：没有原图文件（${locator(image)}）`);
     const name = image.name.replace(/[\\/:*?"<>|]/g, "_").replace(/\.[^.]*$/, "") || "image";
-    const path = `images/${encodeURIComponent(image.id)}/${name}.png`;
-    if (sources.has(path)) throw new Error(`压缩包内图片路径重复：${path}`);
-    const bytes = new Promise<ArrayBuffer>(supply => sources.set(path, { image, index, supply }));
-    zip.file(path, bytes, { binary: true, createFolders: false });
-    entries.push({ id: image.id, file: image.file, container: image.container, objectId: image.objectId,
-      sourceHash: image.sourceHash, width: image.width, height: image.height, path });
+    for (const format of formats) {
+      const path = `images/${encodeURIComponent(image.id)}/${name}.${extensions[format]}`;
+      if (sources.has(path)) throw new Error(`压缩包内图片路径重复：${path}`);
+      const bytes = new Promise<Uint8Array>(supply => sources.set(path, { image, index, format, supply }));
+      zip.file(path, bytes, { binary: true, createFolders: false });
+      if (format === "png") entries.push({ id: image.id, file: image.file, container: image.container, objectId: image.objectId,
+        sourceHash: image.sourceHash, width: image.width, height: image.height, path });
+    }
   }
-  zip.file(manifestPath, JSON.stringify({ format: "llmchat-images", version: 1, images: entries }, null, 2));
+  if (includesPng) zip.file(manifestPath, JSON.stringify({ format: "llmchat-images", version: 1, images: entries }, null, 2));
   const archive = zip.generateInternalStream({ type: "uint8array", compression: "STORE", streamFiles: true });
   // The ZIP worker owns each input after registration. Drop our ZIP entries so completed inputs can be collected.
   for (const path of sources.keys()) zip.remove(path);
@@ -61,11 +95,13 @@ export async function exportGameImages(
       let ended = false;
       let paused = false;
       let lastPercent = -1;
+      let currentImage: SourceImage | undefined;
       resume = () => {
         if (!ended && !paused && (output.desiredSize ?? 0) > 0) archive.resume();
       };
       stop = () => {
         ended = true;
+        currentImage = undefined;
         archive.pause();
         unsubscribe();
         signal.removeEventListener("abort", abort);
@@ -93,11 +129,24 @@ export async function exportGameImages(
           sources.delete(currentFile);
           void (async () => {
             await control.checkpoint();
-            progress({ stage: "reading", completed: source.index, file: source.image.name });
-            const bytes = await (await read(source.image, signal)).arrayBuffer();
+            if (ended) return;
+            if (!currentImage) {
+              progress({ stage: "reading", completed: source.index, file: source.image.name });
+              const original = new Uint8Array(await (await read(source.image, signal)).arrayBuffer());
+              if (ended) return;
+              currentImage = { original };
+            }
+            await control.checkpoint();
+            if (ended) return;
+            let bytes = currentImage.original;
+            if (source.format !== "png") {
+              currentImage.variants ??= await encodeImageVariants(bytes, convertedFormats);
+              bytes = currentImage.variants[source.format];
+            }
+            if (source.format === formats.at(-1)) currentImage = undefined;
             await control.checkpoint();
             if (!ended) source.supply(bytes);
-          })().catch(fail);
+          })().catch(error => fail(new Error(`${source.image.name}：${error instanceof Error ? error.message : String(error)}`)));
         } else if (!sources.size && (currentFile === manifestPath || currentFile === null)) {
           const rounded = Math.floor(percent);
           if (rounded !== lastPercent) {

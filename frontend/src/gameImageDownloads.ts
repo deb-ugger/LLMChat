@@ -3,7 +3,7 @@ import { dirname, join, resourceDir } from "@tauri-apps/api/path";
 import { save } from "@tauri-apps/plugin-dialog";
 import { addDownload, downloadFileName, downloadFinished, getAppDownloads, updateDownload } from "./appDownloads";
 import { showAppNotice } from "./components/AppNotice";
-import { exportGameImages } from "./gameImageArchive";
+import { exportGameImages, type GameImageExportFormat } from "./gameImageArchive";
 import type { UnityImage } from "./unityOffline";
 
 export type GameImageDownloadRange = "all" | "filtered" | "checked";
@@ -52,6 +52,7 @@ type ExportRequest = {
   path: string;
   images: readonly UnityImage[];
   read: (image: UnityImage, signal: AbortSignal) => Promise<Blob>;
+  formats: readonly GameImageExportFormat[];
 };
 const pending = new Map<string, ExportRequest>();
 let active: { id: string; control: ReturnType<typeof createDownloadControl> } | undefined;
@@ -60,7 +61,7 @@ function runNext() {
   if (active) return;
   const next = pending.entries().next().value;
   if (!next) return;
-  const [id, { path, images, read }] = next;
+  const [id, { path, images, read, formats }] = next;
   pending.delete(id);
   const control = createDownloadControl();
   active = { id, control };
@@ -79,7 +80,7 @@ function runNext() {
         updateDownload(id, progress.stage === "reading"
           ? { detail: `读取图片 ${progress.completed + 1} / ${images.length} · ${progress.file}`, progress: { value: progress.completed, max: images.length } }
           : { detail: `打包 ${progress.percent}%`, progress: { value: progress.percent, max: 100 } });
-      }, control, chunk => invoke("append_game_image_zip", chunk, { headers: { "llmchat-download-id": id } }));
+      }, control, chunk => invoke("append_game_image_zip", chunk, { headers: { "llmchat-download-id": id } }), formats);
       await control.checkpoint();
       updateDownload(id, { status: "saving", detail: undefined });
       await invoke("finish_game_image_zip", { id, expectedBytes });
@@ -106,7 +107,7 @@ function runNext() {
 
 const pathKey = (path: string) => path.replaceAll("/", "\\").toLowerCase();
 
-export async function downloadGameImages(range: GameImageDownloadRange, images: readonly UnityImage[], read: ExportRequest["read"]) {
+export async function downloadGameImages(range: GameImageDownloadRange, images: readonly UnityImage[], formats: readonly GameImageExportFormat[], read: ExportRequest["read"]) {
   try {
     const directory = localStorage.getItem(directoryKey) || await resourceDir();
     const path = await save({
@@ -124,7 +125,7 @@ export async function downloadGameImages(range: GameImageDownloadRange, images: 
     const id = addDownload({ name: downloadFileName(path), source: "游戏图片", path, status: "queued", detail: `${images.length} 张图片` }, {
       pause: pauseGameImageDownload, resume: resumeGameImageDownload, cancel: cancelGameImageDownload,
     });
-    pending.set(id, { path, images, read });
+    pending.set(id, { path, images, formats, read });
     runNext();
   } catch (error) {
     showAppNotice(error instanceof Error ? error.message : String(error), "error");

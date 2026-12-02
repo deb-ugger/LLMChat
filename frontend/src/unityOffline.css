@@ -757,6 +757,73 @@
 .unity-download-menu button:hover:not(:disabled), .unity-download-menu button:focus-visible { background: var(--accent-soft,#e8e2d4); color: var(--accent,#1b1a16); outline: none; }
 .unity-download-menu button:disabled { opacity: .45; cursor: not-allowed; }
 
+.unity-download-menu.game-image-download-menu {
+  inline-size: min(248px, calc(100vw - 16px));
+}
+.game-image-download-formats {
+  display: grid;
+  gap: 6px;
+  padding: 7px 6px 5px;
+  margin-block-start: 3px;
+  border-block-start: 1px solid var(--border);
+}
+.game-image-download-format-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+.game-image-download-format-heading small { color: var(--danger); font: inherit; }
+.game-image-download-format-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 63px), 1fr));
+  gap: 4px;
+}
+.game-image-download-format-choices button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-block-size: 28px;
+  padding: 3px 4px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--fs-caption);
+  text-align: center;
+}
+.game-image-download-format-choices button[aria-checked="true"] {
+  border-color: var(--border-strong);
+  background: var(--bg-muted);
+}
+.game-image-download-format-choices button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.game-image-download-format-check {
+  display: grid;
+  place-content: center;
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+}
+[aria-checked="true"] > .game-image-download-format-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+[aria-checked="true"] > .game-image-download-format-check::after {
+  content: "";
+  inline-size: 6px;
+  block-size: 3px;
+  border-inline-start: 1.5px solid var(--bg-panel);
+  border-block-end: 1.5px solid var(--bg-panel);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.game-image-download-format-hint { color: var(--text-muted); font-size: var(--fs-caption); }
 
 .unity-image-filter-menu label:nth-of-type(3) { border-bottom:1px solid var(--border,#dcd6c6); }
 

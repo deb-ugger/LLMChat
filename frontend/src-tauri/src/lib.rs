@@ -9,6 +9,7 @@ mod training_environment;
 mod training_results;
 mod clipboard;
 mod game_image_zip;
+mod game_image_encode;
 mod download_files;
 mod local_file_actions;
 mod jasna_pixels;
@@ -897,6 +898,29 @@ fn begin_game_image_zip(id: String, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn encode_game_image_download(request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+    use tauri::ipc::InvokeBody;
+    let formats = request.headers().get("llmchat-image-formats").and_then(|value| value.to_str().ok())
+        .ok_or("缺少图片转换格式")?.to_owned();
+    let length = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.len(),
+        InvokeBody::Json(value) => value.as_array().ok_or("图片转换输入无效")?.len(),
+    };
+    if length == 0 || length > game_image_encode::INPUT_LIMIT {
+        return Err("图片超出转换大小限制，请选择原样 PNG".into());
+    }
+    let body = request.body().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let png = match body {
+            InvokeBody::Raw(bytes) => bytes,
+            InvokeBody::Json(value) => serde_json::from_value(value)
+                .map_err(|error| format!("图片转换输入无效：{error}"))?,
+        };
+        game_image_encode::encode(&png, &formats).map(tauri::ipc::Response::new)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn append_game_image_zip(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let id = request.headers().get("llmchat-download-id").and_then(|value| value.to_str().ok())
         .ok_or("缺少图片下载编号")?;
@@ -1095,6 +1119,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             style_redraw::save_redraw_workflow,
             style_redraw::submit_redraw_workflow,
             begin_game_image_zip,
+            encode_game_image_download,
             append_game_image_zip,
             finish_game_image_zip,
             cancel_game_image_zip,

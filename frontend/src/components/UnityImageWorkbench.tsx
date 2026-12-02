@@ -3,7 +3,7 @@ import { ContextMenu } from "./ContextMenu";
 import { ImageFileMenuItems } from "./ImageContextMenu";
 import { ImageCanvas } from "./ImageCanvas";
 import { benchmarkBlockingReason, useBenchmarkRunning } from "../benchmark/benchmarkRunner";
-import { getFixedMenuPoint, getLayoutRect, getLayoutViewport } from "../viewportLayout";
+import { getFixedMenuPoint } from "../viewportLayout";
 import { useGameActionConfirm, GameDialog } from "./GameActionConfirm";
 import { SearchHighlight, SearchTextarea } from "./SearchHighlight";
 import { GameStyleRedrawButton } from "./StyleRedraw";
@@ -16,8 +16,9 @@ import { useGameFileDrop } from "../hooks/useGameFileDrop";
 import { importSourceName,type GameImportSource } from "../gameImageImport";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readFileBytes } from "../localDocFile";
-import { ImageArchiveError, sortGameImages, validateGameImageArchive, type ImageArchiveReplacement } from "../gameImageArchive";
+import { ImageArchiveError, sortGameImages, validateGameImageArchive, type GameImageExportFormat, type ImageArchiveReplacement } from "../gameImageArchive";
 import { downloadGameImages, type GameImageDownloadRange } from "../gameImageDownloads";
+import { GameImageDownloadMenu } from "./GameImageDownloadMenu";
 import { Fragment, createContext, useContext, useId, useDeferredValue, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { readUnitySourceImage, acquireUnityImagePreview, peekUnityImagePreview, unityImagePreviewKey, type ImagePreviewReader } from "../unityImagePreview";
@@ -483,8 +484,6 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const resolveFilter=async(action:"save"|"discard")=>{if(!pendingFilter||resolvingFilter)return;setResolvingFilter(true);try{if(await(action==="save"?onSave():onDiscard())){pendingFilter();setPendingFilter(null);}}finally{setResolvingFilter(false);}};
   const [imageFilters,setImageFilters]=useState(allGameImageFilters);
   const filterMenu=useRef<HTMLDivElement>(null);
-  const downloadMenu = useRef<HTMLDivElement>(null), downloadId = useId();
-  useEffect(() => { if (!active) downloadMenu.current?.hidePopover(); }, [active]);
   useEffect(()=>{if(!active){filterMenu.current?.hidePopover();setPendingFilter(null);droppedImportDone.current?.();droppedImportDone.current=null;}},[active]);
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ empty: true });
@@ -798,10 +797,9 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
       checked: all.filter(image => imageWorkSelectable(image) && imageWorkChecked(image)),
     };
   }, [images, filtered]);
-  const exportArchive = (range: GameImageDownloadRange) => {
-    downloadMenu.current?.hidePopover();
+  const exportArchive = (range: GameImageDownloadRange, formats: readonly GameImageExportFormat[]) => {
     if (!project || !downloadable[range].length) return;
-    void downloadGameImages(range, downloadable[range], (image, signal) =>
+    void downloadGameImages(range, downloadable[range], formats, (image, signal) =>
       reader ? reader(image, false, false, signal) : readUnitySourceImage(project, image, signal));
   };
   const importArchive=async(source?:GameImportSource)=>{const path=source||await open({multiple:false,filters:[{name:"图片压缩包",extensions:["zip"]}]});if(!path)return;setArchiveBusy("校验压缩包");setArchiveIssues(undefined);
@@ -821,13 +819,11 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
 
   const canSaveImageEdits = !disabled && !archiveBusy && !!project && dirty && !saving;
   return <section data-game-drop-zone="images" {...fileDrop.handlers} ref={workbench} onClick={() => setPreviewMenu(null)} className="unity-offline-workbench unity-image-workbench" aria-label="图片翻译结果">{confirmation.dialog}
-    {createPortal(<ContextMenu ref={downloadMenu} id={downloadId} popover="auto" aria-label="图片下载范围" className="unity-image-filter-menu unity-download-menu">
-      {([["all", "下载全部"], ["filtered", "下载筛选内容"], ["checked", "下载勾选图片"]] as const).map(([range, label]) =>
-        <button key={range} type="button" role="menuitem" disabled={!downloadable[range].length}
-          data-tooltip={range === "checked" ? "下载整个工程中已勾选的图片，包含其他分组和分页" : undefined}
-          onClick={() => exportArchive(range)}>{label}</button>)}
-    </ContextMenu>, document.body)}
-    {focusedDetail ? null : <ImageListToolbar className="unity-offline-toolbar unity-image-toolbar"><button className="unity-btn" onClick={toggleGallery} data-tooltip={gallery ? "返回文字区域并更新筛选结果" : "批量查看原图并调整勾选状态"} aria-label={gallery ? "返回文字区域并更新筛选结果" : "批量查看原图并调整勾选状态"}>{gallery ? "返回文字区域" : returnToGallery ? "返回缩略图位置" : "原图批量阅览"}</button><button className="unity-btn unity-text-action" aria-label="下载图片" disabled={disabled||!!archiveBusy||!downloadable.all.length} data-tooltip="下载原图 ZIP，可选择全部、筛选结果或已勾选图片" aria-haspopup="menu" popoverTarget={downloadId} popoverTargetAction="toggle" onClick={event=>{const viewport = getLayoutViewport(); const rect = getLayoutRect(event.currentTarget.getBoundingClientRect(), viewport.scale); Object.assign(downloadMenu.current!.style,{left:`${Math.max(8,Math.min(rect.left,viewport.width-160))}px`,top:`${Math.max(8,Math.min(rect.bottom+6,viewport.height-145))}px`});}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>下载</button><button className="unity-btn unity-text-action" aria-label="导入图片" disabled={disabled||!!archiveBusy} data-tooltip="导入本软件导出的 ZIP，校验定位信息、原资源版本和 PNG 尺寸后替换译图" onClick={()=>requestChange(()=>void importArchive())}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4"/></svg>导入</button><GameImageFilter menuRef={filterMenu}>
+    {focusedDetail ? null : <ImageListToolbar className="unity-offline-toolbar unity-image-toolbar">
+      <button className="unity-btn" onClick={toggleGallery} data-tooltip={gallery ? "返回文字区域并更新筛选结果" : "批量查看原图并调整勾选状态"} aria-label={gallery ? "返回文字区域并更新筛选结果" : "批量查看原图并调整勾选状态"}>{gallery ? "返回文字区域" : returnToGallery ? "返回缩略图位置" : "原图批量阅览"}</button>
+      <GameImageDownloadMenu active={active} disabled={disabled || !!archiveBusy} onSelect={exportArchive}
+        counts={{ all: downloadable.all.length, filtered: downloadable.filtered.length, checked: downloadable.checked.length }} />
+      <button className="unity-btn unity-text-action" aria-label="导入图片" disabled={disabled||!!archiveBusy} data-tooltip="导入本软件导出的 PNG 图片包，校验定位信息、原资源版本和尺寸后替换译图" onClick={()=>requestChange(()=>void importArchive())}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4"/></svg>导入</button><GameImageFilter menuRef={filterMenu}>
 <GameImageFilterOptions filters={imageFilters} onChange={next => requestFilter(() => setImageFilters(next))} />
 </GameImageFilter>{archiveBusy&&<span role="status">{archiveBusy}</span>}<span className="unity-image-statistics">{images.length} 张图片 · 已选 {counts.selected} 张 · 已完成 {counts.done} 张{counts.failed ? ` · 失败 ${counts.failed} 张` : ""}</span><ImageListSearch placeholder="搜索" aria-label="搜索游戏图片" data-tooltip="搜索名称、路径、原文和译文" value={search} onSearch={value => requestFilter(() => setSearch(value))} /><button className="unity-btn unity-image-discard" disabled={disabled||!dirty||saving||!!archiveBusy} data-tooltip="取消当前未保存的图片修改，需要再次确认" aria-label="取消当前未保存的图片修改，需要再次确认" onClick={()=>void discardCurrent()}>取消修改</button><button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片勾选状态、识别区域和图片译文修改" aria-label="保存图片勾选状态、识别区域和图片译文修改" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存"}</button>{saveNotice === "保存失败" && <span className="hint" role="status">{saveNotice}</span>}</ImageListToolbar>}
     {!project || (project.scanRevision || 0) < 5 ? <div className="unity-offline-empty">请更新扫描以提取游戏图片；已有文本和译文保留。</div> : !images.length ? <div className="unity-offline-empty">未扫描到可读取的图片资源，可以跳过步骤 2.2。</div> : <>{galleryVisited && project && <ImageGallery query={deferredSearch} project={project} images={galleryScope?groups[galleryScope].items:filtered} allImages={images} filterKey={JSON.stringify([search,imageFilters,galleryScope,filterRevision])} refreshKey={viewRevision} hidden={!gallery || !active} disabled={disabled||!!archiveBusy} onSelect={selectImages} onQueueRedraw={queueRedraw} onView={showDetails} onOpen={(id, items) => openViewer(id, false, true, items)} />}{!gallery && <GameImageSplit listId={imageListId} listRef={listRef} listLabel="游戏图片列表"
