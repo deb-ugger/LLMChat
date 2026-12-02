@@ -47,7 +47,7 @@ if(params.has('broker')){
   builder.onLoad({ filter: /.*/, namespace: "aux" }, args => ({ contents: args.path.endsWith("/core")
     ? "export class Channel{};export const isTauri=()=>!window.browserMode;export const invoke=(command,args)=>window.nativeInvoke(command,args);"
     : "export const getCurrentWindow=()=>({label:'main',close:async()=>{}});" }));
-  builder.onLoad({ filter: /[\\/]gameModelPreset\.ts$/ }, () => realResults?undefined:({ contents: "export const prepareGameTestModels=async()=>{};", loader: "ts" }));
+  builder.onLoad({ filter: /[\\/]gameModelPreset\.ts$/ }, () => realResults?undefined:({ contents: "export const prepareGameTestModels=async()=>{};export const gameTestPartLabels={};export const planGameTestApply=()=>({allowed:[],blocked:[]});", loader: "ts" }));
   builder.onLoad({ filter: /[\\/]AppNotice\.tsx$/ }, () => ({ contents: "export const showAppNotice=(message,kind)=>window.notices.push({message,kind});", loader: "tsx" }));
   builder.onLoad({ filter: /[\\/]WindowControls\.tsx$/ }, () => ({ contents: "export function AuxiliaryWindowChrome({title,children}){return <main style={{height:'100vh',display:'flex',flexDirection:'column'}}><header>{title}</header><div style={{flex:1,minHeight:0}}>{children}</div></main>;}", loader: "tsx" }));
   builder.onLoad({ filter: /[\\/]JasnaBenchmarkResultWindow\.tsx$/ }, () => realResults?undefined:({ loader: "tsx", contents: `import{useEffect,useState}from'react';

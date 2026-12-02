@@ -4804,3 +4804,30 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
   .game-flow-configuration-note { padding: 4px; }
 }
 :root[data-theme="ink"] .game-flow-configuration-note { --workflow-tone-alert: #f0b23c; }
+
+.game-action-confirm.game-test-apply-confirm { inline-size: min(520px, calc(100vw - 32px)); padding: 24px; }
+.game-test-apply-confirm .game-confirm-details { max-block-size: min(52vh, 420px); background: transparent; padding: 0; border-radius: 0; }
+.game-test-apply-confirm .game-confirm-details h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; font-size: var(--fs-body); }
+.game-test-apply-confirm h3 svg { inline-size: 17px; block-size: 17px; flex: none; }
+.game-test-apply-confirm .game-test-apply-blocked { padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--warning) 28%, var(--border)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--warning) 6%, var(--bg-panel)); }
+.game-test-apply-confirm .game-test-apply-blocked h3 { color: var(--warning); }
+.game-test-apply-confirm ul { padding: 0; margin: 0; list-style: none; }
+.game-test-apply-confirm li { display: grid; gap: 3px; padding: 10px 0; }
+.game-test-apply-confirm li:first-child { padding-top: 0; }
+.game-test-apply-confirm li:last-child { padding-bottom: 0; }
+.game-test-apply-confirm li + li { border-top: 1px solid var(--border); }
+.game-test-apply-confirm li span { color: var(--text-muted); overflow-wrap: anywhere; line-height: 1.6; }
+.game-test-apply-confirm .game-test-apply-allowed { margin-top: 18px; }
+.game-test-apply-confirm .game-test-apply-allowed p { margin: 0; color: var(--text-muted); }
+.game-test-apply-confirm footer { padding-top: 18px; border-top: 1px solid var(--border); }
+@media (max-width: 420px) { .game-action-confirm.game-test-apply-confirm { padding: 18px; } }
+
+.game-test-apply-confirm footer .game-confirm-cancel { order: 0; }
+.game-test-apply-confirm footer .game-confirm-primary {
+  order: 1;
+  --confirm-button-bg: var(--accent);
+  --confirm-button-text: var(--bg-panel);
+  --confirm-button-border: var(--accent);
+  --confirm-button-hover: color-mix(in srgb, var(--accent) 85%, var(--bg-panel));
+}
+.game-test-apply-confirm footer button { min-inline-size: 104px; block-size: 38px; }

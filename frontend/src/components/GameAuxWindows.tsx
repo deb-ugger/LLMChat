@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { gameAuxChannel, gameAuxOpenEvent, gameTestSource, requestGameAux,
   type GameAuxKind, type GameAuxOpenSetup, type GameAuxRequest, type GameAuxSetup } from "../gameAuxWindows";
-import { prepareGameTestModels, type GameTestConfiguration } from "../gameModelPreset";
+import { gameTestPartLabels, planGameTestApply, prepareGameTestModels, type GameTestApplyPlan, type GameTestConfiguration } from "../gameModelPreset";
 import { showAppNotice } from "./AppNotice";
 import { GameTestConfigurations } from "./GameTestConfigurations";
 import { GameWorkflowHelpPage } from "./GameWorkflowHelp";
@@ -77,13 +77,26 @@ export function GameAuxiliaryHost() {
       if (setup?.kind !== "configuration" || setup.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
       const source = gameTestSource(setup.scope);
       if (request.action === "capture") return source.capture();
+      const plan = planGameTestApply(request.row.value, source.blockedParts?.() ?? {}, request.part);
+      if (request.action === "check-apply") return plan;
       if (applying) throw new Error("正在应用测试配置");
       applying = true;
       try {
-        await prepareGameTestModels(request.row.value, source.models, request.part);
+        const parts = request.parts ?? plan.allowed;
+        const blocked = plan.blocked.filter(item => parts.includes(item.part));
+        if (blocked.length) throw new Error(blocked.map(item => gameTestPartLabels[item.part] + "：" + item.reason).join("\n"));
+        if (!parts.length) throw new Error("当前没有可应用的配置");
+        for (const part of parts) {
+          if (!plan.allowed.includes(part)) throw new Error("应用范围无效");
+          await prepareGameTestModels(request.row.value, source.models, part);
+        }
         if (sessions.configuration?.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
-        await gameTestSource(setup.scope).apply(request.row.value, request.part);
-        showAppNotice(`已应用「${request.row.name}」${request.part ? `的${request.part === "text" ? "文本翻译" : request.part === "mosaic" ? "图片去码" : "图片翻译"}部分` : "的全部配置"}`);
+        const latest = gameTestSource(setup.scope);
+        const currentPlan = planGameTestApply(request.row.value, latest.blockedParts?.() ?? {}, request.part);
+        const changed = currentPlan.blocked.filter(item => parts.includes(item.part));
+        if (changed.length) throw new Error("任务状态已变化，请重新检查配置：" + changed.map(item => gameTestPartLabels[item.part] + "：" + item.reason).join("；"));
+        await latest.apply(request.row.value, request.part, parts);
+        showAppNotice("已应用「" + request.row.name + "」的" + parts.map(part => gameTestPartLabels[part]).join("、") + "配置");
       } finally { applying = false; }
     };
     channel.onmessage = async event => {
@@ -147,6 +160,7 @@ export function GameAuxiliaryWindow({ kind }: { kind: GameAuxKind }) {
         : <BenchmarkReviewWindow key={setup.session} setup={setup} onClose={close} />
       : <GameTestConfigurations key={setup.session} setup={setup}
         capture={() => requestGameAux<GameTestConfiguration>(channel, { action: "capture", session: setup.session })}
-        onApply={(row, part) => requestGameAux<void>(channel, { action: "apply", session: setup.session, row, part }, 120000)} onClose={close} />}
+        checkApply={(row, part) => requestGameAux<GameTestApplyPlan>(channel, { action: "check-apply", session: setup.session, row, part })}
+        onApply={(row, part, parts) => requestGameAux<void>(channel, { action: "apply", session: setup.session, row, part, parts }, 120000)} onClose={close} />}
   </AuxiliaryWindowChrome>;
 }

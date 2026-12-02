@@ -32,9 +32,31 @@ export type GameTestImageOptions = {
 };
 export type GameTestConfiguration = { text: GameTestPart<GameTestTextOptions>; images?: GameTestPart<GameTestImageOptions>; detectedSource?: string };
 export type GameTestConfigurationPart = "text" | "images" | "mosaic";
-export type GameTestConfigurationAccess = {
-  scope: string; models: string[]; capture: () => GameTestConfiguration; apply: (value: GameTestConfiguration, part?: GameTestConfigurationPart) => Promise<void>;
+export const gameTestPartLabels: Record<GameTestConfigurationPart, string> = {
+  text: "文本翻译", images: "图片翻译", mosaic: "图片去码",
 };
+export type GameTestApplyPlan = {
+  allowed: GameTestConfigurationPart[];
+  blocked: { part: GameTestConfigurationPart; reason: string }[];
+};
+export type GameTestConfigurationAccess = {
+  scope: string; models: string[]; capture: () => GameTestConfiguration;
+  blockedParts?: () => Partial<Record<GameTestConfigurationPart, string>>;
+  apply: (value: GameTestConfiguration, part?: GameTestConfigurationPart, parts?: GameTestConfigurationPart[]) => Promise<void>;
+};
+export function planGameTestApply(value: GameTestConfiguration, blocked: Partial<Record<GameTestConfigurationPart, string>>,
+  part?: GameTestConfigurationPart): GameTestApplyPlan {
+  const requested: GameTestConfigurationPart[] = part ? [part] : ["text",
+    ...(value.images ? ["images" as const] : []), ...(value.images?.options.mosaic ? ["mosaic" as const] : [])];
+  const plan: GameTestApplyPlan = { allowed: [], blocked: [] };
+  for (const key of requested) {
+    const present = key === "text" || key === "images" && !!value.images || key === "mosaic" && !!value.images?.options.mosaic;
+    const reason = !present ? "配置单中没有这部分配置" : blocked[key];
+    if (reason) plan.blocked.push({ part: key, reason });
+    else plan.allowed.push(key);
+  }
+  return plan;
+}
 export type SavedGameTestConfiguration = { id: string; name: string; value: GameTestConfiguration };
 export const DEFAULT_GAME_TEST_CONFIGURATION_ID = "builtin:default";
 export const JAPANESE_GAME_TEST_CONFIGURATION_ID = "builtin:japanese";

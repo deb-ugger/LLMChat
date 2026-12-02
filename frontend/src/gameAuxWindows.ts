@@ -17,7 +17,7 @@ export type GameAuxOpenSetup = GameHelpSetup | GameConfigurationSetup | GameBenc
 export type GameAuxSetup = GameAuxOpenSetup & { session: string };
 export type GameAuxRequest = { action: "setup"; kind: GameAuxKind } |
   { action: "open-benchmark-review"; setup: GameBenchmarkReviewSetup } |
-  { action: "capture"; session: string } | { action: "apply"; session: string; row: SavedGameTestConfiguration; part?: GameTestConfigurationPart };
+  { action: "capture"; session: string } | { action: "check-apply"; session: string; row: SavedGameTestConfiguration; part?: GameTestConfigurationPart } | { action: "apply"; parts?: GameTestConfigurationPart[]; session: string; row: SavedGameTestConfiguration; part?: GameTestConfigurationPart };
 
 export const gameAuxOpenEvent = "llmchat:open-game-aux";
 export const gameAuxChannel = "llmchat:game-auxiliary";

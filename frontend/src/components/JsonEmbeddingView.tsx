@@ -281,17 +281,26 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       if (!text) throw new Error("请先读取文本工程");
       return { text: text.captureTestConfiguration(), images: imageHandle.current?.captureTestConfiguration(), detectedSource: text.detectedSource };
     },
-    apply: async (preset, part) => {
+    blockedParts: () => {
+      const reason = busyRef.current ? "当前工程正在执行任务，请等待或中止完成后再修改" : undefined;
+      return {
+        text: reason || (!textHandle.current || !textInfo.sourcePath ? "文本工程尚未读取" : undefined),
+        images: reason || (!imageHandle.current || !imageWorkflow.loaded ? "图片工程尚未读取" : undefined),
+        mosaic: reason || (!selfMosaic ? "当前工程不支持此流程" : !imageWorkflow.loaded ? "图片工程尚未读取" : undefined),
+      };
+    },
+    apply: async (preset, part, parts) => {
+      const requested = parts ?? (part ? [part] : ["text", "images", "mosaic"]);
       const text = textHandle.current, images = imageHandle.current;
-      if (part === "mosaic") {
+      if (requested.length === 1 && requested[0] === "mosaic") {
         if (busyRef.current || mosaicBusy || deploymentRunning) throw new Error("请等待当前任务结束");
         if (!preset.images?.options.mosaic) throw new Error("配置单中没有图片去码部分");
         saveMosaicSettings(game.path, preset.images.options.mosaic);
         appendLog("已应用图片去码测试配置", "success");
         return;
       }
-      const applyText = part !== "images";
-      const applyImages = part !== "text" && !!preset.images;
+      const applyText = requested.includes("text");
+      const applyImages = requested.includes("images") && !!preset.images;
       const loaded = !!textInfo.sourcePath || applyImages && imageWorkflow.loaded;
       if (busyRef.current || applyText && (!text || !textInfo.sourcePath) || applyImages && !images || !loaded || !applyText && !applyImages)
         throw new Error("请等待工程读取或当前任务结束");
@@ -299,12 +308,13 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       try {
         if (applyText && text) await text.applyTestConfiguration(preset.text);
         if (applyImages && preset.images && images) {
-          try { await images.applyTestConfiguration(part === "images" ? { ...preset.images, options: { ...preset.images.options, mosaic: undefined } } : preset.images); }
+          try { await images.applyTestConfiguration({ ...preset.images, options: { ...preset.images.options, mosaic: undefined } }); }
           catch (error) {
             if (applyText) throw new Error(`文本测试配置已保存，图片配置保存失败：${error instanceof Error ? error.message : String(error)}`);
             throw error;
           }
         }
+        if (requested.includes("mosaic") && preset.images?.options.mosaic) saveMosaicSettings(game.path, preset.images.options.mosaic);
         appendLog("已应用测试配置", "success");
       } finally { setApplyingTestConfiguration(false); }
     },

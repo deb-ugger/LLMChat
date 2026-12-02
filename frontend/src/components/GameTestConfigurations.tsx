@@ -1,9 +1,10 @@
+import { GameDialog } from "./GameActionConfirm";
 import { MosaicScreeningFields } from "./game-mosaic/MosaicScreeningFields";
 import { mosaicDefaultSteps, mosaicModelChoices, mosaicRefineConcurrencyChoices, mosaicUsesFixedSteps, normalizeMosaicSettings } from "../gameMosaic";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GameConfigurationSetup } from "../gameAuxWindows";
 import { GAME_PROMPT_SCENES, useGamePromptCatalog, type GamePromptScene } from "../gamePrompts";
-import { builtinGameTestConfigurations, defaultGameTestConfiguration, listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfigurations,
+import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfigurations, defaultGameTestConfiguration, listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfigurations,
   type GameTestConfiguration, type GameTestConfigurationPart, type GameTestRole, type GameTestTextOptions, type SavedGameTestConfiguration } from "../gameModelPreset";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { OCR_MODE_OPTIONS } from "../ocr/modes";
@@ -56,9 +57,10 @@ function Engines({ value, change }: { value: UnityEngineChoice[]; change: (value
     change={enabled => change(value.some(choice => choice.id === engine.id) ? value.map(choice => choice.id === engine.id ? { ...choice, enabled } : choice) : [...value, { id: engine.id, enabled }])} />)}</div>;
 }
 
-export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
+export function GameTestConfigurations({ setup, capture, checkApply, onApply, onClose }: {
   setup: GameConfigurationSetup; capture: () => Promise<GameTestConfiguration>;
-  onApply: (row: SavedGameTestConfiguration, part?: GameTestConfigurationPart) => Promise<void>; onClose: () => void;
+  checkApply: (row: SavedGameTestConfiguration, part?: GameTestConfigurationPart) => Promise<GameTestApplyPlan>;
+  onApply: (row: SavedGameTestConfiguration, part?: GameTestConfigurationPart, parts?: GameTestConfigurationPart[]) => Promise<void>; onClose: () => void;
 }) {
   const [rows, setRows] = useState(() => readGameTestConfigurations(setup.scope));
   const presets = useMemo(() => builtinGameTestConfigurations(setup.current), [setup.current]);
@@ -66,6 +68,10 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
   const [part, setPart] = useState(setup.initialPart);
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ row: SavedGameTestConfiguration; part?: GameTestConfigurationPart; plan: GameTestApplyPlan }>();
+  const [applyError, setApplyError] = useState("");
+  const cancelApply = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (confirmation && !working) cancelApply.current?.focus(); }, [confirmation, working]);
   const prompts = useGamePromptCatalog();
   const value = draft?.value;
   const models = [...new Set([...setup.models, ...ollamaModels])].sort();
@@ -73,7 +79,7 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
   const run = async (action: () => Promise<void>) => {
     setWorking(true);
     try { await action(); }
-    catch (error) { showAppNotice(error instanceof Error ? error.message : String(error), "error"); }
+    catch (error) { const text = error instanceof Error ? error.message : String(error); setApplyError(text); showAppNotice(text, "error"); }
     finally { setWorking(false); }
   };
   const newConfiguration = (value: SavedGameTestConfiguration["value"]) => {
@@ -133,10 +139,42 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
     const application = images && mosaic ? { ...named, value: { ...named.value,
       images: { ...images, options: { ...images.options, mosaic } },
     } } : named;
+    setApplyError("");
+    const plan = await checkApply(application, section);
+    if (plan.blocked.length) {
+      setConfirmation({ row: application, part: section, plan });
+      return;
+    }
+    await onApply(application, section, plan.allowed);
     if (!builtIn) save(application);
-    await onApply(application, section); onClose();
+    onClose();
   });
-  return <main className="game-test-page" aria-label="测试配置">
+  return <main className="game-test-page" aria-label="测试配置" onKeyDown={event => {
+    if (confirmation && !working && event.key === "Escape") { event.preventDefault(); setConfirmation(undefined); setApplyError(""); }
+  }}>
+    {confirmation && <GameDialog className="game-test-apply-confirm" title="部分配置无法应用"
+      description="以下配置将跳过。确认后仅替换可应用部分。"
+      disabled={working} dismissible={false}
+      details={<>
+        <section className="game-test-apply-blocked" aria-label="将跳过的配置">
+          <h3><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3v1" /></svg>将跳过</h3>
+          <ul>{confirmation.plan.blocked.map(item => <li key={item.part}><strong>{gameTestPartLabels[item.part]}</strong><span>{item.reason}</span></li>)}</ul>
+        </section>
+        <section className="game-test-apply-allowed" aria-label="将应用的配置">
+          <h3>将应用</h3>
+          {confirmation.plan.allowed.length ? <p>{confirmation.plan.allowed.map(part => gameTestPartLabels[part]).join("、")}</p> : <p>当前没有可应用的配置，请等待任务结束或完成工程读取。</p>}
+        </section>
+        {applyError && <p className="unity-offline-error" role="alert">{applyError}</p>}
+      </>}>
+      <button type="button" className="game-confirm-cancel" ref={cancelApply} disabled={working} onClick={() => { setConfirmation(undefined); setApplyError(""); }}>取消</button>
+      <button type="button" className="game-confirm-primary" disabled={working || !confirmation.plan.allowed.length}
+        onClick={() => void run(async () => {
+          setApplyError("");
+          await onApply(confirmation.row, confirmation.part, confirmation.plan.allowed);
+          if (!presets.some(preset => preset.id === confirmation.row.id)) save(confirmation.row);
+          setConfirmation(undefined); onClose();
+        })}>{working ? "正在应用…" : "确认应用"}</button>
+    </GameDialog>}
     <header className="game-test-toolbar">
     <div className="game-test-picker">
       <label>配置单<select disabled={working} value={draft.id} onChange={event => {

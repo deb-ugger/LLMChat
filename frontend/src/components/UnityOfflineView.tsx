@@ -1113,21 +1113,28 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         roles: captureGameTestRoles({ screen: imageScreeningOptions.filterModel, refine: imageRefineModel, recognize: imageVisionModel, image: imageModel, review: imageReviewModel, layout: imageLayoutModel }, promptState,
           { screen: imageScreeningOptions.filterModel, refine: imageRefineModel, recognize: imageVisionModel, image: imageModel || settings.model, review: imageReviewModel, layout: imageLayoutModel }) },
     }),
-    apply: async (preset, part) => {
+    blockedParts: () => {
+      const reason = running.current || imageEditorWork.current || busy
+        ? "当前工程正在执行任务，请等待或中止完成后再修改"
+        : testConfigurationDisabled ? "工程正在读取、保存或处理导入内容" : !latest.current ? "工程尚未读取" : undefined;
+      return { text: reason, images: reason, mosaic: reason };
+    },
+    apply: async (preset, part, parts) => {
+      const requested = parts ?? (part ? [part] : ["text", "images", "mosaic"]);
       const current = latest.current;
       if (testConfigurationDisabled || !current || running.current || imageEditorWork.current) throw new Error("请先完成工程读取或等待当前任务结束");
       setApplyingTestConfiguration(true);
       try {
-        if (part === "mosaic") {
+        if (requested.length === 1 && requested[0] === "mosaic") {
           if (!preset.images?.options.mosaic) throw new Error("配置单中没有图片去码部分");
           saveMosaicSettings(root, preset.images.options.mosaic);
           setConfigurationRevision(value => value + 1);
           logAction("已应用图片去码测试配置", "success");
           return;
         }
-        const applyText = part !== "images";
+        const applyText = requested.includes("text");
         const { options, roles } = (applyText ? preset : testConfigurations.capture()).text;
-        const images = part === "text" ? undefined : preset.images;
+        const images = requested.includes("images") ? preset.images : undefined;
         if (part === "images" && !images) throw new Error("配置单中没有图片翻译部分");
         const next = {
           translationKind: options.kind, source: options.source, target: options.target, joinLines: options.joinLines,
@@ -1171,9 +1178,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           applyGameTestRoles(images.roles, promptState, { image: next.imageModel || settings.model });
         }
         if (images?.options.translation) changePicture(images.options.translation);
-        if (part !== "images" && images?.options.mosaic) saveMosaicSettings(root, images.options.mosaic);
+        if (requested.includes("mosaic") && preset.images?.options.mosaic) saveMosaicSettings(root, preset.images.options.mosaic);
         setConfigurationRevision(value => value + 1);
-        logAction(part ? `已应用${part === "text" ? "文本翻译" : "图片翻译"}测试配置` : "已应用全部测试配置", "success");
+        logAction("已应用测试配置", "success");
       } finally { setApplyingTestConfiguration(false); }
     },
   };
