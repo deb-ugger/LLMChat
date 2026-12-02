@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-benchmark-queue-host"
+description = "Allow the main window to answer the same-user test queue pipe"
+commands.allow = ["benchmark_queue_ready", "benchmark_queue_reply"]

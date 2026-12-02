@@ -12,6 +12,7 @@ mod game_image_zip;
 mod download_files;
 mod local_file_actions;
 mod jasna_pixels;
+mod benchmark_queue_ipc;
 mod style_redraw;
 mod speech;
 mod unity_offline;
@@ -1051,6 +1052,8 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             write_game_benchmark_image_details,
             read_game_benchmark_image_details,
             jasna_pixels::compare_jasna_regions,
+            benchmark_queue_ipc::broker::benchmark_queue_ready,
+            benchmark_queue_ipc::broker::benchmark_queue_reply,
             read_jasna_session,
             write_jasna_session,
             open_game_benchmark_window,
@@ -1087,6 +1090,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             app.manage(speech::SpeechStorage(data));
             let profile = paths["webview"].as_str().ok_or("Missing WebView storage path")?;
             start_backend(app.handle()).map_err(std::io::Error::other)?;
+            benchmark_queue_ipc::install(app.handle()).map_err(std::io::Error::other)?;
             let _ = WEBVIEW_DIRECTORY.set(std::path::PathBuf::from(profile));
             let mut config = window_config.clone();
             config.create = true;

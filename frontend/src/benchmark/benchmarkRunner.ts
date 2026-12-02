@@ -38,7 +38,7 @@ export type BenchmarkInput = {
   models: string[];
   onMessage: (text: string, level: "info" | "success" | "error") => void;
 };
-export type BenchmarkRequest = BenchmarkRoundPlan & { scope: string; step: BenchmarkTarget; rounds: number; priority?: boolean; sampleSetPath?: string; imagePaths?: string[]; textSamples?: string[]; sampleLimit?: number; referenceSampleSetPath?: string };
+export type BenchmarkRequest = BenchmarkRoundPlan & { scope: string; step: BenchmarkTarget; rounds: number; priority?: boolean; sampleSetPath?: string; imagePaths?: string[]; textSamples?: string[]; sampleLimit?: number; referenceSampleSetPath?: string; localIpcOnly?: boolean };
 type BenchmarkProgress = {
   phase: "prepare" | "execute" | "finish";
   label: string;
@@ -511,6 +511,7 @@ let configStartedAt: number | undefined;
 let running = false;
 let controller: AbortController | undefined;
 let executing: Promise<void> | undefined;
+let queuePause: Promise<void> | undefined;
 let historyRevision = 0;
 let showingTaskId: string | undefined;
 let blockedTaskId: string | undefined;
@@ -570,7 +571,7 @@ function publish() {
     jobs: jobs.map(({ prepared, prepare, onMessage, request, recovery, ...job }) => ({
       ...job, progress: job.status === "运行中" ? visibleProgress ?? undefined : job.progress,
     })),
-    running, stopping: !!controller?.signal.aborted, formalBusy: hasRunningFormalWorkflow(), formalJobs: [...formalWorkflows.values()], historyRevision, blockedTaskId,
+    running, stopping: !!queuePause || !!controller?.signal.aborted, formalBusy: hasRunningFormalWorkflow(), formalJobs: [...formalWorkflows.values()], historyRevision, blockedTaskId,
   };
   for (const listener of listeners) listener();
 }
@@ -598,11 +599,14 @@ function requestQueuePause(reason: string) {
   publish();
 }
 
-async function pauseQueue(reason: string, closeViewer = false) {
+function pauseQueue(reason: string, closeViewer = false) {
+  if (queuePause) return queuePause;
   requestQueuePause(reason);
   if (closeViewer) closeShownTask();
-  await executing;
-  await cleanupJob();
+  queuePause = (async () => { await executing; await cleanupJob(); })()
+    .finally(() => { queuePause = undefined; publish(); });
+  publish();
+  return queuePause;
 }
 
 function nextJob() {
@@ -634,6 +638,11 @@ async function runJobs() {
     let failed = false, waitForFormal = false, finished = false;
     const restoring = !!job.recovery && !job.prepared;
     try {
+      if(job.request.localIpcOnly) {
+        const { validateLocalModels } = await import("./benchmarkQueueIpc");
+        await validateLocalModels([job.request]);
+        abort.signal.throwIfAborted();
+      }
       job.prepared ??= await job.prepare?.();
       abort.signal.throwIfAborted();
       if (!job.prepared) throw new Error("未能准备测试样本");
@@ -770,7 +779,7 @@ async function prepareArchivedJob(input: BenchmarkInput, step: MosaicBenchmarkSt
       performance: reuse ? performanceForDisplay(sampleSource.performance) : undefined } };
 }
 
-async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest): Promise<QueuedJob> {
+async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest, taskId?: string): Promise<QueuedJob> {
     if (request.scope !== input.scope) throw new Error("游戏工程已切换，请重新打开该工程的测试队列");
     const occupied = hasRunningFormalWorkflow();
     const frozen = structuredClone(request);
@@ -788,7 +797,7 @@ async function createQueuedJob(input: BenchmarkInput, request: BenchmarkRequest)
     const label = frozen.textSamples && configs.length === 1
       ? configs[0].label + " · " + frozen.textSamples.length + " 条 × " + frozen.rounds + " 轮"
       : title + " · " + configs.length + " 个配置 × " + frozen.rounds + " 轮";
-    const job: QueuedJob = { id: crypto.randomUUID(), scope: prepared?.scope || input.mosaicRoot || input.scope, requestScope: request.scope, step: request.step,
+    const job: QueuedJob = { id: taskId ?? crypto.randomUUID(), scope: prepared?.scope || input.mosaicRoot || input.scope, requestScope: request.scope, step: request.step,
       label, status: running ? "等待" : "待开始", request: frozen, round: 1, startedConfigIds: [], completedConfigIds: [], prepared, onMessage: input.onMessage,
       resumeSamples: isMosaicBenchmarkStep(request.step) };
     if (deferred) job.prepare = () => prepareJob(input, job.request, true);
@@ -902,22 +911,37 @@ export const benchmarkRunner = {
     }
     if (changed) publish();
   },
-  async enqueue(input: BenchmarkInput, request: BenchmarkRequest | BenchmarkRequest[]) {
+  async enqueue(input: BenchmarkInput, request: BenchmarkRequest | BenchmarkRequest[], options?: {deferStart?: boolean; taskIds?: readonly string[];beforeAppend?:()=>void}) {
+    const count = Array.isArray(request) ? request.length : 1;
+    if (options?.taskIds && (options.taskIds.length !== count || new Set(options.taskIds).size !== count ||
+        options.taskIds.some(id => jobs.some(job => job.id === id)))) throw new Error("测试任务编号已存在或数量不符");
     if (!Array.isArray(request)) {
-      const job = await createQueuedJob(input, request);
+      const job = await createQueuedJob(input, request, options?.taskIds?.[0]);
+      options?.beforeAppend?.();
+      if (options?.deferStart) job.status = "待开始";
       appendReadyJobs([job]);
-      if (!request.priority || !scheduleJob(job)) { publish(); pumpQueue(); }
+      if (options?.deferStart) publish();
+      else if (!request.priority || !scheduleJob(job)) { publish(); pumpQueue(); }
       return job.id;
     }
     if (!request.length) throw new Error("配置单没有测试任务");
-    const imported = await Promise.all(request.map(item => createQueuedJob(input, item)));
-    const runNext = running || request[0].priority && !controller?.signal.aborted;
+    const imported = await Promise.all(request.map((item,index) => createQueuedJob(input, item, options?.taskIds?.[index])));
+    options?.beforeAppend?.();
+    const runNext = !options?.deferStart && (running || request[0].priority && !controller?.signal.aborted);
     imported.forEach(job => { job.status = runNext ? "等待" : "待开始"; });
     appendReadyJobs(imported);
     if (runNext) running = true;
     publish();
-    pumpQueue();
+    if (!options?.deferStart) pumpQueue();
     return imported.map(job => job.id);
+  },
+  savedTaskIds(): string[] {
+    const saved = JSON.parse(localStorage.getItem(pausedTasksKey) || "[]") as SavedPausedTask[];
+    return saved.map(entry => entry.job.id);
+  },
+  requestFor(id: string) {
+    const request = jobs.find(job => job.id === id)?.request;
+    return request && structuredClone(request);
   },
   async continueArchivedBatch(input: BenchmarkInput, { queueId, step }: ArchivedBenchmarkRef) {
     if (!isMosaicBenchmarkStep(step)) throw new Error("该测试步骤不支持归档续跑");
@@ -939,15 +963,15 @@ export const benchmarkRunner = {
     }
   },
   startQueue(): string | null {
+    if (queuePause || controller?.signal.aborted) return null;
     const active = jobs.find(job => job.status === "运行中");
-    if (active) return active.id;
-    const pending = jobs.filter(job => !job.needsProject && (job.status === "待开始" || job.status === "等待"));
-    if (!pending.length) return null;
+    const pending = jobs.filter(job => !job.needsProject && ["待开始","等待","已暂停"].includes(job.status));
+    if (!pending.length) return active?.id ?? null;
     pending.forEach(job => { job.status = "等待"; });
     running = true;
     publish();
     pumpQueue();
-    return pending[0].id;
+    return active?.id ?? pending[0].id;
   },
   pauseQueue: () => pauseQueue("已暂停测试队列"),
   showTask(id: string): BenchmarkTaskConfig {

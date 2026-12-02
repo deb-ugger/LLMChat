@@ -29,7 +29,10 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { benchmarkChannelName, benchmarkHistoryForRecords, requestBenchmarkWindow, type BenchmarkQueueArgument, type BenchmarkQueueCommand } from "../gameBenchmarkWindow";
+import { benchmarkChannelName, benchmarkHistoryForRecords, readProjectBenchmarkInput, requestBenchmarkWindow, type BenchmarkQueueArgument, type BenchmarkQueueCommand } from "../gameBenchmarkWindow";
+import { BenchmarkQueueActions } from "./BenchmarkQueueActions";
+import { controlBenchmarkQueue, benchmarkQueueAvailability } from "../benchmark/benchmarkQueueControl";
+import { useBenchmarkQueueIpc } from "../benchmark/benchmarkQueueIpc";
 import { benchmarkRunner, benchmarkSampleCounts, benchmarkTargetLabel, emptyBenchmarkSnapshot, formalBlockingReason, isMosaicBenchmarkStep as isMosaicStep, type BenchmarkTarget as Target, canEditBenchmarkTask, type BenchmarkInput, type BenchmarkJob, type BenchmarkRequest, type BenchmarkSnapshot, type BenchmarkTaskConfig, type BenchmarkTaskDecision } from "../benchmark/benchmarkRunner";
 export type { BenchmarkInput, BenchmarkImageSource } from "../benchmark/benchmarkRunner";
 import { benchmarkRoles, groupBenchmarkTasks, inspectBenchmarkSample, readGameBenchmarkHistory, readGameFormalHistory, type ArchivedBenchmarkRef, type BenchmarkConfig, type BenchmarkResult, type BenchmarkSample } from "../gameTextBenchmark";
@@ -72,8 +75,7 @@ export function openGameTextBenchmark(input?: BenchmarkInput) {
 }
 
 function controlQueue(kind: BenchmarkQueueCommand, data?: BenchmarkQueueArgument, input?: BenchmarkInput) {
-  if (kind === "benchmark-start-queue") return benchmarkRunner.startQueue();
-  if (kind === "benchmark-pause-queue") return benchmarkRunner.pauseQueue();
+  if (kind === "benchmark-start-queue" || kind === "benchmark-pause-queue") return controlBenchmarkQueue(kind);
   if (kind === "benchmark-continue-batch" && data && typeof data !== "string" && "queueId" in data && input)
     return benchmarkRunner.continueArchivedBatch(input, data);
   if (kind === "benchmark-show-task" && typeof data === "string") return benchmarkRunner.showTask(data);
@@ -191,6 +193,7 @@ function LocalGameBenchmark({ input }: { input?: BenchmarkInput }) {
 }
 
 export function GameTextBenchmarkHost() {
+  useBenchmarkQueueIpc();
   const [local, setLocal] = useState<{ input?: BenchmarkInput }>();
   useEffect(() => {
     let active: BenchmarkInput | undefined;
@@ -210,7 +213,7 @@ export function GameTextBenchmarkHost() {
       if (opening) return;
       const previous = active;
       const requested = (event as CustomEvent<BenchmarkInput | null>).detail;
-      const input = requested ?? active ?? standalone;
+      const input = requested ?? readProjectBenchmarkInput() ?? standalone;
       active = input;
       benchmarkRunner.bindProject(input);
       opening = invoke<boolean>("open_game_benchmark_window").then(created => {
@@ -226,14 +229,28 @@ export function GameTextBenchmarkHost() {
       if (message?.type !== "request") return;
       try {
         let value: unknown = true;
-        if (message.kind === "setup") value = setupFor(active ?? standalone);
+        if (message.kind === "setup") {
+          active = readProjectBenchmarkInput() ?? standalone;
+          benchmarkRunner.bindProject(active);
+          value = setupFor(active);
+        }
         else if (message.kind === "benchmark-snapshot") value = benchmarkRunner.snapshot();
         else if (message.kind === "training-dataset-write") await writeTrainingDatasetFile(message.data);
+        else if (message.kind === "benchmark-import-text-plan") {
+          const input=readProjectBenchmarkInput();
+          if(!input)throw new Error("请在主窗口打开对应游戏工程");
+          const raw=message.data?.plan;
+          if(typeof raw!=="string"||new TextEncoder().encode(raw).length>8*1024*1024)throw new Error("配置单须为8MiB以内的文本");
+          const requests=readTextTaskPlan(raw,input.scope,input.current,input.models);
+          active=input;
+          value=await benchmarkRunner.enqueue(input,requests,{deferStart:true});
+        }
         else if (typeof message.kind === "string" && message.kind.startsWith("benchmark-") &&
             message.kind !== "benchmark-enqueue" && message.kind !== "benchmark-continue-batch")
           value = await controlQueue(message.kind, message.data);
         else {
-          const source = active ?? standalone;
+          const source = active?.scope===standalone.scope ? standalone : readProjectBenchmarkInput();
+          if(!source || (active&&source.scope!==active.scope))throw new Error("游戏工程已切换，请重新打开测试队列");
           if (message.kind === "benchmark-continue-batch") value = await controlQueue(message.kind, message.data, source);
           else if (message.kind === "selection") value = source.getWorkload().selected;
           else if (message.kind === "benchmark-enqueue") value = await benchmarkRunner.enqueue(source, message.data);
@@ -642,7 +659,7 @@ function BenchmarkQueueContents({ snapshot, onControl, onShow, showingTaskId, ta
                 background: job.status === "运行中" ? "#3265b6" : job.status === "完成" ? "var(--success)" :
                   job.status === "失败" ? "var(--danger)" : "var(--text-muted)" }} />
               <strong role={job.status === "运行中" ? "status" : undefined} title={progress?.label}>{job.label}</strong>
-              {progress?.percent != null && <span className="game-flow-metric game-benchmark-queue-percent" style={{ marginInlineStart: "auto" }}>
+              {job.status === "失败" ? <StatusBadge tone="danger" className="game-benchmark-queue-percent">失败</StatusBadge> : progress?.percent != null && <span className="game-flow-metric game-benchmark-queue-percent" style={{ marginInlineStart: "auto" }}>
                 {progress.percent}%
               </span>}
             </div>
@@ -1258,14 +1275,33 @@ function StandaloneBenchmarkHistory({ snapshot, setupError, control }: {
   snapshot: BenchmarkSnapshot; setupError?: string; control?: BenchmarkPageInput["control"];
 }) {
   const archive = useBenchmarkArchive(snapshot.historyRevision);
+  const planFile=useRef<HTMLInputElement>(null);
+  const [importing,setImporting]=useState(false);
+  const importPlan=async(file:File)=>{
+    if(!control||importing)return;
+    setImporting(true);
+    try {
+      if(file.size>8*1024*1024)throw new Error("配置单不能超过8MiB");
+      const ids=await control("benchmark-import-text-plan",{plan:await file.text()});
+      showAppNotice("正文配置已导入，任务保留在队列中，点击全部开始执行");
+      return ids;
+    }catch(error){showAppNotice(String(error),"error");}
+    finally{setImporting(false);}
+  };
   const headerTools = useContext(BenchmarkHeader);
   const [recordMode, setRecordMode] = useRememberedBenchmarkChoice(recordModeKey, "test", ["test", "formal"]);
   return <section className="game-benchmark-game">
     {headerTools && createPortal(<RunRecordTabs mode={recordMode} onChange={setRecordMode} />, headerTools)}
     <div className="game-benchmark-scroll"><div className="game-text-benchmark">
       {setupError && <p className="unity-offline-error" role="alert">{setupError}</p>}
+      {recordMode === "test" && <div className="game-benchmark-queue-controls">
+        <button type="button" className="unity-btn" disabled={!control||importing} onClick={()=>planFile.current?.click()}>导入正文配置单</button>
+        <input ref={planFile} type="file" accept=".json,application/json" hidden aria-label="独立记录页正文测试配置文件"
+          onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value="";if(file)void importPlan(file);}} />
+      </div>}
       {recordMode === "test" && snapshot.jobs.some(job => job.status !== "完成") &&
-        <BenchmarkSection title="当前任务队列" className="game-benchmark-queue">
+        <BenchmarkSection title="当前任务队列" className="game-benchmark-queue"
+          action={<BenchmarkQueueActions snapshot={snapshot} onControl={control} />}>
           <BenchmarkQueueContents snapshot={snapshot} onControl={control} />
         </BenchmarkSection>}
       <BenchmarkRunRecords key={recordMode} archive={archive} snapshot={snapshot} formal={recordMode === "formal"} />
@@ -1618,8 +1654,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
     JSON.stringify({ configs: items, rounds: totalRounds, sampleLimit, sampleSetPath: step === "jasna" ? sampleSetPath : sampleSetMode ? sampleSetPath || undefined : undefined, imagePaths: step === "jasna" ? imagePaths : undefined });
   const serialized = serializeConfigs(configs);
   const running = snapshot.running || snapshot.stopping;
-  const queueStartIssue = snapshot.jobs.some(job => job.status === "待开始" || job.status === "等待")
-    ? undefined : "队列中没有待开始的任务";
+  const queueStartIssue = benchmarkQueueAvailability(snapshot).startReason;
   const controlQueueAction = (command: "benchmark-start-queue" | "benchmark-pause-queue") =>
     void control(command).catch(error => showAppNotice(String(error), "error"));
   const currentProgress = activeJob?.progress;
@@ -1774,7 +1809,7 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
       <button type="button" className="game-confirm-cancel" disabled={adding} onClick={() => setJasnaImport(undefined)}>取消</button>
     </GameDialog>}
     {browseSampleSet && <ImageSampleSetBrowser path={sampleSetPath} onChoose={chooseSampleSet} onClose={() => setBrowseSampleSet(false)} />}
-    {(step === "jasna" || mosaicSetup) && <input ref={planFile} type="file" accept=".json,application/json" aria-label="测试配置文件" hidden onChange={event => {
+    {(step === "translate" || step === "jasna" || mosaicSetup) && <input ref={planFile} type="file" accept=".json,application/json" aria-label="测试配置文件" hidden onChange={event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
       if (file) void importTaskPlan(file);
@@ -1822,7 +1857,8 @@ function GameTextBenchmarkDialog({ scope: textScope, current, screenModel, step,
           setSamplePreview(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)))}
         refineFilter={[refineModelFilter, setRefineModelFilter]} guardFilter={[refineGuardFilter, setRefineGuardFilter]} />
       </section>}
-      <BenchmarkSection title="当前任务队列" className={"game-benchmark-queue" + (running ? " is-active" : "")}>
+      <BenchmarkSection title="当前任务队列" className={"game-benchmark-queue" + (running ? " is-active" : "")}
+        action={<BenchmarkQueueActions snapshot={snapshot} onControl={control} />}>
         {queueContents}
       </BenchmarkSection>
       <BenchmarkRunRecords archive={archive} snapshot={snapshot} projectScope={textScope}

@@ -2213,6 +2213,8 @@ body.ocr-image-resizing * {
 .game-flow-item.is-benchmark .game-flow-model-name { color: var(--flow-color); }
 .game-flow-item.is-benchmark > .game-flow-config { background: color-mix(in srgb, var(--flow-color) 6%, var(--panel, var(--bg-panel))); }
 .game-benchmark-records-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.game-benchmark-queue > .game-benchmark-records-head { flex-wrap:wrap; }
+.game-benchmark-queue-controls { display:flex; flex-wrap:wrap; gap:6px; margin-inline-start:auto; }
 .game-flow-item::before {
   content: "";
   position: absolute;
