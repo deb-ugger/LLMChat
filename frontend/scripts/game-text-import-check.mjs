@@ -3,13 +3,14 @@ import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 
 const bundled = await build({
-  entryPoints: [fileURLToPath(new URL("../src/gameTextProject.ts", import.meta.url))],
+  stdin: {contents: 'export * from "./gameTextProject"; export {translateUnitySession} from "./unityTranslationSession";',
+    resolveDir: fileURLToPath(new URL("../src/", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm",
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 globalThis.localStorage = { getItem() { return null; }, setItem() {} };
-const { importGameText, gameTextProblem, gameTextImportPartial, gameTextDictionary } = await import("data:text/javascript;base64," + Buffer.from(bundled.outputFiles[0].text).toString("base64"));
+const { importGameText, gameTextProblem, gameTextImportPartial, gameTextDictionary, acceptGameTextTranslation, createGameTextValidator, translateUnitySession } = await import("data:text/javascript;base64," + Buffer.from(bundled.outputFiles[0].text).toString("base64"));
 const entry = (id, source, translation = "") => ({ id, source, translation, error: "", selected: true });
 const run = (entries, dictionary, mode = "replace") => importGameText(entries, JSON.stringify(dictionary), false, mode);
 
@@ -162,3 +163,44 @@ const sameTextFull = run(mixedLines.entries, { "外側全文(括内全文)\n第�
 assert.equal(sameTextFull.changed, 1, "full matching clears partial metadata even when the text is identical");
 assert.equal(gameTextImportPartial(sameTextFull.entries[0]), undefined);
 console.log("PASS game text import: face controls, parameters, literal fragments, multi-line blocks, missing fragments, ambiguity, partial validation and provenance");
+
+const partialEntry=(id,source,translation,unmatched)=>({
+  ...entry(id,source,translation),translationTarget:"zh-CN",
+  file:"MTool.json",container:"",objectId:"",locator:"",kind:"文本",
+  importPartial:{translation,unmatched},error:"仍有未替换的导入原文"
+});
+const sharedHan=partialEntry("2121","ミラ通常攻撃(拘束中)","米拉普通攻击(拘束中)",["拘束中"]);
+assert.ok(gameTextImportPartial(sharedHan),"legacy imported value is pending until confirmed");
+const accepted=acceptGameTextTranslation(sharedHan,"zh-CN");
+assert.equal(accepted.translation,sharedHan.translation);
+assert.equal(gameTextImportPartial(accepted),undefined);
+assert.equal(accepted.error,"");
+assert.deepEqual(accepted.translationResult,{translation:sharedHan.translation,target:"zh-CN"});
+assert.ok(gameTextImportPartial(sharedHan),"manual acceptance returns a new value");
+const genuine=partialEntry("bad","ミラ通常攻撃(未登録の文章)","米拉普通攻击(未登録の文章)",["未登録の文章"]);
+assert.throws(()=>acceptGameTextTranslation(genuine,"zh-CN"),/日文/);
+assert.throws(()=>acceptGameTextTranslation({...sharedHan,translation:"米拉普通攻击(拘束中"},"zh-CN"),/括号/);
+const restored=JSON.parse(JSON.stringify(accepted));assert.equal(gameTextImportPartial(restored),undefined);
+const rows=[{...sharedHan,error:""},{...genuine,error:""},entry("done","体力が回復した。","体力恢复了。")];
+rows[0].layoutDraft=sharedHan.translation;rows[0].layoutDraftTarget="zh-CN";
+const requests=[],snapshots=[];
+const pendingValues=new Map(rows.filter(gameTextImportPartial).map(e=>[e.source,e.translation]));
+await translateUnitySession(rows,new Map(),{
+  signal:new AbortController().signal,targetLanguage:"zh-CN",concurrency:1,
+  canReuseTranslation:e=>!gameTextImportPartial(e),
+  canReuseDraft:(src,dst)=>pendingValues.get(src)!==dst,
+  validate:createGameTextValidator(false,"zh-CN"),
+  translate:async src=>{requests.push(src);return rows.find(e=>e.source===src).translation;},
+  onValidated:row=>Object.assign(row,acceptGameTextTranslation(row,"zh-CN")),
+  persist:async changes=>{
+    snapshots.push(JSON.parse(JSON.stringify(changes)));
+  }
+});
+assert.deepEqual(requests,[sharedHan.source,genuine.source],"neither imported text nor its matching layout draft can bypass a new request");
+assert.equal(gameTextImportPartial(rows[0]),undefined);
+assert.equal(rows[0].translation,sharedHan.translation);
+assert.ok(gameTextImportPartial(rows[1]));
+assert.match(rows[1].error,/日文/);
+assert.equal(rows[2].translation,"体力恢复了。");
+assert.ok(snapshots.length);
+console.log("PASS identical validated translation accepts shared Han, rejects Japanese residue and broken controls, preserves other rows and imported drafts");

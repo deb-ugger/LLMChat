@@ -19,6 +19,14 @@ export const gameTextImportPartial = (entry: UnityEntry) => {
   const partial = (entry as GameTextEntry).importPartial;
   return partial?.translation === entry.translation ? partial : undefined;
 };
+/** Call after a fresh translation passed validation, or the user confirmed the current text. */
+export function acceptGameTextTranslation(entry: GameTextEntry, target: string, messageCore = false): GameTextEntry {
+  if (!entry.translation.trim()) throw new Error("译文为空");
+  const problem = createGameTextValidator(messageCore, target)(entry.source, entry.translation);
+  if (problem) throw new Error(problem);
+  return { ...entry, translationTarget: target, error: "", importPartial: undefined,
+    translationResult: { translation: entry.translation, target } };
+}
 export type GameTextProject = { dialoguePages?: import("./gameTranslationContext").GameDialoguePage[]; glossary?: GameProjectTerm[]; sceneTranslations?: GameSceneTranslation[]; entries: GameTextEntry[]; sourcePath: string; translationPath: string; options: Partial<GameTextOptions>; workflow?: { screened: boolean; screenedIds?: string[]; skippedIds?: string[]; supplementalIds?: string[]; version?: number; freshTerms?: boolean }; messageCore?: boolean; positionRepairs?: number };
 
 export const gameTextScreeningVersion = 2;

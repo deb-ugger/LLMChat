@@ -22,6 +22,8 @@ type Session = {
   preserveLayout?: (source: string, entry?: UnityEntry) => boolean;
   persistDraftBeforeFormat?: boolean;
   canReuseDraft?: (source: string, translation: string) => boolean;
+  canReuseTranslation?: (entry: UnityEntry) => boolean;
+  onValidated?: (entry: UnityEntry) => void;
   validate: (source: string, translated: string) => string;
   persist: (changed: UnityEntry[]) => Promise<void>;
   progress?: (value: UnityProgress) => void;
@@ -83,7 +85,8 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
     const stopProcessing = startGameTiming(session.timingScope, "processingMs");
     try {
       const entry = references[index], key = entryKey(entry);
-      const valid = !!entry.translation && !entry.error && textTranslationMatchesTarget(entry, session.targetLanguage) && !session.validate(entry.source, entry.translation);
+      const valid = !!entry.translation && !entry.error && textTranslationMatchesTarget(entry, session.targetLanguage) &&
+        (session.canReuseTranslation?.(entry) ?? true) && !session.validate(entry.source, entry.translation);
       if (valid) reused.set(key, entry.translation);
       else if (entry.layoutDraft && draftMatchesTarget(entry) && !reused.has(key) && !session.validate(entry.source, entry.layoutDraft) && (session.canReuseDraft?.(entry.source, entry.layoutDraft) ?? true)) reused.set(key, entry.layoutDraft);
       if (targets && !targets.has(entry.id)) continue;
@@ -199,7 +202,7 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
         formatted.push(value);
       }
       if (session.signal.aborted) throw session.signal.reason || new Error("任务已中止");
-      group.forEach((item, index) => { item.translation = formatted[index]; item.translationTarget = session.targetLanguage ?? item.translationTarget; item.error = ""; delete item.layoutDraft; delete item.layoutDraftTarget; delete item.screeningDraft; });
+      group.forEach((item, index) => { item.translation = formatted[index]; item.translationTarget = session.targetLanguage ?? item.translationTarget; item.error = ""; delete item.layoutDraft; delete item.layoutDraftTarget; delete item.screeningDraft; session.onValidated?.(item); });
       reused.set(key, translated); cache.set(key, translated); completed++; covered += group.length;
       if (cached) reusedGroups++;
     } catch (error) {

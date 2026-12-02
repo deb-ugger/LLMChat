@@ -32,7 +32,7 @@ import { api, type Settings, type TranslateProvider } from "../api";
 import { loadLocalModelProfiles } from "../modelPresets";
 import { readFileBytes } from "../localDocFile";
 import { saveOutputFile } from "../outputFiles";
-import { gameTextRequest, gameTextProblem as validateGameText, createGameTextValidator, gameTextDictionary, importGameText, translateGameControls, isTextSelectionScreened, isGameTextScreened, resetGameTextScreening, gameTextScreeningVersion, restoreGameTextState, sameTextEdit, hasMessageCoreNameOverride, dialogueRepairLabels, repairMessageCoreNameLineBreak, repairMessageCorePositionPrefix, type GameTextProject, type GameTextOptions, type GameTextImportAudit, type GameTextEntry, gameTextImportPartial, gameTextNeedsSupplement, gameTextSupplementIds } from "../gameTextProject";
+import { acceptGameTextTranslation, gameTextRequest, gameTextProblem as validateGameText, createGameTextValidator, gameTextDictionary, importGameText, translateGameControls, isTextSelectionScreened, isGameTextScreened, resetGameTextScreening, gameTextScreeningVersion, restoreGameTextState, sameTextEdit, hasMessageCoreNameOverride, dialogueRepairLabels, repairMessageCoreNameLineBreak, repairMessageCorePositionPrefix, type GameTextProject, type GameTextOptions, type GameTextImportAudit, type GameTextEntry, gameTextImportPartial, gameTextNeedsSupplement, gameTextSupplementIds } from "../gameTextProject";
 import { translateUnitySession, unityTranslationStats, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { buildUnityTranslateOptions, localTextRequestGroup, prepareUnityTranslationRequest, prepareUnityTranslationText, restoreUnityTranslationLines, UNITY_LANGUAGES } from "../unityTranslation";
 import { unityTranslationQuality } from "../unityTranslationQuality";
@@ -330,6 +330,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const entries = project.entries.map(entry => {
       if (!ids.has(entry.id)) return entry;
       const original = saved.get(entry.id);
+      if (patch.semanticReview?.state === "checked" && patch.semanticReview.reason === "人工确认当前译文") {
+        try { return acceptGameTextTranslation({ ...entry, ...patch }, options.target, messageCore); }
+        catch (error) { return { ...entry, error: error instanceof Error ? error.message : String(error) }; }
+      }
       if (patch.translation === undefined) return { ...entry, ...patch };
       if (original && patch.translation === original.translation) return { ...original, selected: entry.selected };
       return { ...entry, ...patch, semanticReview: patch.semanticReview, translationTarget: options.target, error: "", importPartial: undefined };
@@ -625,7 +629,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           if (term) { entry.translation = term.dst; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined; }
         }
         const partialValues = new Map(next.entries.filter(entry => gameTextImportPartial(entry)).map(entry => [entry.source, entry.translation]));
-        const validateTranslation = (source: string, translation: string) => partialValues.get(source) === translation ? "仍有未替换的导入原文" : gameTextProblem(source, translation);
+        const validateTranslation = gameTextProblem;
         await translateUnitySession(taskEntries, new Map(), { onQueue: value => { queue.current = value; }, signal: abort.signal, concurrency: options.kind === "engine" ? Math.max(1, pool!.concurrency) : options.kind === "local" || [options.model || general.model, options.nameModel, options.dialogueModel].some(model => model && loadLocalModelProfiles()[model]) ? 8 : 16, references: taskEntries,
           translate: (text, entry) => {
             const systemTranslation = translateRpgSystemMessage(entry, options.target);
@@ -637,6 +641,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           timingScope: promptState.scope + ":text", requestGroup,
           key: gameDialogueReuseKey, targetLanguage: options.target, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues),
           retainDraft: wrapMode === "natural",
+          canReuseTranslation: entry => !gameTextImportPartial(entry),
+          canReuseDraft: (source, translation) => partialValues.get(source) !== translation,
+          onValidated: entry => Object.assign(entry, acceptGameTextTranslation(entry as GameTextEntry, options.target, messageCore)),
           validate: validateTranslation, persist: checkpoint,
           progress: reportProgress,
         });
@@ -648,7 +655,13 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
               options.target, items, glossary, contextForEntry, entry => [gameSystemMessageContext(entry.rpgSystemMessage),
                 ...new Set([...entry.source.matchAll(gameFormatTokens())].map(match => `${match[0]}：${semanticGameParameter(match[0])}`))].filter(Boolean)),
             request: (_items, prompt) => requestGameModelJson(general, reviewer, prompt, abort.signal, undefined, "game-text", errors.status, { selection: promptState.selection, role: "textReview" }),
-            validate: validateTranslation, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined, persist: checkpoint,
+            validate: validateTranslation, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
+            persist: async changes => {
+              for (const entry of changes) if (entry.semanticReview?.state === "checked" || entry.semanticReview?.state === "changed") {
+                Object.assign(entry, acceptGameTextTranslation(entry as GameTextEntry, options.target, messageCore));
+              }
+              await checkpoint(changes);
+            },
             progress: (completed, total, detail) => { setProgress({ completed, total, detail }); publish({ ...next, entries: [...next.entries] }); },
           });
           if (result.unresolved) report(`语义复核：已修订 ${result.changed} 条，${result.unresolved} 条待确认，原译文已保留`, "warning");
