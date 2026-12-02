@@ -1,3 +1,4 @@
+#include "LocalGpuPermit.h"
 #include "LlmClient.h"
 #include "http/HttpTransport.h"
 #include "RequestCancellation.h"
@@ -97,7 +98,7 @@ const char* transportStageName(http_transport::Stage stage)
 
 LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const std::string& body,
                         const std::string& proxyMode, std::string proxy, bool requireComplete, json* nativeJson = nullptr, bool readOnly = false,
-                        LlmHttpTrace* trace = nullptr)
+                        LlmHttpTrace* trace = nullptr, std::optional<std::string_view> model = std::nullopt)
 {
     LlmResponse result;
     if (request_cancel::current) {
@@ -112,6 +113,20 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
     if (!parseUrl(url, https, host, port, path))
     {
         result.error = "Invalid API URL（请检查 API URL）";
+        return result;
+    }
+
+    local_gpu::Permit gpu;
+    if (model && !https && proxyMode != "custom" &&
+        (host == L"127.0.0.1" || _wcsicmp(host.c_str(), L"localhost") == 0) &&
+        !gpu.acquire(port, *model, request_cancel::stopped))
+    {
+        if (request_cancel::current)
+            request_cancel::current->applyStop(result.ok, result.errorCode, result.error);
+        if (result.errorCode.empty()) {
+            result.errorCode = "LLM_LOCAL_GPU_SCHEDULER";
+            result.error = "无法取得本地 GPU 调度许可";
+        }
         return result;
     }
 
@@ -442,10 +457,10 @@ LlmResponse LlmClient::testOllama(const std::string& apiUrl, const std::string& 
     if (vision) message["images"] = json::array({
         "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAwCAYAAADuFn/PAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAIXSURBVHhe7ZfhjcMgDEYZj4EyDrtklWzCye3dqYdtMJDeB5Wf5D9VIMn3wKQhO1BC+YPzv7gAMC4AjAsA4wLAuAAwLgCMCwDjAsC4ADBvEXClmEMISsWcrnKEznkU42PKzeFXypHdl+rIZ3ktmFsFsLAaFQ0m2JwtARuFT9wk4MwHe2FjNQLtErBZ+MQNAibC/6lKqHYB2nOsGz4xKeDKKZYvXAtKCynkcMgx2QRo864dPjEn4DyElzYcsh3j2gK0RbB++MSEAPnFlYXMEL+UhMF1AfIz7BI+MS5AOvDY6qwhtQ0enC5g//CJcQFCG7F8Vr7CwhXaELvmWwD7fcPwiWEBUgsROkgVyxws6JhyKn97qd5FgGZYAAtGWL1NDLuI36dVA88B5AMF9J5FWDYXQPeUD+NynlUZFmDp3y0sc+gCXoQLInc5kIcFSC/du+p4uHwX8Ws6rittLsi4ANT/ACH8B9LzCDtqNcYFKH+ErLtAaj/SimUCKpLZtY/iUldiQoDchqiEHP8ghq+MY6FWBMi7yr4oEMwJUHaBHpQc0KOk9LsFaHKVtrUAkwKISqjm0ttErwB1UTTHYbhBADEhoRFMv4Dx1ojgJgFPWFiNsvRmNqdFgLYLKjsNxa0CflFW4LP6+vGYAP2zVDtrULxHgGPGBYBxAWBcABgXAMYFgHEBYFwAGBcAxgWAcQFgXAAYFwDGBYD5AtJA624j99OOAAAAAElFTkSuQmCC"
     });
-    const json body = {{"model",model},{"messages",json::array({message})},{"stream",false},{"think",false},{"keep_alive",0},
+    const json body = {{"model",model},{"messages",json::array({message})},{"stream",false},{"think",false},
         {"options",{{"num_predict",16},{"num_ctx",2048},{"temperature",0}}}};
     json output;
-    response = winHttpPost(base + "/api/chat", "", body.dump(), "direct", "", false, &output);
+    response = winHttpPost(base + "/api/chat", "", body.dump(), "direct", "", false, &output, false, nullptr, model);
     if (!response.ok) return response;
     auto parsed = parseOllamaTestResponse(output.dump());
     parsed.statusCode = response.statusCode; parsed.externalCall = response.externalCall;
@@ -509,7 +524,7 @@ LlmResponse LlmClient::chat(const LlmRequest& request)
         }
         json output;
         auto result = winHttpPost(baseUrl + endpoint, request.apiKey,
-            nativeBody.dump(), request.proxyMode, request.httpProxy, false, &output, false, request.httpTrace);
+            nativeBody.dump(), request.proxyMode, request.httpProxy, false, &output, false, request.httpTrace, request.model);
         if (!result.ok) {
             auto message = result.error;
             std::transform(message.begin(), message.end(), message.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -576,7 +591,7 @@ LlmResponse LlmClient::chat(const LlmRequest& request)
         return parsed;
     }
     return winHttpPost(request.apiUrl, request.apiKey, body.dump(), request.proxyMode, request.httpProxy,
-        request.requireComplete, nullptr, false, request.httpTrace);
+        request.requireComplete, nullptr, false, request.httpTrace, request.model);
 #else
     early.error = "LLM client is only implemented for Windows in this build";
     return early;

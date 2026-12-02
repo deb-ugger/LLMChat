@@ -15,6 +15,8 @@ use tauri::Manager;
 
 static RENDER: Mutex<()> = Mutex::new(());
 static OCR_PREPARATION: Mutex<()> = Mutex::new(());
+static SCHEME: Mutex<()> = Mutex::new(());
+static CPU_REDRAW: Mutex<()> = Mutex::new(());
 const COMFY_URL: &str = "http://127.0.0.1:8188";
 const HISTORY_LIMIT: usize = 30;
 const REDRAW_WORKER: &str = include_str!("style_redraw.py");
@@ -205,12 +207,8 @@ pub async fn sync_redraw_editor(app: tauri::AppHandle, game: bool, bounds: Optio
 
 async fn run_worker(directory: String, mut payload: Value, progress: Channel<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _active = if payload["mode"] == "ocr-prepare" {
-            OCR_PREPARATION.try_lock().map_err(|_| "已有 OCR 预处理任务正在运行")?
-        } else {
-            RENDER.try_lock().map_err(|_| "已有 AI 风格重绘任务正在运行")?
-        };
-        let experiment = payload["mode"] == "scheme-test";
+        let mode = payload["mode"].as_str().unwrap_or_default();
+        let experiment = mode == "scheme-test";
         let (root, python) = if experiment {
             let root = PathBuf::from(&directory);
             let python = PathBuf::from(payload["profile"]["python"].as_str().unwrap_or(""));
@@ -222,6 +220,35 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
             let python = root.join("python_embeded/python.exe");
             (root, python)
         };
+        let profile = &payload["profile"];
+        let operation = profile["operation"].as_str().unwrap_or("process");
+        let jasna_device = profile["cli"]["--device"].as_str().unwrap_or("cuda:0");
+        let jasna_exe = Path::new(profile["executable"].as_str().unwrap_or_default());
+        let _jasna_gpu = if experiment && profile["engine"] == "jasna" && profile["inspect"] != true
+            && matches!(operation, "process" | "stream" | "benchmark" | "batch" | "image-preview" | "image-preview-batch"
+                | "scheme-image" | "scheme-image-batch")
+            && crate::local_gpu::jasna_uses_device(jasna_exe, jasna_device)
+        {
+            let marker = payload["cancelPath"].as_str().map(Path::new);
+            Some(crate::local_gpu::acquire_jasna(
+                || marker.is_some_and(Path::exists),
+                || { let _ = progress.send("正在等待同一 GPU 上的任务完成".into()); },
+            )?)
+        } else { None };
+        let _active = if mode == "ocr-prepare" {
+            OCR_PREPARATION.try_lock().map_err(|_| "已有 OCR 预处理任务正在运行")?
+        } else if experiment {
+            SCHEME.try_lock().map_err(|_| "已有方案任务正在运行")?
+        } else if matches!(mode, "layout" | "program" | "mosaic-target-status" | "mosaic-target-predict") {
+            CPU_REDRAW.try_lock().map_err(|_| "已有程序处理任务正在运行")?
+        } else {
+            RENDER.try_lock().map_err(|_| "已有 AI 风格重绘任务正在运行")?
+        };
+        if matches!(mode, "model" | "mosaic") {
+            if let Some((endpoint, name)) = crate::local_gpu::comfy_config() {
+                payload["gpuScheduling"] = json!({"endpoint": endpoint, "name": name});
+            }
+        }
         let worker = if experiment { include_str!("scheme_test.py") } else { REDRAW_WORKER };
         payload["directory"] = json!(root);
         if payload["mode"] == "mosaic-target-predict" { payload["regionClassifier"] = json!(REGION_CLASSIFIER); }

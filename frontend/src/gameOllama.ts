@@ -79,20 +79,17 @@ export async function prepareGameOllamaModels(connections: Array<{ connection: M
   }
 }
 
-export async function prepareGameOllamaParallel(connection: ModelConnection, lanes: number, signal: AbortSignal, report: OllamaOutput, options?: { keepExternalService?: boolean }) {
+export async function prepareGameOllamaParallel(connection: ModelConnection, lanes: number, signal: AbortSignal, report: OllamaOutput) {
   if (!isTauri()) return;
   const address = ollamaAddress(connection);
   if (!address) return;
   signal.throwIfAborted();
   const status = await invoke<OllamaRuntime>("ollama_runtime_status", address);
   if (status.running && (lanes === 1 || status.parallel !== null && status.parallel >= lanes)) return;
-  if (status.running && status.parallel === null && options?.keepExternalService) {
-    report("正在使用外部启动的 Ollama，实际并行数取决于该服务的配置。", "info");
-    return;
-  }
   if (status.running) {
-    report(`正在自动调整 Ollama 服务并发为 ${lanes}，服务将重启，当前连接到该服务的请求会中断。`, "info");
-    showAppNotice("正在自动调整 Ollama 服务并发");
+    report(status.parallel === null ? "正在使用外部启动的 Ollama，实际并行数取决于该服务的配置。"
+      : `正在使用当前 Ollama 服务（并发 ${status.parallel}）。`, "info");
+    return;
   }
   report(`正在准备 Ollama，服务并发 ${lanes}`, "info");
   const url = new URL(connection.apiUrl!);
@@ -100,7 +97,7 @@ export async function prepareGameOllamaParallel(connection: ModelConnection, lan
   const release = await acquireLocalModel(origin, connection.model || "", 1, signal);
   try {
     await invoke("ollama_service_start", {
-      ...address, parallel: lanes, ensureParallel: true,
+      ...address, parallel: lanes,
       models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
       proxyEnabled: localStorage.getItem("llmchat-ollama-proxy-enabled") === "true",
       proxyUrl: localStorage.getItem("llmchat-ollama-proxy-url")?.trim() || "http://127.0.0.1:7890",
@@ -111,8 +108,8 @@ export async function prepareGameOllamaParallel(connection: ModelConnection, lan
     throw error;
   } finally { release(); }
   signal.throwIfAborted();
-  report(`Ollama 服务已就绪，服务并发 ${lanes}。`, "success");
-  showAppNotice(`Ollama 服务并发已设为 ${lanes}`);
+  const active = await invoke<OllamaRuntime>("ollama_runtime_status", address);
+  report(active.parallel === null ? "Ollama 服务已就绪。" : `Ollama 服务已就绪，服务并发 ${active.parallel}。`, "success");
 }
 
 export function ollamaGpuDescription(model: { size: number; size_vram: number }) {

@@ -6,7 +6,7 @@ import io
 import os
 import json
 import shutil
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 import secrets
@@ -57,7 +57,7 @@ async def check_mosaic_cancel(session, cancel_path, prompt_id=None):
         raise RuntimeError("重绘任务已取消")
 
 
-async def ready(session, root, cancel_path=None, report_gpu=False):
+async def ready(session, root, cancel_path=None, report_gpu=False, gpu_config=None):
     await check_mosaic_cancel(session, cancel_path)
     try:
         stats = await request(session, "GET", "/system_stats")
@@ -89,12 +89,86 @@ async def ready(session, root, cancel_path=None, report_gpu=False):
     argv = stats["system"].get("argv", [])
     if argv and Path(argv[0]).is_absolute() and Path(argv[0]).resolve() != (root / "ComfyUI/main.py").resolve():
         raise RuntimeError("8188 端口上的 ComfyUI 不属于所选目录，请切换目录或退出该实例后重试")
+    if gpu_config is not None:
+        gpu_config["confirmed"] = comfy_device_matches(stats.get("devices"), gpu_config["name"])
     if report_gpu:
         mosaic_redraw_diagnostic("comfy_ready", devices=[
             {key: device.get(key) for key in ("type", "vram_total", "vram_free", "torch_vram_total", "torch_vram_free")}
             for device in stats.get("devices", [])
         ])
     return argv
+
+
+def comfy_device_matches(devices, expected):
+    if not isinstance(devices, list) or len(devices) != 1:
+        return False
+    device = devices[0]
+    if not isinstance(device, dict) or device.get("type") != "cuda" or device.get("index") != 0:
+        return False
+    name = device.get("name")
+    return isinstance(name, str) and name.removeprefix("cuda:0 ").split(" : ", 1)[0] == expected
+
+
+@asynccontextmanager
+async def comfy_gpu_slot(gpu_endpoint, cancel_path, label):
+    if not gpu_endpoint:
+        yield
+        return
+    await check_mosaic_cancel(None, cancel_path)
+    port, token = gpu_endpoint.split(":", 1)
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", int(port)), 2)
+    except (OSError, asyncio.TimeoutError) as error:
+        raise RuntimeError("无法连接本地 GPU 调度") from error
+    try:
+        writer.write(f"{token} comfy\n".encode("ascii"))
+        await writer.drain()
+        shown = False
+        while True:
+            await check_mosaic_cancel(None, cancel_path)
+            try:
+                reply = await asyncio.wait_for(reader.read(1), .2)
+                break
+            except asyncio.TimeoutError:
+                if not shown:
+                    emit("status", f"{label} · 正在等待同一 GPU 上的任务完成")
+                    shown = True
+        if reply != b"+":
+            raise RuntimeError("无法取得本地 GPU 调度许可")
+        await check_mosaic_cancel(None, cancel_path)
+        yield
+    finally:
+        writer.close()
+        with suppress(OSError):
+            await writer.wait_closed()
+
+
+async def wait_for_own_comfy_job(session, client, cancel_path):
+    deadline = time.monotonic() + 3600
+    missing = 0
+    cancel_sent = set()
+    while time.monotonic() < deadline:
+        try:
+            queue = await asyncio.wait_for(request(session, "GET", "/queue"), 5)
+        except aiohttp.ClientConnectorError:
+            return  # The local server has stopped accepting connections.
+        except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+            missing = 0
+        else:
+            own_jobs = [job[1] for job in (*queue["queue_running"], *queue["queue_pending"])
+                        if job[3].get("client_id") == client]
+            if mosaic_cancelled(cancel_path):
+                for prompt_id in set(own_jobs) - cancel_sent:
+                    try:
+                        await asyncio.wait_for(request(session, "POST", f"/api/jobs/{prompt_id}/cancel"), 5)
+                    except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+                        pass
+                    else:
+                        cancel_sent.add(prompt_id)
+            missing = 0 if own_jobs else missing + 1
+            if missing >= 3:
+                return
+        await asyncio.sleep(.25)
 
 
 def workflow(upload, reference, translation, steps, matte, profile, edit_prompt=None):
@@ -240,7 +314,7 @@ def refine_transparent_lettering(draft, layer, protected):
     return Image.fromarray(result)
 
 
-async def render(session, crop, draft, translation, steps, label, profile, workflow_times):
+async def render(session, crop, draft, translation, steps, label, profile, workflow_times, gpu_endpoint=None):
     reference, matte = prepare(crop)
     if matte:
         backdrop = Image.new("RGBA", draft.size, matte + (255,))
@@ -251,7 +325,8 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
     # A complete Japanese reference tends to replace the Chinese draft on transparent sprites.
     ref_name = None if matte and profile["kind"] == "turbo" else await upload_image(session, reference)
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
-    raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times)
+    raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times,
+                                   gpu_endpoint=gpu_endpoint)
     with Image.open(io.BytesIO(raw)) as output:
         return extract(output, matte, crop.size)
 
@@ -332,12 +407,28 @@ async def recover_image_graph(session, prompt_id, output_id, label, workflow_tim
 
 
 async def run_image_graph(session, graph, output_id, label, workflow_times, prompt_ids=None,
-                          resume_id=None, old_history=None, cancel_path=None, trace=False):
+                          resume_id=None, old_history=None, cancel_path=None, trace=False, gpu_endpoint=None):
+    client = uuid.uuid4().hex
+    submitted = []
+    async with comfy_gpu_slot(gpu_endpoint, cancel_path, label):
+        try:
+            return await submit_image_graph(session, graph, output_id, label, workflow_times, prompt_ids,
+                                            resume_id, old_history, cancel_path, trace, client, submitted)
+        except Exception:
+            if gpu_endpoint and submitted:
+                try:
+                    await wait_for_own_comfy_job(session, client, cancel_path)
+                except RuntimeError as error:
+                    mosaic_redraw_diagnostic("gpu_queue_check_failed", detail=str(error))
+            raise
+
+
+async def submit_image_graph(session, graph, output_id, label, workflow_times, prompt_ids,
+                             resume_id, old_history, cancel_path, trace, client, submitted):
     outputs = [key for key,n in graph.items() if n["class_type"] in ("PreviewImage","SaveImage","SaveImageAdvanced")]
     output_id = output_id or (outputs[0] if len(outputs)==1 else "")
     if output_id not in graph:
         raise ValueError("请选择工作流的图像输出节点 ID")
-    client = uuid.uuid4().hex
     started = time.monotonic()
     pid = resume_id
 
@@ -352,6 +443,7 @@ async def run_image_graph(session, graph, output_id, label, workflow_times, prom
             payload["prompt_id"] = resume_id
         await check_mosaic_cancel(session, cancel_path)
         log("submit")
+        submitted.append(client)
         job = await request(session, "POST", "/prompt", json=payload)
         pid = job["prompt_id"]
         if prompt_ids is not None:
@@ -1119,7 +1211,9 @@ async def repair_mosaic(original, data, steps, workflow_times):
         emit("status", f"已复用 {len(areas) - len(missing)} 个重绘区域")
     if missing:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
-            argv = await ready(session, root, cancel_path, True)
+            gpu_config = data.get("gpuScheduling")
+            argv = await ready(session, root, cancel_path, True, gpu_config)
+            gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
             async with benchmark_redraw_storage(session, root, argv, profile.get("benchmark")) as (subfolder, prompt_ids):
                 prompt_id = profile.get("promptId")
                 workflow_key = MOSAIC_WORKFLOW_KEYS[profile["kind"]]
@@ -1148,7 +1242,8 @@ async def repair_mosaic(original, data, steps, workflow_times):
                                     "images": node["inputs"]["images"], "filename_prefix": subfolder + "/" + output}}
                     submitted = prompt_ids if prompt_ids is not None else []
                     raw, history = await run_image_graph(session, graph, "15", "蒙版重绘", workflow_times, submitted,
-                                                resume_id=resume_id, old_history=history, cancel_path=cancel_path, trace=True)
+                                                        resume_id=resume_id, old_history=history, cancel_path=cancel_path,
+                                                        trace=True, gpu_endpoint=gpu_endpoint)
                     patches[unfinished[0]] = raw
                     if len(unfinished) > 1:
                         for index, output in zip(unfinished[1:], outputs[1:]):
@@ -2374,11 +2469,14 @@ async def run(data):
         return
     profile = data["profile"]
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
-        await ready(session, Path(data["directory"]))
+        gpu_config = data.get("gpuScheduling")
+        await ready(session, Path(data["directory"]), None, False, gpu_config)
+        gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
         for i, box, translation, crop, draft, lettering, protected, transparent in drafts:
             label = f"区域 {i} / {len(regions)}"
             try:
-                layer = await render(session, crop, lettering if transparent else draft, translation, steps, label, profile, workflow_times)
+                layer = await render(session, crop, lettering if transparent else draft, translation, steps, label, profile,
+                                     workflow_times, gpu_endpoint)
                 if transparent:
                     layer = refine_transparent_lettering(draft, layer, protected)
                 layer.paste(crop, (0,0), Image.fromarray(protected))

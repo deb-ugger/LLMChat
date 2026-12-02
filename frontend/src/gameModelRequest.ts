@@ -9,7 +9,7 @@ import { isLlamaCppProfile } from "./gameLlamaReview";
 export async function prepareMosaicReviewModel(settings: Settings, model: string, lanes: number, signal: AbortSignal, report: OllamaOutput) {
   if (lanes <= 2 || !loadLocalModelProfiles()[model]) return;
   const connection = { ...resolveFeatureLlm(settings, model), localModel: true };
-  await prepareGameOllamaParallel(connection, lanes, signal, report, { keepExternalService: true });
+  await prepareGameOllamaParallel(connection, lanes, signal, report);
 }
 
 export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string, endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: { selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; maxOutputTokens?: number }): Promise<unknown> {

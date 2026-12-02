@@ -12,6 +12,7 @@ mod game_image_zip;
 mod game_image_encode;
 mod download_files;
 mod local_file_actions;
+mod local_gpu;
 mod jasna_pixels;
 mod benchmark_queue_ipc;
 mod benchmark_text_archive;
@@ -698,11 +699,19 @@ struct BackendChild(Mutex<Option<CommandChild>>);
 
 fn start_backend(app: &AppHandle) -> Result<(), String> {
     let parent_pid = std::process::id().to_string();
+    let gpu_endpoint = match local_gpu::start() {
+        Ok(endpoint) => endpoint.unwrap_or_default(),
+        Err(error) => {
+            let _ = runtime_log("local-gpu", &error);
+            String::new()
+        }
+    };
     let sidecar = app
         .shell()
         .sidecar("llmchat-backend")
         .map_err(|e| e.to_string())?
-        .args(["--serve", "--parent-pid", parent_pid.as_str()]);
+        .args(["--serve", "--parent-pid", parent_pid.as_str()])
+        .env(local_gpu::ENDPOINT_ENV, gpu_endpoint);
 
     let (mut rx, child) = sidecar.spawn().map_err(|e| e.to_string())?;
     let backend_pid = child.pid();

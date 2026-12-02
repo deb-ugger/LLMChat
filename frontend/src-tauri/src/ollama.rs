@@ -81,32 +81,22 @@ pub async fn ollama_runtime_status(app: AppHandle, host: String, port: u16) -> R
 }
 
 #[tauri::command]
-pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, models: String, proxy_enabled: bool, proxy_url: String, parallel: Option<u8>, ensure_parallel: Option<bool>) -> Result<(), String> {
+pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, models: String, proxy_enabled: bool, proxy_url: String, parallel: Option<u8>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _change = SERVICE_CHANGE.lock().map_err(|e| e.to_string())?;
         let address = address(&host, port)?;
-        let running = probe(address)?;
+        if probe(address)? { return Ok(()); }
         let parallel = parallel.unwrap_or(1).clamp(1, 4);
-        if running {
-            if !ensure_parallel.unwrap_or(false) || parallel == 1 { return Ok(()); }
-            let state = app.state::<OllamaChild>();
-            let mut owned = state.0.lock().map_err(|e| e.to_string())?;
-            if let Some((_, child, lanes)) = owned.as_mut().filter(|(host, _, _)| *host == address) {
-                if child.try_wait().map_err(|e| e.to_string())?.is_none() {
-                    if *lanes >= parallel { return Ok(()); }
-                }
-            }
-        }
         if proxy_enabled && (!(proxy_url.starts_with("http://") || proxy_url.starts_with("https://")) || proxy_url.chars().any(char::is_whitespace)) { return Err("代理地址需为完整的 HTTP 或 HTTPS 地址".into()); }
         if !models.is_empty() && !PathBuf::from(&models).join("manifests").is_dir() && !PathBuf::from(&models).join("blobs").is_dir() { return Err("模型目录已失效，请重新选择".into()); }
         let program = executable(&models)?;
-        if running { stop_service(&app, address)?; }
         let state = app.state::<OllamaChild>();
         let mut owned = state.0.lock().map_err(|e| e.to_string())?;
         let log_directory = app.path().app_log_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&log_directory).map_err(|e| e.to_string())?;
         let log = log_directory.join("ollama-service.log");
         let output = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
+        let log_offset = output.metadata().ok().map(|metadata| metadata.len());
         let mut command = Command::new(program);
         command.arg("serve").env("OLLAMA_NUM_PARALLEL", parallel.to_string()).env("OLLAMA_HOST", address.to_string()).env("NO_PROXY", "localhost,127.0.0.1,::1")
             .env_remove("HTTP_PROXY").env_remove("HTTPS_PROXY").env_remove("ALL_PROXY")
@@ -118,7 +108,15 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { return Err(format!("Ollama 启动后退出（{status}），日志：{}", log.display())); }
-            if probe(address).unwrap_or(false) { *owned = Some((address, child, parallel)); return Ok(()); }
+            if probe(address).unwrap_or(false) {
+                if address.ip() == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
+                    if let Some(offset) = log_offset {
+                        crate::local_gpu::track_ollama(port, child.id(), log, offset);
+                    }
+                }
+                *owned = Some((address, child, parallel));
+                return Ok(());
+            }
             if Instant::now() >= deadline { let _ = child.kill(); let _ = child.wait(); return Err(format!("Ollama 启动后未就绪，日志：{}", log.display())); }
             std::thread::sleep(Duration::from_millis(200));
         }

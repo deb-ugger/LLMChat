@@ -259,6 +259,7 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
             }
         }
         let exe = program()?;
+        let shared_gpu = crate::local_gpu::llama_uses_device(&exe);
         let catalog = llama_catalog::scan(Path::new(&directory))?;
         let preset = llama_catalog::router_preset(&catalog)?;
         let log_root = app.path().app_log_dir().map_err(|e| e.to_string())?;
@@ -291,6 +292,9 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
                 return Err(format!("llama.cpp 启动后退出（{exit}）。日志：{}", log.display()));
             }
             if probe(port).is_ok_and(|props| props.is_some()) {
+                if shared_gpu {
+                    crate::local_gpu::track_llama(port, child.id());
+                }
                 *guard = Some(ManagedService { port, child, config });
                 return Ok(());
             }
