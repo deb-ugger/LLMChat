@@ -381,15 +381,19 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       project.workflow?.skippedIds?.filter(id => !ids.has(id));
     const screened = project.workflow?.version === gameTextScreeningVersion &&
       isTextSelectionScreened(entries, project.workflow?.screenedIds);
-    const workflow = { ...project.workflow, supplementalIds: [...gameTextSupplementIds(project)], skippedIds, screened };
     const editedSources = new Set(entries.filter(entry => ids.has(entry.id)).map(entry => entry.source));
     const sceneTranslations = patch.translation === undefined ? project.sceneTranslations : project.sceneTranslations?.filter(scene => !editedSources.has(scene.source) || scene.target !== options.target);
-    publish({ ...project, entries, workflow, sceneTranslations });
-    setScreened(screened);
-    setDirty(JSON.stringify(sceneTranslations) !== JSON.stringify(baseline.current?.sceneTranslations) || JSON.stringify(workflow) !== JSON.stringify(baseline.current?.workflow) || entries.some(entry => {
+    const entriesChanged = entries.some(entry => {
       const original = saved.get(entry.id);
       return !original || !sameTextEdit(entry, original);
-    }));
+    });
+    const scenesChanged = JSON.stringify(sceneTranslations) !== JSON.stringify(baseline.current?.sceneTranslations);
+    const restoredSelection = patch.selected !== undefined && !entriesChanged && !scenesChanged;
+    const workflow = restoredSelection ? baseline.current?.workflow
+      : { ...project.workflow, supplementalIds: [...gameTextSupplementIds(project)], skippedIds, screened };
+    publish({ ...project, entries, workflow, sceneTranslations });
+    setScreened(!!workflow?.screened);
+    setDirty(entriesChanged || scenesChanged || JSON.stringify(workflow) !== JSON.stringify(baseline.current?.workflow));
   };
   const edit = (id: string, patch: Partial<GameSemanticEntry>) => editEntries(new Set([id]), patch);
   const editScene = (scene: GameSceneTranslation) => {
