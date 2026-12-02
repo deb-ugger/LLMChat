@@ -91,7 +91,8 @@ export function createUnityEnginePool(choices: UnityEngineChoice[], signal: Abor
     wakeWaiters();
   };
   emit();
-  async function translate(text: string, entryId?: string): Promise<string> {
+  async function translate(text: string, entryId?: string,
+    onAttempt?: (provider: TranslateProvider, elapsedMs: number, candidate?: string, error?: unknown) => void): Promise<string> {
     if (!enabled.length) throw new Error("请至少启用一个已配置的翻译引擎");
     for (;;) {
       while (!enabled.some(available)) {
@@ -105,8 +106,10 @@ export function createUnityEnginePool(choices: UnityEngineChoice[], signal: Abor
           if (!id) break;
           attempted.add(id);
           meters.get(id)!.entryId = entryId; emit();
+          const started = onAttempt ? performance.now() : 0;
           try {
             const result = await request(id, text); signal.throwIfAborted();
+            onAttempt?.(id, performance.now() - started, result);
             if (options.onStats) {
               const meter = meters.get(id)!, characters = options.measure ? options.measure(text) : [...text].length;
               meter.characters += characters; meter.samples.push({ at: now(), characters });
@@ -114,6 +117,7 @@ export function createUnityEnginePool(choices: UnityEngineChoice[], signal: Abor
             return result;
           }
           catch (error) {
+            onAttempt?.(id, performance.now() - started, undefined, error);
             if (signal.aborted) throw error;
             if (isEngineRateLimited(error)) cooldowns.set(id, now() + RATE_LIMIT_COOLDOWN_MS);
             errors.push(`${getEngineInfo(id)!.label}：${error instanceof Error ? error.message : String(error)}`);

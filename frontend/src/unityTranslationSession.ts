@@ -24,6 +24,7 @@ type Session = {
   canReuseDraft?: (source: string, translation: string) => boolean;
   canReuseTranslation?: (entry: UnityEntry) => boolean;
   onValidated?: (entry: UnityEntry) => void;
+  onGroupSettled?: (entries: readonly UnityEntry[], elapsedMs: number, cached: boolean, cancelled: boolean) => void;
   validate: (source: string, translated: string) => string;
   persist: (changed: UnityEntry[]) => Promise<void>;
   progress?: (value: UnityProgress) => void;
@@ -155,8 +156,9 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
   };
   const commit = async ([key, group]: [string, UnityEntry[]]) => {
     const entry = group[0];
+    const started = session.onGroupSettled ? performance.now() : 0;
     let formatting = false, persistenceFailure = false;
-    let failed = false;
+    let failed = false, cached: string | undefined;
     const phase = (value: UnityTranslationActivity["phase"]) => {
       active.set(key, { id: entry.id, references: group.length, phase: value });
       const detail = value === "reusing" ? "正在复用已有译文" : value === "saving" ? "正在保存处理结果" : value === "formatting" ? "正在还原并校验控制指令、换行及正文格式" : gameTextHasSpeaker(entry.source) ? "正在处理插件文本：保护控制参数，复用统一姓名，翻译剩余正文" : "正在请求正文翻译";
@@ -165,7 +167,7 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
     try {
       const problem = session.entryProblem?.(entry);
       if (problem) throw new Error(problem);
-      const cached = reused.get(key);
+      cached = reused.get(key);
       if (!cached) requests++;
       phase(cached ? "reusing" : "translating");
       const translated = cached || await session.translate(entry.source, entry);
@@ -210,6 +212,8 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
       const message = (formatting ? "译文排版失败：" : "") + (error instanceof Error ? error.message : String(error));
       for (const item of group) item.error = message;
       failures++; failedEntries += group.length; failed = true;
+    } finally {
+      session.onGroupSettled?.(group, performance.now() - started, !!cached, session.signal.aborted);
     }
     phase("saving");
     rememberChanges(group);

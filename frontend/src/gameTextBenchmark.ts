@@ -2,6 +2,7 @@ import { showAppNotice } from "./components/AppNotice";
 import { configsForRound, type BenchmarkRoundPlan } from "./benchmark/benchmarkRoundPlan";
 import { latestJasnaRuns } from "./benchmark/jasnaRunHistory";
 import { readImageBenchmarkDetails, saveImageBenchmarkDetails, type ImageBenchmarkInput, type ImageBenchmarkOutcome, type RecordImageBenchmarkOutcome } from "./benchmark/imageBenchmarkHistory";
+import { benchmarkTextSamples, createBenchmarkTextArchive, saveBenchmarkTextDetails } from "./benchmark/benchmarkTextArchive";
 import { mosaicWallClock, type MosaicScoreFreeze } from "./benchmark/mosaicScoreInputs";
 import { mosaicBenchmarkScoreSummary, mosaicBenchmarkSteps, type MosaicBenchmarkSetup, type MosaicBenchmarkStep } from "./gameMosaicBenchmark";
 import { clearMosaicReviews } from "./gameMosaicRefine";
@@ -30,6 +31,7 @@ import { requestGameModelJson } from "./gameModelRequest";
 import { gameSystemMessageContext } from "./gameTextParameters";
 import { ollamaRequestContext } from "./ollamaContext";
 import { outstandingGameSemanticIssues, type GameSemanticEntry } from "./gameTextSemantics";
+import { redactRuntimeMessage } from "./runtimeLog";
 
 export const benchmarkRoles = ["text", "dialogue", "names"] as const;
 type Role = typeof benchmarkRoles[number];
@@ -160,12 +162,14 @@ type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; sel
 type Reporter = Parameters<typeof translateGameWithOllama>[3];
 
 async function runSample(config: BenchmarkConfig, workload: Workload, settings: Settings, scope: string,
-  signal: AbortSignal, report: Reporter, progress: (value: UnityProgress) => void, onSample?: (sample: string) => void) {
+  signal: AbortSignal, report: Reporter, progress: (value: UnityProgress) => void, archive: ReturnType<typeof createBenchmarkTextArchive>,
+  onSample?: (sample: string) => void) {
   const entries: GameSemanticEntry[] = workload.entries.map(entry => workload.selectedIds.has(entry.id)
     ? { ...entry, selected: true, translation: "", error: "", semanticReview: undefined, layoutDraft: undefined, screeningDraft: undefined }
     : { ...entry, selected: false });
   const plan = createGameScenePlan({ entries, dialoguePages: workload.dialoguePages }, entries.filter(entry => entry.selected), config.target, !!config.models.text.id && config.sceneAware !== false);
   const rows = plan.entries;
+  archive.attach(entries, rows, workload.dialoguePages);
   const reviewPrompts = { ...config.prompts };
   rememberBenchmarkExecution(reviewPrompts, scope, "translate", 1);
   let pendingReview = 0;
@@ -198,11 +202,22 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     const model = models[role];
     return translateGameDisplayText(input, async (text, reference, retryReason) => {
       const prepared = prepareUnityTranslationRequest(text, config.wrap === "join");
-      if (pool) return pool.translate(prepared);
-      const result = await translateGameWithOllama(prepared, { signal },
-        { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason), ollamaReasoningOff: !!nameContext && canDisableOllamaNameThinking(model) }, report);
-      if (!result.ok) throw new Error(result.error || result.code || "翻译请求失败");
-      return result.translation;
+      const observe = entry && ((model: string, requestMs: number, candidate?: string, error?: unknown) =>
+        archive.attempt(entry.id, { stage: "body", model, input: prepared, requestMs, candidate, retryReason,
+          error: error === undefined ? undefined : redactRuntimeMessage(error instanceof Error ? error.message : String(error)),
+          cancelled: signal.aborted || undefined }));
+      if (pool) return pool.translate(prepared, undefined, observe);
+      const started = observe ? performance.now() : 0;
+      try {
+        const result = await translateGameWithOllama(prepared, { signal },
+          { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason), ollamaReasoningOff: !!nameContext && canDisableOllamaNameThinking(model) }, report);
+        if (!result.ok) throw new Error(result.error || result.code || "翻译请求失败");
+        observe?.(model.model || "", performance.now() - started, result.translation);
+        return result.translation;
+      } catch (error) {
+        observe?.(model.model || "", performance.now() - started, undefined, error);
+        throw error;
+      }
     }, config.target, config.source, terms, config.skipTarget, !pool && role === "dialogue" && config.wrap !== "natural", !pool);
   };
   const textTiming: TextBenchmarkTiming = { termsMs: 0, bodyMs: 0, bodyPassed: 0 };
@@ -218,6 +233,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     await translateUnitySession(rows, new Map(), {
       signal, references, key: gameDialogueReuseKey, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues), concurrency: pool ? Math.max(1, pool.concurrency) : Object.values(models).some(model => model.localModel) ? 8 : 16,
       timingScope: scope, requestGroup: pool ? undefined : localTextRequestGroup(models.text, models.dialogue), validate: gameTextProblem, persist: async () => {},
+      onGroupSettled: archive.body,
       translate: (text, entry) => request(text, entry),
       format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? (source, translated) =>
         wrapGameTextToSource(source, translated) : undefined,
@@ -228,10 +244,12 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     textTiming.bodyPassed = entries.filter(entry => entry.selected && !bodyFailures.has(entry.source)).length;
     if (!pool && config.semanticReview !== false) {
       const reviewStarted = performance.now();
+      const reviewModel = config.reviewModel || models.names.model || models.text.model || "";
       pendingReview = (await reviewGameText(rows, { target: config.target, terms: config.glossary || [], signal, includeFailures: true,
       buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
         config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
-      request: (_items, prompt) => requestGameModelJson(settings, config.reviewModel || models.names.model || models.text.model || "", prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview" }),
+      request: (items, prompt) => archive.review(items, reviewModel,
+        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview" }), signal),
       validate: gameTextProblem, format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? wrapGameTextToSource : undefined,
       persist: async changes => { plan.merge(changes); }, progress: (completed,total,detail) => progress({ completed,total,detail }),
       })).unresolved;
@@ -240,7 +258,12 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     plan.finish();
   } finally { pool?.dispose(); }
   signal.throwIfAborted();
-  const failedSources = new Set(rows.filter(entry => entry.error || !entry.translation || !pool && config.semanticReview !== false && outstandingGameSemanticIssues(entry, config.target, config.glossary).length).map(entry => entry.source));
+  const failedSources = new Set(rows.filter(entry => {
+    if (entry.error || !entry.translation) return true;
+    const issues = !pool && config.semanticReview !== false ? outstandingGameSemanticIssues(entry, config.target, config.glossary) : [];
+    archive.issues(entry, issues);
+    return issues.length > 0;
+  }).map(entry => entry.source));
   const failed = entries.filter(entry => entry.selected && failedSources.has(entry.source)).length;
   return { failed, translated: workload.selectedIds.size - failed, textTiming, ...(pendingReview ? { summary: `语义复核有 ${pendingReview} 处待确认` } : {}) };
 }
@@ -308,6 +331,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
     })), signal, report);
   const samples = target?.imageSamples;
   const index = samples ? new Map(samples.map((sample, number) => [sample.id,number])) : undefined;
+  const textSamples = !target ? await benchmarkTextSamples(workload.entries, workload.selectedIds, workload.fixedTextSamples, signal) : undefined;
   let savedSamples = false;
   for (let round = Math.floor(resumeAt / baseConfigs.length) + 1; round <= rounds; round++) {
     signal.throwIfAborted();
@@ -346,7 +370,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
         fixedTextSamples: workload.fixedTextSamples || undefined,
         scoreFreeze: target?.scoreFreeze, scoreTiming, reusedImages,
         label: config.label, selected, config, translated: 0, failed: 0, status: "运行中",
-        detail: undefined as string | undefined, summary: undefined as string | undefined, imageDetails: false };
+        detail: undefined as string | undefined, summary: undefined as string | undefined, imageDetails: false, textDetails: undefined as true | undefined };
       beginGameStep(scope, step, metadata);
       const runId = stepPerformance(scope,step).taskId!;
       onStart(round, config);
@@ -357,6 +381,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
       }).filter(Boolean);
       report(`第 ${round} 轮 · ${former ? "继续" : "开始"} ${config.label} · 样本 ${selected} · ${modelDetails.join("；") || "本地处理或翻译引擎"}`, "info");
       const results: Record<string, ImageBenchmarkOutcome> = {};
+      const textArchive = textSamples && createBenchmarkTextArchive(textSamples);
       const record: RecordImageBenchmarkOutcome | undefined = index && ((id, outcome) => {
         const number = index.get(id);
         if (number !== undefined) results[number] = outcome;
@@ -384,7 +409,8 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
           const outcome = results[index];
           return outcome && outcome.status !== "失败" ? [[sample.id, outcome] as const] : [];
         })) : undefined;
-        const result = await (target ? target.run(config, settings, scope, record, runId, preceding) : runSample(config, workload, settings, scope, signal, report, progress, onSample));
+        const result = await (target ? target.run(config, settings, scope, record, runId, preceding)
+          : runSample(config, workload, settings, scope, signal, report, progress, textArchive!, onSample));
         Object.assign(metadata, result);
         if (result.failed) status = "失败";
       } catch (error) {
@@ -421,6 +447,16 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
             status = interrupted ? "已暂停" : "失败";
             metadata.status = status;
             metadata.detail = detail = [detail, "逐图记录保存失败：" + String(error)].filter(Boolean).join(" · ");
+          }
+        }
+        if (textArchive) {
+          try {
+            await measureGameAsync(scope, "saveMs", () => saveBenchmarkTextDetails(queueId, runId, textArchive.results(interrupted, detail)));
+            metadata.textDetails = true;
+          } catch (error) {
+            status = interrupted ? "已暂停" : "失败";
+            metadata.status = status;
+            metadata.detail = detail = [detail, "逐条正文保存失败：" + String(error)].filter(Boolean).join(" · ");
           }
         }
         if (samples && target?.scoreFreeze && (step === "mosaicScreen" || step === "mosaicRefine")) {

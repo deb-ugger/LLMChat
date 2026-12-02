@@ -3,6 +3,7 @@ import { readJasnaTaskConfigs, readMosaicTaskPlan } from "./benchmarkTaskPlan";
 import { resolveJasnaTaskSamples, readJasnaSampleSelection } from "./jasnaTaskImport";
 import { readDatasetCatalog } from "./trainingDatasets";
 import { readImageBenchmarkDetails } from "./imageBenchmarkHistory";
+import { readBenchmarkTextDetails } from "./benchmarkTextArchive";
 import { imageBenchmarkSteps, type ImageBenchmarkStep } from "../gameImageBenchmark";
 import { readMosaicSettings } from "../gameMosaic";
 import type { BenchmarkInput, BenchmarkSnapshot, BenchmarkRequest } from "./benchmarkRunner";
@@ -47,6 +48,7 @@ function performanceForExport(p:BenchmarkResult["performance"]) {
 export function exportBenchmarkQueueRuns(runs:readonly BenchmarkResult[],id:string) {
   return runs.filter(run=>run.performance.benchmark?.queueId===id).map(run=>({
     runId:run.performance.taskId,imageDetails:run.performance.benchmark?.imageDetails===true,
+    textDetails:run.performance.benchmark?.textDetails===true,
     round:run.round,label:run.label,status:run.status,selected:run.selected,
     translated:run.translated,failed:run.failed,detail:run.detail?redactRuntimeMessage(run.detail):undefined,
     summary:run.summary?redactRuntimeMessage(run.summary):undefined,performance:performanceForExport(run.performance),
@@ -66,7 +68,7 @@ function parseRequest(raw:unknown):Request {
   if(r.plan!==undefined&&!["validate","import"].includes(r.operation))fail("INVALID_REQUEST","该操作不接受配置单");
   if(r.scope!==undefined&&(typeof r.scope!=="string"||r.scope.length>4096))fail("INVALID_REQUEST","工程标识无效");
   if((r.operation==="results"||Object.hasOwn(taskOperations,r.operation))&&(typeof r.taskId!=="string"||!uuid.test(r.taskId)))fail("INVALID_TASK_ID","测试任务ID无效");
-  if(r.runId!==undefined&&!uuid.test(r.runId))fail("INVALID_RUN_ID","运行编号无效");
+  if(r.runId!==undefined&&(typeof r.runId!=="string"||!uuid.test(r.runId)))fail("INVALID_RUN_ID","运行编号无效");
   if((r.offset!==undefined&&(!Number.isSafeInteger(r.offset)||r.offset<0))||
      (r.limit!==undefined&&(!Number.isSafeInteger(r.limit)||r.limit<1||r.limit>100)))fail("INVALID_PAGE","分页参数无效，每页最多100项");
   return r;
@@ -173,7 +175,8 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
     if(r.operation==="capabilities")return {version:1,maxBytes:benchmarkQueueMaxBytes,
       operations,textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true},
       otherTypes:{jasna:{format:"llmchat-jasna-presets",selection:["keep","replace"]},mosaic:{versions:[1,2,3,4],redraw:"llmchat-mosaic-redraw-test-plan"},images:{kind:"llmchat-image-test-plan",steps:Object.keys(imageBenchmarkSteps)}},
-      persistence:"应用原队列快照；导入请求回执按requestId持久化",results:"已归档运行结果和性能，不含配置凭证或任意文件读取"};
+      persistence:"应用原队列快照；导入请求回执按requestId持久化",
+      results:"已归档运行结果、性能、有记录的逐条正文或逐图详情，不含配置凭证或任意文件读取"};
     if(r.operation==="status"){
       const input=deps.getInput();
       if(input)deps.runner.bindProject(input);
@@ -183,9 +186,15 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
       const runs=exportBenchmarkQueueRuns(await deps.history(),r.taskId!);
       if(!runs.length)fail("RESULT_NOT_ARCHIVED","该测试任务尚无已归档结果");
       if(r.runId){
-        if(!runs.some(run=>run.runId===r.runId&&run.imageDetails))fail("RESULT_NOT_ARCHIVED","该任务中没有此逐图归档");
-        const details=await readImageBenchmarkDetails(r.taskId!,r.runId);
+        const run=runs.find(run=>run.runId===r.runId);
+        if(!run)fail("RESULT_NOT_ARCHIVED","该任务中没有此运行归档");
         const offset=r.offset??0,limit=r.limit??20;
+        if(run.textDetails){
+          const page=await readBenchmarkTextDetails(r.taskId!,r.runId,offset,limit);
+          return {taskId:r.taskId,runId:r.runId,state:"archived",kind:"text",...page};
+        }
+        if(!run.imageDetails)fail("RESULT_NOT_ARCHIVED","此运行仅保存汇总，没有逐条正文或逐图归档");
+        const details=await readImageBenchmarkDetails(r.taskId!,r.runId);
         const items=details.samples.slice(offset,offset+limit).map((sample,i)=>{
           const result=details.results[offset+i];
           return {id:sample.id,file:sample.file,width:sample.width,height:sample.height,category:result?.category,

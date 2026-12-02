@@ -34,9 +34,9 @@ $task = $receipt.data.taskIds[0]
 | start | 用 TaskId 开始待开始任务或恢复暂停任务。沿用界面单项立即开始的优先顺序 |
 | stop | 用 TaskId 中止正在运行的测试并暂停队列调度。继续查询 status 确认保存 |
 | remove | 用 TaskId 移出未运行的测试任务。已归档结果仍可用 results 读取 |
-| results | 以任务 ID 取归档运行 ID、状态、计数、耗时、模型和用量。含逐图归档时，加 runId、offset、limit 取图片、区域、原因及译文，每页最多100张 |
+| results | 以任务 ID 取归档运行 ID、状态、计数、耗时、模型和用量。运行保存逐条正文或逐图数据时，加入 runId、offset、limit 分页读取，每页最多 100 项 |
 
-归档使用原应用已保存的数据。正文测试的归档包含运行统计，逐图详情仅在相应运行写入它们时存在。暂停、完成或失败的正式工作均由正式工作流管理。运行中的正式工作优先，等待期间返回 waiting-formal。
+归档使用原应用已保存的数据。旧版正文运行若只保存了汇总，按任务读取仍返回运行统计，带 runId 读取详情会返回 RESULT_NOT_ARCHIVED。暂停、完成或失败的正式工作均由正式工作流管理。运行中的正式工作优先，等待期间返回 waiting-formal。
 
 **其他测试类型**
 
@@ -59,5 +59,13 @@ $request = @{version=1; requestId=[guid]::NewGuid().ToString(); operation='resul
 ~~~
 
 响应含 version、ok 和 data 或 error.code/error.message。客户端错误退出码为 2。APP_NOT_RUNNING 表示指定目录的应用未运行，ENDPOINT_UNAVAILABLE 表示启动中、旧版本或管道未连通，APP_STARTING 表示主窗口尚未就绪。NO_PROJECT、PROJECT_CHANGED、PROJECT_REQUIRED、MODEL_UNAVAILABLE、LOCAL_MODEL_REQUIRED、UNSUPPORTED_PLAN_VERSION、INVALID_PLAN、UNKNOWN_DATASET、QUEUE_PAUSING、RESULT_NOT_ARCHIVED 分别用于工程、模型、计划、队列和归档错误。读取超时后保留原请求 ID。NOT_SAVED 或 IMPORT_INCOMPLETE 时请核对队列和回执，勿换新 ID 盲目重复导入。
+
+### 逐条正文
+
+先在任务汇总的 `runs` 里找 `textDetails: true` 的 `runId`，再用上面的分页请求读取 `kind: "text"`。没有 `nextOffset` 时已读到最后一页。响应受传输大小限制，单条超过限制时会返回错误，可用下一条的 offset 继续读。
+
+- `items[].id` 可跨轮次和配置匹配。固定样本按原文及同文第几次出现计算，工程样本还采用文件、资源定位及原文。同一条的场景变体各有自己的 ID，并附实际场景位置。
+- 每条记录含 `source`、`status`、已有的 `finalTranslation` 与失败原因。场景变体保留各自的结果、未解决问题与按调用顺序记录的 `attempts`，含发送的文本、返回的候选、复核判定、重试原因和请求错误。候选择优还保留按 A/B 排列的候选与被选标签。暂停前尚未处理的样本可显示为 `pending`。已生成译文但校验未通过时仍可读取译文。
+- `bodyMs` 是翻译组从开始处理到校验或排版结束的实耗。共享同一组的条目用 `sharedBodyWith` 引用请求所在变体，`reused` 表示采用了复用译文。模型或引擎调用的实耗记在 `requestMs`，批量复核用 `batchId` 与 `batchSize` 识别共享调用。共享耗时只算一次。分组前的术语准备、底层网络重试和服务端独立推理耗时没有逐条计时。
 
 管道以当前 Windows 用户 SID 和安装目录区分实例，拒绝远程连接，ACL 仅授予该用户。客户端校验管道服务进程的 llmchat.exe 位置。传输格式为 4 字节小端长度 + UTF-8 JSON，收完响应发一个 ACK 字节，单帧上限 8 MiB。主窗口使用应用原有的工程选择、benchmarkRunner、断点和归档。导入回执单独按 requestId 保存，并在入队前分配稳定的归档 UUID。控制请求的重放缓存限当前主窗口会话。

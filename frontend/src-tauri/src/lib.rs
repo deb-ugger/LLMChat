@@ -14,6 +14,7 @@ mod download_files;
 mod local_file_actions;
 mod jasna_pixels;
 mod benchmark_queue_ipc;
+mod benchmark_text_archive;
 mod style_redraw;
 mod speech;
 mod unity_offline;
@@ -576,11 +577,16 @@ async fn write_jasna_session(session: serde_json::Value) -> Result<(), String> {
     }).await.map_err(|error| error.to_string())?
 }
 
-fn benchmark_details_path(queue_id: &str, run_id: &str) -> Result<std::path::PathBuf, String> {
+fn validate_benchmark_record_ids(queue_id: &str, run_id: &str) -> Result<(), String> {
     let valid = |id: &str| id.len() == 36 && id.bytes().enumerate().all(|(i, byte)| {
         if matches!(i, 8 | 13 | 18 | 23) { byte == b'-' } else { byte.is_ascii_hexdigit() }
     });
     if !valid(queue_id) || !valid(run_id) { return Err("无效的测试记录编号".into()); }
+    Ok(())
+}
+
+fn benchmark_details_path(queue_id: &str, run_id: &str) -> Result<std::path::PathBuf, String> {
+    validate_benchmark_record_ids(queue_id, run_id)?;
     Ok(LOG_DIRECTORY.get().ok_or("日志目录尚未初始化")?.join("game-benchmark-images").join(queue_id))
 }
 
@@ -1130,6 +1136,8 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             read_game_performance,
             write_game_benchmark_image_details,
             read_game_benchmark_image_details,
+            benchmark_text_archive::write_game_benchmark_text_details,
+            benchmark_text_archive::read_game_benchmark_text_details,
             jasna_pixels::compare_jasna_regions,
             benchmark_queue_ipc::broker::benchmark_queue_ready,
             benchmark_queue_ipc::broker::benchmark_queue_reply,
