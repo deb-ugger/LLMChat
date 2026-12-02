@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { cancelMosaicRedraw, mosaicDefaultSteps, mosaicModelChoices, redrawMosaic, type MosaicBox, type MosaicModel } from "../gameMosaic";
 import { cancelJasna, type JasnaConfig, type JasnaOptions } from "../jasna";
 import { sha256Hex } from "../fileFingerprint";
+import { writeLocalFile } from "../localFileWrite";
 import type { SchemeTestResult } from "./schemeTestSession";
 
 export const externalSchemes = [
@@ -94,7 +95,7 @@ export async function runJasnaSchemeBatch(input: { config: JasnaConfig; options:
       input.signal.throwIfAborted();
       const path = root + "/scheme-uploads/" + hash + ".bin";
       if (!staged.has(path)) {
-        await invoke("write_file_bytes", { path, contents: Array.from(new Uint8Array(bytes)) });
+        await writeLocalFile(path, new Uint8Array(bytes));
         staged.add(path);
       }
       jobs.push({ id: job.id, input: path, regions: job.boxes.map(box => ({ box })) });

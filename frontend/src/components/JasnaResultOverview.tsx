@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { gameDuration } from "../gameModelPerformance";
 import { jasnaCoverageLabels, jasnaCoveragePercent, jasnaOverviewColumnLabel, jasnaSummaryCoverage, renderJasnaOverviewSvg,
@@ -8,6 +8,7 @@ import { jasnaCoverageLabels, jasnaCoveragePercent, jasnaOverviewColumnLabel, ja
 import type { JasnaComparisonResult, JasnaImageComparison } from "../benchmark/jasnaImageComparisons";
 import { showAppNotice } from "./AppNotice";
 import { readFileBytes } from "../localDocFile";
+import { writeLocalFile } from "../localFileWrite";
 import { getLayoutRect, getLayoutViewport } from "../viewportLayout";
 import "./JasnaResultOverview.css";
 import { JasnaResourceSummary } from "./JasnaResourceSummary";
@@ -90,7 +91,7 @@ export function JasnaResultOverview({ title, search, overview, audit, onOpen }: 
       if (isTauri()) {
         const path = await save({ title: "导出结果总览图", defaultPath: filename, filters: [{ name: "SVG 图像", extensions: ["svg"] }] });
         if (!path) return;
-        await invoke("write_file_bytes", { path, contents: Array.from(new TextEncoder().encode(svg)) });
+        await writeLocalFile(path, new TextEncoder().encode(svg));
       } else {
         const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
         const link = document.createElement("a");link.href = url;link.download = filename;link.click();

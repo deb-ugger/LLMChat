@@ -1,6 +1,7 @@
 import { loadJasnaConfig, processJasnaBatch, cancelJasna, jasnaRepairSummary, type JasnaConfig, type JasnaBatchOutcome } from "../jasna";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import { readFileBytes, fileStat } from "../localDocFile";
+import { writeLocalFile } from "../localFileWrite";
 import { sha256Hex } from "../fileFingerprint";
 import { measureGameAsync, recordBenchmarkMetadata } from "../gameModelPerformance";
 import { loadAnnotatedSampleSet, type AnnotatedSampleSet } from "./imageSampleSet";
@@ -103,7 +104,7 @@ export function runJasnaBenchmark(inputs: JasnaBenchmarkInputs, queueId: string,
     const outcomes = new Map<string, JasnaBatchOutcome>(), jobs: { id: string; input: string; imageRegions?: number[][]; baseline?: JasnaBatchOutcome }[] = [], finished = new Set<string>();
     const startedAt = new Date().toISOString(), started = performance.now();
     const saveArtifact = async (name: string, text: string) => {
-      if (isTauri()) await invoke("write_file_bytes", { path: state + "/" + name, contents: Array.from(new TextEncoder().encode(text)) });
+      if (isTauri()) await writeLocalFile(state + "/" + name, new TextEncoder().encode(text));
     };
     const manifest = { version: 1, queueId, runId, label: config.label, startedAt, configuration: { ...runtime, ...execution, reuseBaseline: config.jasna.reuseBaseline !== false },
       images: inputs.images.map(image => ({ id: image.id, path: inputs.paths.get(image.id), sha256: image.sourceHash, width: image.width, height: image.height, regions: inputs.regions.get(image.id) ?? [] })) };
