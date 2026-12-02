@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { compactRail, deriveRailView, railOrder } from "./gameWorkflowRail";
 
-export type GameWorkflowStep = { id: string; label: ReactNode; state: string; selected: boolean; running?: boolean; paused?: boolean; title?: string; onSelect: () => void };
+export type GameWorkflowStep = { id: string; label: ReactNode; state: string; selected: boolean; running?: boolean; paused?: boolean; title?: string; warning?: string; onSelect: () => void };
 
 type Props = {
   steps: GameWorkflowStep[];
@@ -83,16 +83,16 @@ export function GameWorkflowSteps({ steps, idPrefix, panelId, edges, enabled, sk
         const skippedStep = node.className.includes(" is-skipped");
         const skippedNext = nodes[index + 1]?.className.includes(" is-skipped");
         const missingInput = node.className.includes(" is-unlinked");
-        const notice = skippedStep ? "已跳过" : missingInput ? "依赖路径不完整" : undefined;
+        const hasAlert = missingInput || !!item.warning;
+        const notice = [skippedStep ? "已跳过" : missingInput ? "依赖路径不完整" : undefined, item.warning].filter(Boolean).join("；");
         const title = notice ? `${item.title ?? (typeof item.label === "string" ? item.label : item.id)}（${notice}）` : item.title;
-        return <div className={node.className} key={item.id} role="presentation">
+        return <div className={node.className + (hasAlert ? " has-alert" : "")} key={item.id} role="presentation">
           <button id={idPrefix ? `${idPrefix}-${item.id}` : undefined} type="button" role="tab"
             tabIndex={item.selected || selectedHidden && index === 0 ? 0 : -1} aria-selected={item.selected} aria-controls={panelId}
             aria-current={!skippedStep && item.running ? "step" : undefined} data-tooltip={title} aria-label={title} title={notice ? title : undefined}
             className={`unity-step-tab${item.selected ? " is-selected" : ""}${!skippedStep && item.running ? " is-active-task" : ""}${!skippedStep && item.paused ? " is-paused-task" : ""}`}
             onClick={item.onSelect}>
             <span className="game-workflow-marker" aria-hidden="true" />
-            {missingInput && <span className="game-workflow-alert" aria-hidden="true" />}
             <span className="game-workflow-label">{item.label}</span>
           </button>
           {next && connector && <span aria-hidden="true"

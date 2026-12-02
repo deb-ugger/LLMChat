@@ -167,7 +167,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const [savedStage] = useState(() => loadGameStage(game.path, imageProject, selfMosaic));
   const [textStep,setTextStep]=useState(Math.min(savedStage?.step ?? 1, 3));
   const [scanPath,setScanPath]=useState("");
-  const [textInfo,setTextInfo]=useState<GameTextInfo>({ready:false,count:0,selected:0,sourcePath:"",done:0,changed:0,dirty:false,running:false,state:"idle",translationPath:""});
+  const [textInfo,setTextInfo]=useState<GameTextInfo>({configurationChanged:false,ready:false,count:0,selected:0,sourcePath:"",done:0,changed:0,dirty:false,running:false,state:"idle",translationPath:""});
   const scanLoadError = textInfo.loadResult?.path === scanPath ? textInfo.loadResult.error : undefined;
   const textHandle=useRef<GameTextHandle|null>(null);
   const textTarget = useRef<string | undefined>(undefined);
@@ -1065,7 +1065,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     const ready=item.id==="1"||item.id==="2.3"&&imageWorkflow.loaded||(item.id==="2.1"&&canUseTextResources||item.id==="2.2")&&scanned||item.id==="3"&&(canGenerate||canApplyText||imageProject&&imageWorkflow.valid>0||mosaicComplete);
     const failed=deployment?.state==="error"&&deploymentStep===item.id||!!scanLoadError&&item.id==="1"&&!running||!scanLoadError&&textInfo.state==="error"&&item.id==="2.1"||imageWorkflow.state==="error"&&item.id===imageStep||status.state==="error"&&operationStep===item.id;
     const state=running?"current":failed?"error":finished?"complete":ready?"current":"pending";
-    return {...item,state,selected,paused:deployment?.state==="stopped"&&deploymentStep===item.id||!finished&&(textInfo.state==="stopped"&&item.id==="2.1"||imageWorkflow.state==="stopped"&&item.id===imageStep||status.state==="stopped"&&operationStep===item.id),running,onSelect:()=>selectWorkflow(item.id)};
+    return {...item,warning:item.id==="2.1"&&textInfo.configurationChanged?"配置已修改，待使用新配置运行":undefined,state,selected,paused:deployment?.state==="stopped"&&deploymentStep===item.id||!finished&&(textInfo.state==="stopped"&&item.id==="2.1"||imageWorkflow.state==="stopped"&&item.id===imageStep||status.state==="stopped"&&operationStep===item.id),running,onSelect:()=>selectWorkflow(item.id)};
   })}/>;
   useProjectBenchmarkLauncher(active, () => {
     const input = textHandle.current?.benchmark?.();
