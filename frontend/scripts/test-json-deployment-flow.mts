@@ -39,7 +39,7 @@ const makeView = production([
   "plan", "latestWorkflow", "scanPath", "deploymentSequence", "workflowRef", "imageExport", "launchAfterApply",
   "setFile", "useFormalWorkflowTargets", "testing", "canvas", "applied", "formalTaskState", "formalViews",
   "workspaceViews", "deploymentMetricScope", "run", "canGenerate", "canWritePatch", "canApplyText",
-  "applyTextPatch", "needsLooseLocres", "selfMosaic", "scanProgress", "scanning", "mosaicDirty",
+  "applyTextPatch", "needsLooseLocres", "selfMosaic", "scanProgress", "scanning", "mosaicDirty", "status",
 ].join(","));
 
 const { createFormalWorkflowApi } = production(
@@ -71,9 +71,11 @@ const meters = production(source("../src/gameModelPerformance.ts") + `
 });
 
 let nextTranslation: "complete" | "pause" = "complete";
+let nextInspection: "complete" | "pause" | "fail" = "complete";
 let failApply = false;
 let manualGenerations = 0;
 const calls: string[] = [];
+const backendStatus = { gamePath: game.path, action: "inspect", completed: 1, total: 3 };
 const textHandle = { current: {
   leave: async () => true,
   prepare: async () => "fixture-translations.json",
@@ -98,7 +100,7 @@ function mount() {
     let readTargets: () => unknown[];
     const busy = deploymentAbort.current !== null;
     makeView({
-      game, localStorage, deploymentAbort, textHandle, ...meters, busy, plan, formalTaskState,
+      game, localStorage, deploymentAbort, textHandle, ...meters, busy, plan, formalTaskState, status: backendStatus,
       useState(initial: unknown) {
         const index = next++;
         if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
@@ -109,8 +111,16 @@ function mount() {
       appendLog: noop, followAutomatic: { current: true }, setPart: noop, setTextStep: noop, loadPatch: noop,
       imageHandle: { current: null }, textActionRunning: { current: false }, requestBackendStop: noop,
       measureDeploymentStage: (_: string, __: string, work: () => Promise<unknown>) => work(),
-      async runTextAction(action: string) {
+      async runTextAction(action: string, signal: AbortSignal) {
         calls.push(action);
+        signal.throwIfAborted();
+        if (action === "inspect") {
+          const outcome = nextInspection;
+          nextInspection = "complete";
+          if (outcome === "fail") throw new Error("模拟译文检查失败");
+          if (outcome === "pause") await new Promise<never>((_, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        }
         if (action === "apply" && failApply) throw new Error("模拟补丁应用失败");
         return { matched: 1, patchPath: "fixture-patch" };
       },
@@ -224,3 +234,48 @@ render = mount();
 assert.equal((await workflow("failed", "resume")).taskId, failed.taskId);
 await archive(completed.taskId, "完成", { completed: 1, failed: 0 });
 console.log("PASS 补丁应用失败按整次一键运行归档，并保留既有成功归档");
+
+async function manualState(state: string, action: string) {
+  return waitFor(async () => {
+    const row = (await status()).formal.find(row => row.target === manual);
+    return row?.state === state && row.actions.includes(action) && row;
+  }, `单步生成未出现 ${state} / ${action}`);
+}
+
+async function manualArchive(taskId: string, outcome: string) {
+  const { runs } = await request("results", { taskId });
+  const row = runs.find(row => row.status === outcome);
+  assert.ok(row, JSON.stringify(runs));
+  assert.equal(row.scope, game.path + ":deployment:generateText");
+  assert.equal(row.step, "generateText");
+  assert.equal(row.completed, outcome === "完成" ? 1 : 0);
+  assert.equal(row.failed, outcome === "失败" ? 1 : 0);
+}
+
+nextInspection = "pause";
+const beforeInspect = calls.length;
+await request("start", { target: manual });
+const inspecting = await manualState("running", "pause");
+assert.match(inspecting.taskId, /^[\da-f-]{36}$/i);
+assert.deepEqual(inspecting.progress, { completed: 1, total: 3 });
+assert.deepEqual(calls.slice(beforeInspect), ["inspect"]);
+await request("pause", { target: manual, taskId: inspecting.taskId });
+const inspectionPaused = await manualState("paused", "resume");
+assert.equal(inspectionPaused.taskId, inspecting.taskId);
+await manualArchive(inspecting.taskId, "已暂停");
+assert.deepEqual(calls.slice(beforeInspect), ["inspect"], "cancelled inspection must not generate a patch");
+await request("resume", { target: manual, taskId: inspecting.taskId });
+const inspectionDone = await manualState("done", "start");
+assert.equal(inspectionDone.taskId, inspecting.taskId);
+await manualArchive(inspecting.taskId, "完成");
+assert.deepEqual(calls.slice(beforeInspect), ["inspect", "inspect", "embed"]);
+
+nextInspection = "fail";
+const beforeFailure = calls.length;
+await request("start", { target: manual });
+const inspectionFailed = await manualState("failed", "resume");
+assert.notEqual(inspectionFailed.taskId, inspecting.taskId);
+await manualArchive(inspectionFailed.taskId, "失败");
+assert.deepEqual(calls.slice(beforeFailure), ["inspect"]);
+assert.equal((await workflow("failed", "resume")).taskId, failed.taskId, "manual inspection must retain the last automatic run");
+console.log("PASS 单步生成在译文检查阶段报告运行、中止、恢复和失败，并按稳定编号归档");

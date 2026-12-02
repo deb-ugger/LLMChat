@@ -87,6 +87,7 @@ type DeploymentPhase = keyof typeof deploymentLabels;
 type DeploymentRun = {
   mode: "automatic" | "manual";
   taskId?: string;
+  operation?: DeploymentPhase;
   phase?: DeploymentPhase;
   state: "running" | "stopped" | "error" | "done";
   detail?: string;
@@ -147,6 +148,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   });
   const [deployment, setDeployment] = useState<DeploymentRun | null>(lastAutomatic?.state === "done" ? null : lastAutomatic);
   const automaticScope = game.path + ":deployment:workflow";
+  const manualTextScope = game.path + ":deployment:generateText";
   const deploymentRunning = deployment?.state === "running";
   const automatic = deployment?.mode === "automatic" ? deployment.state : "idle";
   const artifactsKey = "llmchat-game-deployment-artifacts:" + game.path;
@@ -505,7 +507,8 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     } finally { textActionRunning.current = false; }
   };
 
-  const runDeployment = async (mode: DeploymentRun["mode"], work: (step: DeploymentStep, signal: AbortSignal) => Promise<void>) => {
+  const runDeployment = async (mode: DeploymentRun["mode"], work: (step: DeploymentStep, signal: AbortSignal) => Promise<void>,
+    operation?: DeploymentPhase) => {
     if (isBenchmarkRunning() || deploymentAbort.current || busyRef.current) return;
     const controller = new AbortController();
     const signal = controller.signal;
@@ -513,20 +516,22 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     touched.current = true;
     setError("");
     let phase: DeploymentPhase | undefined;
-    if (mode === "automatic") beginGameStep(automaticScope, "workflow");
-    const taskId = mode === "automatic" ? stepPerformance(automaticScope, "workflow").taskId : undefined;
+    const measurement = mode === "automatic" ? { scope: automaticScope, step: "workflow", label: "生成与应用流程" }
+      : operation === "generateText" ? { scope: manualTextScope, step: "generateText", label: deploymentLabels.generateText } : undefined;
+    if (measurement) beginGameStep(measurement.scope, measurement.step);
+    const taskId = measurement ? stepPerformance(measurement.scope, measurement.step).taskId : undefined;
     const report = (state: DeploymentRun["state"], detail?: string) => {
-      const run = { mode, phase, state, detail, taskId };
+      const run = { mode, operation, phase, state, detail, taskId };
       setDeployment(run);
       if (mode === "automatic") {
         setLastAutomatic(run);
         localStorage.setItem(automaticKey, JSON.stringify(run));
-        if (state !== "running") finishFormalGameStep(automaticScope, "workflow", {
-          label: "生成与应用流程", total: 1, completed: state === "done" ? 1 : 0,
-          failed: state === "error" ? 1 : 0, detail,
-          status: state === "done" ? "完成" : state === "stopped" ? "已暂停" : "失败",
-        });
       }
+      if (measurement && state !== "running") finishFormalGameStep(measurement.scope, measurement.step, {
+        label: measurement.label, total: 1, completed: state === "done" ? 1 : 0,
+        failed: state === "error" ? 1 : 0, detail,
+        status: state === "done" ? "完成" : state === "stopped" ? "已暂停" : "失败",
+      });
     };
     const step: DeploymentStep = async (next, action) => {
       signal.throwIfAborted();
@@ -535,7 +540,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       return action();
     };
     try {
-      if (mode === "automatic") report("running");
+      if (measurement) report("running");
       await work(step, signal);
       signal.throwIfAborted();
       report("done");
@@ -700,7 +705,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const canGenerate=canUseTextResources&&gamePatchCanGenerate(textInfo,imageWorkflow,imageProject,workflow);
   const generateTextPatch = () => void runDeployment("manual", async (step, signal) => {
     setFile(await generateText(step, signal));
-  });
+  }, "generateText");
   const generateImages = () => void runDeployment("manual", (step, signal) => step("generateImages", async () => {
     const ids = await measureDeploymentStage(game.path, "generateImages", async () => await imageHandle.current?.generate(signal) || []);
     if (!ids.length) throw new Error("没有可用于部署的译图");
@@ -1087,10 +1092,16 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     const resumable = deployState === "paused" || deployState === "failed";
     const phase = (id: keyof typeof deploymentLabels, target: string, allowed: boolean, action: () => unknown,
       metric: Parameters<typeof deploymentMetricScope>[1]) => {
-      const state = deployment?.phase === id ? formalTaskState(deployment.state) : "ready";
-      return { id: target, label: deploymentLabels[id], state, taskId: canvas.metrics?.[metric]?.taskId,
-        performanceScope: deploymentMetricScope(game.path, metric),
+      const trackedText = id === "generateText" && deployment?.operation === id;
+      const state = trackedText || deployment?.phase === id ? formalTaskState(deployment?.state) : "ready";
+      return { id: target, label: deploymentLabels[id], state,
+        taskId: trackedText ? deployment.taskId : canvas.metrics?.[metric]?.taskId,
+        performanceScope: trackedText ? manualTextScope : deploymentMetricScope(game.path, metric),
+        progress: trackedText && deployment.phase === "inspect" && deployment.state === "running" &&
+          status.gamePath === game.path && status.action === "inspect"
+          ? { completed: status.completed, total: status.total } : undefined,
         start: allowed && state !== "running" ? action : undefined,
+        resume: trackedText && allowed && (state === "paused" || state === "failed") ? action : undefined,
         pause: state === "running" && deployment?.mode === "manual" ? stopDeployment : undefined };
     };
     return [...formalViews(workspaceViews.map(view => ({ ...view, onSelect: () => selectWorkflow(view.id) }))),
