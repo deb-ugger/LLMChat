@@ -1,32 +1,42 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { BenchmarkRequest, BenchmarkSnapshot, BenchmarkTaskDecision } from "./benchmark/benchmarkRunner";
+import type { BenchmarkInput, BenchmarkRequest, BenchmarkSnapshot, BenchmarkTaskDecision } from "./benchmark/benchmarkRunner";
 import type { ArchivedBenchmarkRef, BenchmarkConfig, BenchmarkResult } from "./gameTextBenchmark";
 import { useLayoutEffect, useRef } from "react";
 import type { TrainingDatasetWrite } from "./benchmark/trainingDatasets";
 
 export const isGameBenchmarkWindow = isTauri() && getCurrentWindow().label === "game-benchmark";
 export const benchmarkChannelName = "llmchat-game-benchmark-window";
-const projectBenchmarks = new Set<() => boolean>();
+const projectBenchmarks = new Set<{ open: () => boolean; active: () => boolean; read?: () => BenchmarkInput | undefined }>();
 
-export function useProjectBenchmarkLauncher(active: boolean, open: () => boolean) {
-  const latest = useRef(open);
-  latest.current = open;
+export function useProjectBenchmarkLauncher(active: boolean, open: () => boolean, read?: () => BenchmarkInput | undefined) {
+  const latest = useRef({open,read,active});
+  latest.current = {open,read,active};
   useLayoutEffect(() => {
-    if (!active) return;
-    const launch = () => latest.current();
+    if (!active && !read) return;
+    const launch = {open: () => latest.current.open(), active: () => latest.current.active, read: () => latest.current.read?.()};
     projectBenchmarks.add(launch);
     return () => { projectBenchmarks.delete(launch); };
-  }, [active]);
+  }, [active,!!read]);
 }
 
 export function openProjectBenchmark() {
-  return [...projectBenchmarks].some(open => open());
+  return [...projectBenchmarks].some(launcher => launcher.active() && launcher.open());
 }
 
-export type BenchmarkQueueCommand = "benchmark-start-queue" | "benchmark-pause-queue" | "benchmark-start" | "benchmark-stop" | "benchmark-remove" | "benchmark-continue-batch" | "benchmark-restart"
+/** Read the currently mounted game through the same launcher, without opening a window. */
+export function readProjectBenchmarkInput() {
+  const launchers=[...projectBenchmarks];
+  const active=launchers.filter(launcher=>launcher.active()).map(launcher=>launcher.read?.()).find(Boolean);
+  if(active)return active;
+  const opened=new Map(launchers.flatMap(launcher=>{const input=launcher.read?.();return input?[[input.scope,input] as const]:[];}));
+  return opened.size===1?[...opened.values()][0]:undefined;
+}
+
+export type BenchmarkQueueCommand = "benchmark-import-text-plan" | "benchmark-start-queue" | "benchmark-pause-queue" | "benchmark-start" | "benchmark-stop" | "benchmark-remove" | "benchmark-continue-batch" | "benchmark-restart"
   | "benchmark-show-task" | "benchmark-hide-task" | "benchmark-release-task" | "benchmark-save-task" | "benchmark-set-task-dirty" | "benchmark-decide-task";
 export type BenchmarkQueueArgument = string | ArchivedBenchmarkRef
+  | { plan: string }
   | { taskId: string; round: number; configs: BenchmarkConfig[]; confirmed?: boolean }
   | { taskId: string; dirty: boolean }
   | { taskId: string; decision: BenchmarkTaskDecision; round?: number; configs?: BenchmarkConfig[]; confirmed?: boolean };

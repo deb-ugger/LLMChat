@@ -11,7 +11,7 @@ import { formatFlowThroughput } from "../gameFlowMetrics";
 import { showAppNotice } from "./AppNotice";
 import type { GameTestConfigurationAccess } from "../gameModelPreset";
 import { gameAvailableModels } from "./GameTranslationTabs";
-import { openGameTextBenchmark } from "./GameTextBenchmarkDialog";
+import { openGameTextBenchmark, type BenchmarkInput } from "./GameTextBenchmarkDialog";
 import { useProjectBenchmarkLauncher } from "../gameBenchmarkWindow";
 import { GameMosaicPatchButton } from "./GameMosaicPatchButton";
 import { GameMosaicCompletionContext, type GameMosaicDeploymentHandle } from "./GameMosaicWorkbench";
@@ -1078,13 +1078,18 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     const state=running?"current":failed?"error":finished?"complete":ready?"current":"pending";
     return {...item,warning:item.id==="2.1"&&textInfo.configurationChanged?"配置已修改，待使用新配置运行":undefined,state,selected,paused:deployment?.state==="stopped"&&deploymentStep===item.id||!finished&&(textInfo.state==="stopped"&&item.id==="2.1"||imageWorkflow.state==="stopped"&&item.id===imageStep||status.state==="stopped"&&operationStep===item.id),running,onSelect:()=>selectWorkflow(item.id)};
   })}/>;
-  useProjectBenchmarkLauncher(active, () => {
+  const readBenchmarkInput = (): BenchmarkInput | undefined => {
     const input = textHandle.current?.benchmark?.();
+    if (!input) return;
+    return { ...input, images: imageHandle.current?.benchmark(), mosaicRoot: selfMosaic ? game.path : undefined,
+      initialPart: part === "mosaic" ? "mosaic" : part === "images" ? "images" : "text" };
+  };
+  useProjectBenchmarkLauncher(active, () => {
+    const input = readBenchmarkInput();
     if (!input) return false;
-    openGameTextBenchmark({ ...input, images: imageHandle.current?.benchmark(), mosaicRoot: selfMosaic ? game.path : undefined,
-      initialPart: part === "mosaic" ? "mosaic" : part === "images" ? "images" : "text" });
+    openGameTextBenchmark(input);
     return true;
-  });
+  }, readBenchmarkInput);
   return <div className="json-embedding-view" onClickCapture={event => logGameButton(event, appendLog)} onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();const file=event.dataTransfer.files[0] as (File&{path?:string})|undefined;const raw=file?.path||event.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(line=>!line.startsWith("#"));if(raw)void dropped(raw.startsWith("file://")?decodeURIComponent(raw.replace(/^file:\/\/\/?/,"")):raw);}}>{confirmation.dialog}
     <main className="embed-workspace embed-unity-workspace" data-workflow-part={part}>
       <header className="embed-game-header"><IconAction name="back" label="返回游戏列表" disabled={busy} onClick={()=>{const change=()=>void textHandle.current?.leave().then(ok=>{if(ok)onBack();});if(imageLeaveGuard.current)imageLeaveGuard.current(change);else change();}}/><strong data-tooltip={game.name}>{game.name}</strong><span className="embed-engine">{game.engine}</span><button type="button" className="embed-game-location" data-tooltip={game.path} aria-label={game.path} onClick={()=>void api.revealPath(game.path).catch(e=>setError(String(e)))}>{game.path}</button><div className="unity-top-actions unity-header-icon-group" style={{marginLeft:"auto",flexShrink:0}}>

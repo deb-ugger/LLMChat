@@ -19,7 +19,7 @@ import { mosaicStepLabels, type MosaicOutput } from "./game-mosaic/mosaicWorkben
 import { canDisableOllamaNameThinking, prepareGameOllamaModels, translateGameWithOllama } from "../gameOllama";
 import { screenGameText } from "../gameTextScreening";
 import { GAME_CONTEXT_HINT } from "../gameTranslationContext";
-import { openGameTextBenchmark } from "./GameTextBenchmarkDialog";
+import { openGameTextBenchmark, type BenchmarkInput } from "./GameTextBenchmarkDialog";
 import { useProjectBenchmarkLauncher } from "../gameBenchmarkWindow";
 import { sameTextEdit } from "../gameTextProject";
 import { beginGameStep, finishGameStep, gameModelExecution, modelConcurrency, clearGamePerformance, stepPerformance, measureGameAsync, measureGameWork, recordGameCacheHit, reportGameStepItems, gameStepSelections } from "../gameModelPerformance";
@@ -1554,9 +1554,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const canClearImageStep = scanReady && !busy && !restoring && !saving && !imageEditorBusy && !importPreview;
   const benchmarkWorkload = useRef({ scope: promptState.scope, entries: project?.entries || [], selected });
   benchmarkWorkload.current = { scope: promptState.scope, entries: project?.entries || [], selected };
-  const openBenchmark = () => {
+  const readBenchmarkInput = (): BenchmarkInput => {
     const initial = benchmarkWorkload.current;
-    openGameTextBenchmark({
+    return {
       scope: initial.scope,
       getWorkload: () => benchmarkWorkload.current.scope === initial.scope ? benchmarkWorkload.current : initial,
       models: gameModels, onMessage: logAction, screenModel: textScreenModel, mosaicRoot: root, initialPart: mosaicPage ? "mosaic" : imagePart ? "images" : "text",
@@ -1575,10 +1575,13 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       },
       current: { source: onlySourceLanguage ? scope.language : "auto", target, wrap: wrapMode, includeContext, skipTarget: skipTargetLanguage,
         prompts: promptState.selection, engines: engineChoices, modelIds: {text:translationKind === "engine" ? "" : llmModel,dialogue:dialogueModel,names:nameModel} },
-    });
+    };
+  };
+  const openBenchmark = () => {
+    openGameTextBenchmark(readBenchmarkInput());
     return true;
   };
-  useProjectBenchmarkLauncher(active && !!game, openBenchmark);
+  useProjectBenchmarkLauncher(active && !!game, openBenchmark, () => game ? readBenchmarkInput() : undefined);
   const [flowConfig, setFlowConfig] = useState<string | null>(null);
   const imageRefine = imageScreeningOptions.refine;
   const imageRefineModel = imageRefine.method === "llm" ? imageRefine.model ?? defaultGameImageVision(gameModels) : undefined;
