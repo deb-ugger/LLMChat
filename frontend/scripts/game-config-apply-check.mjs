@@ -61,7 +61,7 @@ await assert.rejects(apply(value, undefined, ["images"]), /任务/);
 assert.deepEqual(calls, [], "execution guard still prevents a task-start race from writing configurations");
 
 // Exercise the production host handler, including state changes during asynchronous model checks.
-const hostFile = await readFile(src + "components/GameAuxWindows.tsx", "utf8");
+const hostFile = await readFile(src + "components/GameAuxiliaryHost.tsx", "utf8");
 const hostParsed = ts.createSourceFile("host.tsx", hostFile, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let handler;
 const findHandler = node => {
