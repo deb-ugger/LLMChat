@@ -1518,15 +1518,37 @@ def game_reference_font_size(mask, height, source_text):
     return max(8, round(min(height / source_lines, np.median(heights) * 1.15 if heights else height / source_lines)))
 
 
-def game_wrap_lines(translation, font, width):
-    import re
+def game_layout_parts(paragraph):
+    import unicodedata
 
+    def word_character(char):
+        return char.isalnum() and (char.isascii() or unicodedata.name(char, "").startswith("LATIN "))
+
+    index = 0
+    while index < len(paragraph):
+        start = index
+        first = paragraph[index]
+        index += 1
+        if word_character(first):
+            while index < len(paragraph):
+                char = paragraph[index]
+                if not (word_character(char) or unicodedata.category(char).startswith("M") or
+                        (char in "'’.-" and index + 1 < len(paragraph) and word_character(paragraph[index + 1]))):
+                    break
+                index += 1
+        elif first.isspace():
+            while index < len(paragraph) and paragraph[index].isspace():
+                index += 1
+        yield paragraph[start:index]
+
+
+def game_wrap_lines(translation, font, width):
     lines = []
     closing = "，。！？、：；,.!?;:）)]】」』"
     opening = "（([【「『"
     for paragraph in translation.split("\n"):
         line = ""
-        for part in re.findall(r"[A-Za-z0-9]+(?:['’.-][A-Za-z0-9]+)*|\s+|.", paragraph):
+        for part in game_layout_parts(paragraph):
             if line and font.getlength(line + part) > width and part[0] not in closing:
                 if line[-1] in opening:
                     carry = line[-1]
