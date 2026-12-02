@@ -77,7 +77,11 @@ async function runSet(label, samples) {
             response_format:{type:"json_schema",json_schema:{name:"game_text_review",strict:true,schema:modelSchema}} }),
         });
         if (!reply.ok) throw Error("model HTTP " + reply.status + " " + (await reply.text()).slice(0, 200));
-        response = JSON.parse((await reply.json()).choices[0].message.content);
+        const choice = (await reply.json()).choices[0];
+        if (choice.finish_reason === "length")
+          throw Object.assign(Error("模型输出达到上限"), {code:"LLM_OUTPUT_TRUNCATED"});
+        try { response = JSON.parse(choice.message.content); }
+        catch (error) { throw Object.assign(error, {code:"GAME_MODEL_INVALID_JSON"}); }
       } else {
         response = items.map(({id,entry}) => {
           const sample = byId.get(entry.id), row = payload.entries[id];
