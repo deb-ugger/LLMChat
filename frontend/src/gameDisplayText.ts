@@ -219,6 +219,8 @@ export function gameTermRepeated(source: string, translation: string, from: stri
 
 /** Keep the whole body and speaker together instead of translating tag-separated fragments. */
 export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true) {
+  const translateVisible = (text: string, context?: string, reason?: string) =>
+    translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")), context, reason);
   const confirmed = terms.get(source.trim());
   if (confirmed !== undefined) return source.replace(/\S[\s\S]*\S|\S/, () => confirmed);
   const tokens: string[] = [];
@@ -290,7 +292,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
   let result = protectedText;
   let retryReason = "";
   if (/\p{L}/u.test(visibleText)) {
-    try { result = prefix + await translate(body, referenceText.trim() !== body.trim() ? referenceText : undefined) + suffix; }
+    try { result = prefix + await translateVisible(body, referenceText.trim() !== body.trim() ? referenceText : undefined) + suffix; }
     catch (error) {
       if (!/token repeat limit reached|模型重复生成/.test(error instanceof Error ? error.message : String(error))) throw error;
       retryReason = "模型输出发生重复";
@@ -328,7 +330,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
       const input = piece.trim();
       let translated = retriedSpans.get(input);
       if (translated === undefined) {
-        translated = restoreModelFormatting(input, await translate(input, referenceText.trim() !== input ? referenceText : undefined, retryReason)).trim();
+        translated = restoreModelFormatting(input, await translateVisible(input, referenceText.trim() !== input ? referenceText : undefined, retryReason)).trim();
       }
       if (!translated) throw new Error("正文重译未返回有效内容，请检查模型与提示词；此条译文未保存");
       if (JSON.stringify(input.match(markerPattern) || []) !== JSON.stringify(translated.match(markerPattern) || []))
@@ -342,7 +344,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
           return marker;
         });
         if (!quotes.size) throw new Error(bracketProblem);
-        const repaired = restoreModelFormatting(marked, await translate(marked, referenceText,
+        const repaired = restoreModelFormatting(marked, await translateVisible(marked, referenceText,
           bracketProblem + "。引用边界已用格式标记保护，按原顺序保留每个标记，并完整翻译标记内外的正文")).trim();
         if (JSON.stringify(marked.match(markerPattern)) !== JSON.stringify(repaired.match(markerPattern))) throw new Error(bracketProblem);
         translated = repaired.replace(markerPattern, marker => quotes.get(marker) ?? marker);

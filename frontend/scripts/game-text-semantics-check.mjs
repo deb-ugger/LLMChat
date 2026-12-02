@@ -19,7 +19,7 @@ for (const [name, translated] of [["理性蒸発", "理性蒸发"], ["ｲﾋﾞ�
     let requests = 0;
     const result = await display.translateGameDisplayText(name + rating, async input => {
       requests++;
-      assert.equal(input, name, "rating stars and trailing presentation controls are restored locally");
+      assert.equal(input, name.normalize("NFKC"), "visible kana are normalized and presentation controls restored locally");
       return translated;
     }, "zh-CN", "ja");
     assert.equal(result, translated + rating);
@@ -33,6 +33,10 @@ assert.equal(await display.translateGameDisplayText(String.raw`理性蒸発★\t
   return ++ratingRetries === 1 ? input : "理性蒸发";
 }, "zh-CN", "ja"), String.raw`理性蒸发★\tx[c_gray]☆☆`);
 assert.equal(ratingRetries, 2);
+assert.equal(await display.translateGameDisplayText(String.raw`\F[ｷﾞﾙﾄﾞ]\P[1]はｶﾞｰﾄﾞした。`, async input => {
+  assert.match(input, /ガードした。/);
+  return input.replace("はガードした。", "进行了防御。");
+}, "zh-CN", "ja"), String.raw`\F[ｷﾞﾙﾄﾞ]\P[1]进行了防御。`);
 await assert.rejects(display.translateGameDisplayText("魔力が★%1☆☆", async input => {
   assert.match(input, /LLMCHAT_FORMAT_0/, "dynamic parameters stay in the model's semantic input");
   return "魔力增加";
