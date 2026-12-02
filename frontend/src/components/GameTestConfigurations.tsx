@@ -12,7 +12,7 @@ import { OCR_MODE_OPTIONS } from "../ocr/modes";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
-import { connectGameLlamaReviewer, gameLlamaReviewer } from "../gameLlamaReview";
+import { gameLlamaReviewer } from "../gameLlamaReview";
 
 type Choice<T extends string> = { value: T; label: string };
 const languageChoices = [{ value: "auto", label: "自动检测" }, ...UNITY_LANGUAGES];
@@ -70,7 +70,6 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const [configurationSession, setConfigurationSession] = useState(0);
   const [part, setPart] = useState(setup.initialPart);
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
-  const [llamaReviewer, setLlamaReviewer] = useState("");
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState<{ row: SavedGameTestConfiguration; part?: GameTestConfigurationPart; plan: GameTestApplyPlan }>();
   const [applyError, setApplyError] = useState("");
@@ -78,7 +77,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   useEffect(() => { if (confirmation && !working) cancelApply.current?.focus(); }, [confirmation, working]);
   const prompts = useGamePromptCatalog();
   const value = draft?.value;
-  const models = [...new Set([...setup.models, ...ollamaModels, ...(llamaReviewer ? [llamaReviewer] : [])])].sort();
+  const models = [...new Set([...setup.models, ...ollamaModels])].sort();
   const modelChoices = models.map(model => ({ value: model, label: model === gameLlamaReviewer.model ? "Qwen 3.5 · llama.cpp 复核" : model }));
   const run = async (action: () => Promise<void>) => {
     setWorking(true);
@@ -192,10 +191,6 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
       </select></label>
       <button type="button" className="unity-btn" disabled={working} onClick={create}>新增配置单</button>
       <button type="button" className="unity-btn" disabled={working} onClick={() => void run(async () => { const installed = await listGameTestOllamaModels(); setOllamaModels(installed); showAppNotice(`已读取 ${installed.length} 个 Ollama 模型`); })}>读取 Ollama 模型</button>
-      <button type="button" className="unity-btn" disabled={working} onClick={() => void run(async () => {
-        setLlamaReviewer(await connectGameLlamaReviewer());
-        showAppNotice("已连接 llama.cpp，可在正文或图片复核模型中选择");
-      })}>连接 llama.cpp</button>
       {!builtIn && <button type="button" className="unity-btn" disabled={working} onClick={() => updateValue(defaultGameTestConfiguration(value))}>填入默认配置</button>}
       {!builtIn && <label>名称<input value={draft.name} disabled={working} maxLength={80} aria-invalid={duplicateName}
         onChange={event => setDraft({ ...draft, name: event.target.value })} />{duplicateName && <small role="alert">已存在同名配置单</small>}</label>}

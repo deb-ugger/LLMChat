@@ -11,11 +11,11 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export {gameDefaultTextModel} from './gameModelPerformance'; export {connectGameLlamaReviewer,gameLlamaReviewer} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export {gameDefaultTextModel} from './gameModelPerformance'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, gameDefaultTextModel, connectGameLlamaReviewer, gameLlamaReviewer, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { presets, prompts, screening, gameDefaultTextModel, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const current = {
   text: { options: { source: "en", target: "en", kind: "engine", joinLines: true, wrapMode: "join", lineMode: "model", onlySourceLanguage: false, skipTargetLanguage: false, engines: [] }, roles: {} },
   images: { options: { mode: "english", concurrency: 1, strategy: "full", translation: { source: "en", target: "en", kind: "engine", provider: "bing", engines: [] } }, roles: {} },
@@ -202,23 +202,34 @@ const { model: reviewer, apiUrl: llamaUrl } = gameLlamaReviewer;
 const ollamaProfile = { apiUrl: "http://127.0.0.1:11434/v1/chat/completions", apiKey: "" };
 saveLocalModelProfiles({ "qwen3.5:latest": ollamaProfile });
 try {
-  globalThis.fetch = async () => Response.json(["different-model"]);
-  await assert.rejects(connectGameLlamaReviewer(), /未提供复核模型/);
+  globalThis.fetch = async () => Response.json([]);
+  await assert.rejects(refreshLlamaCppModels(llamaUrl), /没有返回可用模型/);
+  await assert.rejects(refreshLlamaCppModels(ollamaProfile.apiUrl), /不同的本地服务端口/);
+  await assert.rejects(refreshLlamaCppModels("https://example.com/v1"), /本机 llama.cpp 地址/);
   assert.deepEqual(loadLocalModelProfiles(), { "qwen3.5:latest": ollamaProfile });
   globalThis.fetch = async (url) => {
     const target = new URL(url, "http://localhost");
     assert.equal(target.searchParams.get("directory"), "");
     assert.equal(target.searchParams.get("apiUrl"), llamaUrl);
-    return Response.json([reviewer]);
+    return Response.json([reviewer, "local-gguf", "qwen3.5:latest", reviewer]);
   };
-  assert.equal(await connectGameLlamaReviewer(), reviewer);
-  assert.deepEqual(loadLocalModelProfiles(), { "qwen3.5:latest": ollamaProfile, [reviewer]: { apiUrl: llamaUrl, apiKey: "" } });
+  const discovered = await refreshLlamaCppModels("http://127.0.0.1:17814/v1");
+  const llamaProfile = { apiUrl: llamaUrl, apiKey: "", runtime: "llama.cpp" };
+  assert.deepEqual(discovered.imported, [reviewer, "local-gguf"]);
+  assert.deepEqual(discovered.skipped, ["qwen3.5:latest"]);
+  assert.equal(loadLlamaCppUrl(), llamaUrl);
+  assert.deepEqual(loadLocalModelProfiles(), { "qwen3.5:latest": ollamaProfile, [reviewer]: llamaProfile, "local-gguf": llamaProfile });
   storage.set("llmchat-ollama-url", llamaUrl);
   assert.equal(gameOllamaNative({ ...ollamaProfile, localModel: true, model: "qwen3.5:latest" }), true);
   assert.equal(gameOllamaNative({ apiUrl: llamaUrl, localModel: true, model: reviewer }), false);
+  assert.equal(gameOllamaNative({ apiUrl: llamaUrl, localModel: true, model: "local-gguf" }), false);
+  storage.delete("llmchat-ollama-url");
   const conflict = { "qwen3.5:latest": ollamaProfile, [reviewer]: { apiUrl: "http://localhost:17815/v1/chat/completions", apiKey: "" } };
   saveLocalModelProfiles(conflict);
-  await assert.rejects(connectGameLlamaReviewer(), /已配置其他接口/);
+  globalThis.fetch = async () => Response.json([reviewer]);
+  const blocked = await refreshLlamaCppModels(llamaUrl);
+  assert.deepEqual(blocked.imported, []);
+  assert.deepEqual(blocked.skipped, [reviewer]);
   assert.deepEqual(loadLocalModelProfiles(), conflict);
 } finally { globalThis.fetch = originalFetch; }
-console.log("PASS llama.cpp registration preserves Ollama, validates the alias and keeps its transport separate");
+console.log("PASS llama.cpp discovery imports aliases, preserves same-name Ollama models and keeps the two transports separate");

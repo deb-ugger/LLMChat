@@ -4,6 +4,7 @@ import { withGameOllama, gameOllamaNative, prepareGameOllamaParallel, type Ollam
 import { API_BASE, type Settings } from "./api";
 import { resolveFeatureLlm, loadLocalModelProfiles } from "./modelPresets";
 import { ollamaRequestContext } from "./ollamaContext";
+import { isLlamaCppProfile } from "./gameLlamaReview";
 
 export async function prepareMosaicReviewModel(settings: Settings, model: string, lanes: number, signal: AbortSignal, report: OllamaOutput) {
   if (lanes <= 2 || !loadLocalModelProfiles()[model]) return;
@@ -15,7 +16,9 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
   if (!model) throw new Error("请选择处理模型");
   const connection = { ...resolveFeatureLlm(settings, model), ...(execution ? gameModelExecution(execution.selection, execution.role, model) : {}) };
   if (!connection.apiUrl) throw new Error("所选模型未配置接口地址");
-  const localModel = !!loadLocalModelProfiles()[model];
+  const profile = loadLocalModelProfiles()[model];
+  const localModel = !!profile;
+  const llamaCpp = isLlamaCppProfile(model, profile);
   const result = await withGameOllama({ ...connection, localModel }, signal, report, () => runModelRequest({ ...connection, localModel }, signal, async signal => {
     const taskId = crypto.randomUUID();
     const cancel = () => { void fetch(`${API_BASE}/api/translate/cancel`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId})}).catch(() => {}); };
@@ -23,7 +26,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
     try {
       const response = await fetch(`${API_BASE}/api/${endpoint}/model`, { method: "POST", signal,
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...connection, taskId, prompt, image, localModel,
-          gameModelRole: execution?.role,
+          gameModelRole: execution?.role, llamaCpp,
           mosaicReview: execution?.role === "mosaic",
           textSemanticReview: execution?.role === "textReview",
           imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,
@@ -31,7 +34,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
           groupedImageOcr: execution?.groupedImageOcr === true,
           imageLayout: execution?.role === "layout",
           imageOcr: !!image && !execution?.imageClassification && (execution?.role === "recognize" || execution?.role === "screen" || execution?.role === "refine"),
-          ollamaNative: gameOllamaNative({ ...connection, localModel }), ...(localModel ? ollamaRequestContext(connection.apiUrl) : {}),
+          ollamaNative: gameOllamaNative({ ...connection, localModel }), ...(localModel && !llamaCpp ? ollamaRequestContext(connection.apiUrl) : {}),
           maxOutputTokens: loadLlmRuntime().maxOutputTokens }) });
       const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(result.error || "模型处理失败"), {

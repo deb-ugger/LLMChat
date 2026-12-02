@@ -110,7 +110,8 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             const bool qwenReviewThinking = modelFamily == "qwen3.5" || modelFamily == "qwen3" || modelFamily == "qwen3-14b-ms";
             const auto reviewHost = UsageStore::hostFromApiUrl(request.apiUrl);
             const bool llamaReview = body.value("localModel", false) && !request.nativeOllama &&
-                request.model == "qwen3.5-llama-review" && (reviewHost == "127.0.0.1" || reviewHost == "localhost");
+                (body.value("llamaCpp", false) || request.model == "qwen3.5-llama-review") &&
+                (reviewHost == "127.0.0.1" || reviewHost == "localhost");
             const auto setReviewFormat = [&](const char* name, json schema) {
                 if (request.nativeOllama) request.options["format"] = std::move(schema);
                 else request.options["response_format"] = {{"type","json_schema"},

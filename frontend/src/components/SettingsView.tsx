@@ -6,6 +6,7 @@ import { FeatureIcon } from "./FeatureIcon";
 import { GamePromptPoolPanel } from "./GamePromptPoolPanel";
 import { createPortal } from "react-dom";
 import { OllamaServiceControl } from "./OllamaServiceControl";
+import { gameLlamaReviewer, isLlamaCppProfile, loadLlamaCppUrl, refreshLlamaCppModels } from "../gameLlamaReview";
 import { showAppNotice } from "./AppNotice";
 import { loadOllamaContext, maxOllamaContext, saveOllamaContext, validOllamaContext } from "../ollamaContext";
 import { UnityDescriptionSelect } from "./UnityDescriptionSelect";
@@ -717,8 +718,25 @@ export function SettingsView({
   const [savedOllamaUrl, setSavedOllamaUrl] = useState(ollamaUrl);
   const [ollamaContext, setOllamaContext] = useState(() => String(loadOllamaContext()));
   const [savedOllamaContext, setSavedOllamaContext] = useState(loadOllamaContext);
+  const [llamaUrl, setLlamaUrl] = useState(loadLlamaCppUrl);
+  const [llamaOpen, setLlamaOpen] = useState(false);
+  const [llamaBusy, setLlamaBusy] = useState(false);
+  const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort();
+  const refreshLlama = async () => {
+    setLlamaBusy(true);
+    try {
+      const { apiUrl, imported, skipped, profiles: next } = await refreshLlamaCppModels(llamaUrl);
+      setProfiles(next);
+      if (imported.length) setLlamaUrl(apiUrl);
+      const conflicts = skipped.length ? "；同名模型保留原服务：" + skipped.join("、") : "";
+      notify(`llama.cpp 已读取 ${imported.length} 个模型${conflicts}`, !!imported.length);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), false);
+    } finally { setLlamaBusy(false); }
+  };
   const ollamaDirty = ollamaUrl.trim() !== savedOllamaUrl.trim() || !ollamaContext.trim() || Number(ollamaContext) !== savedOllamaContext;
   const isOllamaModel = (model: string) => {
+    if (isLlamaCppProfile(model, profiles[model])) return false;
     const url = profiles[model]?.apiUrl?.trim();
     return ollamaModels.includes(model) || !!url && (
       url === ollamaUrl.trim() || url === localStorage.getItem("llmchat-ollama-url") || url.includes(":11434/")
@@ -742,8 +760,9 @@ export function SettingsView({
       if (!ollamaContext.trim() || !validOllamaContext(contextLength)) throw new Error(`上下文长度请填 0 或 1024–${maxOllamaContext} 之间的整数`);
       if (await validateOllamaDirectory(ollamaDirectory) === null) return;
       localStorage.setItem("llmchat-ollama-url", ollamaUrl.trim());
-      const next = { ...profiles };
-      for (const model of ollamaEntries) next[model] = { ...next[model], apiUrl: ollamaUrl.trim() };
+      const next = loadLocalModelProfiles();
+      for (const model of ollamaEntries)
+        if (next[model] && !isLlamaCppProfile(model, next[model])) next[model] = { ...next[model], apiUrl: ollamaUrl.trim() };
       saveLocalModelProfiles(next); setProfiles(next);
       saveOllamaContext(contextLength);
       setSavedOllamaContext(contextLength);
@@ -759,9 +778,10 @@ export function SettingsView({
       if (directory === null) return;
       const models = [...new Set(await api.listOllamaModels(directory, validatedOllamaUrl()))].sort();
       setOllamaModels(models);
-      const next = { ...profiles };
+      const next = loadLocalModelProfiles();
       for (const model of models) {
-        if (!vendorOfModel(model, activePresets) && (!next[model]?.apiUrl || isOllamaModel(model))) next[model] = { apiUrl: ollamaUrl.trim(), apiKey: "" };
+        if (!isLlamaCppProfile(model, next[model]) && !vendorOfModel(model, activePresets) && (!next[model]?.apiUrl || isOllamaModel(model)))
+          next[model] = { apiUrl: ollamaUrl.trim(), apiKey: "" };
       }
       saveLocalModelProfiles(next); setProfiles(next);
       localStorage.setItem("llmchat-ollama-url", ollamaUrl.trim());
@@ -960,7 +980,7 @@ export function SettingsView({
   const localsWithCurrent = (): Record<string, ModelProfile> => {
     const next = { ...profiles };
     if (!vendorOfModel(form.model, activePresets) && form.model) {
-      next[form.model] = { apiUrl: form.apiUrl, apiKey: form.apiKey };
+      next[form.model] = { ...next[form.model], apiUrl: form.apiUrl, apiKey: form.apiKey };
     }
     return next;
   };
@@ -1439,6 +1459,7 @@ export function SettingsView({
       };
     } else if (prev) {
       nextLocals[prev] = {
+        ...nextLocals[prev],
         apiUrl: baseForm.apiUrl,
         apiKey: baseForm.apiKey,
       };
@@ -2887,10 +2908,56 @@ export function SettingsView({
                           </li>)}</ul></div>
                         </div>}
                       </div>
+                      <div className={`settings-engine-card${llamaOpen ? " is-open is-span-full" : ""}`}>
+                        <div className="settings-engine-card-top settings-ollama-card-top">
+                          <div className="settings-ollama-heading">
+                            <button type="button" className="settings-ollama-toggle" onClick={() => setLlamaOpen(value => !value)} aria-expanded={llamaOpen}>
+                              <span className="settings-engine-card-title">
+                                <em className={`settings-engine-badge ${llamaEntries.length ? "is-ok" : "is-warn"}`}>{llamaEntries.length ? "已配置" : "未配置"}</em>
+                                <strong>llama.cpp</strong>
+                              </span>
+                              <span className="settings-engine-card-hint">{llamaEntries.length} 个模型 · 共用服务地址</span>
+                            </button>
+                          </div>
+                          <div className="settings-ollama-header-actions">
+                            <button type="button" className="settings-card-mini-test is-refresh" disabled={llamaBusy}
+                              aria-label="更新 llama.cpp 模型列表" onClick={() => { setLlamaOpen(true); void refreshLlama(); }}>
+                              {llamaBusy ? "更新中…" : "更新模型列表"}
+                            </button>
+                          </div>
+                        </div>
+                        {llamaOpen && <div className="settings-engine-panel settings-ollama-panel">
+                          <div className="settings-ollama-config">
+                            <label className="settings-engine-field">服务地址
+                              <input aria-label="llama.cpp 服务地址" value={llamaUrl} onChange={event => setLlamaUrl(event.target.value)}
+                                placeholder={gameLlamaReviewer.apiUrl} disabled={llamaBusy} />
+                            </label>
+                            <p className="settings-engine-card-hint">从正在运行的 llama-server 读取模型。与 Ollama 使用不同端口；同名模型使用不同别名。</p>
+                          </div>
+                          <div className="settings-vendor-models">
+                            <div className="settings-vendor-models-title">已配置模型</div>
+                            {!llamaEntries.length && <p className="settings-engine-card-hint">填写服务地址后更新模型列表。</p>}
+                            <ul className="settings-vendor-models-list">{llamaEntries.map(model => {
+                              const key = "model:" + model;
+                              const result = cardTestMsg[key];
+                              return <li key={model} className="settings-local-model" data-tooltip={profiles[model]?.apiUrl}>
+                                <div className="settings-vendor-model-meta"><strong>{model}</strong></div>
+                                <div className="settings-model-actions">
+                                  <button type="button" className="settings-model-action is-test" disabled={isCardTesting(key)}
+                                    onClick={() => void testOneModel(model)}>{isCardTesting(key) ? "测试中…" : "测试模型"}</button>
+                                  <button type="button" className="settings-model-action is-danger" aria-label={"移除模型配置 " + model}
+                                    onClick={() => void deleteLocalModel(model)}>移除</button>
+                                </div>
+                                {result && <p className={result.ok ? "settings-card-test-ok" : "settings-card-test-fail"}>{result.message}</p>}
+                              </li>;
+                            })}</ul>
+                          </div>
+                        </div>}
+                      </div>
                     </div>
                 {modelGroups
                   .filter((g) => g.group === "本地模型")
-                  .map(g => ({ ...g, models: g.models.filter(model => !isOllamaModel(model.model)) }))
+                  .map(g => ({ ...g, models: g.models.filter(model => !isOllamaModel(model.model) && !isLlamaCppProfile(model.model, profiles[model.model])) }))
                   .filter(g => g.models.length > 0)
                   .map((g) => (
                     <div key={g.group} className="settings-model-group is-flat">

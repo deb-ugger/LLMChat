@@ -9,6 +9,7 @@ export type ModelPreset = {
 export type ModelProfile = {
   apiUrl: string;
   apiKey: string;
+  runtime?: "llama.cpp";
 };
 
 /** Per-vendor credentials (shared by all models under the same group). */

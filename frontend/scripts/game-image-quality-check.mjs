@@ -131,19 +131,32 @@ const reviewPrompt = semantic.imageSemanticReviewPrompt(reviewImage, reviewImage
 assert.match(reviewPrompt, /只输出一个 JSON 对象/);
 assert.doesNotMatch(reviewPrompt, /只输出(?:最终译文|完整最终译文)/);
 const previousFetch = globalThis.fetch;
+const readStorage = localStorage.getItem;
 try {
+  let isLlama = false;
   globalThis.fetch = async (url, init) => {
     const payload = JSON.parse(init.body);
     assert.match(url, /game-images\/model$/);
     assert.equal(payload.imageSemanticReview, true);
     assert.equal(payload.textSemanticReview, false);
+    assert.equal(payload.llamaCpp, isLlama);
+    if (isLlama) assert.equal(payload.ollamaNative, false);
     return Response.json({content:'{"verdict":"accept","translation":"","reason":"语义一致"}'});
   };
   const model = "qwen3.5:latest";
   const accepted = await semantic.reviewGameImageTranslation(
     {model, apiUrl:"http://127.0.0.1:11434/v1/chat/completions", apiKey:""}, model, reviewImage, reviewImage.regions[0], "zh-CN", signal);
   assert.equal(accepted, "要存档吗？");
-} finally { globalThis.fetch = previousFetch; }
+  const llamaModel = "another-llama-alias", apiUrl = "http://127.0.0.1:17814/v1/chat/completions";
+  localStorage.getItem = key => key === "llmchat-model-profiles"
+    ? JSON.stringify({ [llamaModel]: { apiUrl, apiKey: "", runtime: "llama.cpp" } }) : null;
+  isLlama = true;
+  assert.equal(await semantic.reviewGameImageTranslation({model:llamaModel,apiUrl,apiKey:""}, llamaModel,
+    reviewImage, reviewImage.regions[0], "zh-CN", signal), "要存档吗？");
+} finally {
+  globalThis.fetch = previousFetch;
+  localStorage.getItem = readStorage;
+}
 
 if (process.env.GAME_IMAGE_REVIEW_LOCAL === "1") {
   const route = await readFile(new URL("../../backend/src/http/ImageRoutes.cpp", import.meta.url), "utf8");
