@@ -4780,4 +4780,22 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
   }
 }
 
-.game-flow-configuration-note { margin: 0; padding: 6px 12px; color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.5; }
+.game-flow-configuration-note {
+  --workflow-tone-alert: #b8790a;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 24px);
+  box-sizing: border-box;
+  margin: 8px 12px 6px auto;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--workflow-tone-alert) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--workflow-tone-alert) 8%, transparent);
+  color: var(--workflow-tone-alert);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+.game-flow-configuration-note svg { flex: none; inline-size: 16px; block-size: 16px; }
+:root[data-theme="ink"] .game-flow-configuration-note { --workflow-tone-alert: #f0b23c; }

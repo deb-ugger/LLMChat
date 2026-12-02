@@ -357,6 +357,9 @@
   color: var(--marker-tone);
   font-weight: 800;
 }
+.game-workflow-node.has-alert :is(.unity-step-tab.is-selected, .unity-step-tab:not(.is-selected)) .game-workflow-label {
+  color: var(--workflow-tone-alert);
+}
 .game-workflow-node .is-active-task .game-workflow-marker {
   animation: game-workflow-pulse-ring 1.5s cubic-bezier(.215, .61, .355, 1) infinite;
 }

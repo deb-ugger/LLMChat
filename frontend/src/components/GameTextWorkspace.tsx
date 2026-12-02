@@ -111,7 +111,14 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const [configurationRevision, setConfigurationRevision] = useState(0);
   const wrapMode=options.wrapMode||(options.joinLines?"join":"keep");
   const [screened, setScreened] = useState(false);
-  const [configurationChanges, setConfigurationChanges] = useState<{screen?: boolean; translate?: boolean}>({});
+  type ConfigurationChanges = NonNullable<NonNullable<GameTextProject["workflow"]>["configurationChanges"]>;
+  const [configurationChanges, setConfigurationChangesState] = useState<ConfigurationChanges>({});
+  const configurationChangesRef = useRef<ConfigurationChanges>({});
+  const setConfigurationChanges = (update: ConfigurationChanges | ((previous: ConfigurationChanges) => ConfigurationChanges)) => {
+    const next = typeof update === "function" ? update(configurationChangesRef.current) : update;
+    configurationChangesRef.current = next;
+    setConfigurationChangesState(next);
+  };
   const [screenStarted, setScreenStarted] = useState(false);
   const confirmation = useGameActionConfirm(text => report(text)); const { confirm } = confirmation;
   const [textFilters, setTextFilters] = useState({ ...defaultGameTextFilters });
@@ -137,16 +144,20 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const controller = useRef<AbortController | null>(null), work = useRef<Promise<boolean> | null>(null), writes = useRef(Promise.resolve());
   const callbacks = useRef({ onMessage, onInfo }); callbacks.current = { onMessage, onInfo };
   const publish = (value: GameTextProject) => { current.current = value; setProject(value); };
-  const saveConfiguration=async(nextOptions = options, resetScreening = false)=>{
+  const saveConfiguration=async(nextOptions = options, resetScreening = false, changes?: ConfigurationChanges)=>{
     optionWrite.current?.();
     const job = writes.current.then(async () => {
       const saved = baseline.current;
       if (!saved?.sourcePath) throw new Error("请先扫描资源");
-      if (JSON.stringify(saved.options) === JSON.stringify(nextOptions) && !resetScreening) return;
+      if (JSON.stringify(saved.options) === JSON.stringify(nextOptions) && !resetScreening && !changes) return;
       const next = { ...(resetScreening ? resetGameTextScreening(saved) : saved), options: nextOptions };
+      next.workflow = { ...next.workflow!, configurationChanges: changes ?? configurationChangesRef.current };
       await gameTextRequest("save", { gamePath, ...next });
       baseline.current = next;
-      if (resetScreening && current.current) publish(resetGameTextScreening(current.current));
+      if (resetScreening && current.current) {
+        const value = resetGameTextScreening(current.current);
+        publish({ ...value, workflow: { ...value.workflow!, configurationChanges: changes ?? configurationChangesRef.current } });
+      }
     });
     writes.current=job.then(()=>{},()=>{});await job;
   };
@@ -154,6 +165,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   useEffect(() => { let alive = true; setLoading(true); setLoadResult(undefined); setConfigurationChanges({}); current.current = null; setProject(null); baseline.current = null; setProgress(null); setProgressFailure("");
     void gameTextRequest<GameTextProject>("load", { gamePath, sourcePath }).then(value => {
       if (!alive) return;
+      setConfigurationChanges(value.workflow?.configurationChanges ?? {});
       tagLegacyTextTargets(value.entries, value.options.target || "zh-CN");
       // Recover retained rows affected by the old repeated-screening transition.
       if (value.options.screeningModel === undefined) preserveTargetGameText(value.entries.filter(entry => entry.screeningDraft === entry.source &&
@@ -257,6 +269,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const job = writes.current.then(async () => {
       // A running step keeps its settings for processing. Its result writes retain newer UI options.
       snapshot.options = latestOptions.current;
+      snapshot.workflow = { ...snapshot.workflow!, configurationChanges: configurationChangesRef.current };
       const result = await measureGameAsync(timingScope, "saveMs", () => gameTextRequest<{ translationPath: string }>("save", { gamePath, ...snapshot }));
       baseline.current = snapshot;
       return result.translationPath;
@@ -300,11 +313,13 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           ? Object.fromEntries(Object.entries(item).sort(([a],[b]) => a.localeCompare(b))) : item);
       const translateChanged = configurationKey(before) !== configurationKey(preset);
       const reset = screenChanged;
-      await saveConfiguration(next, reset);
-      setConfigurationChanges(previous => ({
-        ...previous,
-        ...(screenChanged ? { screen: screenComplete, translate: textReady } : translateChanged ? { translate: textReady } : {}),
-      }));
+      const changes = {
+        ...configurationChangesRef.current,
+        ...(screenChanged && screenComplete ? { screen: true } : {}),
+        ...(translateChanged && textReady ? { translate: true } : {}),
+      };
+      await saveConfiguration(next, reset, changes);
+      setConfigurationChanges(changes);
       if (reset) { setScreened(false); setScreenStarted(false); setState("idle"); setProgress(null); }
       setOptions(next);
       setEngines(normalizeUnityEngines(nextEngines));
@@ -434,12 +449,15 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       next.workflow = { screened: true, version: gameTextScreeningVersion,
         screenedIds: selectedEntries.map(entry => entry.id), skippedIds: selectedEntries.filter(entry => !entry.selected).map(entry => entry.id),
         supplementalIds: selectedEntries.filter(entry => entry.selected).map(entry => entry.id) };
-      await persist(next, true); publish(next); setDirty(false); setScreened(!screening.signal.aborted); setState(screening.signal.aborted ? "screen-stopped" : next.entries.some(entry => entry.selected && entry.error) ? "error" : "screened");
+      const succeeded = !screening.signal.aborted && !next.entries.some(entry => entry.selected && entry.error);
+      const previousChanges = configurationChangesRef.current;
+      if (succeeded) setConfigurationChanges(previous => ({ ...previous, screen: undefined }));
+      try { await persist(next, true); }
+      catch (error) { setConfigurationChanges(previousChanges); throw error; }
+      publish(next); setDirty(false); setScreened(!screening.signal.aborted); setState(screening.signal.aborted ? "screen-stopped" : next.entries.some(entry => entry.selected && entry.error) ? "error" : "screened");
       const result = unityTranslationStats(selectedEntries.filter(entry => entry.selected), gameTextProblem, gameDialogueReuseKey, options.target);
       report(`筛查完成：${preserved} 条无需处理已取消勾选，${result.total - result.completed} 种原文待翻译`, "success");
       if (options.skipTargetLanguage !== false && repaired.length) report(`已将 ${repaired.length} 条目标语言原文恢复为原样，替换此前重复翻译的结果。条目：${repaired.slice(0, 20).map(entry => "#" + entry.id).join("、")}`, "warning");
-      const succeeded = !screening.signal.aborted && !next.entries.some(entry => entry.selected && entry.error);
-      if (succeeded) setConfigurationChanges(previous => ({ ...previous, screen: undefined }));
       finishGameStep(promptState.scope + ":text", succeeded);
       return succeeded;
     } catch (error) {
@@ -698,14 +716,16 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         scenePlan.finish();
         if (next.workflow.freshTerms && next.entries.every(entry => !entry.selected || !!entry.translation && !entry.error && !gameTextImportPartial(entry)))
           next.workflow = { ...next.workflow, freshTerms: false };
-        try { await persist(next, true); } catch (error) { checkpointFailed = true; throw error; }
-        publish({ ...next, entries: [...next.entries] }); setDirty(false);
         const failed = taskEntries.filter(entry => entry.error);
         const pending = qualityPending(next);
+        const completed = !abort.signal.aborted && !pending && taskEntries.every(entry => !!entry.translation && !entry.error);
+        const previousChanges = configurationChangesRef.current;
+        if (completed) setConfigurationChanges(previous => ({ ...previous, translate: undefined }));
+        try { await persist(next, true); }
+        catch (error) { setConfigurationChanges(previousChanges); checkpointFailed = true; throw error; }
+        publish({ ...next, entries: [...next.entries] }); setDirty(false);
         setState(failed.length ? "error" : pending ? "review" : "done");
         if (!failed.length && !pending) report("文本翻译完成", "success");
-        const completed = !abort.signal.aborted && !pending && taskEntries.every(entry => !!entry.translation && !entry.error);
-        if (completed) setConfigurationChanges(previous => ({ ...previous, translate: undefined }));
         finishGameStep(promptState.scope + ":text", completed);
         return !failed.length && completed;
       } catch (error) {
