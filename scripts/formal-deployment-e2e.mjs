@@ -239,7 +239,8 @@ async function run(fixture) {
   }
 
   async function ready() {
-    const project = await waitFor(async () => (await cli("status", {}, ["APP_NOT_RUNNING", "ENDPOINT_UNAVAILABLE"]))?.project, "Isolated project did not open", 50_000);
+    const startingErrors = ["APP_NOT_RUNNING", "ENDPOINT_UNAVAILABLE", "APP_STARTING"];
+    const project = await waitFor(async () => (await cli("status", {}, startingErrors))?.project, "Isolated project did not open", 50_000);
     scope = project.scope;
     await cli("open", { scope, target: "view.deployment" });
     await status(manual, "ready", "start");
