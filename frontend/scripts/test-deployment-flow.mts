@@ -50,8 +50,9 @@ const expectedRegions = [
   [[], [], []],
 ];
 
-async function runWithStubs(plan, options: { abortAfter?: string; failAt?: string; completed?: string[]; benchmarkRunning?: boolean } = {}) {
+async function runWithStubs(plan, options: { abortAfter?: string; failAt?: string; completed?: string[]; benchmarkRunning?: boolean; mosaicDrafts?: boolean } = {}) {
   const executed: string[] = [], counts: number[] = [], runSteps: string[][] = [], stopped: string[] = [], errors: string[] = [];
+  const notices: string[] = [];
   let task: Promise<void> | undefined;
   const deploymentController = { current: undefined as AbortController | undefined };
   const latest = { current: { entries: [], images: [], folder: "fixture" } };
@@ -63,6 +64,8 @@ async function runWithStubs(plan, options: { abortAfter?: string; failAt?: strin
   const noop = () => {};
   const deps = {
     isBenchmarkRunning: () => options.benchmarkRunning ?? false,
+    hasMosaicDrafts: () => options.mosaicDrafts ?? false,
+    showAppNotice: value => notices.push(value),
     root: "fixture", locked: false, deploymentController, running: {current:false}, mosaicBusy:false,
     deploymentPlan:plan, deploymentValidation:{issues:[]}, deploymentSequence, deploymentPhases,
     disabledPhases:plan.disabled, deploymentCompleted:options.completed ?? [], currentStoppedStep:undefined,
@@ -74,6 +77,7 @@ async function runWithStubs(plan, options: { abortAfter?: string; failAt?: strin
     setActionError: error => errors.push(String(error)),
     save: async () => {},
     setBusy:noop, setGeneration:noop, setProject:noop, setPatch:noop, setApplied:noop, setMessage:noop,
+    setTextScreened:noop, setCheckpoint:noop,
     projectWrites:{current:Promise.resolve()}, taskWrites:{current:Promise.resolve()},
     scan:async () => { action("scan"); return latest.current; },
     projectCheckpoint:noop, publish:noop, remember:noop,
@@ -93,8 +97,9 @@ async function runWithStubs(plan, options: { abortAfter?: string; failAt?: strin
   };
   const start = new Function("deps", "const {" + Object.keys(deps).join(",") + "} = deps;\n" + runner + "\nreturn runDeployment;")(deps);
   start("automatic");
-  if (options.benchmarkRunning) assert.equal(task, undefined, "benchmark must block the production operation");
+  if (options.benchmarkRunning || options.mosaicDrafts) assert.equal(task, undefined, "blocked deployment must not start the production operation");
   else assert.ok(task, "stub must enter the production operation");
+  assert.deepEqual(notices, options.mosaicDrafts ? ["请先点击右上角保存去码修改"] : []);
   await task;
   assert.ok(runSteps.every(steps => steps.length <= 1), "never display a whole layer as running");
   assert.deepEqual(runSteps.slice(1).flat(), executed, "running UI must match the actual dispatch");
@@ -186,7 +191,9 @@ assert.deepEqual((await runWithStubs(edgeSkip)).executed,["text","image"]);
 console.log("PASS 阶段逐一执行、完成计数、停止和失败截断");
 assert.deepEqual(await runWithStubs(base, { benchmarkRunning: true }),
   { executed: [], counts: [], stopped: [], errors: [] });
-console.log("PASS 性能测试运行时禁止启动正式部署");
+assert.deepEqual(await runWithStubs(base, { mosaicDrafts: true }),
+  { executed: [], counts: [], stopped: [], errors: [] });
+console.log("PASS 性能测试运行或存在未保存去码修改时禁止启动正式部署");
 
 const ordinary = [{id:"a",state:"current",running:true},{id:"b",state:"current",running:true,selected:true}];
 const rail = deriveRailView(ordinary);
