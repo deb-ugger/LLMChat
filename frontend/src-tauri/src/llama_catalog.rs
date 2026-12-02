@@ -19,11 +19,15 @@ pub struct LlamaCatalog {
     pub skipped: Vec<String>,
 }
 
-fn model_blob(root: &Path, layer: &Value) -> Result<PathBuf, String> {
+fn blob_path(root: &Path, layer: &Value) -> Result<PathBuf, String> {
     let digest = layer["digest"].as_str().and_then(|d| d.strip_prefix("sha256:"))
         .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("模型层的摘要无效")?;
-    let path = root.join("blobs").join(format!("sha256-{digest}"));
+    Ok(root.join("blobs").join(format!("sha256-{digest}")))
+}
+
+fn model_blob(root: &Path, layer: &Value) -> Result<PathBuf, String> {
+    let path = blob_path(root, layer)?;
     let mut file = fs::File::open(&path).map_err(|_| "找不到模型权重")?;
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic).map_err(|_| "无法读取模型权重")?;
@@ -52,7 +56,13 @@ fn router_id(source: &str) -> String {
 
 fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaModel, String> {
     let raw = fs::read(manifest).map_err(|e| e.to_string())?;
-    let manifest: Value = serde_json::from_slice(&raw).map_err(|_| "模型清单格式无效")?;
+    let mut manifest: Value = serde_json::from_slice(&raw).map_err(|_| "模型清单格式无效")?;
+    if let Some(variants) = manifest["manifests"].as_array() {
+        let selected = variants.iter().find(|item| item["runner"] == "llamacpp" && item["format"] == "gguf")
+            .ok_or("模型清单不含 llama.cpp GGUF 版本")?;
+        let raw = fs::read(blob_path(root, selected)?).map_err(|_| "找不到 GGUF 版本的模型清单")?;
+        manifest = serde_json::from_slice(&raw).map_err(|_| "GGUF 版本的模型清单格式无效")?;
+    }
     let layers = manifest["layers"].as_array().ok_or("模型清单缺少权重层")?;
     if layers.iter().any(|layer| layer["mediaType"] == "application/vnd.ollama.image.adapter") {
         return Err("含未合并的适配器".into());
@@ -70,9 +80,11 @@ fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaMode
 pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
     let root = fs::canonicalize(directory).map_err(|_| "模型目录不存在或不可访问")?;
     let manifests = root.join("manifests");
-    if !manifests.is_dir() || !root.join("blobs").is_dir() { return Err("请选择包含 manifests 和 blobs 的 Ollama 模型目录".into()); }
+    let manifests_v2 = root.join("manifests-v2");
+    if !(manifests.is_dir() || manifests_v2.is_dir()) || !root.join("blobs").is_dir() { return Err("请选择包含 manifests 或 manifests-v2 和 blobs 的 Ollama 模型目录".into()); }
     let mut result = LlamaCatalog { models: Vec::new(), skipped: Vec::new() };
-    let mut folders = vec![manifests.clone()];
+    let mut skipped = std::collections::BTreeMap::new();
+    let mut folders: Vec<_> = [manifests_v2.clone(), manifests.clone()].into_iter().filter(|path| path.is_dir()).collect();
     while let Some(folder) = folders.pop() {
         for row in fs::read_dir(folder).map_err(|e| e.to_string())? {
             let row = row.map_err(|e| e.to_string())?;
@@ -80,25 +92,27 @@ pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
             let path = row.path();
             if kind.is_dir() { folders.push(path); continue; }
             if !kind.is_file() { continue; }
-            let relative = path.strip_prefix(&manifests).map_err(|e| e.to_string())?;
+            let relative = path.strip_prefix(&manifests).or_else(|_| path.strip_prefix(&manifests_v2)).map_err(|e| e.to_string())?;
             let parts: Vec<_> = relative.iter().filter_map(|part| part.to_str()).collect();
             if parts.len() < 4 || parts.len() != relative.iter().count() { continue; }
-            let start = if parts[0] != "registry.ollama.ai" { 0 } else if parts[1] == "library" { 2 } else { 1 };
+            let start = if !["registry.ollama.ai", "ollama.com"].contains(&parts[0]) { 0 } else if parts[1] == "library" { 2 } else { 1 };
             let tag = parts[parts.len() - 1];
             let source = format!("{}:{tag}", parts[start..parts.len() - 1].join("/"));
             if tag.ends_with("cloud") { continue; }
+            if result.models.iter().any(|model| model.source == source) { continue; }
             if !source.bytes().all(|c| c.is_ascii_alphanumeric() || b"./_:-+".contains(&c)) {
                 result.skipped.push(format!("{source}：模型别名包含不支持的符号"));
                 continue;
             }
             match read_manifest(&root, &path, &source) {
-                Ok(model) => result.models.push(model),
-                Err(reason) => result.skipped.push(format!("{source}：{reason}")),
+                Ok(model) => { skipped.remove(&source); result.models.push(model); },
+                Err(reason) => { skipped.insert(source, reason); },
             }
         }
     }
     result.models.sort_by(|a,b| a.id.cmp(&b.id));
     result.models.dedup_by(|a, b| a.id == b.id);
+    result.skipped.extend(skipped.into_iter().map(|(source, reason)| format!("{source}：{reason}")));
     result.skipped.sort();
     Ok(result)
 }
@@ -120,6 +134,67 @@ pub fn router_preset(catalog: &LlamaCatalog) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let root = std::env::temp_dir().join(format!("llmchat-catalog-{}-{stamp}", std::process::id()));
+            fs::create_dir_all(root.join("blobs")).unwrap();
+            Self(root)
+        }
+        fn blob(&self, digit: char, bytes: &[u8]) -> String {
+            let digest = format!("sha256:{}", digit.to_string().repeat(64));
+            fs::write(self.0.join("blobs").join(digest.replace(':', "-")), bytes).unwrap();
+            digest
+        }
+        fn manifest(&self, relative: &str, value: &Value) {
+            let path = self.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, value.to_string()).unwrap();
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn reads_v2_only_models_and_gguf_variant_with_projector() {
+        let fixture = Fixture::new();
+        let model = fixture.blob('a', b"GGUF");
+        let projector = fixture.blob('b', b"GGUF");
+        let layers = serde_json::json!({"layers":[
+            {"mediaType":"application/vnd.ollama.image.model","digest":model,"size":4},
+            {"mediaType":"application/vnd.ollama.image.projector","digest":projector,"size":4}
+        ]});
+        let manifest = fixture.blob('c', layers.to_string().as_bytes());
+        fixture.manifest("manifests-v2/ollama.com/library/vision/4b", &serde_json::json!({"manifests":[
+            {"runner":"mlx","format":"safetensors","digest":"sha256:invalid"},
+            {"runner":"llamacpp","format":"gguf","digest":manifest}
+        ]}));
+        let catalog = scan(&fixture.0).unwrap();
+        assert!(catalog.skipped.is_empty());
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(catalog.models[0].source, "vision:4b");
+        assert!(catalog.models[0].vision);
+        assert!(router_preset(&catalog).unwrap().contains("mmproj = "));
+    }
+
+    #[test]
+    fn merges_old_and_new_registries_without_duplicate_aliases() {
+        let fixture = Fixture::new();
+        let model = fixture.blob('d', b"GGUF");
+        let value = serde_json::json!({"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":model,"size":4}]});
+        fixture.manifest("manifests/registry.ollama.ai/library/known/8b", &value);
+        fixture.manifest("manifests-v2/ollama.com/library/known/8b", &value);
+        fixture.manifest("manifests-v2/ollama.com/library/new/14b", &value);
+        let catalog = scan(&fixture.0).unwrap();
+        assert_eq!(catalog.models.len(), 2);
+        assert!(catalog.skipped.is_empty());
+        assert!(catalog.models.iter().any(|model| model.source == "new:14b"));
+    }
+
     #[test]
     fn router_ids_keep_variants_and_later_additions_distinct() {
         let known = ["qwen3.5:latest", "qwen3-vl:2b-instruct", "qwen3-vl:4b-instruct", "qwen3-vl:8b-instruct"];

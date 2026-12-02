@@ -35,6 +35,7 @@ defaultApiUrlForVendor,
 effectivePresets,
 groupModelPresets,
 labelForModelId,
+compareModelLabels,
 loadLocalModelProfiles,
 loadVendorProfiles,
 resolveFeatureLlm,
@@ -732,7 +733,7 @@ export function SettingsView({
   const [llamaContext, setLlamaContext] = useState(() => localStorage.getItem(llamaCppContextKey) || "8192");
   const [savedLlama, setSavedLlama] = useState(() => ({ apiUrl: llamaUrl, directory: llamaDirectory, context: llamaContext }));
   const [llamaSkipped, setLlamaSkipped] = useState<string[]>([]);
-  const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort();
+  const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort(compareModelLabels);
   const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory || llamaContext !== savedLlama.context;
   const readLlamaCatalog = () => {
     if (!llamaDirectory || !isTauri()) return;
@@ -798,7 +799,7 @@ export function SettingsView({
     );
   };
   const ollamaEntries = Object.keys(profiles).filter(model => !vendorOfModel(model, activePresets) && isOllamaModel(model))
-    .sort((a, b) => labelForModelId(a).localeCompare(labelForModelId(b), "zh-CN", { numeric: true }));
+    .sort(compareModelLabels);
   const validatedOllamaUrl = () => {
     const value = ollamaUrl.trim();
     try {

@@ -205,7 +205,7 @@ export function defaultApiUrlForVendor(group: string): string {
  * Falls back to the id itself when unknown.
  */
 export function labelForModelId(modelId: string, group?: string): string {
-  if (modelId === "qwen3.5-llama-review") return "Qwen 3.5";
+  if (modelId === "qwen3.5-llama-review") return labelForModelId("qwen3.5:latest", group);
   if (modelId.startsWith("llama-local-")) {
     const source = modelId.slice("llama-local-".length).replace(/_([0-9a-f]{2})/g, (_, byte) => String.fromCharCode(parseInt(byte, 16)));
     return labelForModelId(source, group);
@@ -217,6 +217,7 @@ export function labelForModelId(modelId: string, group?: string): string {
   );
   if (fromBuiltin) return fromBuiltin.label;
   const known: Record<string, string> = {
+    "qwen3.5:latest": "Qwen 3.5",
     "deepseek-v4-flash": "DeepSeek V4 Flash",
     "deepseek-v4-pro": "DeepSeek V4 Pro",
     "deepseek-chat": "DeepSeek Chat（旧别名）",
@@ -224,6 +225,11 @@ export function labelForModelId(modelId: string, group?: string): string {
     "deepseek-v3": "DeepSeek V3（旧）",
   };
   return known[id] || id.split("/").pop()!.replace(/:latest$/, "");
+}
+
+export function compareModelLabels(left: string, right: string) {
+  return labelForModelId(left).localeCompare(labelForModelId(right), "zh-CN", { numeric: true, sensitivity: "base" }) ||
+    left.localeCompare(right, "zh-CN", { numeric: true });
 }
 
 const LEGACY_PROFILES_KEY = "llmchat-model-profiles";
