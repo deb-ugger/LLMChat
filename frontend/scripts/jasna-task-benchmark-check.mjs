@@ -46,7 +46,14 @@ async function openFixture(bundle,settings={}){
 try{
   const unit=await build({stdin:{resolveDir:sourceRoot,loader:'ts',contents:'import * as tasks from "./benchmark/jasnaBenchmark";window.tasks=tasks;'},bundle:true,write:false,platform:'browser',format:'iife',outfile:'fixture.js',plugins:[{name:'native-task',setup(b){
     b.onResolve({filter:/^@tauri-apps\/api\/core$/},()=>({path:'core',namespace:'artifact-fixture'}));
-    b.onLoad({filter:/.*/,namespace:'artifact-fixture'},()=>({loader:'js',contents:'export const isTauri=()=>true;export const invoke=async(cmd,args)=>{window.fileWrites.push({cmd,...args});};'}));
+    b.onLoad({filter:/.*/,namespace:'artifact-fixture'},()=>({loader:'js',contents:`
+      export const isTauri=()=>true;
+      export const invoke=async(cmd,args)=>{
+        if(cmd!=="write_file_bytes")throw Error(cmd);
+        const frame = new Uint8Array(args);
+        const length = new DataView(frame.buffer).getUint32(0, true);
+        window.fileWrites.push({cmd, path:new TextDecoder().decode(frame.subarray(4,4+length)), contents:Array.from(frame.subarray(4+length))});
+      };`}));
     b.onResolve({filter:/^@techstark\/opencv-js$/},()=>({path:"opencv",namespace:"opencv-fixture"}));
     b.onLoad({filter:/.*/,namespace:"opencv-fixture"},()=>({loader:"js",contents:"export default {};"}));
     b.onLoad({filter:/[\\/]localDocFile\.ts$/},()=>({loader:'ts',contents:'export async function fileStat(path){return {size:window.files.get(path)?.byteLength,lastModified:window.mtime??1};}export async function readFileBytes(path){window.readCount=(window.readCount??0)+1;const bytes=window.files.get(path);if(!bytes)throw Error("missing "+path);return bytes;}' }));
@@ -212,7 +219,7 @@ try{
   assert.equal(await page.getByRole('region',{name:'Jasna 图片工作区'}).count(),0);
   const originalRuntime=await page.evaluate(()=>{const runtime=JSON.stringify({executable:'E:/original/jasna.exe',python:'D:/original/python.exe',outputDirectory:'E:/original-output'});localStorage.setItem('llmchat-jasna-config',runtime);localStorage.setItem('llmchat-jasna-view','advanced');localStorage.setItem('llmchat-jasna-presets',JSON.stringify({selected:'default',presets:[{id:'original',name:'原有预设',options:{steps:40,strength:.6,seed:444,model:'basicvsrpp',secondary:'none'}}]}));return runtime;});
   const originalPresets=await page.evaluate(()=>localStorage.getItem('llmchat-jasna-presets'));
-  const first=await configWindow();assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'0');
+  const first=await configWindow();assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'111');
   await checkImageConfiguration(first);
   assert.equal(await first.getByRole('button',{name:'保存预设',exact:true}).count(),0);assert.equal(await first.getByRole('button',{name:'删除预设',exact:true}).count(),0);
   await first.getByRole('combobox',{name:'预设',exact:true}).selectOption('original');assert.equal(await first.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'444');
@@ -300,10 +307,10 @@ try{
   await page.getByRole('spinbutton',{name:'循环轮次',exact:true}).fill('2');
   await page.locator('.game-benchmark-config-list li').first().getByRole('button').click();
   await page.getByRole('button',{name:'加入队列',exact:true}).click();
-  const draftWindow=await configWindow();await draftWindow.getByRole('textbox',{name:'种子',exact:true}).fill('111');await draftWindow.getByRole('textbox',{name:'种子',exact:true}).press('Tab');
+  const draftWindow=await configWindow();await draftWindow.getByRole('textbox',{name:'种子',exact:true}).fill('123');await draftWindow.getByRole('textbox',{name:'种子',exact:true}).press('Tab');
   await page.getByRole('button',{name:'显示',exact:true}).click();const taskWindow=await configWindow();
   assert.notEqual(new URL(draftWindow.url()).searchParams.get('jasna-scope'),new URL(taskWindow.url()).searchParams.get('jasna-scope'),'draft and queued task editors have separate configuration windows');
-  assert.equal(await taskWindow.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'0');
+  assert.equal(await taskWindow.getByRole('textbox',{name:'种子',exact:true}).inputValue(),'111');
   await taskWindow.getByRole('textbox',{name:'种子',exact:true}).fill('222');await taskWindow.getByRole('textbox',{name:'种子',exact:true}).press('Tab');await taskWindow.getByRole('button',{name:'保存配置',exact:true}).click();
   await page.locator('.game-benchmark-show-section').getByRole('button',{name:'保存',exact:true}).click();await page.getByRole('button',{name:'退出显示',exact:true}).click();
   await draftWindow.getByRole('button',{name:'保存配置',exact:true}).click();await draftWindow.close();await taskWindow.close();
@@ -327,7 +334,7 @@ try{
   await page.waitForFunction(()=>window.nativeBatches.length===4&&!window.getTaskSnapshot().running,undefined,{timeout:10000}).catch(async error=>{console.error(JSON.stringify(await page.evaluate(()=>({snapshot:window.getTaskSnapshot(),notices:window.notices.filter(item=>item.kind==='error'),batches:window.nativeBatches.length})),null,2));throw error;});
   assert.ok(await page.getByRole('button',{name:'配置 Jasna',exact:true}).isEnabled(),'normal task editing resumes after execution');
   assert.ok(await page.getByRole('button',{name:'编辑图片队列',exact:true}).isEnabled());
-  assert.deepEqual(await page.evaluate(()=>window.nativeBatches.map(batch=>batch.seed)),[222,0,222,0],'editing the draft never changes a queued task snapshot');
+  assert.deepEqual(await page.evaluate(()=>window.nativeBatches.map(batch=>batch.seed)),[222,111,222,111],'editing the draft never changes a queued task snapshot');
   assert.equal(await page.evaluate(()=>window.nativeBatches.length),4,'real task runner executes both configurations in both rounds');
   assert.ok(await page.evaluate(()=>window.nativeBatches.every(batch=>batch.jobs.length===2)));
   const archived=await page.evaluate(async()=> (await window.readTaskHistory()).filter(run=>run.performance.step==='jasna'));
@@ -444,7 +451,7 @@ try{
   },archived[0]);
   await resultPage.getByText('多图对照',{exact:true}).waitFor();await resultPage.waitForFunction(()=>document.querySelectorAll('[role="listbox"][aria-label="结果列表"] [role="option"]').length===49);
   assert.equal(await context.pages().filter(tab=>tab.url().includes('game-window=game-benchmark-review')).length,1,'the batch result window is reused');
-  await resultPage.getByRole('button',{name:'下一页图片',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),13);
+  await resultPage.getByRole('button',{name:'下一页',exact:true}).click();assert.equal(await resultList.getByRole('option').count(),13);
   await resultPage.getByRole('searchbox',{name:'查找图片',exact:true}).fill('photo-60');assert.equal(await resultList.getByRole('option').count(),2);await resultList.getByRole('option').nth(1).getByRole('button').click();
   await resultPage.getByRole('region',{name:'图片对照',exact:true}).getByText(/^图片 60/).waitFor();assert.equal(await comparisonCards.count(),8,'only the selected image and its configurations are mounted');
   await resultPage.getByRole('combobox',{name:'每行图片数量',exact:true}).selectOption('2');

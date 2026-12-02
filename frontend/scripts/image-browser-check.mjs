@@ -83,7 +83,7 @@ assert.equal(beginning.defaultPrevented, true, "page boundaries do not scroll th
 
 const browserMarkup = renderToStaticMarkup(createElement(ImageBrowser, {list: "list", children: "picture"}));
 assert.match(browserMarkup, /image-browser-list/);
-assert.match(browserMarkup, /role="menuitem"[^>]*>复制图片/);
+assert.doesNotMatch(browserMarkup, /role="menuitem"/, "the menu mounts when the user opens it");
 let focused;
 const frame = ImagePreviewFrame({ keyboardPane: true, children: "picture" });
 const focusTarget = target();
@@ -246,10 +246,10 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     });
     const initial = await dimensions();
     assert.ok(Math.abs(initial.width / 800 - initial.fit) < .01, "fit uses the image's original dimensions");
-    async function drag(area, dx, dy) {
+    async function drag(area, dx, dy, button = "left") {
       const bounds = await area.boundingBox();
       const x = bounds.x + Math.min(80,bounds.width/4), y = bounds.y + Math.min(80,bounds.height/4);
-      await page.mouse.move(x,y); await page.mouse.down(); await page.mouse.move(x+dx,y+dy); await page.mouse.up();
+      await page.mouse.move(x,y); await page.mouse.down({button}); await page.mouse.move(x+dx,y+dy); await page.mouse.up({button});
     }
     await canvas.locator("img").waitFor({ state: "visible" });
     await drag(canvas,80,45);
@@ -322,9 +322,13 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     }
     await canvas.focus(); await drag(canvas,2400,1800); await checkHalfVisible(canvas);
     await map.getByRole("button", { name: "定位图片可见区域" }).focus(); await page.keyboard.press("Enter");
-    await page.locator(".fixture-dataset").evaluate(element => { element.style.zoom = ".8"; });
-    const scaledBefore = await dimensions(); await drag(canvas,60,35);
-    assert.ok((await dimensions()).left > scaledBefore.left+40, "panning respects the application CSS zoom");
+    await page.locator(".fixture-dataset").evaluate(async element => {
+      element.style.zoom = ".8";
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    const scaledBefore = await dimensions(); await drag(canvas,60,35,"middle");
+    const scaledAfter = await dimensions();
+    assert.ok(scaledAfter.left > scaledBefore.left+40, `panning respects the application CSS zoom (${scaledBefore.left} → ${scaledAfter.left})`);
     await page.locator(".fixture-dataset").evaluate(element => { element.style.zoom = ""; });
     const palettes = [];
     for (const theme of ["paper", "ink"]) {
@@ -413,7 +417,13 @@ if (process.env.IMAGE_BROWSER_TEST_PLAYWRIGHT) {
     await page.waitForFunction(()=>window.getDownloads()[0]?.status==='completed');
     assert.equal((await page.evaluate(()=>window.getDownloads()))[0].path,'D:/fixture/sample.png');
     assert.equal(await page.evaluate(()=>window.saveCalls[0].args.options.defaultPath),'sample.png');
-    assert.equal(await page.evaluate(()=>window.saveCalls.find(call=>call.command==='write_file_bytes').args.contents[0]),137);
+    const saved = await page.evaluate(() => {
+      const frame = new Uint8Array(window.saveCalls.find(call => call.command === "write_file_bytes").args);
+      const length = new DataView(frame.buffer).getUint32(0, true);
+      return { path: new TextDecoder().decode(frame.subarray(4, 4 + length)), firstByte: frame[4 + length] };
+    });
+    assert.equal(saved.path, "D:/fixture/sample.png");
+    assert.equal(saved.firstByte, 137);
     const count=await page.evaluate(()=>window.getDownloads().length);
     await page.evaluate(()=>window.cancelSave=true);await nativeSave();
     await page.waitForFunction(()=>window.saveCalls.filter(call=>call.command==='plugin:dialog|save').length===2);

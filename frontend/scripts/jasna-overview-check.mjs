@@ -143,7 +143,12 @@ try {
   await page.evaluate(()=>{window.nativeExport=true;window.savePath="E:/report.svg";});
   await page.getByRole("button", { name: "导出总览图", exact: true }).click();
   await page.waitForFunction(()=>window.nativeWrites?.length===1);
-  const native=await page.evaluate(()=>({path:window.nativeWrites[0].path,text:new TextDecoder().decode(new Uint8Array(window.nativeWrites[0].contents))}));
+  const native = await page.evaluate(() => {
+    const frame = new Uint8Array(window.nativeWrites[0]);
+    const length = new DataView(frame.buffer).getUint32(0, true);
+    const decoder = new TextDecoder();
+    return { path: decoder.decode(frame.subarray(4, 4 + length)), text: decoder.decode(frame.subarray(4 + length)) };
+  });
   assert.equal(native.path,"E:/report.svg");assert.ok(native.text.includes("bust74.png"));
   await page.evaluate(()=>window.savePath=null);
   await page.getByRole("button", { name: "导出总览图", exact: true }).click();
