@@ -14,6 +14,21 @@ assert.equal(await display.translateGameDisplayText(source, async (input, refere
   return input.replace("は本を開いた。", "打开了书。");
 }, "zh-CN", "ja"), String.raw`\C[2]\P[1]打开了书。`);
 assert.equal(calls, 1);
+assert.equal(await display.translateGameDisplayText(String.raw`ネコは\P[1]の足元へ走った。`, async input =>
+  input.replace("{LLMCHAT_FORMAT_0}", "｛LLMCHAT_FORMAT_0｝").replace("ネコは", "猫跑到").replace("の足元へ走った。", "的脚边。"), "zh-CN", "ja"),
+  String.raw`猫跑到\P[1]的脚边。`);
+assert.equal(await display.translateGameDisplayText(String.raw`理性蒸発★\tx[c_gray]☆☆`, async input =>
+  input.replace("蒸発", "理智蒸发"), "zh-CN", "ja", new Map([["理性", "理智"]])),
+  String.raw`理智蒸发★\tx[c_gray]☆☆`);
+let quoteRetries = 0;
+assert.equal(await display.translateGameDisplayText("青い風が吹いた。", async () =>
+  ++quoteRetries < 3 ? "“青风吹过。”" : "青风吹过。", "zh-CN", "ja"), "青风吹过。");
+assert.equal(quoteRetries, 1);
+assert.equal(await display.translateGameDisplayText(String.raw`ネコは\P[1]を見た。`, async input =>
+  input.replace("{LLMCHAT_FORMAT_0}", "{\\LLMCHAT_FORMAT_0}").replace("ネコは", "猫看见了").replace("を見た。", "。"), "zh-CN", "ja"),
+  String.raw`猫看见了\P[1]。`);
+await assert.rejects(display.translateGameDisplayText(String.raw`ネコは\P[1]を見た。`, async () =>
+  "猫看见了｛LLMCHAT_FORMAT_99｝。", "zh-CN", "ja"), /标记|控制符/);
 for (const [name, translated] of [["理性蒸発", "理性蒸发"], ["ｲﾋﾞﾙｷﾗｰ", "邪恶克星"], ["ﾀﾞﾌﾞﾙｷｬｽﾄ", "双重施法"]]) {
   for (const rating of [String.raw`★\tx[c_gray]☆☆☆☆`, String.raw`★★\tx[c_gray]☆☆☆`]) {
     let requests = 0;

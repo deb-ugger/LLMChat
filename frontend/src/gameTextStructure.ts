@@ -88,6 +88,21 @@ export function restoreGameBracketStyle(source: string, translation: string) {
   return result + translation.slice(offset);
 }
 
+/** Remove newly added quotation glyphs only when every original bracket still matches. */
+export function removeAddedGameQuotes(source: string, translation: string) {
+  const original = readBrackets(source), translated = readBrackets(translation, true);
+  if (original.issue || translated.issue || original.marks.some(mark => quoteSymbols.has(mark.symbol))) return translation;
+  const quotes = translated.marks.filter(mark => quoteSymbols.has(mark.symbol));
+  if (!quotes.length) return translation;
+  let result = "", offset = 0;
+  for (const mark of quotes) {
+    result += translation.slice(offset, mark.index);
+    offset = mark.index + mark.symbol.length;
+  }
+  result += translation.slice(offset);
+  return gameBracketProblem(source, result) ? translation : result;
+}
+
 export function protectGameQuoteBoundaries(text: string, protect: (quote: string) => string) {
   const brackets = readBrackets(text);
   if (brackets.issue) return text;

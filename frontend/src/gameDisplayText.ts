@@ -1,6 +1,6 @@
 import { unityTranslationTokens, unityTranslationProblem } from "./unityTokens";
 import type { UnityEntry } from "./unityOffline";
-import { gameBracketIssue, gameBracketProblem, protectGameQuoteBoundaries, restoreGameBracketStyle, splitGameTranslationSpans } from "./gameTextStructure";
+import { gameBracketIssue, gameBracketProblem, protectGameQuoteBoundaries, removeAddedGameQuotes, restoreGameBracketStyle, splitGameTranslationSpans } from "./gameTextStructure";
 import { gameParameterContext, knownGameSystemTranslation, semanticGameParameter } from "./gameTextParameters";
 
 const controls = String.raw`\\(?:[A-Za-z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[.!|^><{}$\\])`;
@@ -202,7 +202,9 @@ export function gameTextScreeningResult(source: string, target: string, sourceLa
 
 function restoreModelFormatting(input: string, output: string) {
   const markers = new Set(input.match(/\{LLMCHAT_FORMAT_\d+\}/g));
-  let value = output.replace(/\{\{(LLMCHAT_FORMAT_\d+)\}\}/g, (whole, name: string) =>
+  let value = output.replace(/[｛{]\\?(LLMCHAT_FORMAT_\d+)[｝}]/g, (whole, name: string) =>
+    markers.has(`{${name}}`) ? `{${name}}` : whole);
+  value = value.replace(/\{\{(LLMCHAT_FORMAT_\d+)\}\}/g, (whole, name: string) =>
     markers.has(`{${name}}`) && !input.includes(whole) ? `{${name}}` : whole);
   // Original escaped controls are still protected markers at this point.
   if (/[\r\n]/.test(input)) {
@@ -269,13 +271,25 @@ export async function translateGameDisplayText(source: string, translate: (text:
     termPatterns.set(terms, termPattern);
   }
   const appliedTerms = new Map<string, string>();
+  const termMarkers = new Map<string, { from: string; to: string }>();
   const protectedText = termPattern ? screenedText.split(/(\{LLMCHAT_FORMAT_\d+\})/).map(part => /^\{LLMCHAT_FORMAT_\d+\}$/.test(part) ? part : part.replace(termPattern, (term: string, offset: number, input: string) => {
     if (/^[A-Za-z0-9_]/.test(term) && offset > 0 && /[A-Za-z0-9_]/.test(input[offset - 1]) || /[A-Za-z0-9_]$/.test(term) && /[A-Za-z0-9_]/.test(input[offset + term.length] || "")) return term;
     if (/^\p{Script=Han}$/u.test(term) && part.trim() !== term) return term;
     const translation = terms.get(term)!;
     appliedTerms.set(term, translation);
-    return protect(translation, true);
+    const marker = protect(translation, true);
+    termMarkers.set(marker, { from: term, to: translation });
+    return marker;
   })).join("") : screenedText;
+  const restoreProtectedFormatting = (input: string, output: string) => {
+    let value = restoreModelFormatting(input, output);
+    for (const [marker, { from, to }] of termMarkers) {
+      if (to.length < 2 || [from + from, to + to, from + to, to + from].some(text => source.includes(text))) continue;
+      // The retained term is already represented by this exact protected marker.
+      value = value.replaceAll(marker + to, marker).replaceAll(to + marker, marker);
+    }
+    return removeAddedGameQuotes(input, value);
+  };
   const visibleText = protectedText.replace(/\{LLMCHAT_FORMAT_\d+\}/g, "");
   const markerIndex = (marker: string) => Number(marker.match(/\d+/)![0]);
   const edgePrefix = protectedText.match(/^(?:\s|\{LLMCHAT_FORMAT_\d+\})*/)?.[0] || "";
@@ -298,7 +312,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
       retryReason = "模型输出发生重复";
     }
   }
-  result = restoreModelFormatting(protectedText, result);
+  result = restoreProtectedFormatting(protectedText, result);
   // Specialized translation models can drop opaque markers. Retry visible spans
   // without asking the model to recreate controls, names or retained target text.
   const markerPattern = /\{LLMCHAT_FORMAT_\d+\}/g;
@@ -330,7 +344,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
       const input = piece.trim();
       let translated = retriedSpans.get(input);
       if (translated === undefined) {
-        translated = restoreModelFormatting(input, await translateVisible(input, referenceText.trim() !== input ? referenceText : undefined, retryReason)).trim();
+        translated = restoreProtectedFormatting(input, await translateVisible(input, referenceText.trim() !== input ? referenceText : undefined, retryReason)).trim();
       }
       if (!translated) throw new Error("正文重译未返回有效内容，请检查模型与提示词；此条译文未保存");
       if (JSON.stringify(input.match(markerPattern) || []) !== JSON.stringify(translated.match(markerPattern) || []))
@@ -343,9 +357,11 @@ export async function translateGameDisplayText(source: string, translate: (text:
           quotes.set(marker, quote);
           return marker;
         });
-        if (!quotes.size) throw new Error(bracketProblem);
-        const repaired = restoreModelFormatting(marked, await translateVisible(marked, referenceText,
-          bracketProblem + "。引用边界已用格式标记保护，按原顺序保留每个标记，并完整翻译标记内外的正文")).trim();
+        const correction = quotes.size
+          ? "引用边界已用格式标记保护，按原顺序保留每个标记，并完整翻译标记内外的正文"
+          : "按原文保留括号和引用结构，去掉新增的引号或括号，完整保留全部格式标记";
+        const repaired = restoreProtectedFormatting(marked, await translateVisible(marked, referenceText,
+          bracketProblem + "。" + correction)).trim();
         if (JSON.stringify(marked.match(markerPattern)) !== JSON.stringify(repaired.match(markerPattern))) throw new Error(bracketProblem);
         translated = repaired.replace(markerPattern, marker => quotes.get(marker) ?? marker);
         const remainingProblem = gameBracketProblem(input, translated);
