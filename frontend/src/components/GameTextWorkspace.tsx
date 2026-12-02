@@ -298,7 +298,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         promptState, { text: main, textScreen: screeningModel, dialogue: dialogueModel || main, names: nameModel || main, textReview: reviewModel || nameModel || main }) };
     },
     applyTestConfiguration: async preset => {
-      if (busy || controller.current || !baseline.current?.sourcePath) throw new Error("请先完成文本工程读取或等待当前任务结束");
+      if (testConfigurationDisabled || loading || running || saving || controller.current || !baseline.current?.sourcePath) throw new Error("请先完成文本工程读取或等待当前任务结束");
       const { engines: nextEngines, ...currentOptions } = preset.options;
       const next: GameTextOptions = { ...currentOptions, lineModel: preset.roles.line?.model, model: preset.roles.text?.model || "", dialogueModel: preset.roles.dialogue?.model,
         nameModel: preset.roles.names?.model, screeningModel: preset.roles.textScreen?.model, reviewModel: preset.roles.textReview?.model };
@@ -887,7 +887,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const currentPhase = screeningProgress ? "screen" : "translate";
   const automaticSteps = useRef({ screen, run });
   automaticSteps.current = { screen, run };
-  const configLocked = loading || (busy && (configured === currentPhase || configured === "screen" && screened));
+  const configLocked = loading || saving || (running && configured === currentPhase);
 
   const [, refreshElapsed] = useState(0);
   useEffect(() => {
@@ -951,7 +951,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       { scope: "config", label: "仅翻译原语言", value: options.onlySourceLanguage !== false ? "开启" : "关闭" },
       { scope: "config", label: "跳过目标语言", value: options.skipTargetLanguage !== false ? "开启" : "关闭" },
       { scope: "config", label: "合并换行", value: options.joinLines ? "开启" : "关闭" },
-    ]} configurationCommit={configurationCommit} configurationRevision={configurationRevision} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || busy || !project} onSaveConfiguration={saveConfiguration} configurationScope={project && !loading ? gamePath + ':' + sourcePath : null} configuration={configuration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={busy || !entries.length || skipped || stats.coverageCompleted === selected.length} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: currentPhase, state: progressState, label: progressLabel, elapsed: elapsedLabel,
+    ]} configurationCommit={configurationCommit} configurationRevision={configurationRevision} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || loading || !project} onSaveConfiguration={saveConfiguration} configurationScope={project && !loading ? gamePath + ':' + sourcePath : null} configuration={configuration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={busy || !entries.length || skipped || stats.coverageCompleted === selected.length} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: currentPhase, state: progressState, label: progressLabel, elapsed: elapsedLabel,
       progress: { current: !loading && state !== "clearing" && progressTotal ? progressCompleted : undefined,
         total: !loading && state !== "clearing" ? progressTotal || undefined : undefined,
         percent: loading || state === "clearing" || !progressTotal && progressState === "running" ? undefined : percent,
