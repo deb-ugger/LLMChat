@@ -94,6 +94,22 @@ export default defineConfig(async () => ({
     config(_config, { isPreview }) {
       if (!isPreview) return prepareFrontendAssets(frontendRoot);
     },
+    configureServer(server) {
+      server.middlewares.use("/ocr-model-data", (req, res) => {
+        const model = /^\/(PP-OCRv6_small_(?:det|rec))$/.exec(req.url ?? "")?.[1];
+        const file = model && path.join(frontendRoot, "public", "ocr", model + "_onnx_infer.tar");
+        if (!file || !fs.statSync(file, { throwIfNoEntry:false })?.isFile()) {
+          res.statusCode = 404;
+          res.end("OCR model unavailable");
+          return;
+        }
+        res.setHeader("Content-Type", "application/octet-stream");
+        const input = fs.createReadStream(file);
+        input.on("error", error => res.destroy(error));
+        res.on("close", () => input.destroy());
+        input.pipe(res);
+      });
+    },
   }, {
     name: "external-runtime-assets",
     apply: "build",

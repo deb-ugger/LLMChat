@@ -2,6 +2,8 @@
 #include "HttpRouter.h"
 #include "Config.h"
 #include "OcrModelStore.h"
+#include "RuntimeAssets.h"
+#include "StoragePaths.h"
 
 #include <exception>
 #include <string>
@@ -42,6 +44,27 @@ void registerOcrModelRoutes(httplib::Server& svr, OcrModelStore& ocrModels_, con
 
 void registerOcrModelFileRoute(httplib::Server& svr, OcrModelStore& ocrModels_)
 {
+    // Browser-only clients consume model data as a subresource. Keep archive
+    // filenames and download media types out of the browser request/response.
+    svr.Get(R"(/api/ocr/model-data/(PP-OCRv6_(?:small|medium)_(?:det|rec)|en_PP-OCRv5_mobile_rec))",
+        withCors([&ocrModels_](const httplib::Request& req, httplib::Response& res) {
+            const std::string model = req.matches[1].str();
+            const std::string name = model + "_onnx_infer.tar";
+            std::filesystem::path path;
+            if (model.starts_with("PP-OCRv6_small_"))
+                path = runtime_assets::resolve(storage::base / "resources" / "web-assets", "ocr/" + name);
+            else if (ocrModels_.isAllowedModelFile(name))
+                path = ocrModels_.modelFile(name);
+            if (path.empty())
+            {
+                res.status = 404;
+                res.set_content(errorJson("找不到所需的 OCR 模型：" + model).dump(), "application/json");
+                return;
+            }
+            res.set_header("Cache-Control", "no-store");
+            res.set_file_content(utf8path::pathUtf8(path), "application/octet-stream");
+        }));
+
     svr.Get(R"(/api/ocr/model-files/(.+))", withCors([&ocrModels_](const httplib::Request& req, httplib::Response& res) {
         const std::string fileName = req.matches[1].str();
         if (!ocrModels_.isAllowedModelFile(fileName))

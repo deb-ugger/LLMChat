@@ -3,44 +3,16 @@ import type {
   InitializationSummary,
   OcrResultItem,
 } from "@paddleocr/paddleocr-js";
-import { API_BASE, api, type OcrMode } from "../api";
+import type { OcrMode } from "../api";
 import { OcrRuntime, waitForOcrJob } from "./runtime";
 import { runtimeAssetBase } from "../runtimeAssets";
-
-type ModelPair = {
-  detName: string;
-  detUrl: string;
-  recName: string;
-  recUrl: string;
-};
+import { withPaddleModelAssets, type PaddleModelPair } from "./paddleModelAssets";
 
 function localAssetUrl(path: string): string {
   return new URL(path, runtimeAssetBase()).href;
 }
 
-function backendModelUrl(fileName: string): string {
-  return `${API_BASE}/api/ocr/model-files/${encodeURIComponent(fileName)}`;
-}
-
 export { normalizeOcrMode, OCR_MODE_LABELS } from "./modes";
-
-function modelPair(mode: OcrMode): ModelPair {
-  const detName = mode === "fast" ? "PP-OCRv6_small_det" : "PP-OCRv6_medium_det";
-  // Manga OCR replaces proposal text, so its Paddle stage uses the bundled recognizer.
-  const recName = mode === "precise"
-    ? "PP-OCRv6_medium_rec"
-    : mode === "english" ? "en_PP-OCRv5_mobile_rec" : "PP-OCRv6_small_rec";
-  const assetUrl = (name: string, bundled: boolean) => {
-    const file = `${name}_onnx_infer.tar`;
-    return bundled ? localAssetUrl(`./ocr/${file}`) : backendModelUrl(file);
-  };
-  return {
-    detName,
-    detUrl: assetUrl(detName, mode === "fast"),
-    recName,
-    recUrl: assetUrl(recName, mode === "fast" || mode === "manga"),
-  };
-}
 
 export type PaddleOcrLine = {
   text: string;
@@ -129,13 +101,12 @@ export class LocalPaddleOcr {
   }
 
   private createRuntime() {
-    return new OcrRuntime(signal => this.initialize(signal), async ({ worker }) => { worker.terminate(); });
+    return new OcrRuntime(signal => withPaddleModelAssets(this.mode, signal, models => this.initialize(signal, models)),
+      async ({ worker }) => { worker.terminate(); });
   }
 
-  private async initialize(signal: AbortSignal): Promise<PaddleWorker> {
-    const models = modelPair(this.mode);
+  private async initialize(signal: AbortSignal, models:PaddleModelPair): Promise<PaddleWorker> {
     const gpuRecognitionBatch = this.mode === "precise" ? 8 : 16;
-    if (this.mode !== "fast") await waitForOcrJob(() => api.ensureOcrMode(this.mode), signal);
     const { PaddleOCR, createPaddleWorker } = await import("@paddleocr/paddleocr-js") as PaddleOcrModule & {
       createPaddleWorker: () => Worker;
     };
