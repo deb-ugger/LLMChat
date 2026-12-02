@@ -51,8 +51,10 @@
   --workflow-tone-outdated: #7b5310;
   --workflow-tone-optional-update: #346483;
   --workflow-tone-error: var(--danger);
+  /* 提示态：与完成/进行中/等待/过期/错误区分开的金黄 */
+  --workflow-tone-alert: #b8790a;
   box-sizing: border-box;
-  --workflow-marker-size: 17px;
+  --workflow-marker-size: 20px;
   flex: 0 0 var(--workflow-rail-width);
   inline-size: var(--workflow-rail-width);
   align-self: stretch;
@@ -71,6 +73,7 @@
   --workflow-tone-outdated: #d4b26a;
   --workflow-tone-optional-update: #6fb6de;
   --workflow-tone-error: #e18171;
+  --workflow-tone-alert: #f0b23c;
 }
 
 .game-workflow-node { display: flex; flex: none; flex-direction: column; align-items: center; min-inline-size: 0; }
@@ -252,7 +255,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 3px 1px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
   text-align: center;
@@ -283,6 +286,37 @@
 }
 .game-workflow-marker::after { content: ""; }
 .game-workflow-marker::after, .game-workflow-alert { inline-size: 5px; block-size: 5px; border-radius: 50%; background: var(--marker-tone); }
+
+/* 提示态：圆圈描边转金、内部换成感叹号；标签颜色保持原样不参与。 */
+.game-workflow-node.has-alert .game-workflow-marker {
+  position: relative;
+  border-color: var(--workflow-tone-alert);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--workflow-tone-alert) 16%, transparent);
+}
+/* 感叹号上半：竖条 */
+.game-workflow-node.has-alert .game-workflow-marker::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 24%;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  inline-size: 2px;
+  block-size: 36%;
+  border-radius: 1px;
+  background: var(--workflow-tone-alert);
+}
+/* 感叹号下半：圆点 */
+.game-workflow-node.has-alert .game-workflow-marker::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 20%;
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  inline-size: 2.6px;
+  block-size: 2.6px;
+  border-radius: 50%;
+  background: var(--workflow-tone-alert);
+}
 .game-workflow-alert {
   position: absolute;
   inset-block-start: 4px;
