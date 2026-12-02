@@ -1,6 +1,9 @@
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
 
 type Crop = { left: number; top: number; width: number; height: number };
+const wholeImageSide = 1600;
+const compactSide = 1024;
+export const GAME_OCR_BUDGET_KEY = "llmchat-game-ocr-input-budget";
 
 export function gameOcrAlphaContent(pixels: Uint8ClampedArray, width: number, height: number) {
   const total = width * height;
@@ -19,14 +22,18 @@ export function gameOcrAlphaContent(pixels: Uint8ClampedArray, width: number, he
   return { left, top, right, bottom, background: brightness / weight >= 110 ? "#222222" : "#f6f6f6" };
 }
 
-export function prepareGameOcrCrop(bitmap: ImageBitmap) {
+function sampleGameOcrImage(bitmap: ImageBitmap) {
   const sample = document.createElement("canvas");
   const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
   sample.width = Math.max(1, Math.round(bitmap.width * scale));
   sample.height = Math.max(1, Math.round(bitmap.height * scale));
   const analysis = sample.getContext("2d", { willReadFrequently: true })!;
   analysis.drawImage(bitmap, 0, 0, sample.width, sample.height);
-  const content = gameOcrAlphaContent(analysis.getImageData(0, 0, sample.width, sample.height).data, sample.width, sample.height);
+  return analysis.getImageData(0, 0, sample.width, sample.height);
+}
+
+export function prepareGameOcrCrop(bitmap: ImageBitmap, sample = sampleGameOcrImage(bitmap)) {
+  const content = gameOcrAlphaContent(sample.data, sample.width, sample.height);
   if (!content) return undefined;
 
   const scaleX = bitmap.width / sample.width, scaleY = bitmap.height / sample.height;
@@ -36,7 +43,7 @@ export function prepareGameOcrCrop(bitmap: ImageBitmap) {
   const right = Math.min(bitmap.width, Math.ceil(content.right * scaleX) + padding);
   const bottom = Math.min(bitmap.height, Math.ceil(content.bottom * scaleY) + padding);
   const crop: Crop = { left, top, width: right - left, height: bottom - top };
-  const zoom = Math.min(3, 1600 / Math.max(crop.width, crop.height));
+  const zoom = Math.min(3, wholeImageSide / Math.max(crop.width, crop.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(crop.width * zoom));
   canvas.height = Math.max(1, Math.round(crop.height * zoom));
@@ -46,6 +53,84 @@ export function prepareGameOcrCrop(bitmap: ImageBitmap) {
   context.imageSmoothingQuality = "high";
   context.drawImage(bitmap, crop.left, crop.top, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
   return { canvas, crop };
+}
+
+export function prepareWholeGameOcrInput(bitmap: ImageBitmap, maxSide = wholeImageSide) {
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return { canvas, crop: undefined };
+}
+
+function adaptiveGameOcrInput(bitmap: ImageBitmap, { data, width, height }: ImageData) {
+  if (Math.max(bitmap.width, bitmap.height) <= compactSide) return;
+
+  // Locate ink only on opaque, uniform backgrounds. Photos, textures and unknown layouts keep the locator.
+  const rowBounds = Array.from({ length: height }, () => ({ left: width, right: 0 }));
+  let left = width, top = height, right = 0, bottom = 0, ink = 0;
+  for (let y = 0; y < height; y++) {
+    const row = rowBounds[y];
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] !== 255) return;
+      if (Math.max(Math.abs(data[i] - data[0]), Math.abs(data[i + 1] - data[1]), Math.abs(data[i + 2] - data[2])) < 12) continue;
+      if (x === 0 || x === width - 1 || y === 0 || y === height - 1) return;
+      row.left = Math.min(row.left, x);
+      row.right = x + 1;
+      ink++;
+    }
+    if (row.left >= row.right) continue;
+    left = Math.min(left, row.left);
+    right = Math.max(right, row.right);
+    top = Math.min(top, y);
+    bottom = y + 1;
+  }
+  if (ink < 24 || ink > width * height * .3) return;
+
+  const bands: { top: number; bottom: number; left: number; right: number }[] = [];
+  for (let y = top; y < bottom; y++) {
+    const row = rowBounds[y];
+    if (row.left >= row.right) continue;
+    const band = bands.at(-1);
+    if (band && y <= band.bottom + 1) {
+      band.bottom = y + 1;
+      band.left = Math.min(band.left, row.left);
+      band.right = Math.max(band.right, row.right);
+    } else {
+      bands.push({ ...row, top: y, bottom: y + 1 });
+    }
+  }
+  const compactScale = compactSide / Math.max(width, height);
+  if (bands.length <= 4 && ink <= width * height * .15 && bands.every(band => {
+    const lineHeight = band.bottom - band.top;
+    return lineHeight * compactScale >= 24 && lineHeight <= height * .18 && band.right - band.left >= 2 * lineHeight;
+  })) {
+    return { ...prepareWholeGameOcrInput(bitmap, compactSide), mode: "compact" as const, minimumLines: bands.length };
+  }
+
+  const scaleX = bitmap.width / width, scaleY = bitmap.height / height;
+  const x0 = Math.max(0, Math.floor((left - 12) * scaleX));
+  const y0 = Math.max(0, Math.floor((top - 12) * scaleY));
+  const x1 = Math.min(bitmap.width, Math.ceil((right + 12) * scaleX));
+  const y1 = Math.min(bitmap.height, Math.ceil((bottom + 12) * scaleY));
+  const crop = { left: x0, top: y0, width: x1 - x0, height: y1 - y0 };
+  if (crop.width * crop.height > bitmap.width * bitmap.height * .65) return;
+
+  const zoom = Math.min(1.5, 2048 / Math.max(crop.width, crop.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(crop.width * zoom));
+  canvas.height = Math.max(1, Math.round(crop.height * zoom));
+  const context = canvas.getContext("2d")!;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(bitmap, crop.left, crop.top, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+  return { canvas, crop, mode: "detail" as const, minimumLines: 1 };
+}
+
+export function prepareAdaptiveGameVisionOcrInput(bitmap: ImageBitmap) {
+  const sample = sampleGameOcrImage(bitmap);
+  return prepareGameOcrCrop(bitmap, sample) ?? adaptiveGameOcrInput(bitmap, sample);
 }
 
 export function mapGameOcrCrop<T extends PaddleOcrLine>(lines: T[], crop: Crop, width: number, height: number): T[] {

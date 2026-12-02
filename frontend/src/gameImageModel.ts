@@ -5,7 +5,7 @@ import type { Settings } from "./api";
 import { requestGameModelJson } from "./gameModelRequest";
 import { gameImageDigest, readImageCheckpoint, removeImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameJapaneseTextIssue } from "./gameDisplayText";
-import { gameLetteringProof, mapGameOcrCrop, prepareGameOcrCrop, recognizeLocalGameImage } from "./gameImageRecognitionInput";
+import { GAME_OCR_BUDGET_KEY, gameLetteringProof, mapGameOcrCrop, prepareAdaptiveGameVisionOcrInput, prepareGameOcrCrop, prepareWholeGameOcrInput, recognizeLocalGameImage } from "./gameImageRecognitionInput";
 import { decodeGameOcrSheet, gameOcrMissingTile, isGameLogoName, prepareGameOcrSheet, renderPlacedGameImage, type GameImagePlacement } from "./gameImagePlacement";
 import { correctGameLogoText, gameImageNameHint, gameLetteringCandidate, type ImageNameMemory } from "./gameImageNames";
 import { TRANSLATION_PROMPT_LEAK, unityTranslationProblem, unityTranslationTokens } from "./unityTokens";
@@ -164,19 +164,14 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
   const execution = gameModelExecution(selection, scene, model);
   const bitmap = await measureGameAsync(execution, "processingMs", () => createImageBitmap(blob));
   try {
-    const { canvas, crop } = measureGameWork(execution, "processingMs", () => {
-      const enhanced = scene === "recognize" ? prepareGameOcrCrop(bitmap) : undefined;
-      if (enhanced) return enhanced;
-      const canvas = document.createElement("canvas"), scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return { canvas, crop: undefined };
-    });
     const logo = scene === "recognize" && isGameLogoName(variables?.assetName);
     const nameHint = scene === "recognize" ? gameImageNameHint(variables?.names,logo) : "";
+    const useAdaptive = scene === "recognize" && !logo && !variables?.cleanBase && localStorage.getItem(GAME_OCR_BUDGET_KEY) === "adaptive";
+    const prepared = scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
+      useAdaptive ? prepareAdaptiveGameVisionOcrInput(bitmap) : prepareGameOcrCrop(bitmap)) : undefined;
+    const adaptive = prepared && "mode" in prepared ? prepared : undefined;
     let emptyGroupCheckpoint: string | undefined;
-    if (scene === "recognize" && !logo && (crop || variables?.cleanBase) && variables?.assetName) {
+    if (scene === "recognize" && !logo && (prepared?.crop && !adaptive || variables?.cleanBase) && variables?.assetName) {
       const started = performance.now();
       let groupingPrepared = false;
       try {
@@ -329,9 +324,15 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
         report?.(`分组识别失败，改用整图识别 · ${String(error)}`, "info");
       }
     }
-    const image = measureGameWork(execution, "processingMs", () => canvas.toDataURL("image/png"));
+    const encodeInput = (preparedInput?: typeof prepared) => measureGameWork(execution, "processingMs", () => {
+      const input = preparedInput ?? prepareWholeGameOcrInput(bitmap);
+      return { ...input, image: input.canvas.toDataURL("image/png") };
+    });
+    let input = encodeInput(prepared);
+    if (adaptive) report?.(`视觉识字输入${adaptive.mode === "compact" ? "缩图" : "裁区"} ${input.canvas.width}×${input.canvas.height}`, "info");
     const prompt = gameTaskPrompt(scene, selection, variables) + '\n识别图片全部可读文字及位置，不翻译、不推测。仅返回包含 regions 数组的 JSON 对象。每项的 text 是原文字符串，confidence、x0、y0、x1、y1 是数值。坐标以收到的图片左上角为原点，横纵均归一化至0–1000，必须满足 0<=x0<x1<=1000、0<=y0<y1<=1000。confidence 必须为0–100的数值，不带百分号。无文字返回 {"regions":[]}，不要输出说明。' + (scene === "recognize" ? "同一段落或同一标签的内容因排版换行时，用一个区域包住整段，合成完整原文。不同列、独立标题或下一个带标签的字段分别返回。" : "");
     const recognize = async (instruction: string) => {
+      const { canvas, crop, image } = input;
       const value = await requestGameModelJson(settings, model, instruction, signal, image, "game-images", report, { selection, role: scene });
       const recognized = measureGameWork(execution, "processingMs", () => {
         const lines = parseGameImageRegions(value, crop ? canvas.width : bitmap.width, crop ? canvas.height : bitmap.height, edges => {
@@ -350,13 +351,21 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
       : scene === "recognize"
       ? prompt + "\n斜排、弧形或竖排的连续文字按阅读顺序抄成一个区域，不要逐字分框；不能辨认的笔画或装饰不要猜成假名。置信度按该区域字形是否清楚分别估计。" + nameHint
       : prompt;
-    try { return await recognize(instruction); }
+    let retryInstruction = instruction;
+    try {
+      const recognized = await recognize(instruction);
+      if (!adaptive || recognized.length >= adaptive.minimumLines && recognized.every(line => line.confidence >= 50)) return recognized;
+      report?.("动态输入识字结果不完整或置信度低，改用整图核对", "info");
+    }
     catch (error) {
       signal.throwIfAborted();
       if (!(error instanceof InvalidImageRegions)) throw error;
       report?.(`${model} · ${error.message}。正在重新识别一次。`, "error");
-      return await recognize(instruction + '\n上次输出未通过校验：' + error.message + '。请重新检查所有区域的坐标范围、非零宽高和置信度，返回完整结果。');
+      retryInstruction += '\n上次输出未通过校验：' + error.message + '。请重新检查所有区域的坐标范围、非零宽高和置信度，返回完整结果。';
     }
+    signal.throwIfAborted();
+    if (adaptive) input = encodeInput();
+    return await recognize(retryInstruction);
   } catch (error) {
     signal.throwIfAborted();
     const failure = error as { code?: string; outputTokenLimit?: number; completionTokens?: number; promptTokens?: number } | null;
