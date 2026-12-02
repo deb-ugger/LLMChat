@@ -2653,20 +2653,22 @@ export function SettingsView({
                   </span>
                   <h2>大模型 API</h2>
                 </button>
-                <button
-                  type="button"
-                  className="settings-test-btn"
-                  data-tooltip="向每个厂商的一个模型及各自定义模型发送短文本，检查生成是否正常。" aria-label="向每个厂商的一个模型及各自定义模型发送短文本，检查生成是否正常。"
-                  disabled={isTesting("llm-all")}
-                  onClick={() => void testAllModels()}
-                >
-                  {isTesting("llm-all")
-                    ? `测试中${batchProgress["llm-all"] ? ` ${batchProgress["llm-all"]}` : ""}`
-                    : "测试全部大模型"}
-                </button>
               </div>
               {generalOpen.llm && (
                 <div className="settings-fold-body">
+                  <div className="settings-fold-toolbar">
+                    <button
+                      type="button"
+                      className="settings-test-btn"
+                      data-tooltip="向每个厂商的一个模型及各自定义模型发送短文本，检查生成是否正常。" aria-label="向每个厂商的一个模型及各自定义模型发送短文本，检查生成是否正常。"
+                      disabled={isTesting("llm-all")}
+                      onClick={() => void testAllModels()}
+                    >
+                      {isTesting("llm-all")
+                        ? `测试中${batchProgress["llm-all"] ? ` ${batchProgress["llm-all"]}` : ""}`
+                        : "测试全部大模型"}
+                    </button>
+                  </div>
               {testMsg.llm && (
                 <p
                   className={
@@ -3365,20 +3367,22 @@ export function SettingsView({
                   </span>
                   <h2>翻译引擎</h2>
                 </button>
-                <button
-                  type="button"
-                  className="settings-test-btn"
-                  data-tooltip="使用当前配置向各翻译引擎发送短文本，检查翻译是否正常。" aria-label="使用当前配置向各翻译引擎发送短文本，检查翻译是否正常。"
-                  disabled={isTesting("engine-all")}
-                  onClick={() => void testAllEngines()}
-                >
-                  {isTesting("engine-all")
-                    ? `测试中${batchProgress["engine-all"] ? ` ${batchProgress["engine-all"]}` : ""}`
-                    : "测试全部引擎"}
-                </button>
               </div>
               {generalOpen.engine && (
                 <div className="settings-fold-body">
+                  <div className="settings-fold-toolbar">
+                    <button
+                      type="button"
+                      className="settings-test-btn"
+                      data-tooltip="使用当前配置向各翻译引擎发送短文本，检查翻译是否正常。" aria-label="使用当前配置向各翻译引擎发送短文本，检查翻译是否正常。"
+                      disabled={isTesting("engine-all")}
+                      onClick={() => void testAllEngines()}
+                    >
+                      {isTesting("engine-all")
+                        ? `测试中${batchProgress["engine-all"] ? ` ${batchProgress["engine-all"]}` : ""}`
+                        : "测试全部引擎"}
+                    </button>
+                  </div>
               {testMsg.lit && tab === "general" && (
                 <p
                   className={
