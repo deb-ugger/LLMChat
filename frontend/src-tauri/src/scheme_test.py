@@ -1370,7 +1370,10 @@ def jasna_mask_guided_batch(entries, *, on_item=None, on_progress=None):
                 destination=Path(entry['output']);temporary=destination.with_suffix('.mask.tmp')
                 try:merged.save(temporary,'PNG');temporary.replace(destination)
                 finally:merged.close();temporary.unlink(missing_ok=True)
-            if jobs:jasna_preprocess_batch_once(jobs,on_item=repaired,on_progress=on_progress)
+            def repair_progress(identifier,detail,**values):
+                item,_=owners[identifier]
+                on_progress(item['entry']['id'],detail,**values)
+            if jobs:jasna_preprocess_batch_once(jobs,on_item=repaired,on_progress=repair_progress if on_progress else None)
             for item in pending:
                 entry=item['entry'];out={'path':entry['output'],'paths':[entry['output']],'detection':item['detection'],'detected':item['detection']['boxes'],'log':item['log']+'；修复候选需复核'}
                 if item.get('errors'):out['error']='局部修复失败，保留已完成结果：'+'；'.join(item['errors'])

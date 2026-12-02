@@ -2085,15 +2085,21 @@ class JasnaMaskGuidedContracts(unittest.TestCase):
             entry={'id':'one','input':str(source),'output':str(root/'output.png'),'count':1,'profile':profile}
             @contextlib.contextmanager
             def engine(_):yield None,None,None
-            calls=[]
+            calls=[];progress_events=[]
+            def on_progress(identifier,detail,**values):
+                self.assertEqual(identifier,entry['id'])
+                progress_events.append((detail,values))
             def official(command,cwd,**kwargs):
                 calls.append(command);inputs=Path(command[command.index('--input')+1]);outputs=Path(command[command.index('--output')+1])
-                paths=list(inputs.glob('*.png'));self.assertEqual(len(paths),3)
-                for path in paths:(outputs/path.name).write_bytes(path.read_bytes())
+                paths=sorted(inputs.glob('*.png'));self.assertEqual(len(paths),3)
+                for index,path in enumerate(paths,1):
+                    kwargs['on_line'](f'[{index}/3] Processing {path.name} -> {path.name}')
+                    (outputs/path.name).write_bytes(path.read_bytes())
                 return 0,'No mosaics detected; unchanged'
             with patch.object(worker,'jasna_detection_engine',side_effect=engine),patch.object(worker,'jasna_detect_mask_guided',return_value=report),patch.object(worker,'run_jasna_command',side_effect=official):
-                result=worker.jasna_automatic_batch([entry])['one']
+                result=worker.jasna_automatic_batch([entry],on_progress=on_progress)['one']
             self.assertNotIn('error',result);self.assertEqual(len(calls),1)
+            self.assertEqual([event['phase'] for _,event in progress_events],['准备裁块']*3+['处理图片']*3)
             np.testing.assert_array_equal(np.asarray(Image.open(result['path'])),pixels);self.assertEqual(source.read_bytes(),source_bytes)
 
 class JasnaIntegratedDetectionContracts(unittest.TestCase):
