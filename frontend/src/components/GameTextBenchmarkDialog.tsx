@@ -43,7 +43,7 @@ import { gamePromptCatalog, type GamePromptScene } from "../gamePrompts";
 import { RunRecordTabs, type RunRecordMode } from "./RunRecordTabs";
 import { RunPerformanceDetails } from "./RunPerformanceDetails";
 import { formatBenchmarkParameters } from "../benchmark/benchmarkParameters";
-import { OCR_MODE_OPTIONS } from "../ocr/modes";
+import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { GameFlowPerformance } from "./GameFlowSequence";
 import { GameProgressBar } from "./GameStepProgress";
@@ -1044,7 +1044,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
             <option value="staged">分级快速筛选</option><option value="full">完整范围筛选</option>
           </select></label> : <label>{step === "refine" ? "本地模型" : "识别模式"}<select value={config.imageMode || (step === "refine" ? "precise" : "fast")}
             onChange={event => update(config.id, previous => ({ ...previous, imageMode: event.target.value as BenchmarkConfig["imageMode"] }))}>
-            {(step === "refine" ? LOCAL_REFINE_MODELS : OCR_MODE_OPTIONS).map(option => <option key={option.id} value={option.id}>{option.title}</option>)}
+            {(step === "refine" ? LOCAL_REFINE_MODELS : GAME_OCR_MODE_OPTIONS).map(option => <option key={option.id} value={option.id}>{option.title}</option>)}
           </select></label>}
           <label>本地并发<select value={config.localLanes || 1}
             onChange={event => update(config.id, previous => ({ ...previous, localLanes: Number(event.target.value) }))}>

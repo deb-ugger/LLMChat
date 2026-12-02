@@ -11,6 +11,7 @@
     "allow-clipboard-read-image-png",
     "allow-write-file-bytes",
     "allow-read-file-bytes",
+    "allow-native-game-ocr",
     "allow-benchmark-queue-host",
     "allow-speech-jobs",
     "allow-unity-jobs",

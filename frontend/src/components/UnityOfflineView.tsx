@@ -73,7 +73,7 @@ import { UnityProjectLoading } from "./UnityProjectLoading";
 import { reconcileImageEdit } from "../unityImageEdits";
 import { mergeUnityTranslationProject, UnityTranslationStopped, type UnityTranslationPart } from "../unityTranslationJobs";
 import { normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, processUnityImages, maskUnityImageRegions, unityImageUsesRegionMask, unityImageTranslationRegions } from "../unityImages";
-import { OCR_MODE_OPTIONS } from "../ocr/modes";
+import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { UnityEngineList } from "./UnityEngineList";
 import { createUnityEnginePool, loadUnityEngines, normalizeUnityEngines, defaultUnityEngines, UNITY_ENGINE_CHOICES_KEY, type UnityEngineChoice } from "../unityEnginePool";
 import { UnityDescriptionSelect, UNITY_WRAP_CHOICES, UNITY_LINE_CHOICES, UNITY_SEGMENT_CHOICES } from "./UnityDescriptionSelect";
@@ -2225,7 +2225,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               stopDisabled: partStopping,
               runDisabled: restoring || saving || !scanReady || !!busy,
               clear: canClearImageStep && imageRefineAttempted ? () => void restartStage(2, true, "refine") : undefined },
-            { id: "recognize", title: "识字与定位", models: [{role:"recognize",id:imageVisionModel}], summary: imageVisionModel!==undefined?"大模型识别":OCR_MODE_OPTIONS.find(item => item.id === imageOcrMode)?.title,
+            { id: "recognize", title: "识字与定位", models: [{role:"recognize",id:imageVisionModel}], summary: imageVisionModel!==undefined?"大模型识别":GAME_OCR_MODE_OPTIONS.find(item => item.id === imageOcrMode)?.title,
               state: imagesNeedScreen || imagesNeedRefine ? "waiting" : imagesNeedRecognition ? "current" : "done",
               run: !imagesNeedScreen && !imagesNeedRefine && imagesNeedRecognition ? () => startTranslationPart("images", "recognize") : undefined,
               stop: partRunning && imageTask.current === "recognize" ? () => stopPart("images") : undefined,
@@ -2279,7 +2279,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const imageRecognitionModel = imageVisionModel !== undefined && <GameModelSelect label="视觉模型（需支持图片输入）" promptKey="recognize"
     models={gameModels} value={imageVisionModel} disabled={recognitionConfigLocked} onChange={setImageVisionModel} />;
   const imageOcrModeField = <label>{flowConfig === "translate" ? "识别模式" : "图片识别"}<select value={imageOcrMode} disabled={recognitionConfigLocked} onChange={event => setImageOcrMode(event.target.value as OcrMode)}>
-      {OCR_MODE_OPTIONS.map(mode => <option key={mode.id} value={mode.id}>{mode.title}</option>)}
+      {GAME_OCR_MODE_OPTIONS.map(mode => <option key={mode.id} value={mode.id}>{mode.title}</option>)}
     </select></label>;
   const imageRecognitionRuntime = imageVisionModel === undefined && <>
     {imageOcrModeField}

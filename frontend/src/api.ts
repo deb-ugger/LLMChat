@@ -365,7 +365,7 @@ type UnityInstallStatus =
   | { state: "running" | "stopping"; detail: string }
   | { state: "done"; result: { ok: boolean; error?: string; code?: string; steps: string[]; configPath?: string; installMethod: string; version: string } };
 
-export type OcrMode = "fast" | "precise" | "english" | "manga";
+export type OcrMode = "fast" | "precise" | "english" | "manga" | "native";
 
 export type OcrModelModeStatus = {
   id: OcrMode;

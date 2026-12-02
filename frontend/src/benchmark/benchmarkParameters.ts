@@ -7,7 +7,7 @@ import { normalizeMosaicScreening } from "../gameMosaicScreening";
 import { gamePromptCatalog, type GamePromptScene } from "../gamePrompts";
 import { benchmarkRoles, type BenchmarkConfig } from "../gameTextBenchmark";
 import { labelForModelId } from "../modelPresets";
-import { OCR_MODE_OPTIONS } from "../ocr/modes";
+import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { translationEngineLabel } from "../translateEngines";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 
@@ -94,7 +94,7 @@ export function formatBenchmarkParameters(step: BenchmarkTarget, config: Benchma
     if (step === "recognize") {
       const mode = config.imageMode || imageSetup?.mode || "fast";
       if (model.id) add("config", "用 Manga OCR 复读日文竖排", switchLabel(mode === "manga"));
-      else add("config", "识别模式", OCR_MODE_OPTIONS.find(item => item.id === mode)?.title || "默认");
+      else add("config", "识别模式", GAME_OCR_MODE_OPTIONS.find(item => item.id === mode)?.title || "默认");
     }
     if (step === "refine" || step === "recognize") {
       const confidence = config.imageConfidence ?? (step === "refine" ? imageSetup?.refineConfidence : imageSetup?.confidence);

@@ -22,6 +22,10 @@ serde_json = "1"
 reqwest = { version = "0.13", default-features = false }
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
+oar-ocr = { version = "=0.11.1", default-features = false, features = ["simd"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
+tar = "0.4"
+serde_yaml_ng = "0.10"
 clipboard-win = "5"
 
 [target.'cfg(windows)'.dependencies]

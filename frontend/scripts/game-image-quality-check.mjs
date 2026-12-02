@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -23,6 +23,25 @@ const signal = new AbortController().signal;
   assert.deepEqual(read([left, { ...right, y0: 48 }]), ["第12章", "残り34個"]);
   assert.deepEqual(read([line("12", 40, 50, 60, 105), line("34", 140, 50, 160, 105)]), ["12", "34"]);
   assert.deepEqual(read([line("閉じる", 180, 50, 280, 80), line("開く", 30, 50, 100, 80)]), ["開く", "閉じる"]);
+}
+{
+  const calls = [];
+  window.__TAURI_INTERNALS__ = { async invoke(command, args, options) {
+    calls.push(command);
+    if (command === "open_native_game_ocr") return 7;
+    if (command === "plugin:resources|close") { assert.equal(args.rid, 7); return; }
+    assert.equal(command, "recognize_native_game_image");
+    assert.equal(options.headers["llmchat-ocr-session"], "7");
+    assert.deepEqual([...new Uint8Array(args)], [1, 2]);
+    return [{ text: "第12章", x0: 2, y0: 3, x1: 17, y1: 80, confidence: 97 }];
+  } };
+  try {
+    const native = createUnityImageOcr("native");
+    await native.prepare();
+    for (let i = 0; i < 2; i++) assert.equal((await native.recognize(new Blob([Uint8Array.of(1, 2)]), () => {}))[0].text, "第12章");
+    await native.dispose();
+    assert.deepEqual(calls, ["open_native_game_ocr", "recognize_native_game_image", "recognize_native_game_image", "plugin:resources|close"]);
+  } finally { delete window.__TAURI_INTERNALS__; }
 }
 const screened = { id: "missed", sourceFile: "source", sourceHash: "hash", selected: false,
   ocrCompleted: false, completed: false, regions: [], screening: { version: 1, sourceHash: "hash",

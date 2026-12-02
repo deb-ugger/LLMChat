@@ -5,6 +5,7 @@ import type { OcrMode } from "./api";
 import type { UnityImage, UnityImageRegion, UnityProject, UnityProgress } from "./unityOffline";
 import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
 import { LocalMangaOcr } from "./ocr/mangaOcr";
+import { NativeGameOcr } from "./ocr/nativeGameOcr";
 import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
 import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
@@ -107,7 +108,9 @@ function isVerticalJapaneseRegion(box: PaddleOcrLine) {
 }
 
 export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"="auto",onDevice?:(message:string,fallback:boolean)=>void) {
-  const paddle = new LocalPaddleOcr(mode, mode === "fast" ? { upscale: false, maxSide: 1280,backend,onDevice } : {backend,onDevice}), manga = mode === "manga" ? new LocalMangaOcr(onDevice) : null;
+  const paddle = mode === "native" ? new NativeGameOcr(onDevice)
+    : new LocalPaddleOcr(mode, mode === "fast" ? { upscale: false, maxSide: 1280,backend,onDevice } : {backend,onDevice});
+  const manga = mode === "manga" ? new LocalMangaOcr(onDevice) : null;
   return {
     prepare:()=>paddle.prepare(),
     get isGpu(){return paddle.isGpu;},

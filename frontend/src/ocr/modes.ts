@@ -1,4 +1,5 @@
 import type { OcrMode, OcrModelStatus } from "../api";
+import { isTauri } from "@tauri-apps/api/core";
 
 export function normalizeOcrMode(value: string): OcrMode {
   return value === "precise" || value === "english" || value === "manga"
@@ -11,6 +12,7 @@ export const OCR_MODE_LABELS: Record<OcrMode, string> = {
   precise: "精确",
   english: "英文增强",
   manga: "漫画增强",
+  native: "原生 CPU（oar-ocr）",
 };
 
 export const OCR_MODE_OPTIONS: Array<{
@@ -55,6 +57,11 @@ export const OCR_MODE_OPTIONS: Array<{
       "日文漫画、竖排气泡、振假名、艺术字体及图片背景上的文字；会按气泡合并并使用日文阅读顺序。",
   },
 ];
+
+export const GAME_OCR_MODE_OPTIONS: typeof OCR_MODE_OPTIONS = isTauri() ? [...OCR_MODE_OPTIONS, {
+  id: "native", title: OCR_MODE_LABELS.native, detectionModel: "PP-OCRv6 small det",
+  recognitionModel: "PP-OCRv6 small rec", description: "在桌面应用使用 CPU 识别游戏图片中的横排和竖排文字。",
+}] : OCR_MODE_OPTIONS;
 
 export function ocrDownloadProgress(download?: OcrModelStatus["download"]) {
   const total = Math.max(0, download?.totalBytes ?? 0);

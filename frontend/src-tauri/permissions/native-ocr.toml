@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-native-game-ocr"
+description = "Recognize game image bytes with the bundled CPU OCR models"
+commands.allow = ["open_native_game_ocr", "recognize_native_game_image"]

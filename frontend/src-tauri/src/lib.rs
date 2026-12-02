@@ -10,6 +10,7 @@ mod training_results;
 mod clipboard;
 mod game_image_zip;
 mod game_image_encode;
+mod native_ocr;
 mod download_files;
 mod local_file_actions;
 mod local_gpu;
@@ -1135,6 +1136,8 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             style_redraw::submit_redraw_workflow,
             begin_game_image_zip,
             encode_game_image_download,
+            native_ocr::open_native_game_ocr,
+            native_ocr::recognize_native_game_image,
             append_game_image_zip,
             finish_game_image_zip,
             cancel_game_image_zip,

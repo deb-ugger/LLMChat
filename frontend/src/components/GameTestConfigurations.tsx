@@ -8,7 +8,7 @@ import { GAME_PROMPT_SCENES, useGamePromptCatalog, type GamePromptScene } from "
 import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfigurations, defaultGameTestConfiguration, listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfigurations,
   type GameTestConfiguration, type GameTestConfigurationPart, type GameTestRole, type GameTestTextOptions, type SavedGameTestConfiguration } from "../gameModelPreset";
 import { UNITY_LANGUAGES } from "../unityTranslation";
-import { OCR_MODE_OPTIONS } from "../ocr/modes";
+import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
@@ -18,7 +18,7 @@ import { SearchableSelect } from "./SearchableSelect";
 
 type Choice<T extends string> = { value: T; label: string };
 const languageChoices = [{ value: "auto", label: "自动检测" }, ...UNITY_LANGUAGES];
-const ocrChoices = OCR_MODE_OPTIONS.map(mode => ({ value: mode.id, label: `${mode.title} · ${mode.recognitionModel}` }));
+const ocrChoices = GAME_OCR_MODE_OPTIONS.map(mode => ({ value: mode.id, label: `${mode.title} · ${mode.recognitionModel}` }));
 const lanes = [1, 2, 3, 4, 6, 8];
 const translationChoices = [{ value: "llm", label: "大模型" }, { value: "engine", label: "翻译引擎" }] as const;
 
@@ -245,7 +245,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
         {refine && <Group title="复筛图片" fieldsClass={refine.method === "local" ? "game-test-refine-fields" : undefined}>
           <Select label="复筛方式" value={refine.method} choices={[{ value: "off", label: "关闭" }, { value: "local", label: "本地 OCR" }, { value: "llm", label: "视觉模型" }]} change={method => updateImages({ refine: { ...refine, method } })} />
           {refine.method === "llm" && <>{roleFields("images", "refine", "复筛模型")}<label>复筛置信度阈值<input type="number" min={0} max={100} value={refine.confidence} onChange={event => updateImages({ refine: { ...refine, confidence: Math.max(0, Math.min(100, Number(event.target.value))) } })} /></label></>}
-          {refine.method === "local" && <><Select label="本地复筛模型" value={refine.mode} choices={ocrChoices.filter(choice => choice.value !== "manga")} change={mode => updateImages({ refine: { ...refine, mode: mode === "manga" ? "precise" : mode } })} />
+          {refine.method === "local" && <><Select label="本地复筛模型" value={refine.mode} choices={ocrChoices.filter(choice => choice.value !== "manga" && choice.value !== "native")} change={mode => updateImages({ refine: { ...refine, mode: mode === "manga" || mode === "native" ? "precise" : mode } })} />
             <Count label="复筛并发" value={refine.concurrency} choices={lanes} change={concurrency => updateImages({ refine: { ...refine, concurrency } })} /></>}
         </Group>}
         <Group title="识字与定位">

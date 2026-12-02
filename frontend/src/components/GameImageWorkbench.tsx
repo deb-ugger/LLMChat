@@ -40,7 +40,7 @@ import { loadLocalModelProfiles, resolveFeatureLlm } from "../modelPresets";
 import { buildUnityTranslateOptions, UNITY_LANGUAGES } from "../unityTranslation";
 import { createUnityEnginePool, normalizeUnityEngines } from "../unityEnginePool";
 import { UnityEngineList } from "./UnityEngineList";
-import { OCR_MODE_OPTIONS } from "../ocr/modes";
+import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
 import type { UnityImage, UnityImageRegion, UnityProgress, UnityProject } from "../unityOffline";
 import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender } from "../gameImageArtifacts";
@@ -891,7 +891,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       summary: refineMethod === "local" ? refineOcr.title : refineMethod === "llm" ? refineModel?.split("/").at(-1) || "请选择视觉模型" : "未启用", state: !complete.filter ? "waiting" : complete.refine ? "done" : "current",
       run: !flowBusy && complete.filter && !complete.refine && refineKey ? () => void refineStep() : undefined,
       clear: !flowBusy && images.some(image => !!image.screening?.refineKey) ? () => void resetImages("refine") : undefined },
-    { id: "recognize", title: "识字与定位", models: [{role:"recognize",id:stageModels.recognize}], summary: stageModels.recognize!==undefined ? "大模型识别" : OCR_MODE_OPTIONS.find(item => item.id === mode)?.title, state: !complete.filter || !complete.refine ? "waiting" : complete.recognize || !selected.length ? "done" : "current",
+    { id: "recognize", title: "识字与定位", models: [{role:"recognize",id:stageModels.recognize}], summary: stageModels.recognize!==undefined ? "大模型识别" : GAME_OCR_MODE_OPTIONS.find(item => item.id === mode)?.title, state: !complete.filter || !complete.refine ? "waiting" : complete.recognize || !selected.length ? "done" : "current",
       run: !flowBusy && complete.filter && complete.refine && !complete.recognize && selected.length ? () => void runStage("recognize") : undefined,
       clear: !flowBusy && imageRecognitionAttempted ? () => void resetImages("recognize") : undefined },
     { id: "translate", title: "翻译图片文字", groupedParameters: true, models: translationKind === "engine" ? [] : [{role:"image",id:translationModel}], summary: translationKind === "engine" ? "翻译引擎" : translationModel.split("/").pop(), state: !recognitionReady ? "waiting" : textDone || reviewReady ? "done" : "current",
@@ -988,7 +988,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       label={step === "render" ? "断行排版模型" : "视觉模型"} value={model} models={models} disabled={configLocked} onChange={setModel} />;
     const ocrMode = step === "recognize" && model === undefined && <label>{configured === "translate" ? "识别模式" : "图片识别"}<select value={mode} disabled={configLocked}
       onChange={event => setMode(event.target.value as OcrMode)}>
-      {OCR_MODE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.title}</option>)}
+      {GAME_OCR_MODE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.title}</option>)}
     </select></label>;
     const setConfidence = (value: number) => setStageModels(previous => ({ ...previous, confidence: String(value) }));
     return {
