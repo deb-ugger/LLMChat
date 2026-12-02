@@ -361,9 +361,9 @@ function RenderedImageGroup({ images, selectedId, onSelect, onMenu }: ImageIndex
   const pages = Math.max(1, Math.ceil(rendered.length / imageListPageSize));
   const current = Math.min(page, pages - 1);
   const start = current * imageListPageSize;
+  if (!rendered.length) return null;
   return <details className="unity-image-result-group" data-output-index open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>已生成译图 · {rendered.length}</span></summary>
-    {open && !rendered.length && <small>当前列表中暂无译图。</small>}
     {open && rendered.slice(start, start + imageListPageSize).map(item => {
       const source = item.renderedHash && item.renderedHash === item.screening?.redrawResultHash ? "AI 风格重绘"
         : item.renderedKind === "imported" ? "导入译图" : item.renderedKind === "generated" ? "排版生成" : "已有译图";
@@ -391,10 +391,13 @@ function ImageRedrawGroup({ images, runningId, selectedId, onSelect, onMenu }: I
   const pages = Math.max(1,Math.ceil(total / imageListPageSize));
   const current = Math.min(page,pages-1);
   const start = current * imageListPageSize;
+  // Queuing images alone does not mean the redraw stage has started.
+  const started = !!runningId || images.some(image => image.screening?.redrawResultHash ||
+    image.screening?.redrawError || image.error?.startsWith("AI 风格重绘失败："));
+  if (!total || !started) return null;
   let offset = 0;
   return <details className="unity-image-result-group" data-output-index open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary><span>AI 风格重绘 · {total}</span>{total > 0 && <small>已完成 {rows["已完成"].length}/{total}</small>}</summary>
-    {open && !total && <small>可右键图片，将它加入 AI 风格重绘队列。</small>}
+    <summary><span>AI 风格重绘 · {total}</span><small>已完成 {rows["已完成"].length}/{total}</small></summary>
     {open && redrawStates.map(state => {
       const items=rows[state];
       const begin=Math.max(0,start-offset), end=start+imageListPageSize-offset;
@@ -825,7 +828,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         const pages = Math.max(1, Math.ceil(items.length / imageListPageSize)), page = Math.min(groupPages[group] || 0, pages - 1);
         const visible = collapsed[group] ? [] : items.slice(page * imageListPageSize, (page + 1) * imageListPageSize);
         const changePage = (next: number) => selectListRow(group, imagePageIndex(items.findIndex(row => row.id === image?.id), next, items.length), false);
-        return (items.length > 0 || removed > 0) && <details key={group} data-image-group={group} className={`unity-image-result-group${groupMenu?.group===group?" is-context-selected":""}`} open={!collapsed[group]} onToggle={event => {
+        return items.length > 0 && <details key={group} data-image-group={group} className={`unity-image-result-group${groupMenu?.group===group?" is-context-selected":""}`} open={!collapsed[group]} onToggle={event => {
           const closed = !event.currentTarget.open;
           setCollapsed(previous => previous[group] === closed ? previous : { ...previous, [group]: closed });
         }}>
