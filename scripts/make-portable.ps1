@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$BackendOnly, [switch]$Distribution)
 
 $ErrorActionPreference = "Stop"
@@ -189,6 +189,7 @@ if (Test-Path -LiteralPath $sidecarNamed -PathType Leaf) {
 
 if (!(Test-Path (Join-Path $training 'torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth'))) { throw '请先运行 scripts/prepare-training.ps1' }
 Copy-BuildTree $training (Join-Path $out 'resources/training')
+Copy-BuildFile (Join-Path $root 'assets/licenses/oar-ocr-LICENSE.txt') (Join-Path $out 'resources/licenses/oar-ocr-LICENSE.txt')
 
 # Also sync font/tool caches dirs (created on first fix-font download)
 New-Item -ItemType Directory -Force -Path (Join-Path $out "resources\bepinex") | Out-Null
