@@ -7,13 +7,23 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
+{
+  const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
+  const left = line("残り34個", 166, 46, 202, 221), right = line("第12章", 316, 46, 353, 175);
+  const heading = line("設定", 55, 3, 150, 30), lower = line("次の頁", 160, 360, 196, 495);
+  const read = rows => mergeUnityOcrLines(rows).map(row => row.text);
+  assert.deepEqual(read([left, lower, right, heading]), ["設定", "第12章", "残り34個", "次の頁"]);
+  assert.deepEqual(read([left, { ...right, y0: 48 }]), ["第12章", "残り34個"]);
+  assert.deepEqual(read([line("12", 40, 50, 60, 105), line("34", 140, 50, 160, 105)]), ["12", "34"]);
+  assert.deepEqual(read([line("閉じる", 180, 50, 280, 80), line("開く", 30, 50, 100, 80)]), ["開く", "閉じる"]);
+}
 const screened = { id: "missed", sourceFile: "source", sourceHash: "hash", selected: false,
   ocrCompleted: false, completed: false, regions: [], screening: { version: 1, sourceHash: "hash",
     state: "no-text", source: "ja", target: "zh-CN", reason: "未检测到文字区域", boxes: 0 } };
