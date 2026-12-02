@@ -1,5 +1,18 @@
-.game-text-entry-quality { flex-basis: 100%; }
-.game-text-entry-quality > button { font-size: .85em; }
+.game-text-entry-quality { display: inline-flex; flex: 0 0 auto; align-items: center; }
+.game-text-entry-quality > .unity-btn {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.game-text-entry-quality > .unity-btn:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.game-text-entry-quality > .unity-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .game-action-confirm.game-text-scene-editor { width: min(800px, 92vw); }
 .game-text-scene-editor .game-confirm-details { max-height: 68vh; overflow: auto; }
 .game-text-scene-editor label { display: block; margin: 10px 0; }

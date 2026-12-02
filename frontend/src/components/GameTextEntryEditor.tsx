@@ -14,7 +14,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const locations = gameEntrySceneLocations(project, entry), scenes = gameEntrySceneTranslations(project, entry, target);
   const issues = outstandingGameSemanticIssues(entry, target, project.glossary), review = currentGameSemanticReview(entry, target);
   const partial = gameTextImportPartial(entry);
-  if (locations.length <= 1 && !issues.length && !review && !partial) return null;
+  if (!opened && locations.length <= 1 && !issues.length && !review && !partial) return null;
   const location = locations[position]?.location;
   const scene = location && scenes.find(value => gameSceneKey(value) === gameSceneKey(location));
   const shown: GameSemanticEntry = scene ? { ...entry, translation: scene.translation, error: scene.error, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown } : { ...entry, sceneContextPending: locations.length > 1 };
@@ -24,7 +24,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
       error: value.translation !== undefined ? "" : shown.error, contextKnown: true, semanticReview: value.semanticReview });
     else onChange(value);
   };
-  return <div className="game-text-entry-quality"><button className="unity-btn" disabled={disabled} onClick={() => setOpened(true)}>{locations.length > 1 ? `${locations.length} 处场景` : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button>
+  return <div className="game-text-entry-quality"><button type="button" className="unity-btn" aria-haspopup="dialog" disabled={disabled} onClick={() => setOpened(true)}>{locations.length > 1 ? `${locations.length} 处场景` : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button>
     {opened && <GameDialog className="game-text-scene-editor" title={`第 ${entry.id} 条 · 场景与复核`} description="核对当前场景的译文。修改立即记入工程，使用页面的保存按钮保存到文件。" onCancel={() => setOpened(false)} details={<>
       {locations.length > 1 && <label>场景<select value={position} onChange={e => setPosition(Number(e.target.value))}>{locations.map(({ location }, index) => <option key={gameSceneKey(location)} value={index}>{gameSceneLabel(location)}</option>)}</select></label>}
       {location && locations.length <= 1 && <small>{gameSceneLabel(location)}</small>}

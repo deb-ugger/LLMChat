@@ -520,6 +520,8 @@
 .game-text-workbench .unity-source-text { line-height:1.4; padding-inline:7px; overflow:auto; scrollbar-gutter:stable; }
 .game-text-workbench .unity-entry-editor textarea { font:inherit; line-height:1.4; scrollbar-gutter:stable; }
 .game-text-workbench .unity-entry-editor:has(.game-dialogue-preview-editor) { position:static; }
+.game-text-workbench :is(.unity-entry-target, .unity-entry-target.has-error, .unity-entry-target.is-error-target) > td,
+.game-text-workbench :is(.unity-entry-target, .unity-entry-target.has-error, .unity-entry-target.is-error-target) textarea { animation: none; }
 .game-dialogue-preview-editor { display:grid; flex:1; min-width:0; gap:3px; }
 .game-dialogue-preview-editor textarea { height:auto; }
 .game-dialogue-preview-tools { display:flex; justify-content:space-between; gap:var(--space-2); color:var(--text-muted); font-size:var(--fs-caption); }
