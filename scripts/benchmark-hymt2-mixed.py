@@ -20,7 +20,33 @@ CACHE = runpy.run_path(str(ROOT / "scripts/benchmark-hymt2-cache.py"))
 COMPARE = runpy.run_path(str(ROOT / "scripts/compare-text-archives.py"))
 WRITE = CACHE["write_json"]
 SAMPLING = {**CACHE["SAMPLING"], "max_tokens": 2048}
-LONG_SOURCE = BASE["LONG"] * 3
+LONG_SEGMENTS = [
+    {"name": "harbor", "anchors": ["HARBOR7319", "HARBOR4826", "HARBOR9507"], "parts": [
+        "夜明け前、港の係員は運搬船の到着予定を確認した。北の桟橋では木箱の積み替えを行うため、漁船は東側の細い水路を通ることになっていた。"
+        "見習いは倉庫から白い旗を持ち出し、船が近づいたら鐘を二回鳴らすよう指示を受けた。潮が高い間は階段の下まで水が届くので、荷物を地面に置いてはいけない。"
+        "荷札に書かれた番号と受領表を照合したところ、一つの箱だけ宛先が違っていた。係員はその箱を別の台に移し、正しい送り先を調べ始めた。",
+        "昼過ぎに船長が現れ、宛先の違う箱には灯台の修理道具が入っていると説明した。係員は送り先の村へ使いを出し、誤配を防ぐため受領表に理由を書き添えた。"
+        "残りの荷物は乾いた布で覆い、雨が降り始める前に屋根のある通路へ運んだ。見習いは最後の台車を押したあと、桟橋に置き忘れた縄を回収した。"
+        "夕方の点検では木箱の数と荷札の向きをもう一度確かめた。受領者の署名が揃うまで倉庫の扉は閉めず、未確認の箱は翌朝の便に混ぜないことにした。"]},
+    {"name": "archive", "anchors": ["ARCHIVE2648", "ARCHIVE5793", "ARCHIVE8162"], "parts": [
+        "図書館の地下室で水漏れが見つかり、司書は古い台帳を上の階へ運ぶ準備をした。床に近い棚の本から先に取り出し、濡れた表紙が隣の本に触れないよう間隔を空けた。"
+        "作業を手伝う学生には紙の札を渡し、元の棚の位置を必ず記録するよう頼んだ。製本の糸が弱くなった台帳は無理に開かず、平らな板に載せて運ぶ必要があった。"
+        "司書は別室の窓を少し開けたが、風で薄いページがめくれないよう衝立の位置も調整した。",
+        "修復担当者は湿った紙を急に暖めると変形すると説明し、暖房の近くに台帳を並べないよう注意した。学生は乾いた紙を挟む作業を手伝い、取り替えた時刻を一覧表に記入した。"
+        "夕方になると閲覧室を片付け、運び出した資料の番号を元の記録と突き合わせた。表紙の読めない一冊には仮の番号を付け、同じ年代の目録から題名を探すことにした。"
+        "翌日の担当者が作業を続けられるよう、未処理の資料と確認済みの資料を別々の机に置き、鍵の保管場所を引き継ぎ帳に残した。"]},
+    {"name": "orchard", "anchors": ["ORCHARD3984", "ORCHARD6271", "ORCHARD1058"], "parts": [
+        "山あいの果樹園では朝の冷え込みが続き、管理人は苗木の根元に敷いた藁の状態を調べていた。南側の斜面は日当たりがよいが、谷から吹く風が強いため支柱の結び目も緩みやすかった。"
+        "助手は畑の端から順に歩き、倒れかけた支柱に赤い布を結んだ。まだ凍っている地面に水を流すと通路が滑りやすくなるので、水路の板は日が高くなるまで外さない約束だった。"
+        "管理人は昨日の作業記録を見ながら、肥料を置く場所と道具を戻す場所を確認した。",
+        "午後には地面が柔らかくなり、二人は印を付けた支柱を立て直した。枝に結ぶ紐はきつく締めすぎず、幹が育つ余裕を残す必要があった。助手は古い紐を袋に集め、鳥が巣の材料に持っていかないよう口を閉じた。"
+        "水路を開く前には落ち葉を取り除き、水が一か所に溜まらないか上流から下流まで見回った。夕方の風が冷たくなったころ、管理人は苗木に覆いを掛けるよう指示した。"
+        "最後に作業人数と貸し出した道具の数を照合し、戻っていない鋏を倉庫の入口で探してから、その日の作業を終えた。"]},
+]
+LONG_SOURCE = "\n\n".join(
+    segment["anchors"][0] + segment["parts"][0] + segment["anchors"][1] +
+    segment["parts"][1] + segment["anchors"][2] for segment in LONG_SEGMENTS)
+MIN_SEGMENT_RATIO = .45
 
 
 def phases():
@@ -39,7 +65,50 @@ def manifest():
             "sampling": SAMPLING, "cachePrompt": True, "cacheRamMiB": 0, "cacheReuse": 0,
             "batchSizes": [512, 2048], "ubatchSize": 512, "phases": samples,
             "totalRequests": 48, "scoredRequests": 24,
+            "longFixture": {"segments": LONG_SEGMENTS, "minIntervalCharRatio": MIN_SEGMENT_RATIO,
+                            "checks": ["each literal anchor once, in source order", "Chinese prose between anchors",
+                                       "per-interval minimum coverage", "no residual Japanese kana"],
+                            "scope": "Synthetic segment coverage; detailed translation accuracy requires review"},
             "inputTokens": "Measured from model response usage and timings during the granted run"}
+
+
+def segment_coverage(text):
+    checks = []
+    for segment in LONG_SEGMENTS:
+        anchors = segment["anchors"]
+        positions = [text.find(anchor) for anchor in anchors]
+        counts = [text.count(anchor) for anchor in anchors]
+        ordered = all(count == 1 for count in counts) and positions == sorted(positions)
+        intervals = []
+        if ordered:
+            for index, original in enumerate(segment["parts"]):
+                translated = text[positions[index] + len(anchors[index]):positions[index + 1]]
+                original_chars = len(re.sub(r"\s", "", original))
+                translated_chars = len(re.sub(r"\s", "", translated))
+                ratio = translated_chars / original_chars
+                chinese = bool(re.search(r"[\u4e00-\u9fff]", translated))
+                japanese = bool(re.search(r"[\u3041-\u3096\u30a1-\u30fa]", translated))
+                intervals.append({"sourceChars": original_chars, "translatedChars": translated_chars,
+                    "ratio": round(ratio, 3), "passed": ratio >= MIN_SEGMENT_RATIO and chinese and not japanese})
+        checks.append({"name": segment["name"], "anchorCounts": dict(zip(anchors, counts)),
+                       "anchorsInOrder": ordered, "intervals": intervals,
+                       "passed": ordered and all(interval["passed"] for interval in intervals)})
+    all_anchors = [anchor for segment in LONG_SEGMENTS for anchor in segment["anchors"]]
+    positions = [text.find(anchor) for anchor in all_anchors]
+    global_order = all(pos >= 0 for pos in positions) and positions == sorted(positions)
+    return {"passed": global_order and all(check["passed"] for check in checks),
+            "segmentsInOrder": global_order, "coveredSegments": sum(check["passed"] for check in checks),
+            "expectedSegments": len(LONG_SEGMENTS), "segments": checks}
+
+
+def long_quality(items, rows):
+    item, = [item for item in items if item["source"] == LONG_SOURCE]
+    calls = sorted((row for row in rows if row["source"] == LONG_SOURCE), key=lambda row: row["started"])
+    raw = calls[-1]["choices"][0]["message"].get("content", "")
+    final_check = segment_coverage(item.get("finalTranslation", ""))
+    raw_check = segment_coverage(raw)
+    return {"passed": item["status"] == "completed" and final_check["passed"] and raw_check["passed"],
+            "queueStatus": item["status"], "finalTranslation": final_check, "rawModelOutput": raw_check}
 
 
 def batch_proof(log_path, batch_size):
@@ -127,12 +196,15 @@ class MixedTrial(CACHE["CacheTrial"]):
                 "cachedPromptTokens": sum(row["timings"]["cache_n"] for row in calls),
             }
         concurrent = overlap_proof(rows, slots, (folder / "llama.log").read_text(encoding="utf-8", errors="replace"))
-        WRITE(folder / "mixed-measurements.json", {"groups": metrics, "overlap": concurrent, "batch": budget})
+        quality = long_quality(items, rows)
+        WRITE(folder / "mixed-quality.json", quality)
+        WRITE(folder / "mixed-measurements.json", {"groups": metrics, "overlap": concurrent, "batch": budget,
+                                                  "segmentQuality": quality})
         if not concurrent["verified"]:
             raise ValueError("No server observation confirms a long and short request active together; see mixed-slots.jsonl")
         if metrics["long"]["evaluatedPromptTokens"] <= 512:
             raise ValueError("The long request did not exceed the smaller logical batch budget")
-        result.update(groups=metrics, serverOverlap=concurrent, batchProof=budget)
+        result.update(groups=metrics, serverOverlap=concurrent, batchProof=budget, segmentQuality=quality)
         return result
 
 
@@ -148,9 +220,11 @@ def compare_runs(out, summaries):
     if wire[0] != wire[1] or len(wire[0]) != 12:
         raise ValueError("The two batch budgets received different initial inference inputs")
     metrics = {size: summary["profiles"]["s2-c2-f16"]["phases"]["mixed"] for size, summary in summaries.items()}
+    comparable = all(result["segmentQuality"]["passed"] and not result["groups"]["short"]["failed"] for result in metrics.values())
     changes = {name: round(100 * (metrics[2048][name] - metrics[512][name]) / metrics[512][name], 2)
-               for name in ("queueSeconds", "passedPerSec", "p95Ms") if metrics[512][name]}
+               for name in ("queueSeconds", "passedPerSec", "p95Ms") if comparable and metrics[512][name]}
     WRITE(out / "mixed-report.json", {"equivalentInitialModelInputs": True, "change2048From512Pct": changes,
+                                      "performanceComparable": comparable,
                                       "measurements": metrics, "summaries": summaries})
 
 
