@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { build } from "esbuild";
 
-// Run without arguments for CPU canvas/replay. --paddle-cpu uses the bundled PP-OCRv6 small weights on WASM.
+// Run without arguments for CPU canvas/replay. --paddle-cpu reads the local portable PP-OCRv6 cache for WASM.
 // --output DIR exports PNG, truth and comparison JSON.
 // --predictions FILE scores actual captures against --truth FILE. Structure: {baseline: {sampleId:
 // {lines: [{text,x0,y0,x1,y1}], requests: [{width,height,pngBytes}], elapsedMs}}, adaptive: {...}}.
@@ -52,13 +52,24 @@ async function exercise(recognizeGameImage, budgetKey, exportImages, paddleCpu) 
   if (paddleCpu) {
     const started = performance.now();
     const { PaddleOCR } = await import("/paddle/index.mjs");
-    const det = "PP-OCRv6_small_det", rec = "PP-OCRv6_small_rec";
-    runner = await PaddleOCR.create({ initialize: true, worker: true,
-      textDetectionModelName: det, textRecognitionModelName: rec,
-      textDetectionModelAsset: { url: new URL("/ocr/" + det + "_onnx_infer.tar", location.href).href },
-      textRecognitionModelAsset: { url: new URL("/ocr/" + rec + "_onnx_infer.tar", location.href).href },
-      textDetMaxSideLimit: 4000, textDetBoxThresh: .3, textRecScoreThresh: 0,
-      ortOptions: { backend: "wasm", wasmPaths: new URL("/ort/", location.href).href, numThreads: 1, simd: true } });
+    const archives = await Promise.all(["detect", "recognize"].map(async role => {
+      const response = await fetch("/paddle/model-bytes/" + role);
+      if (!response.ok) throw Error("Unable to load the local " + role + " model (HTTP " + response.status + ")");
+      const raw = atob(await response.text());
+      const bytes = new Uint8Array(raw.length);
+      for (let index = 0; index < raw.length; index++) bytes[index] = raw.charCodeAt(index);
+      return new Blob([bytes]);
+    }));
+    const urls = archives.map(archive => URL.createObjectURL(archive));
+    try {
+      runner = await PaddleOCR.create({ initialize: true, worker: true,
+        textDetectionModelName: "PP-OCRv6_small_det", textRecognitionModelName: "PP-OCRv6_small_rec",
+        textDetectionModelAsset: { url: urls[0] }, textRecognitionModelAsset: { url: urls[1] },
+        textDetMaxSideLimit: 4000, textDetBoxThresh: .3, textRecScoreThresh: 0,
+        ortOptions: { backend: "wasm", wasmPaths: new URL("/ort/", location.href).href, numThreads: 1, simd: true } });
+    } finally {
+      for (const url of urls) URL.revokeObjectURL(url);
+    }
     initializedMs = Math.round(performance.now() - started);
   }
   const toBlob = canvas => new Promise(resolveBlob => canvas.toBlob(resolveBlob, "image/png"));
@@ -247,6 +258,12 @@ async function cpuReplay() {
   ].find(existsSync);
   assert.ok(browser, "Pass --browser with a Chromium executable");
   const paddleCpu = Boolean(values["paddle-cpu"]);
+  const portableOcr = new URL("../../dist-portable/resources/web-assets/ocr/", import.meta.url);
+  const modelBytes = paddleCpu ? new Map(await Promise.all([["detect", "det"], ["recognize", "rec"]].map(async ([role, suffix]) => {
+    const file = new URL("PP-OCRv6_small_" + suffix + "_onnx_infer.tar", portableOcr);
+    const bytes = await readFile(file);
+    return ["/paddle/model-bytes/" + role, bytes.toString("base64")];
+  }))) : new Map();
   const bundle = await build({
     stdin: { contents: "import { recognizeGameImage } from './gameImageModel'; import { GAME_OCR_BUDGET_KEY } from './gameImageRecognitionInput';\n" +
       "(" + exercise.toString() + ")(recognizeGameImage, GAME_OCR_BUDGET_KEY," + Boolean(values.output) + "," + paddleCpu +
@@ -262,17 +279,16 @@ async function cpuReplay() {
       }));
     } }],
   });
-  const directory = await mkdtemp(join(tmpdir(), "llmchat-game-ocr-budget-"));
   const result = Promise.withResolvers();
   const paddleAssets = {
     paddle: new URL("../node_modules/@paddleocr/paddleocr-js/dist/", import.meta.url),
-    ocr: new URL("../public/ocr/", import.meta.url),
     ort: new URL("../public/ort/", import.meta.url),
   };
   const paddleModule = paddleCpu ? (await build({
     entryPoints: [fileURLToPath(new URL("index.mjs", paddleAssets.paddle))], bundle: true, write: false,
     platform: "browser", format: "esm", external: ["fs", "path"],
   })).outputFiles[0].text : undefined;
+  const directory = await mkdtemp(join(tmpdir(), "llmchat-game-ocr-budget-"));
   const server = createServer(async (request, reply) => {
     if (request.method === "GET" && request.url === "/") {
       reply.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -283,6 +299,9 @@ async function cpuReplay() {
     } else if (paddleModule && request.method === "GET" && request.url === "/paddle/index.mjs") {
       reply.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       reply.end(paddleModule);
+    } else if (request.method === "GET" && modelBytes.has(request.url)) {
+      reply.writeHead(200, { "Content-Type": "text/plain; charset=us-ascii", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      reply.end(modelBytes.get(request.url));
     } else if (request.method === "POST" && request.url === "/results") {
       try {
         const chunks = [];
@@ -299,13 +318,12 @@ async function cpuReplay() {
       } catch (error) { result.reject(error); }
       reply.writeHead(204).end();
     } else {
-      const asset = paddleCpu && request.method === "GET" && request.url.match(/^\/(paddle|ocr|ort)\/((?:assets\/)?[\w.-]+\.(?:js|mjs|wasm|tar))$/u);
+      const asset = paddleCpu && request.method === "GET" && request.url.match(/^\/(paddle|ort)\/((?:assets\/)?[\w.-]+\.(?:js|mjs|wasm))$/u);
       if (!asset) { reply.writeHead(404).end(); return; }
       const file = new URL(asset[2], paddleAssets[asset[1]]);
       if (!existsSync(file)) { reply.writeHead(404).end(); return; }
       const bytes = await readFile(file);
-      const contentType = /m?js$/u.test(asset[2]) ? "application/javascript" :
-        asset[2].endsWith(".wasm") ? "application/wasm" : "application/x-tar";
+      const contentType = asset[2].endsWith(".wasm") ? "application/wasm" : "application/javascript";
       reply.writeHead(200, { "Content-Length": bytes.length, "Content-Type": contentType });
       reply.end(bytes);
     }
