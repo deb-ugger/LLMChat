@@ -52,3 +52,20 @@ Jasna 首次在重置用户环境的隔离实例中要求授权。保留登录�
 - [真实 WinHTTP 合成服务](../backend/tests/http/transport/run.mjs)、[蒙版局部复用](../scripts/game-mosaic-region-reuse-check.py) 和 [排版压力测试](../scripts/image-layout-stress.py)
 
 原始结果位于该机工作区的 `tmp/formal-e2e-20261202/`。可分别查看 `gpu-benchmark/run-04/summary.json`、`gpu-benchmark/integrated-ab-ba-20261203/acceptance.json`、`native-ocr/desktop-results.json`、`vlm-budget-desktop-kGIxRr/report.json` 和 `quality-check/reference-results.json`。盲评表保留空白，研究参考译文由本轮测试作者编写，没有计入人工盲评票数。
+
+## 12 月 3 日续测
+
+主会话统一分配构建和显卡时段。其他会话并行做资料检索、源码修复与轻量回归。测试队列在同一正式便携程序的独立合成工程中执行，模型逐个加载，记录显卡、进程和占用。新正式包于北京时间 02:33 更新完成，构建、打包和校验约 92.5 秒，另外等待协作锁 235.7 秒。此前设置和工程数据保留，训练脚本副本未重新出现在 Git 改动中。
+
+| 验证项目 | 实测及参数选择 |
+| --- | --- |
+| Hy‑MT2 提示缓存 | 24 条原文、开关各两种顺序、固定双槽 FP16 KV／每槽 8192、贪心采样，正式队列 96/96 通过。缓存四段合计 9.78 秒，关闭四段 19.04 秒。开启组命中 81.29%–97.63%，关闭组为 0。48 对中 46 对完全相同，两对差异均为同一句是否写出主语。保留现有缓存默认。 |
+| Hy‑MT2 与 Hy‑MT3 | 已更新正式后端的 10 组合成请求均验证了原文背景路由。真实模型同一组正文和工程背景探针各 13/13 通过，标准模型 ID，均保留动态点数变量。服务报告预填充加生成时间为 10.68 秒和 4.71 秒。1.8B 在点数词序、一次性挡击等句子仍有较生硬措辞，保留 Hy‑MT2 7B Q4／并发 2 为通用默认，Hy‑MT3 1.8B Q4 可作速度对照。 |
+| HunyuanOCR‑1.5 | 用本机 llama.cpp b12921、Q8 文本权重、FP16 视觉投影、单槽测试。旧版正式队列的六图格式桥接对照，Hunyuan 14/14，Qwen3‑VL 4B 7/14，两张无字图均正确。更新后通过产品自身协议，13/13 图片归档，按原文匹配且框 IoU≥0.5 得 17/20，单轮 11.67 秒。旧版同 13 图 Qwen 的原始、自适应预算按相同规则重算分别为 9/20、15/20。完整 13 图对照的各模式均有一张图标条误报。Hunyuan 预测均保留未评分，人工确认后才纳入翻译。保留通用自动 OCR 默认。 |
+| 独立生成和应用 | 新正式包通过单步文本生成的检查、运行、中止、恢复、失败归档与幂等请求。独立生成和应用图片成品包实际各调用一次，重新打开后能用两个原任务 ID 查询归档，包清单、备份和写回文件哈希一致。复用了合成工程已验收的译图，推理请求数为零。 |
+
+Hunyuan 使用专用 `box` 与 `text` 协议。格式桥接实验中的占位置信度仅用于旧版对照，正式版保存为未评分。六图两模型耗时受模型加载和后端差异影响，13 图性能也只适用于该次运行。相关实现和配置见[本机 HunyuanOCR 适配](hunyuan-ocr.md)。[HunyuanOCR 项目](https://github.com/Tencent-Hunyuan/HunyuanOCR) · [技术报告](https://arxiv.org/abs/2607.04884)
+
+长短混跑首次使用同一段重复三次的长输入。`-b 512` 只保留了一段，程序格式检查仍通过，因此首轮耗时不参与排名。改用三段独立正文和九个保留锚点后，`-b 512`、`-b 2048` 均验证了请求重叠、12/12 通过、原始与归档译文的段落覆盖，显卡遥测无外部争抢。固定 `-ub 512`，整批分别 17.875、17.780 秒，短请求 P95 分别 890、813 毫秒。单轮整体差异约 0.5%，保持原批量默认。
+
+这次续测的原始结果位于工作区的 `tmp/optimization-20261203/hunyuanocr/native-formal-all/results.json`、`tmp/formal-e2e-20261202/gpu-benchmark/cache-pair-run-01/paired-report.json`、`tmp/formal-e2e-20261202/gpu-benchmark/mixed-run-03/mixed-report.json`、`tmp/formal-e2e-20261202/text-research-20261203/formal-model-pair-01/comparison.json`、`tmp/formal-deployment-e2e-v1Ojro/formal-deployment-results.json`。
