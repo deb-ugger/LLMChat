@@ -3,14 +3,22 @@ import { invoke } from "@tauri-apps/api/core";
 import type { JasnaImageComparison } from "./jasnaImageComparisons";
 
 export type JasnaRegionPixels = { width:number; height:number; meanAbs:number; changedFrac:number; changed:boolean };
-export type JasnaPixelComparison = { regions:JasnaRegionPixels[]; wholeMean:number };
+type ReferenceError = { samples:number; input:number|null; output:number|null };
+export type JasnaReferenceComparison = {
+  maskedPixels:number; outsidePixels:number; outsideChangedPixels:number;
+  maskedRgb:ReferenceError; interiorGradient:ReferenceError; boundaryGradient:ReferenceError;
+};
+export type JasnaPixelComparison = { regions:JasnaRegionPixels[]; wholeMean:number; reference?:JasnaReferenceComparison };
 export type JasnaPixelOutcome = { id:string; comparison?:JasnaPixelComparison; error?:string };
-export type JasnaPixelRequest = { id:string; source:string; output:string; boxes:readonly (readonly number[])[] };
+export type JasnaPixelRequest = { id:string; source:string; output:string; boxes:readonly (readonly number[])[]; reference?:string };
+
+export const compareJasnaPixels = (requests:JasnaPixelRequest[]) =>
+  invoke<JasnaPixelOutcome[]>("compare_jasna_regions",{requests});
 
 // Scope the cache to one open result window. Only immutable numeric results are
 // retained; revisiting a picture neither rereads nor decodes its files.
 export function createJasnaRegionComparator(
-  compare=(requests:JasnaPixelRequest[])=>invoke<JasnaPixelOutcome[]>("compare_jasna_regions",{requests}),
+  compare=compareJasnaPixels,
 ) {
   const cache=new Map<string,Promise<JasnaPixelOutcome[]>>();
   return (image:JasnaImageComparison) => {

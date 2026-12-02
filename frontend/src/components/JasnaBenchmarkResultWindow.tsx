@@ -1,5 +1,6 @@
 import { ImageListPagination, ImageListSearch, ImageListToolbar } from "./ImageListToolbar";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import type { GameBenchmarkReviewSetup } from "../gameAuxWindows";
 import type { BenchmarkConfig } from "../gameTextBenchmark";
@@ -8,7 +9,7 @@ import { jasnaRepairSummary } from "../jasna";
 import { readImageBenchmarkDetails, type ImageBenchmarkInput } from "../benchmark/imageBenchmarkHistory";
 import { buildJasnaImageComparisons, type JasnaComparisonArchive, type JasnaComparisonResult } from "../benchmark/jasnaImageComparisons";
 import { latestJasnaRuns } from "../benchmark/jasnaRunHistory";
-import { createJasnaRegionComparator, type JasnaPixelOutcome } from "../benchmark/jasnaRegionPixels";
+import { compareJasnaPixels, createJasnaRegionComparator, type JasnaPixelOutcome, type JasnaPixelRequest, type JasnaReferenceComparison } from "../benchmark/jasnaRegionPixels";
 import { readFileBytes } from "../localDocFile";
 import { useDatasetListSplit } from "../hooks/useDatasetListSplit";
 import { ImageBrowser } from "./ImageBrowser";
@@ -25,6 +26,39 @@ import "./jasnaBenchmarkFields.css";
 import "../styles/jasna.css";
 
 const nameOf=(path:string)=>path.split(/[/\\]/).at(-1)||path;
+
+function ReferenceComparison(request:JasnaPixelRequest) {
+  const [measurement,setMeasurement]=useState<{name:string;values:JasnaReferenceComparison}>();
+  const [busy,setBusy]=useState(false);
+  async function selectReference() {
+    setBusy(true);
+    try {
+      const path=await openDialog({title:"选择与输入像素对齐的干净参考图",multiple:false,
+        filters:[{name:"图片",extensions:["png","jpg","jpeg","webp","bmp"]}]});
+      if(typeof path!=="string")return;
+      setMeasurement(undefined);
+      const [outcome]=await compareJasnaPixels([{...request,reference:path}]);
+      const values=outcome?.comparison?.reference;
+      if(!values)throw Error(outcome?.error||"没有返回参考图对照结果");
+      setMeasurement({name:nameOf(path),values});
+    } catch(error) { showAppNotice(String(error),"error"); }
+    finally { setBusy(false); }
+  }
+  const values=measurement?.values;
+  return <details className="jasna-comparison-metrics-note"><summary>干净参考图对照</summary>
+    <p>选择同一画面、尺寸相同且像素对齐的未打码图。</p>
+    <button type="button" className="unity-btn" disabled={busy} onClick={()=>void selectReference()}>
+      {busy?"正在对照…":measurement?"更换参考图":"选择参考图"}</button>
+    {measurement&&values&&<><p>{measurement.name} · 蒙版合计 {values.maskedPixels} 像素 · 框外相对输入改动 {values.outsideChangedPixels} / {values.outsidePixels} 像素</p>
+      <table className="jasna-region-table" aria-label="相对干净参考的误差">
+        <thead><tr><th scope="col">RGB 平均绝对误差</th><th scope="col">样本数</th><th scope="col">输入</th><th scope="col">修复后</th></tr></thead>
+        <tbody>{([["蒙版内像素",values.maskedRgb],["蒙版内相邻梯度",values.interiorGradient],["跨蒙版边界梯度",values.boundaryGradient]] as const)
+          .map(([label,pair])=><tr key={label}><th scope="row">{label}</th><td>{pair.samples}</td>
+            <td>{pair.input?.toFixed(3)??"—"}</td><td>{pair.output?.toFixed(3)??"—"}</td></tr>)}</tbody>
+      </table>
+      <p className="hint">误差越小越接近参考。梯度按水平、垂直相邻像素的 RGB 差计算，所有指标忽略透明度。</p></>}
+  </details>;
+}
 
 function ComparisonPicture({title,path,sample,error,metadata,status,detection,showMasks,original=false,pixels,onParameters,onRevealMasks}:{
   title:string;path?:string;sample:ImageBenchmarkInput;error?:string;metadata?:string;status?:string;detection?:string;showMasks:boolean;original?:boolean;pixels?:JasnaPixelOutcome;onParameters?:()=>void;onRevealMasks:()=>void;
@@ -232,6 +266,9 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
           {(variant||phaseSummary)&&<p className="hint jasna-comparison-outcome-foot">{[variant?"框外改动 "+variant.outsideChangedPixels+" 像素（包含融合过渡带）":"",phaseSummary].filter(Boolean).join(" · ")}</p>}
           {repair&&!variant&&<p className="hint">本条记录没有逐框表。像素变化不代表修复完成。</p>}
           {repair&&<details className="jasna-comparison-metrics-note"><summary>指标含义</summary><p>meanAbs 按全部 RGB 差值计算；changedFrac 是任一通道差值大于 8 的像素比例，细微变化仍计入 meanAbs。像素变化不代表修复完成。</p></details>}
+          {active?.source&&configuration.path&&!isDetectionPreview(configuration.outcome)&&!!(configuration.sample??active.sample).boxes?.length&&
+            <ReferenceComparison key={JSON.stringify([active.id,configuration.id])} id={configuration.id} source={active.source}
+              output={configuration.path} boxes={(configuration.sample??active.sample).boxes!}/>}
         </section>
         <div className="jasna-comparison-configuration-split" role="separator" aria-label="历史配置"><span>历史配置</span></div>
         <section className="jasna-comparison-history" aria-label="历史配置">

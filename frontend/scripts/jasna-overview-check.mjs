@@ -71,6 +71,13 @@ import React from'react';import{createRoot}from'react-dom/client';import{JasnaBe
 window.exports=[];HTMLAnchorElement.prototype.click=function(){window.exports.push(fetch(this.href).then(response=>response.text()));};
 const archives=window.fixture;window.details=Object.fromEntries(archives.map(item=>[item.run.performance.taskId,item.details]));
 window.imageReads=[];window.failedPreviewPaths=[];window.nativeInvoke=async(command,args)=>{
+  if(command==='plugin:dialog|open')return window.referencePath;
+  if(command==='compare_jasna_regions'&&args.requests[0]?.reference){
+    window.referenceRequest=args.requests[0];
+    const pair={samples:12,input:4.6,output:6.5};
+    return [{id:args.requests[0].id,comparison:{regions:[],reference:{maskedPixels:12,outsidePixels:60,outsideChangedPixels:2,
+      maskedRgb:pair,interiorGradient:pair,boundaryGradient:{samples:0,input:null,output:null}}}}];
+  }
   if(command==='plugin:dialog|save'){window.saveRequests=(window.saveRequests||0)+1;return window.savePath;}
   if(command==='write_file_bytes'){(window.nativeWrites??=[]).push(args);return;}
   if(command==='read_file_bytes'){window.imageReads.push(args.path);if(window.delayedPreviewPath===args.path)await new Promise(resolve=>window.releasePreview=resolve);if(window.failedPreviewPaths.includes(args.path))throw Error('模拟图片读取失败');return args.path.startsWith('E:/source/')?window.originalPng:window.png;}
@@ -164,6 +171,16 @@ try {
   assert.equal(await overviewBack.innerText(),'','overview return uses an icon');
   assert.equal(await overviewBack.evaluate(element=>getComputedStyle(element).borderTopWidth),'0px');
   await page.getByRole('button',{name:'配置',exact:true}).click();
+  await page.getByText("干净参考图对照",{exact:true}).click();
+  await page.getByRole("button",{name:"选择参考图"}).click();
+  assert.equal(await page.evaluate(()=>window.referenceRequest),undefined);
+  await page.evaluate(()=>window.referencePath="E:/clean/cabin.png");
+  await page.getByRole("button",{name:"选择参考图"}).click();
+  const referenceTable=page.getByRole("table",{name:"相对干净参考的误差"});
+  await referenceTable.waitFor();
+  assert.match(await referenceTable.innerText(),/4\.600\s+6\.500/);
+  assert.match(await referenceTable.innerText(),/跨蒙版边界梯度\s+0\s+—\s+—/);
+  assert.match(await page.evaluate(()=>window.referenceRequest.source),/^E:\/source\//);
   const comparisonBack=page.getByRole('button',{name:'返回对照',exact:true});
   assert.equal(await comparisonBack.innerText(),'返回对照','comparison return pairs its icon with an explicit destination');
   assert.equal(await comparisonBack.evaluate(element=>getComputedStyle(element).borderTopWidth),'1px');

@@ -7,6 +7,8 @@ import {build} from "esbuild";
 
 // Reuse compiled Rust dependencies, without building or replacing the app.
 // Optional: node frontend/scripts/jasna-region-pixels-check.mjs <queue-directory>
+// A JSON array of native requests can include a pixel-aligned clean image in "reference".
+// node frontend/scripts/jasna-region-pixels-check.mjs --requests <json-file>
 const repo=fileURLToPath(new URL("../../",import.meta.url)),root=path.join(repo,"tmp/jasna-region-pixels");
 fs.mkdirSync(root,{recursive:true});
 const bundled=await build({stdin:{resolveDir:path.join(repo,"frontend/src"),loader:"tsx",contents:
@@ -45,7 +47,8 @@ const serdeLib=libs.filter(file=>/^libserde-[a-f0-9]+\.rlib$/.test(file))
 assert.ok(serdeLib,"serde and serde_json use the same dependency fingerprint");
 const source=path.join(repo,"frontend/src-tauri/src/jasna_pixels.rs").replaceAll("\\","/");
 const harness=path.join(root,"native.rs"),native=path.join(root,"native.exe"),raw=path.join(root,"native-results.json");
-const queue=process.argv[2]&&path.resolve(process.argv[2]);
+const requestFile=process.argv[2]==="--requests"?path.resolve(process.argv[3]):undefined;
+const queue=!requestFile&&process.argv[2]&&path.resolve(process.argv[2]);
 let runs=[];
 if(queue) {
   runs=fs.readdirSync(queue,{withFileTypes:true}).filter(entry=>entry.isDirectory())
@@ -53,7 +56,7 @@ if(queue) {
     .map(file=>JSON.parse(fs.readFileSync(file,"utf8").replace(/^\uFEFF/,""))).sort((a,b)=>a.startedAt.localeCompare(b.startedAt));
   assert.ok(runs.length,"指定队列有运行记录");
 }
-const requests=runs.flatMap((run,config)=>run.images.map((image,index)=>({
+const requests=requestFile?JSON.parse(fs.readFileSync(requestFile,"utf8")):runs.flatMap((run,config)=>run.images.map((image,index)=>({
   id:config+":"+index,source:image.path,output:run.results[image.id]?.path??"",boxes:image.regions,
 })));
 const requestPath=path.join(root,"requests.json");fs.writeFileSync(requestPath,JSON.stringify(requests));
@@ -69,8 +72,8 @@ fs.writeFileSync(harness,`#[path=${literal(source)}] mod jasna_pixels;
   image::RgbImage::from_pixel(2,2,image::Rgb([80,90,100])).save(&result).unwrap();
   assert_ne!(std::fs::read(&original).unwrap(),std::fs::read(&result).unwrap());
   let outcomes=jasna_pixels::compare_batch(&[
-    jasna_pixels::PixelRequest{id:"same".into(),source:original.display().to_string(),output:result.display().to_string(),boxes:vec![[0,0,2,2]]},
-    jasna_pixels::PixelRequest{id:"missing".into(),source:original.display().to_string(),output:root.join("missing.png").display().to_string(),boxes:vec![[0,0,2,2]]}]);
+    jasna_pixels::PixelRequest{id:"same".into(),source:original.display().to_string(),output:result.display().to_string(),boxes:vec![[0,0,2,2]],reference:None},
+    jasna_pixels::PixelRequest{id:"missing".into(),source:original.display().to_string(),output:root.join("missing.png").display().to_string(),boxes:vec![[0,0,2,2]],reference:None}]);
   assert_eq!(outcomes[0].comparison.as_ref().unwrap().regions[0].mean_abs,0.0);
   assert!(!outcomes[0].comparison.as_ref().unwrap().regions[0].changed);
   assert!(outcomes[1].error.is_some());
@@ -84,6 +87,14 @@ run("rustc",["--edition=2021","--test",harness,"-L","dependency="+deps,
   "--extern","serde_json="+path.join(deps,jsonLib),"-o",native]);
 run(native,[]);
 const outcomes=JSON.parse(fs.readFileSync(raw,"utf8"));
+if(requestFile) {
+  assert.ok(outcomes.length>0,"请求清单为空");
+  for(const [index,outcome] of outcomes.entries()) {
+    assert.ok(outcome.comparison,outcome.error);
+    if(requests[index].reference)assert.ok(outcome.comparison.reference,"没有参考图对照结果");
+  }
+  console.log("逐图参考对照："+raw);
+}
 if(runs.length) {
   const details=[],errors=[];
   for(const outcome of outcomes) {
