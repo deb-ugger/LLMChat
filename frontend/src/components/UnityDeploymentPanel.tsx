@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { benchmarkBlockingReason, useBenchmarkRunning } from "../benchmark/benchmarkRunner";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { countMissingGlyphEntries, type UnityEntry, type UnityFontPlan, type UnityPatch } from "../unityOffline";
@@ -621,7 +622,7 @@ export function DeploymentCanvas({ model, actions, percent, running, onFocusStep
           const targetHandle = active ? linkPoint(from, to, .84) : to;
           return <g key={key} className={`dpl-edge${active ? " is-selected" : ""}${!enabled(edge.from) || !enabled(edge.to) ? " is-skipped" : ""}${wire?.drag.replace && key === edgeKey(wire.drag.replace) ? " is-reconnecting" : ""}`}>
             <path className="dpl-edge-hit" d={path} tabIndex={0} role="button" aria-pressed={active} data-flow-edge={key}
-              aria-label={`${deploymentStepLabels[edge.from]} → ${deploymentStepLabels[edge.to]}`}
+ aria-label={`${deploymentStepLabels[edge.from]} → ${deploymentStepLabels[edge.to]}`}
               onClick={event => { event.currentTarget.focus({ preventScroll: true }); setSelected(key); }}
               onFocus={() => setSelected(key)}
               onContextMenu={event => { event.preventDefault(); openMenu({ kind: "edge", edge }, event.clientX, event.clientY); }}
@@ -677,7 +678,7 @@ export function DeploymentCanvas({ model, actions, percent, running, onFocusStep
       </strong>
       <span>{selected ? "拖动选中连线的端点以重连，按 Delete 删除" : "从输出拖到输入建立依赖 · 滚轮缩放 · 拖动空白处平移"}</span>
     </div>
-    {menu && <div className="dpl-menu" ref={menuRef} role="menu" style={{ left: menu.at.x, top: menu.at.y }}
+    {menu && <ContextMenu className="dpl-menu" ref={menuRef} style={{ left: menu.at.x, top: menu.at.y }}
       aria-label={menuStep ? deploymentStepLabels[menuStep] : "依赖连线"}>
       {menu.kind === "edge" ? <>
         <strong>{deploymentStepLabels[menu.edge.from]} → {deploymentStepLabels[menu.edge.to]}</strong>
@@ -689,7 +690,7 @@ export function DeploymentCanvas({ model, actions, percent, running, onFocusStep
           {enabled(menu.step) ? "关闭该阶段" : "启用该阶段"}
         </button>}
       </>}
-    </div>}
+    </ContextMenu>}
   </div>
   {run?.steps.map(step => {
     const candidates: (keyof DeploymentMetrics)[] = step === "scan" ? ["scan", "scanImages"]

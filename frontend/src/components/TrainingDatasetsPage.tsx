@@ -1,3 +1,4 @@
+import { ImageListPagination, ImageListSearch, ImageListToolbar, ImageSelectionCount } from "./ImageListToolbar";
 import { ImageBrowser, ImageListViewToggle, useImageListLayout } from "./ImageBrowser";
 import { SaveImageMenuItem } from "./ImageContextMenu";
 import { TrainingView } from "./TrainingView";
@@ -12,7 +13,8 @@ import { copyTrainingDataset, datasetManifestIn, datasetPurposeLabels, datasetPu
   rememberDataset, renameTrainingDataset, removeTrainingDataset, saveDatasetLabels, saveDatasetMasks, removeDatasetImage, emptyDatasetFilters, matchesDatasetFilters, writeTrainingDatasetFile, type DatasetPurpose,
   type DatasetPart, type DatasetReference, type DatasetVerdict, type DatasetWriter, type TrainingDataset } from "../benchmark/trainingDatasets";
 import { api } from "../api";
-import { getFixedMenuPoint, positionWindowPopover } from "../viewportLayout";
+import { positionWindowPopover } from "../viewportLayout";
+import { ContextMenu, contextMenuPoint } from "./ContextMenu";
 import { GameDialog } from "./GameActionConfirm";
 import { showAppNotice } from "./AppNotice";
 import { copyText } from "../clipboard";
@@ -95,7 +97,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   const keyboardFocus = useRef<"list" | "canvas" | undefined>(undefined);
   const [preview, setPreview] = useState<AnnotatedImage>();
   const [listOpen, setListOpen] = useState(false);
-  const imageMenu = useRef<HTMLDivElement>(null);
+  const [imagePoint, setImagePoint] = useState<ReturnType<typeof contextMenuPoint>>();
   const [menuImage, setMenuImage] = useState<AnnotatedImage>();
   const [deleting, setDeleting] = useState<AnnotatedImage>();
   const [layout, setLayout] = useImageListLayout(layoutKey);
@@ -112,7 +114,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   const desktop = isTauri();
   const writer: DatasetWriter = writeTrainingDatasetFile;
   const datasetPicker = useRef<HTMLDivElement>(null), batchMenu = useRef<HTMLDivElement>(null);
-  const datasetMenu = useRef<HTMLDivElement>(null);
+  const [datasetPoint, setDatasetPoint] = useState<ReturnType<typeof contextMenuPoint>>();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [maskCounts, setMaskCounts] = useState<Record<string, number | null>>({});
   const requestedCounts = useRef(new Set<string>());
@@ -140,8 +142,6 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   const visible = images.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const focused = focusedId ? images.find(image => image.id === focusedId) : undefined;
   const focusedGalleryIndex = focused ? images.indexOf(focused) + 1 : 0;
-  const [pageJump, setPageJump] = useState("1");
-  useEffect(() => { setPageJump(String(currentPage + 1)); }, [currentPage]);
   const scenes = [...new Set(dataset?.data.images.map(image => image.scene).filter((value): value is string => !!value))];
   const hasAdoption = dataset?.data.images.some(image => typeof image.adopted === "boolean");
   const conditionCount = Number(!!(conditions.widthMin || conditions.widthMax)) + Number(!!(conditions.heightMin || conditions.heightMax)) +
@@ -379,15 +379,6 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     setFocusedId(image.id);
   }
 
-  function jumpToPage(value: string) {
-    if (blocked || !images.length) return;
-    const parsed = Number.parseInt(value.trim(), 10);
-    if (!Number.isFinite(parsed)) { setPageJump(String(currentPage + 1)); return; }
-    const target = Math.max(1, Math.min(pages, parsed));
-    setPageJump(String(target));
-    if (target !== currentPage + 1) navigateImage((target - 1) * pageSize, "list");
-  }
-
   function annotateParts(reference: DatasetReference) {
     run("正在打开部位标注…", async () => {
       await maskWrites.current;
@@ -463,28 +454,20 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
   }, [view, blocked, focused, preview, renaming, deleting, deletingDataset, images, visible.length, layout, currentPage, pageSize, pages]);
 
   function openDatasetOpsMenu(event: ReactMouseEvent<HTMLElement>, reference?: DatasetReference) {
-    if (blocked || !datasetMenu.current) return;
+    if (blocked) return;
+    event.preventDefault(); event.stopPropagation();
     setMenuReference(reference ?? dataset?.reference);
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const pointer = event.clientX !== 0 || event.clientY !== 0;
-  const { x, y } = getFixedMenuPoint(pointer ? event.clientX : bounds.left, pointer ? event.clientY : bounds.bottom, 220, 320);
-    datasetMenu.current.style.left = x + "px";
-    datasetMenu.current.style.top = y + "px";
-    datasetMenu.current.showPopover();
-    datasetMenu.current.querySelector("button")?.focus({ preventScroll: true });
+    setDatasetPoint(contextMenuPoint(event));
   }
-
   function openImageMenu(event: ReactMouseEvent<HTMLElement>, image: AnnotatedImage) {
     event.preventDefault(); event.stopPropagation();
-    if (blocked || !imageMenu.current) return;
+    if (blocked) return;
     setMenuImage(image); setFocusedId(image.id);
     setSelectedIds(previous => previous.has(image.id) ? previous : new Set([image.id]));
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const point = getFixedMenuPoint(event.clientX || bounds.left, event.clientY || bounds.top, 190, 190);
-    imageMenu.current.style.left = point.x + "px"; imageMenu.current.style.top = point.y + "px";
-    imageMenu.current.showPopover();
-    imageMenu.current.querySelector("button")?.focus({ preventScroll: true });
+    setImagePoint(contextMenuPoint(event));
   }
+  const closeDatasetMenu = () => setDatasetPoint(undefined);
+  const closeImageMenu = () => setImagePoint(undefined);
 
   const headerChrome = headerTools ? createPortal(<div className="training-dataset-header-tools">
     <div className="game-benchmark-tabs" role="tablist" aria-label="训练与数据集">
@@ -500,26 +483,26 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
     {headerChrome}
     {busy && !focused && <p className="training-dataset-busy" role="status">{busy}</p>}
     {error && !renaming && <p className="training-dataset-error" role="alert">{error}</p>}
-    <div ref={datasetMenu} id={id + "-dataset-ops"} popover="auto" className="unity-gallery-menu training-dataset-ops-menu" role="menu"
-      aria-label="数据集操作" style={{ inset: "auto", margin: 0 }}>
+    {datasetPoint && <ContextMenu point={datasetPoint} id={id + "-dataset-ops"} className="training-dataset-ops-menu"
+      aria-label="数据集操作" onDismiss={closeDatasetMenu}>
       <p className="training-dataset-ops-label" role="presentation">导入数据集</p>
       <button type="button" role="menuitem" disabled={!desktop || blocked} onClick={() => {
-        datasetMenu.current?.hidePopover();
+        closeDatasetMenu();
         importInput.current?.click();
       }}>从图片集导入</button>
       {menuReference && <>
         <hr className="training-dataset-ops-divider" />
         <p className="training-dataset-ops-label" role="presentation" title={menuReference.title}>修改数据集</p>
         <button type="button" role="menuitem" onClick={() => {
-          datasetMenu.current?.hidePopover();
+          closeDatasetMenu();
           void api.revealPath(menuReference.path).catch(error => showAppNotice(String(error), "error"));
         }}>打开所在文件夹</button>
         <button type="button" role="menuitem" disabled={!!busy} onClick={() => {
-          datasetMenu.current?.hidePopover();
+          closeDatasetMenu();
           setError(""); setRenameTitle(menuReference.title); setRenaming(menuReference);
         }}>重命名</button>
         <button type="button" role="menuitem" disabled={!!busy} onClick={() => {
-          datasetMenu.current?.hidePopover(); setDeletingDataset(menuReference);
+          closeDatasetMenu(); setDeletingDataset(menuReference);
         }}>删除数据集</button>
       </>}
       {dataset && menuReference?.path === dataset.reference.path && <>
@@ -527,12 +510,12 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
         <p className="training-dataset-ops-label" role="presentation">新建数据集</p>
         <button type="button" role="menuitem" disabled={!desktop || blocked}
           data-tooltip="共用图片，单独保存标注；要求位于同一磁盘分区。直接修改图片内容会影响共用副本。"
-          onClick={() => { datasetMenu.current?.hidePopover(); duplicate(true); }}>以索引方式新建</button>
+          onClick={() => { closeDatasetMenu(); duplicate(true); }}>以索引方式新建</button>
         <button type="button" role="menuitem" disabled={!desktop || blocked}
           data-tooltip="完整拷贝图片和标注，适合跨盘或需要独立修改图片的情况"
-          onClick={() => { datasetMenu.current?.hidePopover(); duplicate(false); }}>以完全拷贝方式新建</button>
+          onClick={() => { closeDatasetMenu(); duplicate(false); }}>以完全拷贝方式新建</button>
       </>}
-    </div>
+    </ContextMenu>}
     {deletingDataset && <GameDialog title="删除数据集" description={deletingDataset.workId
       ? `将「${deletingDataset.title}」的工作副本图片和标注移入系统回收站，并从列表移除。共用图片的其他副本仍可使用。`
       : `将「${deletingDataset.title}」从列表移除，原始图片和标注保留在原目录。`}
@@ -593,7 +576,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
             }} />
           </div>
           <div className="training-dataset-work-end">
-          <div className="training-dataset-filter-bar" data-disabled={blocked || undefined} role="group" aria-label="图片筛选">
+          <ImageListToolbar className="training-dataset-filter-bar" data-disabled={blocked || undefined} role="group" aria-label="图片筛选">
           <div className="training-dataset-filter-cluster">
             <label className="training-dataset-filter-control">
               <span className="training-dataset-filter-prefix" aria-hidden="true">用途</span>
@@ -612,11 +595,8 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
               </select>
             </label>
           </div>
-          <label className="training-dataset-search-field">
-            <span className="training-dataset-search-icon" aria-hidden="true">⌕</span>
-            <input type="search" aria-label="搜索文件名" placeholder="搜索文件名" disabled={blocked} value={search}
-              onChange={event => { setSearch(event.target.value); resetSelection(); }} />
-          </label>
+          <ImageListSearch aria-label="搜索文件名" placeholder="搜索文件名" disabled={blocked} value={search}
+            onSearch={value => { setSearch(value); resetSelection(); }} />
           <div className="training-dataset-filter-actions">
             <button type="button" className="unity-btn training-dataset-advanced-trigger" disabled={blocked}
               aria-expanded={advancedOpen} aria-controls={id + "-advanced-filters"}
@@ -629,7 +609,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
                 setConditions({ ...emptyDatasetFilters }); setFilter("all"); setSearch(""); resetSelection();
               }}>重置高级</button>}
           </div>
-        </div>
+        </ImageListToolbar>
           </div>
         </div>
         <div id={id + "-advanced-filters"} className="training-dataset-advanced-panel" hidden={!advancedOpen}
@@ -662,12 +642,12 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
           <header className="training-dataset-list-head">
             <div className="training-dataset-list-head-row training-dataset-list-head-row-actions">
             <h3 className="training-dataset-list-title">图片列表</h3>
-            <div className="training-dataset-pagination training-dataset-list-batch" aria-label="批量选择">
+            <ImageListToolbar className="training-dataset-list-batch" aria-label="批量选择">
               <button type="button" className="unity-btn" disabled={blocked || !visible.length} onClick={() => {
                 setSelectedIds(new Set(visible.map(image => image.id)));
                 if (visible[0] && !visible.some(image => image.id === focusedId)) setFocusedId(visible[0].id);
               }}>选中本页</button>
-              <span className="training-dataset-result-count" aria-live="polite">已选 {targets.size} 张</span>
+              <ImageSelectionCount className="training-dataset-result-count" selected={targets.size} />
               <button type="button" className="unity-btn" disabled={blocked || !dataset} popoverTarget={id + "-batch"}
                 onClick={event => positionWindowPopover(event.currentTarget, batchMenu.current)}>批量打标</button>
               <div ref={batchMenu} id={id + "-batch"} popover="auto" className="training-dataset-batch" aria-label="批量打标">
@@ -681,7 +661,7 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
                     onClick={() => { batchMenu.current?.hidePopover(); labelParts(part); }}>标记为{datasetParts[part]}</button>)}
                 {dataset && !editable && <p className="hint">创建标注副本后可打标。</p>}
               </div>
-            </div>
+            </ImageListToolbar>
             <ImageListViewToggle className="training-dataset-switch" value={layout} onChange={setLayout} />
             </div>
           </header>
@@ -710,24 +690,13 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
             })}
           </ul>
           <footer className="training-dataset-list-footer">
-            <nav className="training-dataset-pagination training-dataset-list-footer-nav" aria-label="数据集分页">
+            <ImageListPagination label="数据集分页" pageLabel="页码" className="training-dataset-list-footer-nav"
+              page={currentPage} pages={pages} disabled={blocked || !images.length} showSingle commitOnBlur
+              onPage={next => navigateImage(next * pageSize, "list")}>
               <select className="unity-btn training-dataset-page-size" aria-label="每页图片数量" disabled={blocked} value={pageSize} onChange={event => {
                 setPageSize(Number(event.target.value)); setPage(0); setFocusedId("");
               }}>{pageSizes.map(size => <option value={size} key={size}>每页 {size}</option>)}</select>
-              <div className="training-dataset-page-controls">
-                <button type="button" className="unity-btn" disabled={blocked || currentPage === 0} aria-label="上一页"
-                  onClick={() => navigateImage((currentPage - 1) * pageSize, "list")}>‹</button>
-                <label className="training-dataset-page-jump">
-                  第<input type="text" inputMode="numeric" className="unity-btn training-dataset-page-input" aria-label="页码"
-                    disabled={blocked || !images.length} value={pageJump}
-                    onChange={event => setPageJump(event.target.value.replace(/\D/g, ""))}
-                    onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); jumpToPage(pageJump); } }}
-                    onBlur={() => jumpToPage(pageJump)} />/ {pages || 1} 页
-                </label>
-                <button type="button" className="unity-btn" disabled={blocked || currentPage + 1 >= pages} aria-label="下一页"
-                  onClick={() => navigateImage((currentPage + 1) * pageSize, "list")}>›</button>
-              </div>
-            </nav>
+            </ImageListPagination>
           </footer>
         </>}>
         <div className="training-dataset-detail">
@@ -742,26 +711,26 @@ export function TrainingDatasetsPage({ channel: _channel, headerTools }: { chann
         </div>
       </ImageBrowser>
     </div>
-    <div ref={imageMenu} popover="auto" className="unity-gallery-menu" role="menu" aria-label="样本图片操作" style={{ inset: "auto", margin: 0 }}>
+    {imagePoint && <ContextMenu point={imagePoint} aria-label="样本图片操作" onDismiss={closeImageMenu}>
       <button type="button" role="menuitem" onClick={() => {
-        imageMenu.current?.hidePopover(); if (menuImage) setPreview(menuImage);
+        closeImageMenu(); if (menuImage) setPreview(menuImage);
       }}>查看原图</button>
       <button type="button" role="menuitem" onClick={() => {
-        imageMenu.current?.hidePopover();
+        closeImageMenu();
         if (dataset && menuImage) void copyDatasetPicture(menuImage, dataset.data.read).catch(error => showAppNotice(String(error), "error"));
       }}>复制图片</button>
       {dataset && menuImage && <SaveImageMenuItem read={() => dataset.data.read(menuImage, new AbortController().signal)} name={menuImage.name}
-        onSelect={() => imageMenu.current?.hidePopover()} />}
+        onSelect={() => closeImageMenu()} />}
       <button type="button" role="menuitem" onClick={() => {
-        imageMenu.current?.hidePopover(); if (menuImage) void copyText(menuImage.name).catch(error => showAppNotice(String(error), "error"));
+        closeImageMenu(); if (menuImage) void copyText(menuImage.name).catch(error => showAppNotice(String(error), "error"));
       }}>复制文件名</button>
       <button type="button" role="menuitem" onClick={() => {
-        imageMenu.current?.hidePopover();
+        closeImageMenu();
         if (dataset && menuImage) void api.revealPath(dataset.data.project.root + "images/" + menuImage.sourceHash + ".png")
           .catch(error => showAppNotice(String(error), "error"));
       }}>在文件管理器中显示</button>
-      <button type="button" role="menuitem" disabled={!editable} onClick={() => { imageMenu.current?.hidePopover(); setDeleting(menuImage); }}>删除这一张</button>
-    </div>
+      <button type="button" role="menuitem" data-danger disabled={!editable} onClick={() => { closeImageMenu(); setDeleting(menuImage); }}>删除这一张</button>
+    </ContextMenu>}
     {dataset && preview && <DatasetOriginal dataset={dataset} image={preview} onClose={() => setPreview(undefined)} />}
     {deleting && <GameDialog title="删除这一张" description={"将从工作副本移除 " + deleting.name + " 及其标注，不影响源数据集。"}
       disabled={!!busy} onCancel={() => setDeleting(undefined)}>

@@ -1,0 +1,147 @@
+.app-context-menu.app-context-menu {
+  position: fixed;
+  box-sizing: border-box;
+  min-inline-size: min(144px, calc(100vw - 16px));
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100dvh - 16px);
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+}
+.app-context-menu[popover] { inset: auto; }
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]) {
+  box-sizing: border-box;
+  display: block;
+  inline-size: 100%;
+  min-block-size: var(--control-size);
+  padding: 5px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(.danger, [data-danger]) { color: var(--danger); }
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
+  background: var(--bg-hover);
+  cursor: pointer;
+}
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.image-list-toolbar.image-list-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+.image-list-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 120px;
+  min-inline-size: 0;
+  min-block-size: var(--control-size);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+}
+.image-list-search > svg { flex: none; }
+.image-list-search.image-list-search > input[type="search"] {
+  flex: 1;
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: calc(var(--control-size) - 2px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.image-list-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.image-list-toolbar-inset { margin: var(--space-2); }
+.image-list-filter-button.image-list-filter-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--control-size);
+  block-size: var(--control-size);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text);
+}
+.image-list-filter-button.image-list-filter-button:is([data-active="true"], [aria-expanded="true"], :hover):enabled {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  cursor: pointer;
+}
+.image-list-selection { color: var(--text-muted); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.image-list-pagination.image-list-pagination, .image-list-page-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.image-list-page-controls > button { min-inline-size: var(--control-size); padding-inline: var(--space-2); }
+.image-list-pagination .game-page-number { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.image-list-pagination .game-page-number input {
+  box-sizing: content-box;
+  min-inline-size: 1ch;
+  padding: 3px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+}
+
+:root .app-status-badge.app-status-badge {
+  --status-tone: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--status-tone) 44%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--status-tone) 12%, var(--bg-panel));
+  color: color-mix(in srgb, var(--status-tone) 68%, var(--text));
+  font-size: var(--fs-caption);
+  font-style: normal;
+  font-weight: 550;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.app-status-badge.app-status-badge[data-status-tone="success"] { --status-tone: var(--success); }
+.app-status-badge.app-status-badge[data-status-tone="info"] { --status-tone: var(--info); }
+.app-status-badge.app-status-badge[data-status-tone="warning"] { --status-tone: var(--warning); }
+.app-status-badge.app-status-badge[data-status-tone="danger"] { --status-tone: var(--danger); }
+.app-status-badge.app-status-badge::before { content: none; }
+.app-status-badge.app-status-badge[data-status-dot]::before {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+button.app-status-badge:not(:disabled) { cursor: pointer; }
+button.app-status-badge:enabled:hover { filter: brightness(.93); }
+button.app-status-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

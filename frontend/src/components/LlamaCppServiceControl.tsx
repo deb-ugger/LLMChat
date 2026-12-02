@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
@@ -63,7 +64,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, active,
   const label = busy ? "正在处理…" : !status ? problem ? "服务状态未知" : "正在检测服务"
     : status.running ? status.managed ? "服务已开启" : "外部服务已开启" : "服务未开启";
   return <>
-    <button type="button" className={`ollama-service-status ${status?.running ? "is-running" : "is-stopped"}`}
+    <StatusBadge as="button" className="ollama-service-status" dot tone={busy ? "info" : status?.running ? "success" : status ? "warning" : "neutral"}
       disabled={disabled || busy || !status}
       aria-label={status?.running ? "管理 llama.cpp 服务" : status ? "开启 llama.cpp 服务" : label}
       data-tooltip={problem || (status?.running && !status.managed ? "可关闭本机随软件安装的 llama-server" :
@@ -71,7 +72,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, active,
       onClick={() => status?.running ? setShowActions(true) : void change("start")}>
       <span className="ollama-service-state">{label}</span>
       {status && <span className="ollama-service-action">{status.running ? "管理服务" : "点击开启服务"}</span>}
-    </button>
+    </StatusBadge>
     {showActions && <ConfirmDialog
       title="管理 llama.cpp 服务"
       description="关闭或重启会中断正在使用 llama.cpp 的请求。重启使用已保存的目录和上下文设置。"

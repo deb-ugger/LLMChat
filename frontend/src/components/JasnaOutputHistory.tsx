@@ -1,5 +1,5 @@
 import { ConfirmDialog } from "./ConfirmDialog";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
@@ -8,7 +8,7 @@ import { type JasnaOutputRecord, restoreJasnaHistory } from "../jasnaHistory";
 import { readJasnaSession } from "../jasnaSession";
 import { jasnaHistoryWindowId, openJasnaHistoryWindow, requestJasnaHistory } from "../jasnaHistoryWindow";
 import type { JasnaTab } from "../jasnaLayout";
-import { getFixedMenuPoint } from "../viewportLayout";
+import { ContextMenu, contextMenuPoint } from "./ContextMenu";
 import { AuxiliaryWindowChrome } from "./WindowControls";
 import { JasnaConfigurationPanel } from "./JasnaConfigurationPanel";
 import { showAppNotice } from "./AppNotice";
@@ -21,22 +21,16 @@ const duration = (record:JasnaOutputRecord) => record.seconds === undefined ? "�
   (record.batchSize && record.batchSize > 1 ? "本批耗时 " : "耗时 ") + record.seconds.toFixed(1) + " 秒";
 
 export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputRecord[];onRemove:(id:string)=>void;busy:boolean}) {
-  const menu = useRef<HTMLDivElement>(null);
-  const [context,setContext] = useState<{record:JasnaOutputRecord;x:number;y:number}>();
+  const [context,setContext] = useState<{record:JasnaOutputRecord;point:ReturnType<typeof contextMenuPoint>}>();
   const [deleting,setDeleting] = useState<JasnaOutputRecord>(), [removing,setRemoving] = useState(false);
-  useEffect(() => {
-    if (!context || !menu.current) return;
-    const element=menu.current; element.showPopover();
-    const point=getFixedMenuPoint(context.x,context.y,element.offsetWidth,element.offsetHeight);
-    element.style.left=point.x+"px";element.style.top=point.y+"px";
-    element.querySelector<HTMLButtonElement>("button")?.focus();
-  },[context]);
   function openMenu(event:MouseEvent<HTMLElement>,record:JasnaOutputRecord) {
     event.preventDefault();event.stopPropagation();
-    const rect=event.currentTarget.getBoundingClientRect();
-    setContext({record,x:event.clientX || rect.left,y:event.clientY || rect.bottom});
+    setContext({record, point: contextMenuPoint(event)});
   }
-  const closeMenu=()=>menu.current?.hidePopover();
+  const closeMenu = () => {
+    setContext(undefined);
+    if (context?.point.owner.isConnected) context.point.owner.focus({ preventScroll: true });
+  };
   const run=(action:()=>void)=>{closeMenu();action();};
   async function removeFile() {
     if (!deleting || removing) return;
@@ -63,20 +57,13 @@ export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputR
         {record.createdAt && <time dateTime={new Date(record.createdAt).toISOString()}>{new Date(record.createdAt).toLocaleString()}</time>}
       </article>)}
     </div>
-    <div ref={menu} popover="auto" className="jasna-history-menu" role="menu" aria-label="输出操作" onKeyDown={event=>{
-      if (!["ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
-      event.preventDefault();const buttons=[...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-      const at=buttons.indexOf(document.activeElement as HTMLButtonElement);
-      buttons[event.key==="Home"?0:event.key==="End"?buttons.length-1:(at+(event.key==="ArrowUp"?-1:1)+buttons.length)%buttons.length]?.focus();
-    }}>
-      {context && <>
+    {context && <ContextMenu point={context.point} aria-label="输出操作" onDismiss={() => setContext(undefined)}>
         <button type="button" role="menuitem" onClick={()=>run(()=>void api.openPath(context.record.path).catch(report))}>打开结果</button>
         <button type="button" role="menuitem" onClick={()=>run(()=>void api.revealPath(context.record.path).catch(report))}>在文件夹中打开</button>
         <button type="button" role="menuitem" onClick={()=>run(()=>void openJasnaHistoryWindow(context.record).catch(report))}>查看详细配置</button>
         <button type="button" role="menuitem" onClick={()=>run(()=>onRemove(context.record.id))}>移除历史记录</button>
-        <button type="button" role="menuitem" disabled={busy || removing} onClick={()=>run(()=>setDeleting(context.record))}>删除结果文件</button>
-      </>}
-    </div>
+        <button type="button" role="menuitem" data-danger disabled={busy || removing} onClick={()=>run(()=>setDeleting(context.record))}>删除结果文件</button>
+    </ContextMenu>}
     {deleting && <ConfirmDialog title="删除结果文件" description="删除文件后会同时移除这条历史记录。"
       details={<div className="jasna-path">{deleting.path}</div>} disabled={removing} tone="danger"
       confirmLabel={removing ? "正在删除…" : "确认删除"} onConfirm={() => void removeFile()} onCancel={() => setDeleting(undefined)} />}

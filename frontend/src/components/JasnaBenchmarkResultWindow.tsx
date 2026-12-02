@@ -1,3 +1,4 @@
+import { ImageListPagination, ImageListSearch, ImageListToolbar } from "./ImageListToolbar";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../api";
 import type { GameBenchmarkReviewSetup } from "../gameAuxWindows";
@@ -173,13 +174,15 @@ export function JasnaBenchmarkResultWindow({setup}:{setup:GameBenchmarkReviewSet
     {!archives?<p role={loadError?"alert":"status"}>{loadError||"正在读取结果…"}</p>:
     <ImageBrowser ref={split.workspaceRef} className="jasna-result-browser" style={{gridTemplateColumns:`${split.width}px 7px minmax(0,1fr)`}} onListKeyDown={navigate} onPreviewKeyDown={resultMode==="compare"?navigate:undefined}
       getListImage={target=>{const image=images.find(image=>image.id===target.closest<HTMLElement>("[data-result-id]")?.dataset.resultId);return image?.source?async()=>new Blob([await readFileBytes(image.source!)]):undefined;}}
-      list={<><header className="jasna-result-summary"><h3>{setup.label}</h3><span className="hint">{images.length} 张图片 · {configs} 个配置 · {new Set(setup.jasnaRuns?.map(run=>run.round)).size} 轮</span></header><input className="jasna-comparison-search" type="search" aria-label="查找图片" placeholder="查找图片" value={search} onChange={event=>{setSearch(event.target.value);setPage(0);setConfiguration(undefined);setFocused(undefined);}}/>
+      list={<><header className="jasna-result-summary"><h3>{setup.label}</h3><span className="hint">{images.length} 张图片 · {configs} 个配置 · {new Set(setup.jasnaRuns?.map(run=>run.round)).size} 轮</span></header><ImageListToolbar className="image-list-toolbar-inset">
+        <ImageListSearch aria-label="查找图片" placeholder="查找图片" value={search} onSearch={value=>{setSearch(value);setPage(0);setConfiguration(undefined);setFocused(undefined);}} />
+        </ImageListToolbar>
         <ul role="listbox" aria-label="结果列表"><li role="option" aria-selected={resultMode==="overview"} data-result-overview="">
           <button type="button" onClick={showOverview}><strong>结果总览<span>{configs} 个配置</span></strong></button>
         </li>{shown.map(image=><li key={image.id} role="option" aria-selected={resultMode==="compare"&&image.id===active?.id} data-result-id={image.id} data-image-name={nameOf(image.sample.file)}>
           <button type="button" onClick={()=>select(filtered.indexOf(image))}><strong className="jasna-result-file" title={image.sample.file}>{nameOf(image.sample.file)}</strong><span>图片 {images.indexOf(image)+1} · {image.results.filter(result=>result.path).length}/{image.results.length} 个结果</span></button>
         </li>)}</ul>{!filtered.length&&<p className="hint">没有匹配的图片。</p>}
-        {pages>1&&<div className="jasna-comparison-pagination"><button type="button" className="unity-btn" aria-label="上一页图片" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>‹</button><span>{currentPage+1} / {pages}</span><button type="button" className="unity-btn" aria-label="下一页图片" disabled={currentPage===pages-1} onClick={()=>setPage(currentPage+1)}>›</button></div>}</>}
+        <ImageListPagination label="结果图片分页" className="jasna-comparison-pagination" page={currentPage} pages={pages} onPage={setPage} /></>}
       divider={<button {...split.dividerProps} className="jasna-result-divider"/>}>
       <section className="jasna-comparison-content" aria-label={resultMode==="overview"?"结果总览":"图片对照"}>
       <div className="jasna-overview-host" hidden={resultMode!=="overview"}><JasnaResultOverview title={setup.label} search={search} overview={overview} audit={auditProgress} onOpen={(image,result)=>{

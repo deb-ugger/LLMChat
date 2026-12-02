@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { ConfirmDialog, confirmAction } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint } from "../viewportLayout";
@@ -2019,21 +2020,20 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
           </section>
         </div>
         {recentMenu && (
-          <div
-            className="conv-context-menu"
+          <ContextMenu
+            className="conv-context-menu" aria-label="最近工程操作"
             style={{ left: recentMenu.x, top: recentMenu.y }}
             onClick={(e) => e.stopPropagation()}
           >
             <button
-              type="button"
-              className="conv-context-item"
+              type="button" role="menuitem"
               onClick={() => void revealRecentFolder(recentMenu.item)}
             >
               从文件夹打开
             </button>
             <button
-              type="button"
-              className="conv-context-item danger"
+              type="button" role="menuitem"
+              className="danger"
               onClick={() => {
                 setRecent(removeRecent(recentMenu.item.folder));
                 setRecentMenu(null);
@@ -2041,7 +2041,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
             >
               从列表中移除
             </button>
-          </div>
+          </ContextMenu>
         )}
         {projectListOpen && (
           <div

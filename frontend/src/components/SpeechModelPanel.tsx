@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -31,7 +32,7 @@ export function SpeechModelPanel() {
         const downloading = models.download?.model === model.id;
         return <tr key={model.id} className={status?.installed ? "is-installed" : ""}>
           <td><label><input type="radio" name="speech-model" checked={models.selected === model.id} disabled={blocked} onChange={() => selectSpeechModel(model.id)} />{model.label}</label></td>
-          <td><span className={`speech-model-status ${status?.installed ? "is-installed" : ""}`}>{downloading ? "下载中" : !status ? "检查中" : status.installed ? "已下载" : status.files ? `部分下载 ${status.files}/${SPEECH_MODEL_FILES.length}` : "未下载"}</span>{models.inUse === model.id && <small>正在识别</small>}</td>
+          <td><StatusBadge className="speech-model-status" tone={downloading ? "info" : !status ? "neutral" : status.installed ? "success" : "warning"}>{downloading ? "下载中" : !status ? "检查中" : status.installed ? "已下载" : status.files ? `部分下载 ${status.files}/${SPEECH_MODEL_FILES.length}` : "未下载"}</StatusBadge>{models.inUse === model.id && <small>正在识别</small>}</td>
           <td>{model.description}</td>
           <td>{status?.bytes ? `已缓存 ${(status.bytes / 1048576).toFixed(1)} MiB` : `约 ${model.sizeMiB} MiB`}</td>
           <td><div className="speech-model-actions">{downloading ? <button onClick={cancelSpeechModelDownload}>停止下载</button> : !status?.installed ? <button disabled={blocked} onClick={() => { setError(""); void downloadSpeechModel(model.id).catch(cause => setError(cause.message)); }}>{status?.files ? "继续下载" : "下载"}</button> : null}

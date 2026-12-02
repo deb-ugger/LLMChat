@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint, getLayoutRect } from "../viewportLayout";
 import { copyText } from "../clipboard";
@@ -3135,11 +3136,11 @@ export function PdfPane({
       {imgMenu && (
         <>
           <div className="pdf-ctx-backdrop" aria-hidden />
-          <div
+          <ContextMenu
             ref={imgCtxMenuRef}
             className="pdf-ctx-menu"
             style={{ left: imgMenu.x, top: imgMenu.y }}
-            role="menu"
+
           >
             {imgMenu.imageHit ? (
               <>
@@ -3272,7 +3273,7 @@ export function PdfPane({
                 </button>
               </>
             )}
-          </div>
+          </ContextMenu>
         </>
       )}
 

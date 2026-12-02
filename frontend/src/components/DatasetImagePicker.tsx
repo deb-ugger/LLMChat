@@ -1,3 +1,4 @@
+import { ImageListFilterButton, ImageListPagination, ImageListSearch, ImageListToolbar, ImageSelectionCount } from "./ImageListToolbar";
 import { useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
 import { getFixedMenuPoint } from "../viewportLayout";
 import type { AnnotatedImage } from "../benchmark/imageSampleSet";
@@ -46,26 +47,25 @@ export function DatasetImageList({ samples, shown, total, activeId, selected, se
     <header className="training-dataset-list-head">
       <div className="dataset-picker-head"><h3 className="training-dataset-list-title">图片查看</h3><ImageListViewToggle value={layout} onChange={setLayout} />
         <button type="button" className="chat-icon-button dataset-picker-close" aria-label="关闭图片查看" data-tooltip="关闭图片查看" onClick={onClose}><FeatureIcon feature="close" size={16} /></button></div>
-      <div className="training-dataset-pagination dataset-picker-batch" aria-label="批量选择">
+      <ImageListToolbar className="training-dataset-pagination dataset-picker-batch" aria-label="批量选择">
         <button type="button" className="unity-btn" disabled={busy || !shown.length} onClick={() => setSelected(previous => new Set([...previous, ...shown.map(sample => sample.image.id)]))}>选中本页</button>
         <button type="button" className="unity-btn" disabled={busy} onClick={() => setSelected(new Set())}>取消选择</button>
         {onDownload && <button type="button" className="unity-btn" disabled={busy || !selected.size} onClick={onDownload}>下载已选</button>}
         <button type="button" className="unity-btn" disabled={busy || adding || !canAdd} onClick={onAdd}>{adding ? "正在加入…" : "加入任务队列"}</button>
-        <span className="training-dataset-result-count" aria-live="polite">已选 {selected.size} 张</span>
-      </div>
-      <div className={compactFilter ? "dataset-picker-search-row" : undefined}>
-        <label className="training-dataset-search-field" style={{ margin: compactFilter ? 0 : "0 8px 8px" }}><span className="training-dataset-search-icon" aria-hidden="true">⌕</span>
-          <input type="search" aria-label="查找测试图片" placeholder="查找图片" disabled={busy} value={search} onChange={event => onSearch(event.target.value)} /></label>
-        {compactFilter && <button type="button" className="chat-icon-button" aria-label="筛选图片" aria-expanded={filterOpen} aria-haspopup="dialog"
-          data-tooltip="筛选图片" data-active={filter !== "all"} onClick={event => {
+        <ImageSelectionCount className="training-dataset-result-count" selected={selected.size} />
+      </ImageListToolbar>
+      <ImageListToolbar className="dataset-picker-search-row">
+        <ImageListSearch aria-label="查找测试图片" placeholder="查找图片" disabled={busy} value={search} onSearch={onSearch} />
+        {compactFilter && <ImageListFilterButton aria-expanded={filterOpen} aria-haspopup="dialog"
+          data-active={filter !== "all"} onClick={event => {
             if (!popup.current) return;
             if (filterOpen) { popup.current.hidePopover(); return; }
             popup.current.showPopover();
             const bounds = event.currentTarget.getBoundingClientRect(), point = getFixedMenuPoint(bounds.right - 240, bounds.bottom + 4, 240, popup.current.offsetHeight);
             popup.current.style.left = point.x + "px"; popup.current.style.top = point.y + "px";
             popup.current.querySelector("select")?.focus();
-          }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M3 4h18l-7 8v7l-4 2v-9Z" /></svg></button>}
-      </div>
+          }} />}
+      </ImageListToolbar>
       {compactFilter ? <div ref={popup} popover="auto" role="dialog" aria-label="图片筛选" className="dataset-picker-filter-popup"
         onToggle={event => setFilterOpen(event.currentTarget.matches(":popover-open"))}>{filterFields}</div> : filterFields}
     </header>
@@ -84,9 +84,9 @@ export function DatasetImageList({ samples, shown, total, activeId, selected, se
       {!samples.length && <li className="hint dataset-picker-empty">选择数据集以浏览图片。</li>}
       {!!samples.length && !total && <li className="hint dataset-picker-empty">没有符合筛选条件的图片。</li>}
     </ul>
-    <footer className="training-dataset-list-footer"><nav className="training-dataset-pagination training-dataset-list-footer-nav" aria-label="图片分页"><div className="training-dataset-page-controls">
-      <button type="button" className="unity-btn" disabled={busy || !page} aria-label="上一页" onClick={() => onPage(page - 1)}>‹</button><span>{page + 1} / {pages}</span>
-      <button type="button" className="unity-btn" disabled={busy || page + 1 >= pages} aria-label="下一页" onClick={() => onPage(page + 1)}>›</button>
-    </div></nav></footer>
+    <footer className="training-dataset-list-footer">
+      <ImageListPagination label="图片分页" className="training-dataset-list-footer-nav" page={page}
+        pages={pages} onPage={onPage} disabled={busy} showSingle />
+    </footer>
   </>;
 }

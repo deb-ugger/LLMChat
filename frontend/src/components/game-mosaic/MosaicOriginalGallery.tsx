@@ -1,3 +1,4 @@
+import { ContextMenu } from "../ContextMenu";
 import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type Ref, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { mosaicStatusLabels, type MosaicStatus } from "../../gameMosaicStatus";
@@ -250,7 +251,7 @@ export function MosaicOriginalGallery({ images, navigationRef, activeId, page, o
       {!visible.length && <li className="hint game-mosaic-original-empty">没有符合筛选条件的图片。</li>}
     </ul>
     <GameImageListPagination label="原图分页" page={currentPage} pages={pages} onPage={changePage} />
-    {menu && menuImage && createPortal(<div ref={menuRef} className="unity-gallery-menu" role="menu"
+    {menu && menuImage && createPortal(<ContextMenu ref={menuRef} className="unity-gallery-menu"
       aria-label={"图片操作 " + menuImage.name} style={{ left: menu.x, top: menu.y }}>
       <CopyImageMenuItem read={() => read(menuImage, new AbortController().signal)} onSelect={() => { setMenu(undefined); setFocusId(menuImage.id); }} />
       <button type="button" role="menuitem" disabled={disabled || !hasDraft(menuImage)} onClick={() => {
@@ -258,6 +259,6 @@ export function MosaicOriginalGallery({ images, navigationRef, activeId, page, o
         onDiscard(menuImage);
         setFocusId(menuImage.id);
       }}>撤销改动</button>
-    </div>, document.body)}
+    </ContextMenu>, document.body)}
   </section>;
 }

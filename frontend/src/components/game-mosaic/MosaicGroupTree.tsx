@@ -1,3 +1,5 @@
+import { ImageListToolbar, ImageListSearch } from "../ImageListToolbar";
+import { ContextMenu } from "../ContextMenu";
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
@@ -154,22 +156,22 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
   const statistics = `${counts.visible.toLocaleString("zh-CN")} 张图片 · 已勾选 ${counts.checked.toLocaleString("zh-CN")} · 已采用去码图 ${counts.saved.toLocaleString("zh-CN")}`;
   return <>
     <div className="game-mosaic-list-toolbar">
-      <div className="game-mosaic-list-header">
+      <ImageListToolbar className="game-mosaic-list-header">
         <GameImageFilter menuRef={filterMenu}>
           <GameImageFilterOptions filters={imageFilters} onChange={onImageFiltersChange} doneHint="已重绘、手动重绘、已采用去码图或已纳入补丁的图片" />
         </GameImageFilter>
         <span className="game-mosaic-list-statistics" data-tooltip={statistics}>{statistics}</span>
         {(counts.failed > 0 || failuresOnly) && <button type="button" className="unity-btn game-mosaic-failed-filter"
           aria-pressed={failuresOnly} onClick={onToggleFailureFilter}>处理失败 · {counts.failed} 张</button>}
-        <input type="search" aria-label="搜索去码图片" data-tooltip="搜索文件名和路径" placeholder="搜索" value={query}
-          onChange={event => onQueryChange(event.target.value)} />
+        <ImageListSearch aria-label="搜索去码图片" data-tooltip="搜索文件名和路径" placeholder="搜索" value={query}
+          onSearch={onQueryChange} />
         <div className="game-mosaic-list-views" role="group" aria-label="左侧图片列表视图">
           {(Object.keys(viewLabels) as MosaicListView[]).map(view => <button key={view} type="button"
             aria-pressed={listView === view} onClick={() => setListView(view)}
             data-tooltip={view === "browse" ? "浏览原图缩略图；Ctrl 或 Command 点击多选" :
               view === "picture" ? "查看重绘时使用的图片组" : undefined}>{viewLabels[view]}</button>)}
         </div>
-      </div>
+      </ImageListToolbar>
       {toolbarActions}
       <div className="game-mosaic-selection-slot" ref={setSelectionTarget} />
     </div>
@@ -239,11 +241,11 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
         })}</ul>}>
       {children}
     </GameImageSplit>
-    {groupMenu && createPortal(<div ref={groupMenuRef} className="unity-gallery-menu" role="menu" aria-label="独立组操作"
+    {groupMenu && createPortal(<ContextMenu ref={groupMenuRef} className="unity-gallery-menu" aria-label="独立组操作"
       style={{ left: groupMenu.x, top: groupMenu.y }}>
       {menuImage && getRow(menuImage).group === groupMenu.group && <CopyImageMenuItem read={() => readImage(menuImage)}
         onSelect={() => { closeGroupMenu(); setKeyboardTarget(menuImage.id); }} />}
       <button type="button" role="menuitem" onClick={() => void deleteGroup(groupMenu.group)}>删除独立组</button>
-    </div>, document.body)}
+    </ContextMenu>, document.body)}
   </>;
 }

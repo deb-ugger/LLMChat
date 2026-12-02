@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { confirmAction } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint } from "../viewportLayout";
@@ -2059,10 +2060,10 @@ export function ImageOcrView({
 
       {ctxMenu &&
         createPortal(
-          <div
+          <ContextMenu
             className="pdf-ctx-menu ocr-ctx-menu"
             style={{ left: ctxMenu.x, top: ctxMenu.y }}
-            role="menu"
+
             onMouseDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
           >
@@ -2110,7 +2111,7 @@ export function ImageOcrView({
             >
               清除全部
             </button>
-          </div>,
+          </ContextMenu>,
           document.body,
         )}
     </div>

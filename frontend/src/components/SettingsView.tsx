@@ -84,7 +84,7 @@ import {
 PricingPanel,
 type PricingPanelHandle,
 } from "./PricingPanel";
-import { FeatureModelSelect,StatusSelect,statusBadgeClass,type ConfigStatusKind } from "./SettingsModelSelectors";
+import { FeatureModelSelect,StatusSelect,ConfigurationStatusBadge,type ConfigStatusKind } from "./SettingsModelSelectors";
 import { SpeechModelPanel } from "./SpeechModelPanel";
 import { StoragePanel } from "./StoragePanel";
 import { TextOutputSettings } from "./TextOutputSettings";
@@ -2679,15 +2679,9 @@ export function SettingsView({
                               onClick={() => onVendorCardClick(g.group)}
                             >
                               <span className="settings-engine-card-title">
-                                <em
-                                  className={
-                                    configured
-                                      ? "settings-engine-badge is-ok"
-                                      : "settings-engine-badge is-warn"
-                                  }
-                                >
+                                <ConfigurationStatusBadge status={configured ? "ok" : "warn"}>
                                   {configured ? "已配置" : "未配置"}
-                                </em>
+                                </ConfigurationStatusBadge>
                                 <strong>{g.group}</strong>
                               </span>
                               <span className="settings-engine-card-hint">
@@ -2902,7 +2896,7 @@ export function SettingsView({
                           <div className="settings-ollama-heading">
                             <button type="button" className="settings-ollama-toggle" onClick={() => setOllamaOpen(value => !value)} aria-expanded={ollamaOpen}>
                               <span className="settings-engine-card-title">
-                                <em className={`settings-engine-badge ${ollamaEntries.length ? "is-ok" : "is-warn"}`}>{ollamaEntries.length ? "已配置" : "未配置"}</em>
+                                <ConfigurationStatusBadge status={ollamaEntries.length ? "ok" : "warn"}>{ollamaEntries.length ? "已配置" : "未配置"}</ConfigurationStatusBadge>
                                 <strong>Ollama</strong>
                               </span>
                               <span className="settings-engine-card-hint">{ollamaEntries.length} 个模型 · 共用服务地址</span>
@@ -2957,7 +2951,7 @@ export function SettingsView({
                           <div className="settings-ollama-heading">
                             <button type="button" className="settings-ollama-toggle" onClick={() => setLlamaOpen(value => !value)} aria-expanded={llamaOpen}>
                               <span className="settings-engine-card-title">
-                                <em className={`settings-engine-badge ${llamaEntries.length ? "is-ok" : "is-warn"}`}>{llamaEntries.length ? "已配置" : "未配置"}</em>
+                                <ConfigurationStatusBadge status={llamaEntries.length ? "ok" : "warn"}>{llamaEntries.length ? "已配置" : "未配置"}</ConfigurationStatusBadge>
                                 <strong>llama.cpp</strong>
                               </span>
                               <span className="settings-engine-card-hint">{llamaEntries.length} 个模型 · 共用服务地址</span>
@@ -3070,15 +3064,9 @@ export function SettingsView({
                                   onClick={() => onModelCardClick(p.model)}
                                 >
                                   <span className="settings-engine-card-title">
-                                    <em
-                                      className={
-                                        configured
-                                          ? "settings-engine-badge is-ok"
-                                          : "settings-engine-badge is-warn"
-                                      }
-                                    >
+                                    <ConfigurationStatusBadge status={configured ? "ok" : "warn"}>
                                       {configured ? "已配置" : "未配置"}
-                                    </em>
+                                    </ConfigurationStatusBadge>
                                     <strong>{p.label}</strong>
                                   </span>
                                   <span className="settings-engine-card-hint">
@@ -3384,9 +3372,9 @@ export function SettingsView({
                           onClick={() => onEngineCardClick(e.id)}
                         >
                           <span className="settings-engine-card-title">
-                            <em className={statusBadgeClass(status.status)}>
+                            <ConfigurationStatusBadge status={status.status}>
                               {status.statusText}
-                            </em>
+                            </ConfigurationStatusBadge>
                             <strong>{e.label}</strong>
                           </span>
                           <span className="settings-engine-card-hint">

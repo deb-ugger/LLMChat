@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useState, type MouseEvent, type ReactNode } from "react";
 import { copyImage } from "../clipboard";
 import { saveImageDownload } from "../imageDownloads";
-import { getFixedMenuPoint } from "../viewportLayout";
+import { ContextMenu, contextMenuPoint } from "./ContextMenu";
 import { showAppNotice } from "./AppNotice";
 import "./imageBrowser.css";
 
@@ -42,35 +42,19 @@ export function ImageFileMenuItems(props: { read: ImageReader; name?: string; on
 export function useImageContextMenu({ fileActions = true, extraItems }: {
   fileActions?: boolean; extraItems?: (close: () => void) => ReactNode;
 } = {}) {
-  const menu = useRef<HTMLDivElement>(null), source = useRef<ImageReader | undefined>(undefined), owner = useRef<HTMLElement | null>(null);
-  const [fileName, setFileName] = useState<string>();
-  const close = useCallback(() => {
-    if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
-    if (owner.current?.isConnected) owner.current.focus({ preventScroll: true });
-  }, []);
+  const [entry, setEntry] = useState<{ point: ReturnType<typeof contextMenuPoint>; read: ImageReader; name?: string }>();
+  const close = () => {
+    setEntry(undefined);
+    if (entry?.point.owner.isConnected) entry.point.owner.focus({ preventScroll: true });
+  };
   const open = useCallback((event: MouseEvent<HTMLElement>, read: ImageReader, name?: string) => {
-    if (event.defaultPrevented || !menu.current) return;
-    event.preventDefault(); event.stopPropagation(); source.current = read; setFileName(name);
-    owner.current = (event.target as Element).closest<HTMLElement>("button, [tabindex], a") ?? document.activeElement as HTMLElement;
-    const element = menu.current;
-    element.showPopover();
-    const bounds = event.currentTarget.getBoundingClientRect(), atPointer = event.clientX !== 0 || event.clientY !== 0;
-    const point = getFixedMenuPoint(atPointer ? event.clientX : bounds.left, atPointer ? event.clientY : bounds.top, element.offsetWidth, element.offsetHeight);
-    element.style.left = point.x + "px"; element.style.top = point.y + "px";
-    element.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    if (event.defaultPrevented) return;
+    event.preventDefault(); event.stopPropagation();
+    setEntry({ point: contextMenuPoint(event), read, name });
   }, []);
-  const element = <div ref={menu} className="image-copy-menu" popover="auto" role="menu" aria-label="图片操作"
-    onKeyDown={event => {
-      event.stopPropagation();
-      if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')];
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
-      buttons[next]?.focus({ preventScroll: true });
-    }}>
-    {fileActions && <ImageFileMenuItems read={() => source.current!()} name={fileName} onSelect={close} />}
+  const element = entry && <ContextMenu point={entry.point} aria-label="图片操作" onDismiss={() => setEntry(undefined)}>
+    {fileActions && <ImageFileMenuItems read={entry.read} name={entry.name} onSelect={close} />}
     {extraItems?.(close)}
-  </div>;
+  </ContextMenu>;
   return { open, close, element };
 }

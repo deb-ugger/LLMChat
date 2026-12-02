@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint, getLayoutRect, getLayoutViewport } from "../viewportLayout";
@@ -1703,9 +1704,9 @@ export function UnityTranslateView({
       {helpOpen &&
         helpMenuPos &&
         createPortal(
-          <div
+          <ContextMenu
             className="unity-help-menu"
-            role="menu"
+
             style={{
               position: "fixed",
               top: helpMenuPos.top,
@@ -1743,7 +1744,7 @@ export function UnityTranslateView({
             >
               配置文件全部条目含义
             </button>
-          </div>,
+          </ContextMenu>,
           document.body,
         )}
 
@@ -2775,9 +2776,9 @@ export function UnityTranslateView({
 
       {selfCheckTabMenu &&
         createPortal(
-          <div
+          <ContextMenu
             className="unity-tab-context-menu"
-            role="menu"
+
             style={{
               position: "fixed",
               top: selfCheckTabMenu.y,
@@ -2799,7 +2800,7 @@ export function UnityTranslateView({
             >
               全部关闭
             </button>
-          </div>,
+          </ContextMenu>,
           document.body,
         )}
     </div>

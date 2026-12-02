@@ -1,7 +1,7 @@
 import { confirmAction } from "./ConfirmDialog";
-import { getFixedMenuPoint } from "../viewportLayout";
+import { ContextMenu, contextMenuPoint } from "./ContextMenu";
 import { showAppNotice } from "./AppNotice";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { ConversationSummary } from "../api";
 import { FeatureIcon } from "./FeatureIcon";
 
@@ -19,8 +19,7 @@ type Props = {
 type ContextMenuState = {
   id: string;
   title: string;
-  x: number;
-  y: number;
+  point: ReturnType<typeof contextMenuPoint>;
 };
 
 export function Sidebar({
@@ -41,8 +40,6 @@ export function Sidebar({
   const [renameDraft, setRenameDraft] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
   const committingRef = useRef(false);
 
   useEffect(() => {
@@ -51,26 +48,6 @@ export function Sidebar({
       renameInputRef.current?.select();
     }
   }, [renamingId]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const onDoc = (e: MouseEvent) => {
-      if (menuRef.current?.contains(e.target as Node) || (e.target instanceof Element && e.target.closest(".conv-more"))) return;
-      setMenu(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        menuButton.current?.focus();
-        setMenu(null);
-      }
-    };
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menu]);
 
   const commitRename = async () => {
     if (committingRef.current) return;
@@ -94,12 +71,8 @@ export function Sidebar({
     }
   };
 
-  const showMenu = (conversation: ConversationSummary, x: number, y: number) => {
-    setMenu({
-      id: conversation.id,
-      title: conversation.title,
-      ...getFixedMenuPoint(x, y, 146, 88, 4),
-    });
+  const showMenu = (conversation: ConversationSummary, event: MouseEvent<HTMLElement>) => {
+    setMenu({ id: conversation.id, title: conversation.title, point: contextMenuPoint(event) });
   };
 
   return (
@@ -123,8 +96,7 @@ export function Sidebar({
               e.preventDefault();
               e.stopPropagation();
               if (c.id !== renamingId) {
-                menuButton.current = null;
-                showMenu(c, e.clientX, e.clientY);
+                showMenu(c, e);
               }
             }}
           >
@@ -162,9 +134,7 @@ export function Sidebar({
                       setMenu(null);
                       return;
                     }
-                    menuButton.current = event.currentTarget;
-                    const target = event.currentTarget.getBoundingClientRect();
-                    showMenu(c, target.right, target.top);
+                    showMenu(c, event);
                   }}><FeatureIcon feature="more" size={16} /></button>
               </>
             )}
@@ -173,18 +143,10 @@ export function Sidebar({
       </ul>
 
       {menu && (
-        <div
-          ref={menuRef}
-          className="conv-context-menu"
-          aria-label="对话操作"
-          style={{ top: menu.y, left: menu.x }}
-          role="menu"
-        >
+        <ContextMenu point={menu.point} aria-label="对话操作" onDismiss={() => setMenu(null)}>
           <button
             type="button"
-            className="conv-context-item"
             role="menuitem"
-            autoFocus
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               if (committingRef.current) return;
@@ -197,7 +159,7 @@ export function Sidebar({
           </button>
           <button
             type="button"
-            className="conv-context-item danger"
+            className="danger"
             role="menuitem"
             onMouseDown={(e) => e.preventDefault()}
             onClick={async () => {
@@ -210,7 +172,7 @@ export function Sidebar({
           >
             删除
           </button>
-        </div>
+        </ContextMenu>
       )}
     </aside>
   );

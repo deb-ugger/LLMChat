@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 import { getLayoutRect, getLayoutViewport } from "../viewportLayout";
 import { Children, Fragment, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SelectHTMLAttributes } from "react";
 import "./SearchableSelect.css";
@@ -18,7 +19,7 @@ function ChoiceTags({ tags }: { tags?: readonly string[] }) {
 }
 
 function ProviderBadge({ name }: { name?: string }) {
-  return name ? <span className="searchable-select-provider-badge" data-provider={name}>{name}</span> : null;
+  return name ? <StatusBadge className="searchable-select-provider-badge" data-provider={name} tone={name === "OpenAI" ? "success" : name === "Ollama" ? "info" : name === "llama.cpp" ? "warning" : "neutral"}>{name}</StatusBadge> : null;
 }
 
 function optionText(children: ReactNode): string {

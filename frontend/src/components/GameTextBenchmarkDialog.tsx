@@ -1,3 +1,4 @@
+import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { MosaicScreeningFields } from "./game-mosaic/MosaicScreeningFields";
 import { allBenchmarkRecordStatuses, BenchmarkRecordStatusFilter, BenchmarkRecordStepFilter,
   matchesBenchmarkRecordStatus, matchesBenchmarkRecordStep, type BenchmarkRecordStep } from "./BenchmarkRecordFilters";
@@ -1041,7 +1042,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
             aria-hidden="true" />
           <span className="game-benchmark-item-badge">Q{itemIndex + 1}</span>
           <span className="game-benchmark-config-name">{name}</span>
-          <span className="game-benchmark-config-state">{runStateText[state]}</span>
+          <StatusBadge className="game-benchmark-config-state" tone={{ running: "info", done: "success", failed: "danger", stopped: "warning", idle: "neutral" }[state] as StatusTone}>{runStateText[state]}</StatusBadge>
         </button></li>;
       })}
     </ul>
@@ -1415,7 +1416,7 @@ function BenchmarkRunRecords({ archive, snapshot, formal = false, projectScope, 
        <span className="game-benchmark-record-main">
          <strong>{stepName}</strong>
          <span className="game-benchmark-record-tags">
-           <span className="game-benchmark-record-status">{status}</span>
+           <StatusBadge className="game-benchmark-record-status" tone={tone === "failure" ? "danger" : tone === "incomplete" ? "warning" : "success"}>{status}</StatusBadge>
            <span>{task.rounds} 轮</span>
            <span>{task.configs} 个配置</span>
            <span>{first.selected} {sampleUnit}</span>

@@ -1,3 +1,4 @@
+import { ConfigurationStatusBadge } from "./SettingsModelSelectors";
 import {
   forwardRef,
   useCallback,
@@ -212,19 +213,13 @@ export const UnitySettingsPanel = forwardRef<UnitySettingsPanelHandle, Props>(
                     >
                       <span className="settings-engine-card-title">
                         {needsCreds ? (
-                          <em
-                            className={
-                              configured
-                                ? "settings-engine-badge is-ok"
-                                : "settings-engine-badge is-warn"
-                            }
-                          >
+                          <ConfigurationStatusBadge status={configured ? "ok" : "warn"}>
                             {configured ? "已配置" : "未配置"}
-                          </em>
+                          </ConfigurationStatusBadge>
                         ) : (
-                          <em className="settings-engine-badge is-free">
+                          <ConfigurationStatusBadge status="free">
                             可选参数
-                          </em>
+                          </ConfigurationStatusBadge>
                         )}
                         <strong>{meta.label}</strong>
                       </span>

@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 
 import { useRef, useState, type Dispatch, type SetStateAction, type ReactNode } from "react";
 import { api } from "../api";
@@ -92,7 +93,7 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
     void api.openPath(url).catch(error => showAppNotice(String(error), "error"));
   }
   function installChip(status: string) {
-    return <span className="jasna-install-chip" data-tone={status === "已安装" ? "ok" : status === "未检查" ? "unknown" : "warn"}>{status}</span>;
+    return <StatusBadge className="jasna-install-chip" dot tone={status === "已安装" ? "success" : status === "未检查" ? "neutral" : "warning"}>{status}</StatusBadge>;
   }
   function automaticPath(field: JasnaCliField) {
     if (field.flag === "--detection-model-path") {
@@ -363,11 +364,11 @@ export function createJasnaParameterControls(props: JasnaConfigurationProps) {
       return <section className="jasna-official-section">
         <section className="jasna-type-block jasna-type-block-image" aria-label="图片参数">
           <header className="jasna-image-list-head">
-            <div><h3>图片处理</h3><span className="jasna-install-chip" role="status"
-              data-tone={model ? model.installed ? "ok" : "warn" : "unknown"}
+            <div><h3>图片处理</h3><StatusBadge className="jasna-install-chip" role="status" dot
+              tone={model ? model.installed ? "success" : "warning" : checkingModels ? "info" : "neutral"}
               data-tooltip={model && !model.installed ? "缺少：" + model.missing.join("、") : undefined}>
               {model ? model.installed ? "SD 1.5 文件已安装" : "SD 1.5 需下载或更新" : checkingModels ? "SD 1.5 检查中…" : "SD 1.5 尚未检查"}
-            </span></div>
+            </StatusBadge></div>
             {props.setImageWorkbench && <button type="button" className="unity-btn unity-btn-primary" disabled={busy || !loaded} onClick={() => setImageWorkbench(true)}>交互式处理图片</button>}
           </header>
           <div className="jasna-image-list">

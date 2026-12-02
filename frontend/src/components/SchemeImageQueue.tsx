@@ -1,3 +1,5 @@
+import { StatusBadge } from "./StatusBadge";
+import { ImageListToolbar, ImageSelectionCount } from "./ImageListToolbar";
 import { useMemo, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
 import { api } from "../api";
 import type { SchemeQueuedImage, SchemeTestResult } from "../benchmark/schemeTestSession";
@@ -38,11 +40,11 @@ export function SchemeImageQueue({ items, selected, setSelected, activeId, onAct
   return <aside className="scheme-test-task-queue" style={style} aria-label="图片任务队列">
     <header className="training-dataset-list-head">
       <div className="scheme-test-queue-head"><h3>图片队列 <span>{items.length}</span></h3><ImageListViewToggle value={layout} onChange={setLayout} /></div>
-      <div className="scheme-test-queue-actions">
+      <ImageListToolbar className="scheme-test-queue-actions">
         <button type="button" className="unity-btn" disabled={busy || !items.length} onClick={() => setSelected(selected.size === items.length ? new Set() : new Set(items.map(item => item.image.id)))}>{items.length && selected.size === items.length ? "取消全选" : "全选"}</button>
         <button type="button" className="unity-btn" disabled={busy || !selected.size} onClick={() => onRemove(selected)}>移除已选</button>
-      </div>
-      <p className="scheme-test-queue-count" aria-live="polite">{items.length} 张 · 已选 {selected.size} 张</p>
+      </ImageListToolbar>
+      <ImageSelectionCount className="scheme-test-queue-count" total={items.length} selected={selected.size} />
     </header>
     <ImageBrowser className="scheme-test-queue-browser" listProps={{ onContextMenu: event => {
       const entry = items.find(item => item.image.id === (event.target as Element).closest<HTMLElement>("[data-image-id]")?.dataset.imageId);
@@ -67,7 +69,7 @@ export function SchemeImageQueue({ items, selected, setSelected, activeId, onAct
         return <li key={item.image.id} className="training-dataset-tile scheme-test-tile scheme-test-queue-item" data-image-id={item.image.id} data-image-name={item.image.name} data-active={item.image.id === activeId}>
           <button type="button" className="training-dataset-sample" disabled={busy} aria-current={item.image.id === activeId ? "true" : undefined} onClick={() => onActivate(item.image.id)}>
             <span className="training-dataset-thumbnail"><QueuePicture blob={item.blob} /></span>
-            <span className="training-dataset-tile-meta"><strong title={item.image.name}>{item.image.name}</strong><small>{item.image.width} × {item.image.height} · {state}</small></span>
+            <span className="training-dataset-tile-meta"><strong title={item.image.name}>{item.image.name}</strong><small>{item.image.width} × {item.image.height} <StatusBadge tone={state === "已完成" ? "success" : state === "含失败" ? "danger" : state === "处理中" ? "info" : "neutral"}>{state}</StatusBadge></small></span>
           </button>
           <div className="scheme-test-queue-item-actions"><span className="jasna-type jasna-type-image">图片</span><button type="button" className="unity-btn" onClick={() => void original.open(async () => item.blob, item.image.name)}>查看</button></div>
           <label className="scheme-test-tile-check"><input type="checkbox" aria-label={"队列选中 " + item.image.name} checked={selected.has(item.image.id)} disabled={busy} onChange={event => {

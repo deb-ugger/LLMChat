@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from "react";
@@ -185,6 +186,6 @@ export function SpeechRangeEditor({ duration, ranges = [], disabled, onChange }:
           }} /></label>)}
         {!disabled && <button type="button" aria-label={`删除片段 ${index + 1}`} onClick={event => { event.stopPropagation(); remove(index); }}>×</button>}
       </div>)}</div>
-      {menu && !disabled && <div className="speech-range-menu" role="menu" style={{ left: menu.x, top: menu.y }}><button type="button" role="menuitem" autoFocus onClick={() => { remove(menu.index); bar.current?.focus(); }}>删除片段 <span>Delete</span></button></div>}
+      {menu && !disabled && <ContextMenu className="speech-range-menu"  style={{ left: menu.x, top: menu.y }}><button type="button" role="menuitem" autoFocus onClick={() => { remove(menu.index); bar.current?.focus(); }}>删除片段 <span>Delete</span></button></ContextMenu>}
   </section>;
 }

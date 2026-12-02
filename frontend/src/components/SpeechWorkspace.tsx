@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { copyText } from "../clipboard";
@@ -128,12 +129,12 @@ export function SpeechPane({ id, active, items, initialItem, onSelect, layoutCon
             }}>{item.source.name}</button>
           <button type="button" className="speech-tab-close" aria-label={`关闭标签页：${item.source.name}`} data-tooltip="关闭标签页" onClick={() => void closeTabs(workspaceMode, [item.id])}>×</button>
         </div>)}</div>}
-        {tabMenu && menuIndex >= 0 && <><div className="speech-tab-menu-backdrop" onPointerDown={() => setTabMenu(null)} /><div className="speech-tab-menu" role="menu" aria-label="标签页操作" style={{ left: tabMenu.x, top: tabMenu.y }} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setTabMenu(null); } }}>
+        {tabMenu && menuIndex >= 0 && <><div className="speech-tab-menu-backdrop" onPointerDown={() => setTabMenu(null)} /><ContextMenu className="speech-tab-menu" aria-label="标签页操作" style={{ left: tabMenu.x, top: tabMenu.y }} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setTabMenu(null); } }}>
           {menuIndex > 0 && <button role="menuitem" autoFocus onClick={() => void closeTabs(tabMenu.mode, menuItems.slice(0, menuIndex).map(item => item.id))}>关闭左侧所有标签页</button>}
           {menuIndex < menuItems.length - 1 && <button role="menuitem" autoFocus={menuIndex === 0} onClick={() => void closeTabs(tabMenu.mode, menuItems.slice(menuIndex + 1).map(item => item.id))}>关闭右侧所有标签页</button>}
           {menuItems.length > 1 && <button role="menuitem" onClick={() => void closeTabs(tabMenu.mode, menuItems.filter(item => item.id !== tabMenu.id).map(item => item.id))}>关闭其他所有标签页</button>}
           <button role="menuitem" autoFocus={menuItems.length === 1} className="speech-tab-menu-current" onClick={() => void closeTabs(tabMenu.mode, [tabMenu.id])}>关闭标签页</button>
-        </div></>}
+        </ContextMenu></>}
         {error && <div className="speech-error" role="alert">{error}<button onClick={() => setError("")}>关闭</button></div>}
         {rangeItems.map(item => <div key={item.id} id={`${id}-range-page-${item.id}`} role="tabpanel" aria-labelledby={`${id}-ranges-tab-${item.id}`} className="speech-range-tab-page" hidden={workspaceMode !== "ranges" || rangeWorkspace.activeId !== item.id}>
           <SpeechRangePage ref={page => { if (page) rangePages.current.set(item.id, page); else rangePages.current.delete(item.id); }} name={item.source.name} duration={item.source.duration} ranges={item.options.ranges} disabled={!!item.folder || ["queued", "running", "pausing", "resetting", "cancelling"].includes(item.status)} sharedDraft={drafts.get(item.id)} onDraftChange={ranges => changeDraft(item.id, ranges)} onDiscard={() => changeDraft(item.id)} onChange={ranges => speechQueue.setRanges(item.id, ranges)} onClose={() => closeRange(item.id)} />
@@ -167,7 +168,7 @@ export function SpeechWorkspace({ active, items, initialItem, onSelect, children
   const activate = (index: number) => { setActivePane(index); const item = panes.current.get(index)?.getItem(); if (item) onSelect(item); };
   const chooseLayout = (next: typeof layout) => { setLayout(next); setLayoutMenu(false); if (next !== "single") setHasSplit(true); else { setActivePane(0); const item = panes.current.get(0)?.getItem(); if (item) onSelect(item); } };
   const layoutControl = <div className="speech-layout-control"><button className="speech-layout-button" aria-haspopup="menu" aria-expanded={layoutMenu} onClick={() => setLayoutMenu(value => !value)}><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/>{layout === "columns" ? <path d="M10 3v14"/> : layout === "rows" ? <path d="M2 10h16"/> : null}</svg>布局</button>
-    {layoutMenu && <><div className="speech-tab-menu-backdrop" onPointerDown={() => setLayoutMenu(false)}/><div className="speech-layout-menu speech-tab-menu" role="menu" aria-label="工作区布局" onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setLayoutMenu(false); } }}>{([['single','单页'],['columns','左右分屏'],['rows','上下分屏']] as const).map(([value,label]) => <button key={value} role="menuitemradio" aria-checked={layout === value} autoFocus={layout === value} onClick={() => chooseLayout(value)}>{label}{layout === value && <span aria-hidden="true">✓</span>}</button>)}</div></>}
+    {layoutMenu && <><div className="speech-tab-menu-backdrop" onPointerDown={() => setLayoutMenu(false)}/><ContextMenu className="speech-layout-menu speech-tab-menu" aria-label="工作区布局" onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); setLayoutMenu(false); } }}>{([['single','单页'],['columns','左右分屏'],['rows','上下分屏']] as const).map(([value,label]) => <button key={value} role="menuitemradio" aria-checked={layout === value} autoFocus={layout === value} onClick={() => chooseLayout(value)}>{label}{layout === value && <span aria-hidden="true">✓</span>}</button>)}</ContextMenu></>}
   </div>;
   const columns = layout === "columns";
   const splitStyle = layout === "single" ? undefined : { [columns ? "gridTemplateColumns" : "gridTemplateRows"]: `minmax(0, ${ratio}fr) 8px minmax(0, ${1 - ratio}fr)` } as CSSProperties;

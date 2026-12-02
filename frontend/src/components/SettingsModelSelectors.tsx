@@ -1,3 +1,4 @@
+import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { useEffect,useId,useMemo,useRef,useState } from "react";
 import {
 groupModelPresets,
@@ -30,8 +31,8 @@ type StatusSelectGroup = {
   options: StatusSelectOption[];
 };
 
-function statusBadgeClass(status: ConfigStatusKind): string {
-  return `settings-engine-badge is-${status}`;
+export function ConfigurationStatusBadge({ status, children }: { status: ConfigStatusKind; children: string }) {
+  return <StatusBadge className="settings-engine-badge" tone={{ ok: "success", warn: "warning", free: "info", pending: "neutral" }[status] as StatusTone}>{children}</StatusBadge>;
 }
 
 function StatusSelect({
@@ -118,9 +119,9 @@ function StatusSelect({
       >
         {selected ? (
           <>
-            <em className={statusBadgeClass(selected.status)}>
+            <ConfigurationStatusBadge status={selected.status}>
               {selected.statusText}
-            </em>
+            </ConfigurationStatusBadge>
             <span className="status-select-trigger-text">
               <strong>{selected.title}</strong>
               {selected.subtitle ? (
@@ -178,9 +179,9 @@ function StatusSelect({
                     setOpen(false);
                   }}
                 >
-                  <em className={statusBadgeClass(opt.status)}>
+                  <ConfigurationStatusBadge status={opt.status}>
                     {opt.statusText}
-                  </em>
+                  </ConfigurationStatusBadge>
                   <span className="status-select-option-text">
                     <strong>{opt.title}</strong>
                     {opt.subtitle ? (
@@ -320,5 +321,5 @@ function FeatureModelSelect({
     </div>
   );
 }
-export { FeatureModelSelect, statusBadgeClass, StatusSelect };
+export { FeatureModelSelect, StatusSelect };
 export type { ConfigStatusKind };

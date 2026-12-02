@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { maximumModelConcurrency } from "../gameModelPerformance";
 import { useEffect, useState } from "react";
@@ -42,11 +43,11 @@ export function OllamaServiceControl({ apiUrl, directory, notify, active=true }:
     finally { setBusy(false); }
   };
   return <>
-    <button type="button" className={`ollama-service-status ${running ? "is-running" : "is-stopped"}`} disabled={busy}
+    <StatusBadge as="button" className="ollama-service-status" dot tone={busy ? "info" : running === null ? "neutral" : running ? "success" : "warning"} disabled={busy}
       data-tooltip={statusError || (running ? "配置代理或关闭 Ollama 服务" : "配置代理并开启 Ollama 服务")} onClick={open} aria-label={running === null ? statusError || "正在检测 Ollama 服务" : running ? "关闭 Ollama 服务" : "开启 Ollama 服务"}>
       <span className="ollama-service-state">{running === null ? statusError ? "服务状态未知" : "正在检测服务" : running ? "服务已开启" : "服务未开启"}</span>
       {running !== null && <span className="ollama-service-action">{running ? "关闭服务" : "点击开启服务"}</span>}
-    </button>
+    </StatusBadge>
     {mode && <ConfirmDialog
       title={mode === "start" ? "开启 Ollama 服务" : "关闭 Ollama 服务"}
       description={mode === "start" ? "在后台启动本机 Ollama。已运行的服务会直接复用。" : "关闭后，正在使用此服务的翻译、识别和终端请求都会中断。"}

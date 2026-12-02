@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 import type { OcrMode, OcrModelStatus } from "../api";
 import { OCR_MODE_OPTIONS, ocrDownloadProgress } from "../ocr/modes";
 
@@ -134,9 +135,9 @@ export function OcrModeTable({ context, selectedMode, status: ocrModelStatus, bu
                     <td className="ocr-mode-model-cell">
                       <code>{option.detectionModel}</code>
                       <span className="ocr-model-file-meta">
-                        <span className={`ocr-model-file-status ${prerequisiteInstalled ? "is-ready" : "is-missing"}`}>
-                          {prerequisiteInstalled ? "✓ 已下载" : "未下载"}
-                        </span>
+                        <StatusBadge className="ocr-model-file-status" tone={prerequisiteInstalled ? "success" : "warning"}>
+                          {prerequisiteInstalled ? "已下载" : "未下载"}
+                        </StatusBadge>
                         <span className="ocr-model-file-size">
                           {statusItem
                             ? formatModelBytes(statusItem.prerequisiteSizeBytes)
@@ -147,9 +148,9 @@ export function OcrModeTable({ context, selectedMode, status: ocrModelStatus, bu
                     <td className="ocr-mode-model-cell">
                       <code>{option.recognitionModel}</code>
                       <span className="ocr-model-file-meta">
-                        <span className={`ocr-model-file-status ${recognitionInstalled ? "is-ready" : "is-missing"}`}>
-                          {recognitionInstalled ? "✓ 已下载" : "未下载"}
-                        </span>
+                        <StatusBadge className="ocr-model-file-status" tone={recognitionInstalled ? "success" : "warning"}>
+                          {recognitionInstalled ? "已下载" : "未下载"}
+                        </StatusBadge>
                         <span className="ocr-model-file-size">
                           {statusItem
                             ? formatModelBytes(statusItem.recognitionSizeBytes)

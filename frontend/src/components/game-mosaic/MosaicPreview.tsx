@@ -1,3 +1,4 @@
+import { ContextMenu } from "../ContextMenu";
 import { ImageFileMenuItems } from "../ImageContextMenu";
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { mosaicModelLabels, type MosaicBox, type MosaicModel } from "../../gameMosaic";
@@ -338,10 +339,10 @@ export function MosaicPreview({ active, activeResult, visibleCount, paneVisible,
         ) : <GameImagePreviewFrame keyboardPane aria-label="去码结果" fallback={<p className="hint">尚未生成去码结果</p>} />}
         {contourCompare}
       </div>
-      <div key={active.id} ref={copyMenu} className="unity-gallery-menu" popover="auto" role="menu"
+      <ContextMenu key={active.id} ref={copyMenu} className="unity-gallery-menu" popover="auto"
         aria-label="预览图片操作" style={{ inset: "auto", margin: 0 }}>
         <ImageFileMenuItems name={active.name} read={async () => copySource.current!} onSelect={() => copyMenu.current?.hidePopover()} />
-      </div>
+      </ContextMenu>
       {footer}
     </section>}
   </>;

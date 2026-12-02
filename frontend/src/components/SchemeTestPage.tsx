@@ -1,3 +1,4 @@
+import { StatusBadge } from "./StatusBadge";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open as choosePath } from "@tauri-apps/plugin-dialog";
@@ -56,8 +57,9 @@ function SchemeInspectionBadge({ value }: { value?: string }) {
   const ready = detail === "ComfyUI 接口就绪" || detail === "文件就绪" || detail === "官方程序与授权就绪";
   const pending = detail === "检查中…";
   const label = ready ? "就绪" : pending || detail === "待检查" ? detail : "未就绪";
-  return <span className="scheme-test-scheme-badge" data-tone={ready ? "ok" : pending ? "muted" : "warn"}
-    role="status" title={detail} aria-label={detail}>{label}</span>;
+  return <StatusBadge className="scheme-test-scheme-badge" data-tone={ready ? "ok" : pending ? "muted" : "warn"}
+    tone={ready ? "success" : pending || detail === "待检查" ? "neutral" : "warning"}
+    role="status" title={detail} aria-label={detail}>{label}</StatusBadge>;
 }
 
 function OriginalCompareTile({ name, editor }: { name: string; editor: ReactNode }) {

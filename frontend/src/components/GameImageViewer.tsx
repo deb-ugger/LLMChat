@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from "./ImageCanvas";
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -122,9 +123,9 @@ export function GameImageViewer({ title, views, initialIndex = 0, resultLabel, o
         {minimap && <ImageCanvasMinimap map={minimap} onNavigate={panToImagePoint} />}
       </div>
     </section>
-    {menu && <div className="image-copy-menu" role="menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}>
+    {menu && <ContextMenu className="image-copy-menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}>
       <ImageFileMenuItems read={() => readImageElement(menu.picture)} name={title} onSelect={() => setMenu(null)} />
       {onDetails && <button type="button" role="menuitem" onClick={onDetails}>查看详情</button>}
-    </div>}
+    </ContextMenu>}
   </div>, document.body);
 }

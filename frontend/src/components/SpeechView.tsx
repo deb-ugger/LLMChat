@@ -1,3 +1,4 @@
+import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { confirmAction } from "./ConfirmDialog";
 import { SearchableSelect } from "./SearchableSelect";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -16,6 +17,10 @@ import { SpeechRangePicker } from "./SpeechRangeEditor";
 import { SpeechWorkspace, type SpeechWorkspaceHandle } from "./SpeechWorkspace";
 import { SpeechOnlineRunControls, SpeechProofreadControls } from "./SpeechOnlineControls";
 
+const jobTones: Record<SpeechQueueItem["status"], StatusTone> = {
+  ready: "neutral", queued: "neutral", running: "info", pausing: "warning", paused: "warning",
+  resetting: "info", done: "success", error: "danger", cancelling: "warning",
+};
 const labels: Record<SpeechQueueItem["status"], string> = { ready: "等待开始", queued: "排队中", running: "识别中", pausing: "暂停中", paused: "已暂停", resetting: "清理中", done: "已完成", error: "失败", cancelling: "取消中" };
 const friendly = (error: unknown) => error instanceof Error ? error.message : String(error);
 function SpeechJobTiming({ item, active }: { item: SpeechQueueItem; active: boolean }) {
@@ -169,7 +174,7 @@ export function SpeechView({ active }: { active: boolean }) {
       speechQueue.setShowOutput(item.id, event.target.checked);
       if (event.target.checked) selectFile(item);
     }} />显示转写结果</label></div>
-    <div className="speech-job-meta"><span className={`speech-job-status is-${item.status}`}>{labels[item.status]}</span><small><span>{formatSpeechTime(work.processed, ".")} / {formatSpeechTime(work.duration, ".")}</span><span>· {item.cueCount} 段字幕</span></small><strong className="speech-job-percent">{(work.duration ? Math.min(100, work.processed / work.duration * 100) : 0).toFixed(1)}%</strong></div>
+    <div className="speech-job-meta"><StatusBadge className="speech-job-status" tone={jobTones[item.status]}>{labels[item.status]}</StatusBadge><small><span>{formatSpeechTime(work.processed, ".")} / {formatSpeechTime(work.duration, ".")}</span><span>· {item.cueCount} 段字幕</span></small><strong className="speech-job-percent">{(work.duration ? Math.min(100, work.processed / work.duration * 100) : 0).toFixed(1)}%</strong></div>
     <SpeechJobTiming item={item} active={active} />
     <div className="speech-job-meter">{playback?.taskId === item.id ? <SpeechWaveform analyser={playback.analyser} /> : <progress value={work.processed} max={work.duration} />}</div>
     {(item.status === "error" || (item.status === "paused" && item.recoveryError)) && <p className="speech-error">{item.message}</p>}
@@ -191,7 +196,7 @@ export function SpeechView({ active }: { active: boolean }) {
           {taskCount === 0 && <button className="speech-file-picker" disabled={!toolsReady || queue.importing} onClick={() => void pickFiles()}>{queue.importing ? "正在读取音频信息…" : "拖放音频到此处，或点击添加多个文件"}</button>}
           <div className="speech-job-list" id="speech-queue-items" ref={queueList}>{visibleItems.map(renderJob)}
             {visibleBrokenJobs.map(job => <article key={job.folder} className="speech-job">
-              <div><strong data-tooltip={job.folder}>{job.name}</strong><span className="speech-job-status is-error">失败</span></div>
+              <div><strong data-tooltip={job.folder}>{job.name}</strong><StatusBadge className="speech-job-status" tone="danger">失败</StatusBadge></div>
               <p className="speech-error">{job.loadError}</p>
               {job.canClean && <div className="speech-job-actions"><button className="speech-stop" disabled={job.cleaning} onClick={() => void cancelFile(job.name, () => speechQueue.cleanBroken(job.folder))}>{job.cleaning ? "清理中" : "取消并清理"}</button></div>}
             </article>)}
@@ -209,7 +214,7 @@ export function SpeechView({ active }: { active: boolean }) {
           <fieldset className="speech-task-fields" aria-label={taskOptions ? "当前任务参数" : "新任务选项"} disabled={!!taskOptions}>
           <div className="speech-option-group speech-recognition-group" role="group" aria-label="识别设置">
           <SpeechOnlineRunControls options={taskOptions} />
-          {!online && <div className="speech-local-model"><label><span className="speech-model-heading">识别模型<span className="speech-model-meta"><span className={`speech-model-status ${status?.installed ? "is-installed" : ""}`}>{!status ? "检查中" : status.installed ? "已下载" : status.files ? "部分下载" : "未下载"}</span><span className="speech-model-size">{status?.bytes ? `${(status.bytes / 1048576).toFixed(1)} MiB` : `约 ${modelInfo.sizeMiB} MiB`}</span></span></span><SearchableSelect title={modelInfo.label} value={selectedModel} disabled={!!models.inUse || !!models.download} onChange={event => selectSpeechModel(event.target.value as SpeechModel)}>{SPEECH_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</SearchableSelect></label><p className="speech-model-description">{modelInfo.description}</p></div>}
+          {!online && <div className="speech-local-model"><label><span className="speech-model-heading">识别模型<span className="speech-model-meta"><StatusBadge className="speech-model-status" tone={!status ? "neutral" : status.installed ? "success" : "warning"}>{!status ? "检查中" : status.installed ? "已下载" : status.files ? "部分下载" : "未下载"}</StatusBadge><span className="speech-model-size">{status?.bytes ? `${(status.bytes / 1048576).toFixed(1)} MiB` : `约 ${modelInfo.sizeMiB} MiB`}</span></span></span><SearchableSelect title={modelInfo.label} value={selectedModel} disabled={!!models.inUse || !!models.download} onChange={event => selectSpeechModel(event.target.value as SpeechModel)}>{SPEECH_MODELS.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</SearchableSelect></label><p className="speech-model-description">{modelInfo.description}</p></div>}
           <SpeechLanguageOption options={taskOptions} />
           </div>
           </fieldset>

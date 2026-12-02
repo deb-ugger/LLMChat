@@ -1,3 +1,4 @@
+import { ImageListToolbar, ImageSelectionCount } from "./ImageListToolbar";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
@@ -164,8 +165,8 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
       <ImageBrowser className="jasna-task-image-queue" listProps={{ "aria-label": "图片队列" }} onListKeyDown={navigateQueue}
         getListImage={target => { const item = queueSamples.find(sample => sample.sourcePath === target.closest<HTMLElement>("[data-source-path]")?.dataset.sourcePath); return item ? () => item.read(item.image, new AbortController().signal) : undefined; }}
         list={<><header><h4>图片队列 <small>{queuePaths.length} 张</small></h4><ImageListViewToggle value={queueLayout} onChange={setQueueLayout} />
-          <div><button className="unity-btn" type="button" disabled={disabled || !queueSelected.size} onClick={() => onImages?.(queuePaths.filter(path => !queueSelected.has(path)))}>移除所选</button>
-            <button className="unity-btn" type="button" disabled={disabled || !queuePaths.length} onClick={() => onImages?.([])}>清空</button></div></header>
+          <ImageListToolbar><button className="unity-btn" type="button" disabled={disabled || !queueSelected.size} onClick={() => onImages?.(queuePaths.filter(path => !queueSelected.has(path)))}>移除所选</button>
+            <button className="unity-btn" type="button" disabled={disabled || !queuePaths.length} onClick={() => onImages?.([])}>清空</button><ImageSelectionCount selected={queueSelected.size} /></ImageListToolbar></header>
           <ul ref={queueList} data-layout={queueLayout}>{queuePaths.map(path => {
             const sample = queueSamples.find(sample => pathKey(sample.sourcePath!) === pathKey(path)), name = sample?.image.name || fileName(path);
             return <li key={path} data-source-path={path} data-image-name={name} data-active={active && pathKey(active.sourcePath!) === pathKey(path)}

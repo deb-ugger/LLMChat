@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu";
 import { copyImage } from "../clipboard";
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import type { AnnotatedImage, AnnotatedSampleSet } from "../benchmark/imageSampleSet";
@@ -343,18 +344,18 @@ export function TrainingDatasetImage({ image, galleryIndex = 0, galleryTotal = 0
     </div>
     <div className="training-dataset-write-state" role="status">{error ? <>写入失败：{error} <button className="unity-btn" type="button" onClick={() => persist(current.current)}>重试写入</button></>
       : editable ? `${drawing ? "添加蒙版：拖动画框" : tool === "select" ? "框选蒙版：拖动框选；空格／中键平移，B 添加蒙版" : "拖空白平移，点击蒙版选中；B 添加蒙版，V 框选蒙版"} · 双击框改部位 · Ctrl+Z 撤销 · Ctrl+Shift+Z 重做` : readOnlyHint || "只读数据集，创建标注副本后可编辑"}</div>
-    <div ref={partsMenu} popover="auto" className="unity-gallery-menu" role="menu" aria-label="选择部位" style={{inset:"auto",margin:0}}
+    <ContextMenu ref={partsMenu} popover="auto" className="unity-gallery-menu" aria-label="选择部位" style={{inset:"auto",margin:0}}
       onKeyDown={event => { event.stopPropagation(); if (["ArrowUp","ArrowDown","Home","End"].includes(event.key)) {
         event.preventDefault();const buttons=[...event.currentTarget.querySelectorAll("button")],i=buttons.indexOf(document.activeElement as HTMLButtonElement);
         const next=event.key==="Home"?0:event.key==="End"?3:(i+(event.key==="ArrowDown"?1:3))%4;buttons[next]?.focus();
       } }}>
       {([...Object.entries(datasetParts),["","未知"]] as [DatasetPart | "",string][]).map(([part,label]) => <button key={part} type="button" role="menuitemradio"
         aria-checked={current.current[selected]?.part === part} onClick={() => updatePart(selectedIndex(),part)}>{label}</button>)}
-    </div>
-    <div ref={contextMenu} popover="auto" className="unity-gallery-menu" role="menu" aria-label="蒙版操作" style={{inset:"auto",margin:0}} onKeyDown={event => event.stopPropagation()}>
+    </ContextMenu>
+    <ContextMenu ref={contextMenu} popover="auto" className="unity-gallery-menu" aria-label="蒙版操作" style={{inset:"auto",margin:0}} onKeyDown={event => event.stopPropagation()}>
       <ImageFileMenuItems read={() => read(image, new AbortController().signal)} name={image.name} onSelect={() => { contextMenu.current?.hidePopover(); viewport.current?.focus({ preventScroll: true }); }} />
       <button type="button" role="menuitem" onClick={() => {const r=contextMenu.current!.getBoundingClientRect();choosePart(selectedIndex(),r.left,r.top);}}>改部位</button>
       <button type="button" role="menuitem" onClick={() => remove(selectedIndex())}>删除框</button>
-    </div>
+    </ContextMenu>
   </section>;
 }

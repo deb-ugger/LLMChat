@@ -1,3 +1,4 @@
+import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { BenchmarkState } from "../benchmark/benchmarkRunner";
 import type { BenchmarkParameter } from "../benchmark/benchmarkParameters";
@@ -415,6 +416,9 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
     { key: "concurrency", text: concurrency != null && concurrency > 1 ? "并发 " + concurrency : undefined },
     { key: "round", text: active ? position : undefined },
   ].filter(row => row.text);
+  const badgeTone: StatusTone = active ? "info" : benchmark?.state === "paused" ? "warning"
+    : state === "done" ? "success" : state === "failed" || state === "error" ? "danger"
+    : state === "paused" || state === "blocked" || state === "stopped" ? "warning" : "neutral";
   const status = benchmark ? benchmark.state === "paused" ? "测试已暂停" : "测试中" : label;
   const elapsedText = groupedParameters ? elapsedLabel ?? "—" : elapsedLabel;
   const showHeaderTiming = groupedParameters && active && elapsedText != null;
@@ -499,7 +503,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
           aria-controls={settingsId} aria-describedby={statusId}
           style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer" }}
           onClick={onConfigure}>{title}</button> : <strong className="game-flow-title">{title}</strong>}
-        <span id={statusId} className="game-flow-state" role="status">{status}</span>
+        <StatusBadge id={statusId} className="game-flow-state" role="status" tone={badgeTone}>{status}</StatusBadge>
         {groupedParameters ? <>
           {headerSummary && !configurationNotice && <span className="game-flow-header-summary">{headerSummary}</span>}
           <div className="game-flow-header-operations">{showHeaderTiming ? headerTiming : elapsedDisplay}{actionDisplay}</div>
