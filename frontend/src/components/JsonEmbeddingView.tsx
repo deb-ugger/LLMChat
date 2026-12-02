@@ -22,7 +22,7 @@ import { UnityActionIcon } from "./UnityActionIcon";
 import { loadGameStage, rememberGameStage, rememberRecentGameFailures } from "../unityLastGame";
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
 import { gameTextRequest } from "../gameTextProject";
-import { beginGameStep, finishGameStep, gameDuration, reportGameStepItems, stepPerformance } from "../gameModelPerformance";
+import { beginGameStep, finishFormalGameStep, finishGameStep, gameDuration, reportGameStepItems, stepPerformance } from "../gameModelPerformance";
 import { deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { gamePatchCanGenerate, type GamePatchWorkflow } from "../gamePatchWorkflow";
 import { GameWorkDirectory } from "./GameWorkDirectory";
@@ -86,18 +86,20 @@ const deploymentLabels = {
 type DeploymentPhase = keyof typeof deploymentLabels;
 type DeploymentRun = {
   mode: "automatic" | "manual";
+  taskId?: string;
   phase?: DeploymentPhase;
   state: "running" | "stopped" | "error" | "done";
   detail?: string;
 };
 function restoreAutomaticDeployment(raw: string | null): DeploymentRun | null {
   const saved = JSON.parse(raw || "null");
-  if (!saved || typeof saved.phase !== "string" || !Object.hasOwn(deploymentLabels, saved.phase) ||
-      !["running", "stopped", "error"].includes(saved.state)) return null;
+  if (!saved || (saved.phase !== undefined && !Object.hasOwn(deploymentLabels, saved.phase)) ||
+      !["running", "stopped", "error", "done"].includes(saved.state)) return null;
   return {
     mode: "automatic",
     phase: saved.phase as DeploymentPhase,
-    state: saved.state === "error" ? "error" : "stopped",
+    taskId: typeof saved.taskId === "string" ? saved.taskId : undefined,
+    state: saved.state === "running" ? "stopped" : saved.state,
     detail: typeof saved.detail === "string" ? saved.detail : undefined,
   };
 }
@@ -139,10 +141,12 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const textActionRunning = useRef(false);
   const followAutomatic = useRef(true);
   const automaticKey = "llmchat-game-automatic:" + game.path;
-  const [deployment, setDeployment] = useState<DeploymentRun | null>(() => {
+  const [lastAutomatic, setLastAutomatic] = useState<DeploymentRun | null>(() => {
     try { return restoreAutomaticDeployment(localStorage.getItem(automaticKey)); }
     catch { return null; }
   });
+  const [deployment, setDeployment] = useState<DeploymentRun | null>(lastAutomatic?.state === "done" ? null : lastAutomatic);
+  const automaticScope = game.path + ":deployment:workflow";
   const deploymentRunning = deployment?.state === "running";
   const automatic = deployment?.mode === "automatic" ? deployment.state : "idle";
   const artifactsKey = "llmchat-game-deployment-artifacts:" + game.path;
@@ -509,10 +513,20 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     touched.current = true;
     setError("");
     let phase: DeploymentPhase | undefined;
+    if (mode === "automatic") beginGameStep(automaticScope, "workflow");
+    const taskId = mode === "automatic" ? stepPerformance(automaticScope, "workflow").taskId : undefined;
     const report = (state: DeploymentRun["state"], detail?: string) => {
-      const run = { mode, phase, state, detail };
+      const run = { mode, phase, state, detail, taskId };
       setDeployment(run);
-      if (mode === "automatic") localStorage.setItem(automaticKey, JSON.stringify(run));
+      if (mode === "automatic") {
+        setLastAutomatic(run);
+        localStorage.setItem(automaticKey, JSON.stringify(run));
+        if (state !== "running") finishFormalGameStep(automaticScope, "workflow", {
+          label: "生成与应用流程", total: 1, completed: state === "done" ? 1 : 0,
+          failed: state === "error" ? 1 : 0, detail,
+          status: state === "done" ? "完成" : state === "stopped" ? "已暂停" : "失败",
+        });
+      }
     };
     const step: DeploymentStep = async (next, action) => {
       signal.throwIfAborted();
@@ -521,6 +535,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       return action();
     };
     try {
+      if (mode === "automatic") report("running");
       await work(step, signal);
       signal.throwIfAborted();
       report("done");
@@ -1068,8 +1083,8 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   useFormalWorkflowTargets(game.path, () => {
     const canScan = !testing && !busy && (needsLooseLocres || canUseTextResources);
     const canExecute = !testing && !canvas.locked && !validation.issues.length;
-    const deployState = deploymentRunning ? "running" : deploymentUnfinished
-      ? deployment?.state === "error" ? "failed" : "paused" : applied ? "done" : "ready";
+    const deployState = lastAutomatic ? formalTaskState(lastAutomatic.state) : applied ? "done" : "ready";
+    const resumable = deployState === "paused" || deployState === "failed";
     const phase = (id: keyof typeof deploymentLabels, target: string, allowed: boolean, action: () => unknown,
       metric: Parameters<typeof deploymentMetricScope>[1]) => {
       const state = deployment?.phase === id ? formalTaskState(deployment.state) : "ready";
@@ -1080,9 +1095,9 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     };
     return [...formalViews(workspaceViews.map(view => ({ ...view, onSelect: () => selectWorkflow(view.id) }))),
       { id: "deployment.workflow", label: "生成与应用流程", state: deployState,
-        performanceScope: deploymentMetricScope(game.path, "apply"), progress: run ? { completed: run.completed, total: run.total } : undefined,
-        start: canExecute && !deploymentUnfinished ? runAutomatic : undefined,
-        resume: canExecute && deploymentUnfinished ? runAutomatic : undefined, pause: deploymentRunning ? stopDeployment : undefined },
+        taskId: lastAutomatic?.taskId, performanceScope: automaticScope, progress: run ? { completed: run.completed, total: run.total } : undefined,
+        start: canExecute && !resumable ? runAutomatic : undefined,
+        resume: canExecute && resumable ? runAutomatic : undefined, pause: automatic === "running" ? stopDeployment : undefined },
       ...(canUseTextResources ? [
         phase("generateText", "deployment.generate.text", !testing && !busy && canGenerate, generateTextPatch, "generate"),
         phase("applyText", "deployment.apply.text", canWritePatch && canApplyText, applyTextPatch, "apply"),
