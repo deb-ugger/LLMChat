@@ -3,6 +3,8 @@
 #include "RequestCancellation.h"
 
 #include <chrono>
+#include <algorithm>
+#include <initializer_list>
 #include <future>
 #include <iostream>
 #include <stdexcept>
@@ -15,6 +17,15 @@ using Clock = std::chrono::steady_clock;
 
 void require(bool condition, const char* reason) {
     if (!condition) throw std::runtime_error(reason);
+}
+
+void requireFailure(const Result& result, std::initializer_list<Stage> expected, DWORD code, const char* reason) {
+    static constexpr const char* stages[]{"session", "connection", "request", "options", "send", "receive_headers", "read_body"};
+    const auto actual = result.failure ? stages[static_cast<size_t>(result.failure->stage)] : "none";
+    std::cout << reason << ": stage=" << actual << ", WinHTTP=" << (result.failure ? result.failure->code : 0)
+              << ", status=" << result.status << ", attemptedSend=" << result.attemptedSend << '\n';
+    require(result.failure && result.failure->code == code &&
+        std::find(expected.begin(), expected.end(), result.failure->stage) != expected.end(), reason);
 }
 
 Request makeRequest(INTERNET_PORT port, std::wstring target = L"/body") {
@@ -85,6 +96,7 @@ void retryAfter(INTERNET_PORT port, std::wstring path, long long minMs, long lon
     const auto result = perform(makeRequest(port, path), {
         [&](DWORD, const ResponseHeaders& headers) { delay = headers.retryAfterMs(); return true; },
     });
+    std::wcout << path << L" status=" << result.status << L", retryAfterMs=" << delay.value_or(-1) << L'\n';
     require(result.status == 503 && !result.failure, "retry-after fixture");
     if (minMs < 0) require(!delay, "invalid Retry-After should be ignored");
     else require(delay && *delay >= minMs && *delay <= maxMs, "Retry-After duration");
@@ -107,6 +119,8 @@ void llmDiagnostics(INTERNET_PORT port) {
     state->deadline = Clock::now() + 350ms;
     trace = {};
     const auto partial = LlmClient::chat(request);
+    std::cout << "incomplete-model: code=" << partial.errorCode << ", stage=" << (trace.failureStage ? trace.failureStage : "none")
+              << ", headersMs=" << trace.headersMs.value_or(-1) << ", firstBodyMs=" << trace.firstBodyMs.value_or(-1) << '\n';
     require(!partial.ok && partial.errorCode == "TIMEOUT" && partial.content.empty(), "a partial HTTP message must not deliver valid-looking JSON");
     require(trace.headersMs && trace.firstBodyMs && trace.failureStage && std::string_view(trace.failureStage) == "read_body", "last successful milestone");
     require(request_cancel::failureStatus(partial.errorCode) == 504, "deadline status");
@@ -164,11 +178,12 @@ int main(int argc, char** argv) {
             require(early.failure && early.failure->code == ERROR_WINHTTP_OPERATION_CANCELLED, "atomic flag cancellation before send");
         } else if (test == "diagnostics") {
             const auto deadline = fetch(makeRequest(port, L"/deadline"), {{}, nullptr, Clock::now() + 250ms}).first;
-            require(deadline.failure && deadline.failure->stage == Stage::receive &&
-                deadline.failure->code == ERROR_WINHTTP_TIMEOUT, "deadline waiting for headers");
+            // WinHTTP can wait for its send-complete callback even after the server has received the request.
+            requireFailure(deadline, {Stage::send, Stage::receive}, ERROR_WINHTTP_TIMEOUT, "deadline before response headers");
+            require(deadline.attemptedSend && deadline.status == 0, "no response headers received at deadline");
             const auto stalled = fetch(makeRequest(port, L"/stall"), {{}, nullptr, Clock::now() + 250ms}).first;
-            require(stalled.failure && stalled.failure->stage == Stage::read &&
-                stalled.failure->code == ERROR_WINHTTP_TIMEOUT && stalled.status == 200, "deadline reading the response");
+            requireFailure(stalled, {Stage::read}, ERROR_WINHTTP_TIMEOUT, "deadline reading the response");
+            require(stalled.status == 200, "received headers before read deadline");
             retryAfter(port, L"/limited-seconds", 2000, 2000);
             retryAfter(port, L"/limited-date", 26000, 30000);
             retryAfter(port, L"/limited-invalid", -1, -1);

@@ -83,9 +83,13 @@ function start(port, name) {
 
 let server = await fixture();
 try {
-    await start(server.port, "diagnostics").complete;
+    const details = await start(server.port, "diagnostics").complete.catch(error => {
+        console.error("HTTP fixture received", Object.fromEntries(server.paths));
+        throw error;
+    });
+    assert.equal(server.paths.get("/deadline"), 1);
     assert.equal(server.paths.get("/incomplete-model"), 1);
-    console.log("PASS request deadlines, blocked-read cancellation, Retry-After seconds/date and incomplete model response");
+    console.log(details.trim(), "\nPASS request deadlines, blocked-read cancellation, Retry-After seconds/date and incomplete model response");
 } finally {
     await server.close();
 }

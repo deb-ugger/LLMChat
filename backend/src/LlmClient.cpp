@@ -193,7 +193,7 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
             const bool timedOut = error == ERROR_WINHTTP_TIMEOUT;
             result.errorCode = timedOut ? "TIMEOUT" : "CANCELLED";
             const auto phase = !response.attemptedSend ? "发送前" : stage == Stage::receive ? "等待响应头" :
-                stage == Stage::read ? "读取响应体" : "发送请求";
+                stage == Stage::read ? "读取响应体" : "等待发送完成";
             result.error = std::string(timedOut ? "模型请求超时" : "模型请求已取消") +
                 "（" + phase + "，HTTP 已用 " + std::to_string(elapsedMs()) + " 毫秒）";
         }
