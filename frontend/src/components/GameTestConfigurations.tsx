@@ -12,7 +12,9 @@ import { OCR_MODE_OPTIONS } from "../ocr/modes";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
-import { gameLlamaReviewer } from "../gameLlamaReview";
+import { modelProviderLabel } from "../gameLlamaReview";
+import { labelForModelId, loadLocalModelProfiles } from "../modelPresets";
+import { SearchableSelect } from "./SearchableSelect";
 
 type Choice<T extends string> = { value: T; label: string };
 const languageChoices = [{ value: "auto", label: "自动检测" }, ...UNITY_LANGUAGES];
@@ -78,7 +80,10 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const prompts = useGamePromptCatalog();
   const value = draft?.value;
   const models = [...new Set([...setup.models, ...ollamaModels])].sort();
-  const modelChoices = models.map(model => ({ value: model, label: model === gameLlamaReviewer.model ? "Qwen 3.5 · llama.cpp 复核" : model }));
+  const localProfiles = loadLocalModelProfiles();
+  const modelBadges = Object.fromEntries(models.map(model => [model, !localProfiles[model] && ollamaModels.includes(model)
+    ? "Ollama" : modelProviderLabel(model, localProfiles[model])]));
+  const noModel = "__game_test_unset_model__";
   const run = async (action: () => Promise<void>) => {
     setWorking(true);
     try { await action(); }
@@ -120,7 +125,12 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
     const role = value?.[where]?.roles[scene];
     return role && <div className={method ? "game-test-role has-method" : "game-test-role"}>
       {method}
-      <Select label={label} value={role.model || ""} choices={[{ value: "", label: follow }, ...modelChoices]} change={model => updateRole(where, scene, { model })} />
+      <label>{label}<SearchableSelect aria-label={label} value={role.model || noModel} optionBadges={modelBadges}
+        onChange={event => updateRole(where, scene, { model: event.target.value === noModel ? "" : event.target.value })}>
+        <option value={noModel}>{follow}</option>
+        {role.model && !models.includes(role.model) && <option value={role.model}>{labelForModelId(role.model)}</option>}
+        {models.map(model => <option value={model} key={model}>{labelForModelId(model)}</option>)}
+      </SearchableSelect></label>
       <Select label="提示词" accessibleLabel={`${label}提示词`} value={role.prompt} choices={prompts.filter(prompt => prompt.scene === scene).map(prompt => ({ value: prompt.id, label: prompt.name }))} change={prompt => updateRole(where, scene, { prompt })} />
       <Count label="并发" accessibleLabel={`${label}并发`} value={role.concurrency} choices={[1, 2, 3, 4]} change={concurrency => updateRole(where, scene, { concurrency })} />
     </div>;

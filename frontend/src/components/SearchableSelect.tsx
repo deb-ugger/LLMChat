@@ -4,6 +4,7 @@ import "./SearchableSelect.css";
 
 type Choice = { value: string; label: string; group: string; disabled: boolean };
 type Props = Omit<SelectHTMLAttributes<HTMLSelectElement>, "multiple" | "size"> & { optionTags?: Readonly<Record<string, readonly string[] | undefined>>;
+  optionBadges?: Readonly<Record<string, string | undefined>>;
   optionDescriptions?: Readonly<Record<string, string | undefined>>; preserveOrder?: boolean; onOpen?: () => void;
   displayValue?:string; placeholder?: string; emptyLabel?: string };
 type OptionProps = { value?: string | number; label?: string; disabled?: boolean; children?: ReactNode };
@@ -34,7 +35,7 @@ function readChoices(children: ReactNode, group = "", disabled = false): Choice[
 }
 
 /** Keep native select change events so existing settings and task handlers keep their behavior. */
-export function SearchableSelect({ children, className, style, disabled, value, defaultValue, id, title, optionTags, optionDescriptions, preserveOrder = false, onOpen, displayValue, placeholder = "请选择", emptyLabel = "没有可用选项", ...props }: Props) {
+export function SearchableSelect({ children, className, style, disabled, value, defaultValue, id, title, optionTags, optionBadges, optionDescriptions, preserveOrder = false, onOpen, displayValue, placeholder = "请选择", emptyLabel = "没有可用选项", ...props }: Props) {
   const listId = useId();
   const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -52,11 +53,12 @@ export function SearchableSelect({ children, className, style, disabled, value, 
   const selectedValue = String(value ?? defaultValue ?? "");
   const selected = choices.find(choice => choice.value === selectedValue);
   const selectedTags = selected && optionTags?.[selected.value];
+  const selectedBadge = selectedValue && optionBadges?.[selectedValue];
   const selectedDescription = selected && optionDescriptions?.[selected.value];
-  const showCaption = !open && selected && !selected.disabled && (!!selectedTags?.length || !!selectedDescription);
+  const showCaption = !open && (selectedBadge || selected && !selected.disabled && (!!selectedTags?.length || !!selectedDescription));
   const words = (query || "").trim().normalize("NFKC").toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const filtered = choices.filter(choice => {
-    const text = `${choice.label} ${choice.value} ${choice.group} ${optionDescriptions?.[choice.value] || ""} ${optionTags?.[choice.value]?.join(" ") || ""}`.normalize("NFKC").toLocaleLowerCase();
+    const text = `${choice.label} ${choice.value} ${choice.group} ${optionBadges?.[choice.value] || ""} ${optionDescriptions?.[choice.value] || ""} ${optionTags?.[choice.value]?.join(" ") || ""}`.normalize("NFKC").toLocaleLowerCase();
     return words.every(word => text.includes(word));
   });
   const close = useCallback(() => { menu.current?.hidePopover(); setOpen(false); setQuery(null); }, []);
@@ -132,7 +134,10 @@ export function SearchableSelect({ children, className, style, disabled, value, 
         }
       }} />
     {showCaption && <span className={"searchable-select-caption" + (selectedDescription ? " is-described" : "")} aria-hidden="true">
-      <span className="searchable-select-caption-title">{selected.label}</span>
+      <span className="searchable-select-caption-title">
+        {selectedBadge && <span className="searchable-select-tag" style={{ marginInlineEnd: 6 }}>{selectedBadge}</span>}
+        {selected?.label || displayValue || selectedValue}
+      </span>
       {selectedDescription && <small className="searchable-select-description">{selectedDescription}</small>}
       <ChoiceTags tags={selectedTags} />
     </span>}
@@ -144,12 +149,15 @@ export function SearchableSelect({ children, className, style, disabled, value, 
     <div ref={menu} id={listId} className="searchable-select-menu" popover="manual" role="listbox" aria-label={props["aria-label"] || "可选项"}>
       {open && (filtered.length ? filtered.map((choice, index) => <button key={choice.value} id={`${listId}-${index}`} data-index={index} type="button" role="option"
         aria-selected={choice.value === selectedValue} disabled={choice.disabled} data-tooltip={optionDescriptions?.[choice.value] ? "" : choice.label}
-        aria-label={choice.label} aria-description={optionDescriptions?.[choice.value]}
+        aria-label={[optionBadges?.[choice.value], choice.label].filter(Boolean).join(" ")} aria-description={optionDescriptions?.[choice.value]}
         className={`searchable-select-option${index === active ? " is-active" : ""}`}
         onPointerDown={event => event.preventDefault()} onMouseEnter={() => setActive(index)}
         onClick={event => { event.preventDefault(); choose(choice); }}>
         {optionDescriptions?.[choice.value] ? <span className="searchable-select-option-copy"><strong>{choice.label}</strong>
-          <small className="searchable-select-description">{optionDescriptions[choice.value]}</small></span> : <span>{choice.label}</span>}
+          <small className="searchable-select-description">{optionDescriptions[choice.value]}</small></span> : <span>
+            {optionBadges?.[choice.value] && <span className="searchable-select-tag" style={{ marginInlineEnd: 6 }}>{optionBadges[choice.value]}</span>}
+            {choice.label}
+          </span>}
         {choice.group && <small>{choice.group}</small>}
         <ChoiceTags tags={optionTags?.[choice.value]} />
       </button>) : <div className="searchable-select-empty">无匹配项</div>)}

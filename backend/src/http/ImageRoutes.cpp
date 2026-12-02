@@ -171,33 +171,33 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     })schema");
                 }
             }
-            if (request.nativeOllama && !imageClassification && !image.empty() && body.value("groupedImageOcr", false)) {
+            if ((request.nativeOllama || llamaReview) && !imageClassification && !image.empty() && body.value("groupedImageOcr", false)) {
                 request.options["temperature"] = 0;
-                request.options["format"] = json::parse(R"schema({
+                setReviewFormat("game_grouped_ocr", json::parse(R"schema({
                     "type":"object","required":["regions"],"additionalProperties":false,
                     "properties":{"regions":{"type":"array","maxItems":10,"items":{
                         "type":"object","required":["index","text","confidence"],"additionalProperties":false,
                         "properties":{"index":{"type":"integer","minimum":1,"maximum":10},
                             "text":{"type":"string","minLength":1},"confidence":{"type":"number","minimum":0,"maximum":100}}
-                    }}}})schema");
-            } else if (request.nativeOllama && !imageClassification && !image.empty() && body.value("imageOcr", false)) {
-                request.options["format"] = json::parse(R"schema({
+                    }}}})schema"));
+            } else if ((request.nativeOllama || llamaReview) && !imageClassification && !image.empty() && body.value("imageOcr", false)) {
+                setReviewFormat("game_image_ocr", json::parse(R"schema({
                     "type":"object","required":["regions"],"additionalProperties":false,
                     "properties":{"regions":{"type":"array","items":{
                         "type":"object","required":["text","confidence","x0","y0","x1","y1"],"additionalProperties":false,
                         "properties":{"text":{"type":"string","minLength":1},"confidence":{"type":"number","minimum":0,"maximum":100},
                         "x0":{"type":"number","minimum":0,"maximum":1000},"y0":{"type":"number","minimum":0,"maximum":1000},
                         "x1":{"type":"number","minimum":0,"maximum":1000},"y1":{"type":"number","minimum":0,"maximum":1000}}
-                    }}}})schema");
+                    }}}})schema"));
             }
-            if (request.nativeOllama && image.empty() && body.value("imageLayout", false)) {
-                request.options["format"] = json::parse(R"schema({
+            if ((request.nativeOllama || llamaReview) && image.empty() && body.value("imageLayout", false)) {
+                setReviewFormat("game_image_layout", json::parse(R"schema({
                     "type":"object","required":["regions"],"additionalProperties":false,
                     "properties":{"regions":{"type":"array","items":{
                         "type":"object","required":["index","breakAfter"],"additionalProperties":false,
                         "properties":{"index":{"type":"integer","minimum":0},
                             "breakAfter":{"type":"array","items":{"type":"integer","minimum":1}}}
-                    }}}})schema");
+                    }}}})schema"));
             }
             if (request.apiUrl.empty() || request.model.empty() || prompt.empty() || prompt.size() > 2000000) throw std::runtime_error("处理模型、接口或请求内容无效");
             json content = json::array({json{{"type","text"},{"text",prompt}}});

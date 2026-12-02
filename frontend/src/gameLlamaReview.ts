@@ -7,6 +7,9 @@ export const gameLlamaReviewer = {
 } as const;
 
 const llamaCppUrlKey = "llmchat-llama-cpp-url";
+export const llamaCppDirectoryKey = "llmchat-llama-cpp-directory";
+export const llamaCppContextKey = "llmchat-llama-cpp-context";
+export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean }[]; skipped: string[] };
 
 export const loadLlamaCppUrl = () => localStorage.getItem(llamaCppUrlKey) || gameLlamaReviewer.apiUrl;
 
@@ -15,13 +18,22 @@ export function isLlamaCppProfile(model: string, profile?: ModelProfile) {
     (model === gameLlamaReviewer.model && profile?.apiUrl === gameLlamaReviewer.apiUrl);
 }
 
-function localLlamaCppUrl(value: string) {
+export function modelProviderLabel(model: string, profile?: ModelProfile, vendor = vendorOfModel(model)) {
+  if (vendor) return vendor;
+  if (isLlamaCppProfile(model, profile)) return "llama.cpp";
+  const address = profile?.apiUrl;
+  const localOllama = localStorage.getItem("llmchat-ollama-url");
+  if (address && (address === localOllama || address.includes(":11434/"))) return "Ollama";
+  return profile ? "自定义本地服务" : "其他接口";
+}
+
+export function localLlamaCppUrl(value: string) {
   let url: URL;
   try { url = new URL(value.trim()); }
   catch { throw new Error("请填写本机 llama.cpp 服务地址"); }
   const path = url.pathname.replace(/\/$/, "");
   if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname) ||
-      url.username || url.password || url.search || url.hash ||
+      Number(url.port || 80) < 1024 || url.username || url.password || url.search || url.hash ||
       !["", "/v1", "/v1/chat/completions"].includes(path)) {
     throw new Error("请填写本机 llama.cpp 地址，例如 " + gameLlamaReviewer.apiUrl);
   }
@@ -32,15 +44,19 @@ function localLlamaCppUrl(value: string) {
   return url.origin + "/v1/chat/completions";
 }
 
-export async function refreshLlamaCppModels(address: string) {
+export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog) {
   const apiUrl = localLlamaCppUrl(address);
   let models: string[];
+  let served = true;
   try {
-    // The endpoint-only mode uses the backend's OpenAI-compatible model listing.
     models = await api.listOllamaModels("", apiUrl);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error("无法读取 llama.cpp 模型，请检查服务是否已启动。" + reason);
+    if (!catalog?.models.length) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error("无法读取 llama.cpp 模型，请检查服务是否已启动。" + reason);
+    }
+    models = catalog.models.map(item => item.id);
+    served = false;
   }
   if (!models.length) throw new Error("llama.cpp 没有返回可用模型");
 
@@ -53,7 +69,9 @@ export async function refreshLlamaCppModels(address: string) {
       skipped.push(model);
       continue;
     }
-    next[model] = { apiUrl, apiKey: existing?.apiUrl === apiUrl ? existing.apiKey : "", runtime: "llama.cpp" };
+    const source = catalog?.models.find(item => item.id === model);
+    next[model] = { ...existing, apiUrl, apiKey: existing?.apiUrl === apiUrl ? existing.apiKey : "", runtime: "llama.cpp",
+      ...(source ? { vision: source.vision } : {}) };
     imported.push(model);
   }
   if (imported.length) {
@@ -63,5 +81,6 @@ export async function refreshLlamaCppModels(address: string) {
       throw new Error("无法保存 llama.cpp 模型配置");
     localStorage.setItem(llamaCppUrlKey, apiUrl);
   }
-  return { apiUrl, imported, skipped, profiles: next };
+  const pending = served ? (catalog?.models.filter(item => !models.includes(item.id)).length ?? 0) : 0;
+  return { apiUrl, imported, skipped, profiles: next, served, pending };
 }

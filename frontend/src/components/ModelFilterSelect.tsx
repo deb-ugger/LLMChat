@@ -2,6 +2,7 @@ import { getLayoutRect, getLayoutViewport } from "../viewportLayout";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { currentEffectivePresets, labelForModelId, loadLocalModelProfiles, vendorOfModel } from "../modelPresets";
 import { SearchableSelect } from "./SearchableSelect";
+import { modelProviderLabel } from "../gameLlamaReview";
 export type ModelFilter = { excluded: string[]; local: boolean; online: boolean };
 export const defaultModelFilter: ModelFilter = { excluded: [], local: true, online: true };
 export function readModelFilter(key: string): ModelFilter {
@@ -26,7 +27,7 @@ export function usePersistedModelFilter(key: string) {
 
 export function ModelFilterSelect({label,value,models,disabled,onChange,optionalValue,filter,setFilter}:{label:string;value:string;models:string[];disabled:boolean;onChange:(value:string)=>void;optionalValue?:string;filter:ModelFilter;setFilter:(filter:ModelFilter)=>void}){
   const id=useId(),menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),[open,setOpen]=useState(false);
-  const rows=useMemo(()=>{const profiles=loadLocalModelProfiles(),presets=currentEffectivePresets();return [...new Set(models)].map(model=>{const vendor=vendorOfModel(model,presets),profile=profiles[model];return {model,local:!vendor&&!!profile,vendor:vendor||(profile?.apiUrl.includes(":11434/")?"Ollama":profile?"自定义本地服务":"其他接口")};});},[models]);
+  const rows=useMemo(()=>{const profiles=loadLocalModelProfiles(),presets=currentEffectivePresets();return [...new Set(models)].map(model=>{const vendor=vendorOfModel(model,presets),profile=profiles[model];return {model,local:!vendor&&!!profile,vendor:modelProviderLabel(model,profile,vendor)};});},[models]);
   const vendors=[...new Set(rows.map(row=>row.vendor))].sort((a,b)=>a.localeCompare(b,"zh-CN"));
   const filtered=rows.filter(row=>!filter.excluded.includes(row.vendor)&&(row.local?filter.local:filter.online));
   const close=()=>{menu.current?.hidePopover();setOpen(false);};
@@ -51,7 +52,9 @@ export function ModelFilterSelect({label,value,models,disabled,onChange,optional
     setOpen(true);
   };
   return <div className="model-filter-select"><button ref={trigger} type="button" className={"model-filter-trigger"+(filter.excluded.length||!filter.local||!filter.online?" is-filtered":"")} disabled={disabled} aria-label={label+"筛选"} aria-expanded={open} aria-controls={id} data-tooltip="筛选模型服务商及本地、在线模型" onClick={toggle}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 8v7l-4 2v-9Z"/></svg></button>
-    <SearchableSelect aria-label={label} value={value} displayValue={models.includes(value)?labelForModelId(value):undefined} disabled={disabled} placeholder="请选择模型" emptyLabel="没有符合筛选条件的模型" onChange={event=>onChange(event.target.value)}>{optionalValue&&<option value={optionalValue}>取消单独指定</option>}{filtered.map(row=><option key={row.model} value={row.model}>{labelForModelId(row.model)}</option>)}</SearchableSelect>
+    <SearchableSelect aria-label={label} value={value} displayValue={models.includes(value)?labelForModelId(value):undefined}
+      optionBadges={Object.fromEntries(rows.map(row=>[row.model,row.vendor]))}
+      disabled={disabled} placeholder="请选择模型" emptyLabel="没有符合筛选条件的模型" onChange={event=>onChange(event.target.value)}>{optionalValue&&<option value={optionalValue}>取消单独指定</option>}{filtered.map(row=><option key={row.model} value={row.model}>{labelForModelId(row.model)}</option>)}</SearchableSelect>
     <div ref={menu} id={id} popover="manual" className="model-filter-menu" role="group" aria-label={label+"筛选条件"}><div className="model-filter-bulk"><button type="button" onClick={()=>setFilter({excluded:[],local:true,online:true})}>全选</button><button type="button" onClick={()=>setFilter({excluded:vendors,local:false,online:false})}>全不选</button></div><div className="model-filter-types"><label><input type="checkbox" checked={filter.local} onChange={event=>setFilter({...filter,local:event.target.checked})}/>本地模型</label><label><input type="checkbox" checked={filter.online} onChange={event=>setFilter({...filter,online:event.target.checked})}/>在线模型</label></div><div className="model-filter-vendors">{vendors.map(vendor=><label key={vendor}><input type="checkbox" checked={!filter.excluded.includes(vendor)} onChange={event=>setFilter({...filter,excluded:event.target.checked?filter.excluded.filter(name=>name!==vendor):[...filter.excluded,vendor]})}/>{vendor}</label>)}</div></div>
   </div>;
 }

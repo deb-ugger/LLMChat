@@ -12,7 +12,7 @@ export async function prepareMosaicReviewModel(settings: Settings, model: string
   await prepareGameOllamaParallel(connection, lanes, signal, report, { keepExternalService: true });
 }
 
-export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string, endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: { selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean }): Promise<unknown> {
+export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string, endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: { selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; maxOutputTokens?: number }): Promise<unknown> {
   if (!model) throw new Error("请选择处理模型");
   const connection = { ...resolveFeatureLlm(settings, model), ...(execution ? gameModelExecution(execution.selection, execution.role, model) : {}) };
   if (!connection.apiUrl) throw new Error("所选模型未配置接口地址");
@@ -35,7 +35,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
           imageLayout: execution?.role === "layout",
           imageOcr: !!image && !execution?.imageClassification && (execution?.role === "recognize" || execution?.role === "screen" || execution?.role === "refine"),
           ollamaNative: gameOllamaNative({ ...connection, localModel }), ...(localModel && !llamaCpp ? ollamaRequestContext(connection.apiUrl) : {}),
-          maxOutputTokens: loadLlmRuntime().maxOutputTokens }) });
+          maxOutputTokens: execution?.maxOutputTokens ?? loadLlmRuntime().maxOutputTokens }) });
       const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(result.error || "模型处理失败"), {
         code: result.code, outputTokenLimit: result.outputTokenLimit, completionTokens: result.completionTokens, promptTokens: result.promptTokens,

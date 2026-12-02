@@ -6,7 +6,11 @@ import { FeatureIcon } from "./FeatureIcon";
 import { GamePromptPoolPanel } from "./GamePromptPoolPanel";
 import { createPortal } from "react-dom";
 import { OllamaServiceControl } from "./OllamaServiceControl";
-import { gameLlamaReviewer, isLlamaCppProfile, loadLlamaCppUrl, refreshLlamaCppModels } from "../gameLlamaReview";
+import { gameLlamaReviewer, isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppUrl,
+localLlamaCppUrl, refreshLlamaCppModels, type LlamaCppCatalog } from "../gameLlamaReview";
+import { LlamaCppServiceControl } from "./LlamaCppServiceControl";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { requestGameModelJson } from "../gameModelRequest";
 import { showAppNotice } from "./AppNotice";
 import { loadOllamaContext, maxOllamaContext, saveOllamaContext, validOllamaContext } from "../ollamaContext";
 import { UnityDescriptionSelect } from "./UnityDescriptionSelect";
@@ -721,15 +725,51 @@ export function SettingsView({
   const [llamaUrl, setLlamaUrl] = useState(loadLlamaCppUrl);
   const [llamaOpen, setLlamaOpen] = useState(false);
   const [llamaBusy, setLlamaBusy] = useState(false);
+  const [llamaDirectory, setLlamaDirectory] = useState(() => localStorage.getItem(llamaCppDirectoryKey) ?? ollamaDirectory);
+  const [llamaContext, setLlamaContext] = useState(() => localStorage.getItem(llamaCppContextKey) || "8192");
+  const [savedLlama, setSavedLlama] = useState(() => ({ apiUrl: llamaUrl, directory: llamaDirectory, context: llamaContext }));
+  const [llamaSkipped, setLlamaSkipped] = useState<string[]>([]);
   const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort();
+  const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory || llamaContext !== savedLlama.context;
+  const readLlamaCatalog = () => {
+    if (!llamaDirectory || !isTauri()) return;
+    return invoke<LlamaCppCatalog>("llama_cpp_catalog", { directory: llamaDirectory });
+  };
+  const saveLlama = async () => {
+    if (!llamaDirty) return;
+    setLlamaBusy(true);
+    try {
+      const apiUrl = localLlamaCppUrl(llamaUrl);
+      const size = Number(llamaContext);
+      if (!llamaContext.trim() || !Number.isInteger(size) || size !== 0 && (size < 1024 || size > 131072))
+        throw new Error("上下文长度请填写 0 或 1024–131072 之间的整数");
+      const catalog = await readLlamaCatalog();
+      setLlamaSkipped(catalog?.skipped ?? []);
+      localStorage.setItem(llamaCppDirectoryKey, llamaDirectory);
+      localStorage.setItem(llamaCppContextKey, String(size));
+      localStorage.setItem("llmchat-llama-cpp-url", apiUrl);
+      setLlamaUrl(apiUrl);
+      setLlamaContext(String(size));
+      setSavedLlama({ apiUrl, directory: llamaDirectory, context: String(size) });
+      notify("llama.cpp 设置已保存。目录和上下文在下次启动服务时生效");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), false);
+    } finally { setLlamaBusy(false); }
+  };
   const refreshLlama = async () => {
     setLlamaBusy(true);
     try {
-      const { apiUrl, imported, skipped, profiles: next } = await refreshLlamaCppModels(llamaUrl);
+      const catalog = await readLlamaCatalog();
+      setLlamaSkipped(catalog?.skipped ?? []);
+      const { apiUrl, imported, skipped, profiles: next, served, pending } = await refreshLlamaCppModels(llamaUrl, catalog);
       setProfiles(next);
-      if (imported.length) setLlamaUrl(apiUrl);
+      if (imported.length) {
+        setLlamaUrl(apiUrl);
+        setSavedLlama(previous => ({ ...previous, apiUrl }));
+      }
       const conflicts = skipped.length ? "；同名模型保留原服务：" + skipped.join("、") : "";
-      notify(`llama.cpp 已读取 ${imported.length} 个模型${conflicts}`, !!imported.length);
+      const state = pending ? `；另有 ${pending} 个目录模型将在重启服务后可用` : !served ? "；启动服务后可用" : "";
+      notify(`llama.cpp 已读取 ${imported.length} 个模型${state}${conflicts}`, !!imported.length);
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error), false);
     } finally { setLlamaBusy(false); }
@@ -797,6 +837,12 @@ export function SettingsView({
     try {
       for (const model of ollamaEntries) await testOneModel(model);
     } finally { endTest(key); }
+  };
+  const testLlamaModels = async () => {
+    const key = "llama-all";
+    if (!beginTest(key)) return;
+    try { for (const model of llamaEntries) await testOneModel(model); }
+    finally { endTest(key); }
   };
   const toggleGeneral = (key: keyof typeof generalOpen) => {
     setGeneralOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1936,6 +1982,7 @@ export function SettingsView({
     });
     const local = !!profiles[model] && !vendorOfModel(model, activePresets);
     const ollama = isOllamaModel(model);
+    const llamaVision = isLlamaCppProfile(model, profiles[model]) && profiles[model]?.vision;
     const t0 = performance.now();
     const ac = new AbortController();
     const timer = window.setTimeout(() => ac.abort(), ollama ? 310000 : local ? 120000 : 15000);
@@ -1944,7 +1991,20 @@ export function SettingsView({
       if (!creds.apiUrl.trim()) {
         throw new Error("请先填写 API URL");
       }
-      const res = ollama ? { translation: (await api.testOllamaModel(validatedOllamaUrl(), model, ac.signal)).content } : await settingsTranslate("ping", { signal: ac.signal }, {
+      if (llamaVision) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 240; canvas.height = 72;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("无法准备视觉测试图");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 240, 72);
+        ctx.fillStyle = "#111"; ctx.font = "32px sans-serif"; ctx.fillText("SAVE GAME", 14, 46);
+        const result = await requestGameModelJson({ ...form, ...creds, model }, model,
+          '按原样抄录图上的英文。JSON 格式：{"regions":[{"text":"原文","confidence":99,"x0":0,"y0":0,"x1":1000,"y1":1000}]}。',
+          ac.signal, canvas.toDataURL("image/png"), "game-images", undefined, { role: "recognize", maxOutputTokens: 256 });
+        const lines = (result as { regions?: { text?: string }[] })?.regions;
+        if (!Array.isArray(lines) || !lines.some(line => /SAVE\s+GAME/i.test(line?.text || ""))) throw new Error("视觉测试未正确识别 SAVE GAME");
+      }
+      const res = llamaVision ? { translation: "SAVE GAME" } : ollama ? { translation: (await api.testOllamaModel(validatedOllamaUrl(), model, ac.signal)).content } : await settingsTranslate("ping", { signal: ac.signal }, {
         provider: "llm",
         localModel: local,
         source: "en",
@@ -2918,21 +2978,54 @@ export function SettingsView({
                               </span>
                               <span className="settings-engine-card-hint">{llamaEntries.length} 个模型 · 共用服务地址</span>
                             </button>
+                            <LlamaCppServiceControl apiUrl={savedLlama.apiUrl} directory={savedLlama.directory}
+                              contextSize={Number(savedLlama.context)} active={active && tab === "general"} notify={notify} />
                           </div>
                           <div className="settings-ollama-header-actions">
                             <button type="button" className="settings-card-mini-test is-refresh" disabled={llamaBusy}
                               aria-label="更新 llama.cpp 模型列表" onClick={() => { setLlamaOpen(true); void refreshLlama(); }}>
                               {llamaBusy ? "更新中…" : "更新模型列表"}
                             </button>
+                            <button type="button" className="settings-card-mini-test is-test"
+                              disabled={!llamaEntries.length || isTesting("llama-all") || llamaEntries.some(model => isCardTesting("model:" + model))}
+                              aria-label="测试全部 llama.cpp 模型" onClick={() => { setLlamaOpen(true); void testLlamaModels(); }}>
+                              {isTesting("llama-all") ? "测试中…" : "测试全部模型"}
+                            </button>
                           </div>
                         </div>
                         {llamaOpen && <div className="settings-engine-panel settings-ollama-panel">
                           <div className="settings-ollama-config">
+                            <div className="settings-engine-field">
+                              <span>llama.cpp 模型目录</span>
+                              <div className="settings-vendor-add-row">
+                                <UnityDescriptionSelect label="llama.cpp 模型目录" value={llamaDirectory} disabled={llamaBusy}
+                                  choices={[
+                                    { value: "__manual", label: "手动选择目录…" },
+                                    { value: "", label: "从服务读取" },
+                                    ...[...new Set([...ollamaDirectories, llamaDirectory, ollamaDirectory].filter(Boolean))].map(path => ({ value: path, label: path })),
+                                  ]}
+                                  onChange={async path => {
+                                    if (path !== "__manual") { setLlamaDirectory(path); return; }
+                                    try {
+                                      const picked = await chooseOllamaDirectory({ directory: true, multiple: false, defaultPath: llamaDirectory || undefined });
+                                      if (typeof picked === "string") setLlamaDirectory(picked);
+                                    } catch (error) { notify(String(error), false); }
+                                  }} />
+                                <button type="button" className="settings-panel-cancel" disabled={llamaBusy || ollamaPathBusy} onClick={() => void discoverOllamaDirectories()}>自动搜索</button>
+                              </div>
+                            </div>
                             <label className="settings-engine-field">服务地址
                               <input aria-label="llama.cpp 服务地址" value={llamaUrl} onChange={event => setLlamaUrl(event.target.value)}
                                 placeholder={gameLlamaReviewer.apiUrl} disabled={llamaBusy} />
                             </label>
-                            <p className="settings-engine-card-hint">从正在运行的 llama-server 读取模型。与 Ollama 使用不同端口；同名模型使用不同别名。</p>
+                            <label className="settings-engine-field">上下文长度（token）
+                              <input type="number" min={0} max={131072} step={1} value={llamaContext} disabled={llamaBusy}
+                                onChange={event => setLlamaContext(event.target.value)} />
+                              <span className="settings-engine-card-hint">0 使用 llama-server 默认值。修改目录和上下文后重新启动服务。</span>
+                            </label>
+                            <div className="settings-engine-panel-actions">
+                              <button type="button" className="settings-panel-save" disabled={!llamaDirty || llamaBusy} onClick={() => void saveLlama()}>保存设置</button>
+                            </div>
                           </div>
                           <div className="settings-vendor-models">
                             <div className="settings-vendor-models-title">已配置模型</div>
@@ -2941,9 +3034,9 @@ export function SettingsView({
                               const key = "model:" + model;
                               const result = cardTestMsg[key];
                               return <li key={model} className="settings-local-model" data-tooltip={profiles[model]?.apiUrl}>
-                                <div className="settings-vendor-model-meta"><strong>{model}</strong></div>
+                                <div className="settings-vendor-model-meta"><strong>{labelForModelId(model)}</strong></div>
                                 <div className="settings-model-actions">
-                                  <button type="button" className="settings-model-action is-test" disabled={isCardTesting(key)}
+                                  <button type="button" className="settings-model-action is-test" disabled={isTesting("llama-all") || isCardTesting(key)}
                                     onClick={() => void testOneModel(model)}>{isCardTesting(key) ? "测试中…" : "测试模型"}</button>
                                   <button type="button" className="settings-model-action is-danger" aria-label={"移除模型配置 " + model}
                                     onClick={() => void deleteLocalModel(model)}>移除</button>
@@ -2951,6 +3044,8 @@ export function SettingsView({
                                 {result && <p className={result.ok ? "settings-card-test-ok" : "settings-card-test-fail"}>{result.message}</p>}
                               </li>;
                             })}</ul>
+                            {!!llamaSkipped.length && <details><summary>无法复用的模型 · {llamaSkipped.length}</summary>
+                              <ul>{llamaSkipped.map(item => <li key={item}>{item}</li>)}</ul></details>}
                           </div>
                         </div>}
                       </div>

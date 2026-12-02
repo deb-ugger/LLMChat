@@ -16,6 +16,8 @@ mod style_redraw;
 mod speech;
 mod unity_offline;
 mod ollama;
+mod llama_catalog;
+mod llama_cpp;
 use std::sync::{Mutex, OnceLock};
 use std::io::Write;
 
@@ -992,6 +994,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(BackendChild(Mutex::new(None)))
         .manage(ollama::OllamaChild::default())
+        .manage(llama_cpp::LlamaCppService::default())
         .invoke_handler(tauri::generate_handler![
             build_speed_test::run_build_speed_test,
             train_dataset::start_training,
@@ -1016,6 +1019,10 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             ollama::ollama_runtime_status,
             ollama::ollama_service_start,
             ollama::ollama_service_stop,
+            llama_cpp::llama_cpp_catalog,
+            llama_cpp::llama_cpp_status,
+            llama_cpp::llama_cpp_start,
+            llama_cpp::llama_cpp_stop,
             clipboard::clipboard_read_image_png,
             write_file_bytes,
             download_files::delete_download_file,

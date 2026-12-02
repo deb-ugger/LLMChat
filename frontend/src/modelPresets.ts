@@ -10,6 +10,7 @@ export type ModelProfile = {
   apiUrl: string;
   apiKey: string;
   runtime?: "llama.cpp";
+  vision?: boolean;
 };
 
 /** Per-vendor credentials (shared by all models under the same group). */
@@ -204,6 +205,11 @@ export function defaultApiUrlForVendor(group: string): string {
  * Falls back to the id itself when unknown.
  */
 export function labelForModelId(modelId: string, group?: string): string {
+  if (modelId === "qwen3.5-llama-review") return "Qwen 3.5";
+  if (modelId.startsWith("llama-local-")) {
+    const source = modelId.slice("llama-local-".length).replace(/_([0-9a-f]{2})/g, (_, byte) => String.fromCharCode(parseInt(byte, 16)));
+    return labelForModelId(source, group);
+  }
   const id = (modelId || "").trim();
   if (!id) return "";
   const fromBuiltin = MODEL_PRESETS.find(
