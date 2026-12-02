@@ -5,8 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type Keybo
 import { createPortal } from "react-dom";
 import { mosaicProcessingError, mosaicStatusLabels, type MosaicStatus } from "../../gameMosaicStatus";
 import type { UnityImage } from "../../unityOffline";
-import { GameImageFilter, GameImageFilterOptions, GameImageListPagination, GameImageSplit, type GameImageFilters } from "../GameImageBrowserLayout";
-import { SearchHighlight } from "../SearchHighlight";
+import { GameImageFilter, GameImageFilterOptions, GameImageGroupTitle, GameImageListName, GameImageListPagination, GameImageSplit, type GameImageFilters } from "../GameImageBrowserLayout";
 import { MosaicImageBadges } from "./MosaicImageBadges";
 import { CopyImageMenuItem } from "../ImageContextMenu";
 import { MosaicOriginalSelectionTarget } from "./MosaicOriginalGallery";
@@ -183,7 +182,7 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
       }}
       onPreviewKeyDown={browseOriginals ? onBrowsePreviewKeyDown : navigateList}
       list={browseOriginals ? <MosaicOriginalSelectionTarget.Provider value={selectionTarget}>{originalGallery}</MosaicOriginalSelectionTarget.Provider>
-        : <ul ref={listRef}>{[...groups].map(([id, { items, label, status, pictureGroup }]) => {
+        : <ul className="game-image-list-groups" ref={listRef}>{[...groups].map(([id, { items, label, status, pictureGroup }]) => {
           if (!items.length) return null;
           const pages = Math.ceil(items.length / mosaicGroupPageSize);
           const page = Math.min(groupPages[id] || 0, pages - 1);
@@ -196,8 +195,8 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
               setCollapsed(previous => mosaicGroupCollapsed(previous, id) === next ? previous : { ...previous, [id]: next });
             }}>
               <summary tabIndex={0} data-mosaic-group={id} onContextMenu={event => { setMenuImage(undefined); openGroupMenu(event, pictureGroup); }}>
-                <span>{label} · {items.length}</span>
-                {delta && <span className="unity-image-change-counts">
+                <GameImageGroupTitle label={label} count={items.length} />
+                {delta && (delta.added > 0 || delta.removed > 0) && <span className="unity-image-change-counts">
                   {delta.added > 0 && <span className="is-added" title="复筛移入">+{delta.added}</span>}
                   {delta.removed > 0 && <span className="is-removed" title="复筛移出">−{delta.removed}</span>}
                 </span>}
@@ -206,7 +205,7 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
                   ref={node => { if (node) node.indeterminate = checked > 0 && checked < items.length; }}
                   onClick={event => event.stopPropagation()} onChange={event => setMosaicChecked(items, event.target.checked)} />
               </summary>
-            <ul>{!closed && items.slice(page*mosaicGroupPageSize,(page+1)*mosaicGroupPageSize).map(image => {
+            {!closed && <ul className="game-image-list-children">{items.slice(page*mosaicGroupPageSize,(page+1)*mosaicGroupPageSize).map(image => {
                 const row = getRow(image);
                 const edited = draftChanges(image);
                 const state = imageStatus(image);
@@ -218,24 +217,24 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
                 const retrying = !!row.refineError && isRefineRetrying(image);
                 const details = retrying ? ["重试中 · 上次" + failure] : row.manualStatus ? [status, failure]
                   : failure ? [failure] : [status, change];
-                const detail = [`${image.width} × ${image.height}`, ...details].filter(Boolean).join(" · ");
+                const detail = details.filter(Boolean).join(" · ");
+                const tooltip = [image.file, `${image.width} × ${image.height}`, detail].filter(Boolean).join("\n");
+                const adopted = isAdopted(image), reference = !!(row.saved && row.reference);
                 return <li key={image.id} data-mosaic-item={image.id} className={`unity-image-item${image.id === active?.id ? " is-selected" : ""}${state === "failed" ? " has-error" : ""}${edited.checked ? " is-mosaic-check-draft" : ""}`}>
                   <input type="checkbox" aria-label={"勾选去码 " + image.name} checked={row.checked} disabled={actionsDisabled}
                     onChange={event => setMosaicChecked([image], event.target.checked)} />
-                  <button type="button" data-mosaic-row={image.id} aria-current={image.id === active?.id || undefined} data-tooltip={image.file + "\n" + detail}
+                  <button type="button" data-mosaic-row={image.id} aria-current={image.id === active?.id || undefined} data-tooltip={tooltip}
                     onClick={() => selectPreview(image.id)}
                     onContextMenu={event => { setMenuImage(image); openGroupMenu(event, row.group); }}>
-                    <span className="game-mosaic-image-heading">
-                      <strong><SearchHighlight text={image.name} query={needle} /></strong>
-                    </span>
-                    <small className="game-mosaic-image-meta">
-                      <span className={state === "redrawn" || state === "manualRedrawn" ? "is-redrawn" : undefined}>{detail}</span>
-                      <MosaicImageBadges adopted={isAdopted(image)} reference={!!(row.saved && row.reference)} />
-                    </small>
+                    <GameImageListName name={image.name} query={needle} />
+                    {(detail || adopted || reference) && <small className={`game-image-list-note game-mosaic-image-meta${state === "redrawn" || state === "manualRedrawn" ? " is-redrawn" : ""}`}>
+                      {detail && <span className="game-mosaic-meta-text">{detail}</span>}
+                      <MosaicImageBadges adopted={adopted} reference={reference} />
+                    </small>}
                     {edited.mask && <span className="game-mosaic-mask-draft">蒙版变动</span>}
                   </button>
                 </li>;
-            })}</ul>
+            })}</ul>}
             {!closed && <GameImageListPagination label={label+"列表分页"} page={page} pages={pages} onPage={page => setGroupPages(previous => ({...previous,[id]:page}))}/>}
             </details></li>;
         })}</ul>}>

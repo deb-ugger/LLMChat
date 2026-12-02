@@ -205,9 +205,12 @@ input.game-mosaic-threshold[type="number"] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.game-mosaic-original-tile.is-mosaic-check-draft,
-.game-mosaic-workbench .unity-image-item.is-mosaic-check-draft {
+.game-mosaic-original-tile.is-mosaic-check-draft {
   background: color-mix(in srgb, var(--warning) 18%, var(--bg-panel));
+}
+.game-mosaic-workbench .unity-image-item.is-mosaic-check-draft > input {
+  outline: 1px solid var(--warning);
+  outline-offset: 2px;
 }
 .game-mosaic-mask-draft {
   display: inline-block;
@@ -226,14 +229,12 @@ input.game-mosaic-threshold[type="number"] {
 .game-mosaic-original-tile > .game-mosaic-original-status { white-space: normal; overflow-wrap: anywhere; }
 .game-mosaic-original-thumbnail { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: var(--bg-muted); font-size: var(--fs-caption); color: var(--text-muted); }
 .game-mosaic-original-thumbnail > canvas { inline-size: 100%; block-size: 100%; object-fit: contain; }
-.game-mosaic-status-group > details > ul { list-style: none; margin: 0; padding: 0; }
-.game-mosaic-status-group > details > summary { min-height: 30px; }
 .game-mosaic-status-group.is-redrawn > details > summary {
   background: color-mix(in srgb, var(--success) 10%, var(--bg-panel));
   box-shadow: inset 2px 0 var(--success);
 }
-.game-mosaic-status-group.is-redrawn > details > summary > span:first-child,
-.game-mosaic-image-meta > .is-redrawn,
+.game-mosaic-status-group.is-redrawn > details > summary .game-image-list-title,
+.game-image-list-note.game-mosaic-image-meta.is-redrawn,
 .game-mosaic-original-tile > .game-mosaic-original-status.is-redrawn {
   color: var(--success);
 }
@@ -243,14 +244,14 @@ input.game-mosaic-threshold[type="number"] {
   gap: var(--space-1);
   min-inline-size: 0;
 }
-.game-mosaic-image-meta {
+.game-image-list-note.game-mosaic-image-meta {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: var(--space-1);
   min-inline-size: 0;
 }
-.game-mosaic-image-meta > span:first-child {
+.game-mosaic-image-meta > .game-mosaic-meta-text {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -284,10 +285,6 @@ input.game-mosaic-threshold[type="number"] {
   color: var(--accent-ink);
   background: var(--bg-panel);
   border-color: var(--border-strong);
-}
-.game-mosaic-workbench .unity-image-item .game-mosaic-image-heading > strong {
-  font-size: var(--fs-body);
-  line-height: 1.35;
 }
 .game-mosaic-detail-header {
   margin-block-end: var(--space-2);
@@ -554,7 +551,7 @@ input.game-mosaic-threshold[type="number"] {
 [data-mosaic-resize="ne"], [data-mosaic-resize="sw"] { cursor: nesw-resize; }
 .game-mosaic-progress, .game-mosaic-error { margin: 0; font-size: var(--fs-body); }
 .game-mosaic-progress { color: var(--text-muted); overflow-wrap: anywhere; }
-.game-mosaic-status-group.has-error > details > summary > span:first-child,
+.game-mosaic-status-group.has-error > details > summary .game-image-list-title,
 .game-mosaic-failed-filter { color: var(--danger); }
 .game-mosaic-error { color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7em; overflow: auto; }
 

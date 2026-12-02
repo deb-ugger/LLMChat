@@ -627,51 +627,6 @@
 .unity-image-list-divider { flex: 0 0 16px; padding: 0; border: 0; background: transparent; position: relative; cursor: col-resize; }
 .unity-image-list-divider::after { content: ""; position: absolute; inset: 0 auto 0 6px; width: 2px; border-radius: var(--radius-sm); background: var(--border, var(--border, #dcd6c6)); }
 .unity-image-list-divider:is(:hover, :focus-visible)::after { background: var(--accent, var(--accent, #1b1a16)); }
-.unity-image-result-group > summary { position: sticky; top: 0; display: flex; align-items: center; gap: 5px; padding: 5px 3px; font-size: var(--fs-body); font-weight: 600; background: var(--panel,var(--bg-panel)); z-index: 1; cursor: pointer; list-style: none; }
-.unity-image-result-group > summary::-webkit-details-marker { display: none; }
-.unity-image-result-group > summary::before { content: "▸"; }
-.unity-image-result-group[open] > summary::before { transform: rotate(90deg); }
-.unity-image-result-group > summary > span:first-of-type { flex: 1; min-width: 0; }
-.unity-image-result-group > summary > .unity-image-group-check { cursor:pointer; }
-.unity-image-result-group > summary > span { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-.unity-image-change-counts { display:inline-flex; flex:none; justify-content:flex-end; gap:5px; margin-inline-start:auto; white-space:nowrap; font-size:var(--fs-caption); font-weight:550; font-variant-numeric:tabular-nums; }
-.unity-image-change-counts .is-added { color:color-mix(in srgb,var(--success,#2f6b46) 85%,var(--bg-panel,var(--bg-panel))); }
-.unity-image-change-counts .is-removed { color:color-mix(in srgb,var(--danger,#a3231a) 85%,var(--bg-panel,var(--bg-panel))); }
-.unity-image-error-count { color:var(--danger,#a3231a); margin-inline-start:4px; font-variant-numeric:tabular-nums; }
-.unity-image-result-group.unity-image-error-index > summary { color:var(--danger,#a3231a); }
-.unity-image-error-index > details { margin-inline-start:12px; }
-.unity-image-error-index > details > summary { cursor:pointer; padding:5px 0; }
-.unity-image-error-row { display:block; width:100%; padding:5px 6px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--danger); font:inherit; text-align:start; cursor:pointer; }
-.unity-image-error-row:is(:hover,[aria-current="true"]) { background:var(--danger-soft); }
-.unity-image-error-row > :is(strong, small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.unity-image-item { display: flex; align-items: center; gap: 7px; padding: 3px 7px; border-radius: var(--radius-sm); }
-.unity-image-item + .unity-image-item { margin-block-start: 1px; }
-.unity-image-item:hover { background: var(--bg-hover); }
-.unity-image-item.is-selected { background: color-mix(in srgb, var(--accent) 14%, var(--bg-panel)); }
-.unity-image-item.is-selected .unity-image-row-heading > strong { font-weight: 600; }
-.unity-image-item:is(.is-added, :has(> input:checked)) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.unity-image-item:is(.is-added, :has(> input:checked)).is-selected { background: color-mix(in srgb, var(--accent) 15%, var(--bg-panel)); box-shadow: none; }
-.unity-image-item > button { scroll-margin-block:38px 6px; }
-.unity-image-item > button { flex: 1; min-width: 0; text-align: left; padding: 3px 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
-.unity-image-item strong, .unity-image-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.unity-image-item > button > strong { font-size: var(--fs-body); line-height: 1.35; }
-.unity-image-item small { margin-top: 2px; color: var(--muted,#6a675c); font-size: var(--fs-caption); line-height: 1.35; }
-.unity-image-item.has-error small { color: var(--danger, #a3231a); }
-.unity-image-item[data-image-status] { --image-status-color: var(--text-muted); }
-.unity-image-item[data-image-status="done"] { --image-status-color: var(--success); }
-.unity-image-item[data-image-status="review"] { --image-status-color: var(--warning); }
-.unity-image-item[data-image-status="error"] { --image-status-color: var(--danger); }
-.unity-image-status-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--image-status-color); }
-/* 正常完成的图片不再重复挂状态：点与徽标只在待处理/待复核/失败时出现 */
-.unity-image-item[data-image-status="done"] .unity-image-status-dot,
-.unity-image-item[data-image-status="done"] .unity-image-status-badge { display: none; }
-.unity-image-row-heading { display: flex; align-items: baseline; gap: 5px; }
-.unity-image-row-heading strong { flex: 1; min-width: 0; font-size: var(--fs-body); line-height: 1.35; }
-.unity-image-dimensions { flex: none; margin-inline-start: auto; white-space: nowrap; color: var(--text-muted); font: var(--fs-caption) var(--mono); }
-.unity-image-status-badge { display: block; width: max-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  margin-top: 2px; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--image-status-color) 55%, var(--border));
-  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--image-status-color) 8%, transparent);
-  color: var(--image-status-color); font-size: var(--fs-caption); line-height: 1.2; }
 .unity-image-detail { flex: 1; min-width: 0; overflow: auto; }
 .unity-image-workbench .unity-image-detail { min-height: 0; container-type: size; }
 .unity-image-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
@@ -787,8 +742,6 @@
 .unity-image-list-pages { display:flex; align-items:center; justify-content:center; gap:var(--space-2); padding:10px var(--space-1); font-size:var(--fs-caption); }
 .unity-image-list-pages button { border:0; background:transparent; color:var(--accent); font:inherit; padding:var(--space-1); cursor:pointer; }
 .unity-image-list-pages button:disabled { opacity:.45; cursor:not-allowed; }
-
-.unity-image-result-group.is-context-selected > summary { background:#e7efff; color:var(--accent,#1b1a16); box-shadow:inset 3px 0 var(--accent,#1b1a16); }
 
 .unity-image-toolbar .unity-image-filter-trigger { display:inline-flex; align-items:center; justify-content:center; border:0; background:transparent; padding:5px; color:var(--accent,#1b1a16); cursor:pointer; }
 .unity-image-statistics { font-size:var(--fs-caption); color:var(--text-muted); white-space:nowrap; }

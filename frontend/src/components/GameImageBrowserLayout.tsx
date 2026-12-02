@@ -6,6 +6,18 @@ import { ImageBrowser } from "./ImageBrowser";
 import type { ListImageReader } from "./ImageContextMenu";
 export { ImagePreviewFrame as GameImagePreviewFrame, focusImagePreview as focusGameImagePreview } from "./ImageBrowser";
 import { ImageListFilterButton, ImageListPagination } from "./ImageListToolbar";
+import { SearchHighlight } from "./SearchHighlight";
+import "./gameImageList.css";
+
+export function GameImageGroupTitle({ label, count }: { label: string; count: number }) {
+  return <span className="game-image-list-title">{label}{" "}
+    <span className="game-image-list-count">{count}</span>
+  </span>;
+}
+
+export function GameImageListName({ name, query = "" }: { name: string; query?: string }) {
+  return <span className="game-image-list-name"><SearchHighlight text={name} query={query} /></span>;
+}
 
 export function GameImageSplit({ listId, listRef, listLabel, listClassName, widthKey, onListKeyDown, onPreviewKeyDown, getListImage, list, children }: {
   listId: string;
