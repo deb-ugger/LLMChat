@@ -108,26 +108,35 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             const bool imageClassification = !image.empty() && body.value("imageClassification", false);
             const auto modelFamily = request.model.substr(0, request.model.find(':'));
             const bool qwenReviewThinking = modelFamily == "qwen3.5" || modelFamily == "qwen3" || modelFamily == "qwen3-14b-ms";
-            if (textReview && request.nativeOllama && image.empty()) {
-                if (qwenReviewThinking)
+            const auto reviewHost = UsageStore::hostFromApiUrl(request.apiUrl);
+            const bool llamaReview = body.value("localModel", false) && !request.nativeOllama &&
+                request.model == "qwen3.5-llama-review" && (reviewHost == "127.0.0.1" || reviewHost == "localhost");
+            const auto setReviewFormat = [&](const char* name, json schema) {
+                if (request.nativeOllama) request.options["format"] = std::move(schema);
+                else request.options["response_format"] = {{"type","json_schema"},
+                    {"json_schema", {{"name",name},{"strict",true},{"schema",std::move(schema)}}}};
+            };
+            if (textReview && (request.nativeOllama || llamaReview) && image.empty()) {
+                if (request.nativeOllama && qwenReviewThinking)
                     request.options["reasoning_effort"] = "none";
-                request.options["format"] = json::parse(R"schema({
+                setReviewFormat("game_text_review", json::parse(R"schema({
                     "type":"array","items":{"type":"object","required":["id","verdict","reason"],
                     "additionalProperties":false,"properties":{"id":{"type":"integer","minimum":0},
                     "verdict":{"enum":["keep","revise","uncertain"]},"reason":{"type":"string","minLength":1},
                     "translation":{"type":"string"}}}
-                })schema");
+                })schema"));
             }
-            if (!textScreening && request.nativeOllama && image.empty() && body.value("imageSemanticReview", false)) {
-                if (qwenReviewThinking)
+            if (!textScreening && (request.nativeOllama || llamaReview) && image.empty() && body.value("imageSemanticReview", false)) {
+                if (request.nativeOllama && qwenReviewThinking)
                     request.options["reasoning_effort"] = "none";
                 request.options["temperature"] = 0;
-                request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 512) : 512;
-                request.options["format"] = json::parse(R"schema({
+                const int reviewTokens = llamaReview ? 1024 : 512;
+                request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, reviewTokens) : reviewTokens;
+                setReviewFormat("game_image_review", json::parse(R"schema({
                     "type":"object","required":["verdict","translation","reason"],"additionalProperties":false,
                     "properties":{"verdict":{"enum":["accept","correct","uncertain"]},
                     "translation":{"type":"string"},"reason":{"type":"string"}}
-                })schema");
+                })schema"));
             }
             if (imageClassification) {
                 request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 256) : 256;
