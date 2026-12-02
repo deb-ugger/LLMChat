@@ -637,7 +637,7 @@ def run(args):
         while time.monotonic() < until:
             try:
                 status = cli(desk, "status")
-                scope = status.get("project", {}).get("scope", "")
+                scope = (status.get("project") or {}).get("scope", "")
                 if scope == str(game) + ":text" and status.get("projectState") == "ready":
                     break
             except RuntimeError as error:
