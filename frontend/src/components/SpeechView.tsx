@@ -1,8 +1,9 @@
+import { confirmAction } from "./ConfirmDialog";
 import { SearchableSelect } from "./SearchableSelect";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open as openDialog, confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
 import { usePersistedSize } from "../hooks/usePersistedSize";
 import { useSpeechModels, selectSpeechModel, setSpeechPreferences, getSpeechPreferences, refreshSpeechModels } from "../speech/models";
@@ -158,7 +159,7 @@ export function SpeechView({ active }: { active: boolean }) {
   const selectFile = (item: SpeechQueueItem) => { selectTask(item); resultsWorkspace.current?.openItem(item); };
   const cancelFile = async (name: string, clean: () => Promise<void>) => {
     try {
-      if (await confirmDialog(`确定取消“${name}”并清理生成的字幕和断点？原音频文件将保留。`, { title: "取消并清理", kind: "warning", okLabel: "确认清理", cancelLabel: "取消" })) await clean();
+      if (await confirmAction({ title: "取消并清理", description: `确定取消“${name}”并清理生成的字幕和断点？原音频文件将保留。`, confirmLabel: "确认清理", tone: "danger" })) await clean();
     } catch (cause) { setError(friendly(cause)); }
   };
   const renderJob = (item: SpeechQueueItem) => {

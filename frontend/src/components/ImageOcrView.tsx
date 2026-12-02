@@ -1,3 +1,4 @@
+import { confirmAction } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { useOutputMessage } from "../appOutput";
@@ -1642,7 +1643,7 @@ export function ImageOcrView({
     }
   };
 
-  const clearAll = useCallback(() => {
+  const clearAll = useCallback(async () => {
     const hasContent =
       pages.length > 0 ||
       !!error ||
@@ -1651,11 +1652,11 @@ export function ImageOcrView({
       !!srcQuery ||
       !!dstQuery;
     if (!hasContent) return;
-    if (
-      !window.confirm("清除全部图片、识别结果与译文？此操作不可撤销。")
-    ) {
-      return;
-    }
+    if (!await confirmAction({
+      title: "清除图片识别工程",
+      description: "将清除全部图片、识别结果与译文。此操作不可撤销。",
+      confirmLabel: "清除全部", tone: "danger",
+    })) return;
     sessionGenRef.current += 1;
     translationTasksRef.current.cancelAll();
     pasteLockRef.current = 0;

@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { useId, useImperativeHandle, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref } from "react";
 import { formatSpeechTime, speechRangeProgress, validateSpeechRanges, type SpeechRange } from "../speech/transcription";
@@ -23,7 +24,7 @@ export function SpeechRangePicker({ ranges, readOnly, onOpen }: { ranges?: Speec
 export type SpeechRangePageHandle = { requestClose: (beforePrompt?: () => void) => Promise<boolean> };
 export function SpeechRangePage({ name, duration, ranges, disabled, onChange, onClose, ref, sharedDraft, onDraftChange, onDiscard }: RangeProps & { name: string; onClose: () => void; ref?: Ref<SpeechRangePageHandle>; sharedDraft?: SpeechRange[]; onDraftChange: (ranges: SpeechRange[]) => void; onDiscard: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
-  const confirmation = useRef<HTMLDialogElement>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
   const displayedDraft = disabled ? ranges ?? [{ start: 0, end: duration }] : sharedDraft ?? ranges ?? [];
   const latestDraft = useRef<SpeechRange[]>(displayedDraft);
   const pendingClose = useRef<{ promise: Promise<boolean>; resolve: (closed: boolean) => void } | null>(null);
@@ -39,8 +40,8 @@ export function SpeechRangePage({ name, duration, ranges, disabled, onChange, on
     const focused = document.activeElement as HTMLElement | null;
     if (focused && panel.current?.contains(focused)) focused.blur();
   };
-  const finishClose = () => { confirmation.current?.close(); onDiscard(); onClose(); pendingClose.current?.resolve(true); pendingClose.current = null; };
-  const cancelClose = () => { confirmation.current?.close(); pendingClose.current?.resolve(false); pendingClose.current = null; };
+  const finishClose = () => { setConfirmClose(false); onDiscard(); onClose(); pendingClose.current?.resolve(true); pendingClose.current = null; };
+  const cancelClose = () => { setConfirmClose(false); pendingClose.current?.resolve(false); pendingClose.current = null; };
   const close = (beforePrompt?: () => void) => {
     if (pendingClose.current) return pendingClose.current.promise;
     finishTyping();
@@ -49,7 +50,7 @@ export function SpeechRangePage({ name, duration, ranges, disabled, onChange, on
       let resolve!: (closed: boolean) => void;
       const promise = new Promise<boolean>(done => { resolve = done; });
       pendingClose.current = { promise, resolve };
-      beforePrompt?.(); confirmation.current?.showModal();
+      beforePrompt?.(); setConfirmClose(true);
       return promise;
     }
     finishClose(); return Promise.resolve(true);
@@ -60,20 +61,14 @@ export function SpeechRangePage({ name, duration, ranges, disabled, onChange, on
     onChange(latestDraft.current.length ? latestDraft.current : undefined);
     finishClose();
   };
-  return <div ref={panel} className="speech-range-page" onInputCapture={() => setPendingInput(Array.from(panel.current?.querySelectorAll<HTMLInputElement>('input[aria-label^="片段 "]') || []).some(input => input.value !== input.defaultValue))} onBlurCapture={() => setPendingInput(false)} onKeyDown={event => { if (event.key === "Escape" && !confirmation.current?.open) { event.preventDefault(); close(); } }}>
+  return <div ref={panel} className="speech-range-page" onInputCapture={() => setPendingInput(Array.from(panel.current?.querySelectorAll<HTMLInputElement>('input[aria-label^="片段 "]') || []).some(input => input.value !== input.defaultValue))} onBlurCapture={() => setPendingInput(false)} onKeyDown={event => { if (event.key === "Escape" && !confirmClose) { event.preventDefault(); close(); } }}>
       <div className="speech-range-page-header"><h3 id={titleId}>{disabled ? "查看识别范围" : "选取音频片段"}{disabled && <span>只读</span>}</h3><span data-tooltip={name}>{name}</span></div>
       <div className="speech-range-page-body"><SpeechRangeEditor key={String(disabled)} duration={duration} ranges={displayedDraft} disabled={disabled} onChange={next => changeDraft(next ?? [])} /></div>
       <div className="speech-range-dialog-footer">{!disabled && <span>未选片段时按整段音频识别。</span>}<div><button type="button" onClick={() => void close()}>{disabled ? "关闭" : "取消"}</button>
         {!disabled && <button type="button" className="speech-primary" disabled={!pendingInput && !rangesChanged(displayedDraft)} onClick={save}>保存选段</button>}</div></div>
-    <dialog ref={confirmation} className="speech-range-dialog speech-range-confirm" role="alertdialog" aria-labelledby={`${titleId}-unsaved`} onCancel={event => { event.preventDefault(); cancelClose(); }}>
-      <div className="speech-range-dialog-header"><div><h2 id={`${titleId}-unsaved`}>选段尚未保存</h2></div></div>
-      <div className="speech-range-dialog-body"><p>已修改的片段尚未保存，是否保存后关闭？</p></div>
-      <div className="speech-range-dialog-footer"><div>
-        <button type="button" onClick={cancelClose}>继续编辑</button>
-        <button type="button" className="speech-range-discard" onClick={finishClose}>放弃修改</button>
-        <button type="button" className="speech-primary" onClick={save}>保存并关闭</button>
-      </div></div>
-    </dialog>
+    {confirmClose && <ConfirmDialog title="选段尚未保存" description="是否保存已修改的片段后关闭？"
+      confirmLabel="保存并关闭" cancelLabel="继续编辑" onConfirm={save} onCancel={cancelClose}
+      extraActions={[{ label: "放弃修改", tone: "danger", onClick: finishClose }]} />}
   </div>;
 }
 export function SpeechRangeEditor({ duration, ranges = [], disabled, onChange }: RangeProps) {

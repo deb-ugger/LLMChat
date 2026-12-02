@@ -2518,9 +2518,7 @@ body.row-resizing .textLayer {
 .ollama-service-action { display:none; }
 .ollama-service-status:hover { filter:brightness(.96); }
 .ollama-service-status:disabled { cursor:not-allowed; }
-dialog.ollama-service-dialog { grid-template-columns: minmax(0, 1fr); color: var(--text); margin: auto; box-sizing: border-box; }
-dialog.ollama-service-dialog::backdrop { background: #0f172a61; backdrop-filter: blur(2px); }
-.ollama-service-proxy { display: grid; gap: var(--space-3); margin-top: 18px; }
+.ollama-service-proxy { display: grid; gap: var(--space-3); }
 .ollama-service-proxy > label:first-child { display: flex; align-items: center; gap: 7px; }
 .ollama-service-proxy p { margin: 0; font-size: var(--fs-caption); color: var(--text-muted); }
 .ollama-service-error { color: var(--danger, #a3231a); font-size: var(--fs-body); overflow-wrap: anywhere; }
@@ -2542,3 +2540,8 @@ dialog.ollama-service-dialog::backdrop { background: #0f172a61; backdrop-filter:
   .settings-engine-panel.settings-ollama-panel { grid-template-columns: minmax(0, 1fr); }
   .settings-engine-panel.settings-ollama-panel > .settings-vendor-models { padding: 14px 0 0; border-left: 0; border-top: 1px solid var(--border); }
 }
+
+.text-compare-details { display: grid; gap: 5px; margin: 0; }
+.text-compare-details dt { font-weight: 600; }
+.text-compare-details dd { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text-compare-details dd:last-child { margin-bottom: 0; }

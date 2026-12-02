@@ -853,50 +853,6 @@
 
 .embed-unity-workspace .unity-offline { --unity-line:var(--border,#dcd6c6); --unity-ink:var(--text,#1b1a16); --unity-muted:var(--muted,#6a675c); }
 .unity-offline .unity-important-action { border-style:solid; border-width:1px; font-weight:600; min-height:34px; padding:6px 10px; }
-.game-action-confirm { box-sizing:border-box; width:min(430px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); padding:22px 22px 18px; overflow:auto; position:relative; border:1px solid var(--line,rgba(255,255,255,.09)); border-radius:16px; background:var(--panel,var(--bg-panel)); color:var(--text,#1b1a16); box-shadow:0 28px 70px -14px rgba(0,0,0,.6), 0 2px 10px rgba(0,0,0,.25); font:inherit; }
-.game-action-confirm::backdrop { background:rgba(10,12,16,.55); backdrop-filter:blur(6px); }
-.game-action-confirm header { display:flex; align-items:center; gap:12px; margin:0 0 10px; padding-inline-end:34px; }
-.game-action-confirm header h2 { margin:0; font-size:16px; line-height:1.45; font-weight:600; letter-spacing:.01em; }
-.game-action-confirm p { margin:0; font-size:13px; line-height:1.75; color:var(--muted,#6a675c); white-space:pre-line; overflow-wrap:anywhere; }
-.game-action-confirm .game-confirm-close { position:absolute; inset-block-start:14px; inset-inline-end:14px; width:28px; height:28px; display:grid; place-items:center; border:0; border-radius:9px; background:transparent; color:var(--muted,#6a675c); font:inherit; font-size:17px; line-height:1; cursor:pointer; }
-.game-action-confirm .game-confirm-close:hover { background:var(--accent-soft,rgba(255,255,255,.07)); color:var(--text); }
-.game-action-confirm footer { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:20px; }
-.game-action-confirm footer button { display:inline-flex; align-items:center; justify-content:center; min-width:92px; height:34px; padding:0 14px; border-radius:9px; font:inherit; font-size:13px; cursor:pointer; transition:background .14s ease, border-color .14s ease, color .14s ease; }
-.game-action-confirm :is(.game-confirm-cancel, .game-confirm-accept, .game-confirm-primary) {
-  --confirm-panel: var(--panel, var(--bg-panel));
-  border: 1px solid var(--confirm-button-border);
-  background: var(--confirm-button-bg);
-  color: var(--confirm-button-text);
-}
-.game-action-confirm .game-confirm-cancel {
-  --confirm-button-border: var(--line, var(--border));
-  --confirm-button-bg: var(--confirm-panel);
-  --confirm-button-hover: var(--bg-hover);
-  --confirm-button-text: var(--text);
-}
-.game-action-confirm .game-confirm-accept {
-  --confirm-button-border: color-mix(in srgb, var(--danger) 45%, var(--confirm-panel));
-  --confirm-button-bg: color-mix(in srgb, var(--danger) 14%, var(--confirm-panel));
-  --confirm-button-hover: color-mix(in srgb, var(--danger) 24%, var(--confirm-panel));
-  --confirm-button-text: color-mix(in srgb, var(--danger) 55%, var(--text));
-}
-.game-action-confirm .game-confirm-primary {
-  --confirm-button-border: color-mix(in srgb, var(--accent) 40%, var(--confirm-panel));
-  --confirm-button-bg: color-mix(in srgb, var(--accent) 12%, var(--confirm-panel));
-  --confirm-button-hover: color-mix(in srgb, var(--accent) 20%, var(--confirm-panel));
-  --confirm-button-text: color-mix(in srgb, var(--accent) 42%, var(--text));
-}
-.game-action-confirm footer :is(.game-confirm-cancel, .game-confirm-accept, .game-confirm-primary):hover:not(:disabled) {
-  background: var(--confirm-button-hover);
-}
-.game-action-confirm .game-confirm-accept:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--danger) 65%, var(--confirm-panel));
-}
-.game-action-confirm button:focus-visible { outline:2px solid var(--accent,#1b1a16); outline-offset:3px; }
-.game-action-confirm button:disabled { opacity:.45; cursor:not-allowed; }
-.game-confirm-details { max-height:220px; overflow:auto; margin-top:16px; padding:var(--space-3) 14px; border-radius:var(--radius-lg); background:var(--accent-soft,#e8e2d4); font-size:var(--fs-body); line-height:1.7; }
-.game-confirm-details ul { margin:6px 0; padding-left:20px; }
-
 .unity-language-setting { display:grid; gap:6px; min-width:0; }
 .unity-language-setting > select { width:100%; min-width:0; box-sizing:border-box; }
 .unity-language-heading { display:flex; align-items:center; justify-content:space-between; gap:6px 10px; min-height:22px; }

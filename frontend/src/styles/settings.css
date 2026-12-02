@@ -1987,16 +1987,6 @@
   box-shadow: 0 24px 64px color-mix(in srgb, #0f172a 26%, transparent);
 }
 
-.ocr-confirm-icon {
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--danger) 10%, var(--bg-panel));
-  color: var(--danger);
-}
-
 .ocr-confirm-copy h3 {
   margin: 1px 0 7px;
   font-size: var(--fs-section);
@@ -2025,25 +2015,6 @@
   font-size: var(--fs-body);
   font-weight: 650;
   cursor: pointer;
-}
-
-.ocr-confirm-cancel {
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  color: var(--text);
-}
-
-.ocr-confirm-remove {
-  border: 1px solid color-mix(in srgb, var(--danger) 68%, var(--border));
-  background: var(--danger);
-  color: var(--bg-panel);
-}
-
-.ocr-confirm-icon.is-info {
-  background: color-mix(in srgb, var(--success) 12%, var(--bg-panel));
-  color: var(--success);
-  font-size: var(--fs-title);
-  font-weight: 800;
 }
 
 .ocr-download-progress {

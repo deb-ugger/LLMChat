@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { open as choose, save as chooseSavePath } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
@@ -108,6 +109,10 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   const modelCheck = useRef(0);
   const [imageWorkbench, setImageWorkbench] = useState(false);
   const [decision, setDecision] = useState<{ text: string; resolve: (answer: "start_over" | "skip" | "cancel") => void }>();
+  const resolveDecision = (answer: "start_over" | "skip" | "cancel") => {
+    decision?.resolve(answer);
+    setDecision(undefined);
+  };
   const [options, setOptions] = useState<JasnaOptions>(() => {
     const saved = initial?.options ?? jasnaPresetOptions(presetStore, presetStore.selected);
     return { ...defaultOptions, ...saved, operation: saved.operation === "stream" ? "stream" : "process",
@@ -857,7 +862,10 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
       <span>{items.filter(item => item.state === "done").length} / {items.length} 完成</span>
       {status && <span className="jasna-run-status" role="status">{status}</span>}
     </footer>
-    {decision && <div className="jasna-decision-backdrop"><section role="dialog" aria-modal="true" aria-label="过时的进度" className="jasna-decision"><h3>过时的进度</h3><p>{decision.text}</p><div className="jasna-buttons">{([["start_over","重新开始"],["skip","跳过"],["cancel","取消队列"]] as const).map(([answer,label]) => <button type="button" className="unity-btn" key={answer} onClick={() => { decision.resolve(answer);setDecision(undefined); }}>{label}</button>)}</div></section></div>}
+    {decision && <ConfirmDialog title="过时的进度" description={decision.text}
+      confirmLabel="重新开始" tone="danger" cancelLabel="取消队列"
+      onConfirm={() => resolveDecision("start_over")} onCancel={() => resolveDecision("cancel")}
+      extraActions={[{ label: "跳过", onClick: () => resolveDecision("skip") }]} />}
     <div ref={queueMenu} popover="auto" className="jasna-history-menu" role="menu" aria-label="文件队列操作" onKeyDown={event => {
       if (!["ArrowUp","ArrowDown","Home","End"].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation();

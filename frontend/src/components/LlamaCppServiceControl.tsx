@@ -1,7 +1,7 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { localLlamaCppUrl } from "../gameLlamaReview";
-import { GameDialog } from "./GameActionConfirm";
 
 type ServiceStatus = { running: boolean; managed: boolean };
 
@@ -65,18 +65,21 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, active,
   return <>
     <button type="button" className={`ollama-service-status ${status?.running ? "is-running" : "is-stopped"}`}
       disabled={disabled || busy || !status}
+      aria-label={status?.running ? "管理 llama.cpp 服务" : status ? "开启 llama.cpp 服务" : label}
       data-tooltip={problem || (status?.running && !status.managed ? "可关闭本机随软件安装的 llama-server" :
         status?.running ? "管理 llama.cpp 服务" : "开启 llama.cpp 服务")}
       onClick={() => status?.running ? setShowActions(true) : void change("start")}>
       <span className="ollama-service-state">{label}</span>
       {status && <span className="ollama-service-action">{status.running ? "管理服务" : "点击开启服务"}</span>}
     </button>
-    {showActions && <GameDialog title="管理 llama.cpp 服务" description="关闭或重启会中断正在使用 llama.cpp 的请求。重启使用已保存的目录和上下文设置。"
-      onCancel={() => setShowActions(false)} disabled={busy || disabled}>
-      <button type="button" className="game-confirm-cancel" disabled={busy || disabled} onClick={() => setShowActions(false)}>取消</button>
-      <button type="button" className="game-confirm-accept" disabled={busy || disabled} onClick={() => void change("stop")}>关闭服务</button>
-      <button type="button" className="game-confirm-primary" disabled={busy || disabled || !directory.trim()}
-        data-tooltip={!directory.trim() ? "请先选择模型目录并保存设置" : undefined} onClick={() => void change("restart")}>重启服务</button>
-    </GameDialog>}
+    {showActions && <ConfirmDialog
+      title="管理 llama.cpp 服务"
+      description="关闭或重启会中断正在使用 llama.cpp 的请求。重启使用已保存的目录和上下文设置。"
+      disabled={busy || disabled}
+      confirmLabel="重启服务" confirmDisabled={!directory.trim()}
+      confirmTooltip={!directory.trim() ? "请先选择模型目录并保存设置" : undefined}
+      onConfirm={() => void change("restart")}
+      extraActions={[{ label: "关闭服务", tone: "danger", onClick: () => void change("stop") }]}
+      onCancel={() => setShowActions(false)} />}
   </>;
 }

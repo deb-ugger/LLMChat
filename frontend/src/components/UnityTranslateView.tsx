@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint, getLayoutRect, getLayoutViewport } from "../viewportLayout";
 import { writeOutput } from "../appOutput";
@@ -1746,79 +1747,14 @@ export function UnityTranslateView({
           document.body,
         )}
 
-      {uninstallConfirm && (
-        <div
-          className="unity-help-backdrop"
-          onClick={() => setUninstallConfirm(null)}
-          role="presentation"
-        >
-          <div
-            className="unity-help-dialog unity-confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="unity-uninstall-confirm-title"
-            onClick={(ev) => ev.stopPropagation()}
-          >
-            <header className="unity-help-dialog-head">
-              <h2 id="unity-uninstall-confirm-title">
-                {uninstallConfirm.kind === "plugin"
-                  ? "确认卸载翻译插件"
-                  : "确认卸载插件框架"}
-              </h2>
-              <button
-                type="button"
-                className="unity-btn"
-                onClick={() => setUninstallConfirm(null)}
-              >
-                关闭
-              </button>
-            </header>
-            <div className="unity-help-dialog-body">
-              {uninstallConfirm.kind === "plugin" ? (
-                <>
-                  <p>
-                    将卸载 <strong>XUnity.AutoTranslator</strong>
-                    ，并删除插件生成的缓存/配置文件。插件框架（
-                    {uninstallConfirm.frameworkName}）会保留。
-                  </p>
-                  <p className="unity-confirm-path">
-                    <code data-tooltip={uninstallConfirm.gameDir}>{uninstallConfirm.gameDir}</code>
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p>
-                    将卸载插件框架{" "}
-                    <strong>{uninstallConfirm.frameworkName}</strong>
-                    {uninstallConfirm.isIl2Cpp
-                      ? "（会删除整个 BepInEx 目录及其注入文件）。"
-                      : "（会删除 ReiPatcher 目录及相关注入）。"}
-                  </p>
-                  <p className="unity-confirm-path">
-                    <code data-tooltip={uninstallConfirm.gameDir}>{uninstallConfirm.gameDir}</code>
-                  </p>
-                </>
-              )}
-              <div className="unity-confirm-actions">
-                <button
-                  type="button"
-                  className="unity-btn unity-btn-danger"
-                  onClick={() => void confirmUninstall()}
-                >
-                  确认卸载
-                </button>
-                <button
-                  type="button"
-                  className="unity-btn"
-                  onClick={() => setUninstallConfirm(null)}
-                >
-                  取消
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {uninstallConfirm && <ConfirmDialog
+        title={uninstallConfirm.kind === "plugin" ? "卸载翻译插件" : "卸载插件框架"}
+        description={uninstallConfirm.kind === "plugin"
+          ? `将卸载 XUnity.AutoTranslator，并删除插件生成的缓存和配置。插件框架（${uninstallConfirm.frameworkName}）会保留。`
+          : `将卸载 ${uninstallConfirm.frameworkName}，并删除${uninstallConfirm.isIl2Cpp ? "整个 BepInEx 目录及其注入文件" : "ReiPatcher 目录及相关注入"}。`}
+        details={<code className="unity-confirm-path">{uninstallConfirm.gameDir}</code>}
+        tone="danger" confirmLabel="确认卸载" onConfirm={() => void confirmUninstall()}
+        onCancel={() => setUninstallConfirm(null)} />}
 
       {helpDialog === "startup-flow" && (
         <div

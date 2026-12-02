@@ -464,33 +464,7 @@
   margin: 4px 0;
 }
 
-.unity-confirm-dialog {
-  width: min(480px, 100%);
-  max-height: none;
-}
-
-.unity-confirm-path {
-  margin: 8px 0 12px;
-  padding: 10px var(--space-3);
-  border-radius: var(--radius-lg);
-  background: var(--bg-muted);
-  border: 1px solid var(--unity-line);
-  word-break: break-all;
-}
-
-.unity-confirm-path code {
-  font-family: Consolas, Cascadia Mono, monospace;
-  font-size: var(--fs-caption);
-  color: var(--unity-ink);
-}
-
-.unity-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 18px;
-  padding-top: var(--space-1);
-}
+.unity-confirm-path { display: block; overflow-wrap: anywhere; }
 
 .unity-help-dialog-body code {
   font-family: Consolas, Cascadia Mono, monospace;
@@ -4893,12 +4867,4 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
 .game-test-apply-confirm footer { padding-top: 18px; border-top: 1px solid var(--border); }
 @media (max-width: 420px) { .game-action-confirm.game-test-apply-confirm { padding: 18px; } }
 
-.game-test-apply-confirm footer .game-confirm-cancel { order: 0; }
-.game-test-apply-confirm footer .game-confirm-primary {
-  order: 1;
-  --confirm-button-bg: var(--accent);
-  --confirm-button-text: var(--bg-panel);
-  --confirm-button-border: var(--accent);
-  --confirm-button-hover: color-mix(in srgb, var(--accent) 85%, var(--bg-panel));
-}
 .game-test-apply-confirm footer button { min-inline-size: 104px; block-size: 38px; }

@@ -1,3 +1,4 @@
+import { ConfirmDialog, confirmAction } from "./ConfirmDialog";
 import { writeOutput } from "../appOutput";
 import { normalizeProvider, ocrLangToTranslateSource, withDefaults } from "../settingsDefaults";
 import { LlmRuntimeSettings } from "./LlmRuntimeSettings";
@@ -23,7 +24,7 @@ type TranslateOptions,
 type TranslateProvider,
 } from "../api";
 import { toFriendlyError } from "../friendlyError";
-import { open as chooseOllamaDirectory, confirm as confirmTestCost } from "@tauri-apps/plugin-dialog";
+import { open as chooseOllamaDirectory } from "@tauri-apps/plugin-dialog";
 import {
 DEFAULT_LIT_PROMPT_GENERAL,
 GENERAL_PROMPT_ID,
@@ -1292,7 +1293,11 @@ export function SettingsView({
       notify("当前没有未保存的修改");
       return;
     }
-    if (!window.confirm("确定取消修改？未保存的价目表改动将丢失。")) return;
+    if (!await confirmAction({
+      title: "放弃价目表修改",
+      description: "未保存的价目表改动将丢失。",
+      confirmLabel: "放弃修改", tone: "danger",
+    })) return;
     setSaving(true);
     try {
       await pricingPanelRef.current.discard();
@@ -2057,16 +2062,11 @@ export function SettingsView({
     }
   };
 
-  const confirmBatchTest = async (title: string) => {
-    try {
-      return await confirmTestCost("将使用当前配置发送实际测试请求，可能消耗 API 额度或产生费用。是否继续？", {
-        title, kind: "warning", okLabel: "开始测试", cancelLabel: "取消",
-      });
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error), false);
-      return false;
-    }
-  };
+  const confirmBatchTest = (title: string) => confirmAction({
+    title,
+    description: "将使用当前配置发送实际测试请求，可能消耗 API 额度或产生费用。",
+    confirmLabel: "开始测试",
+  });
 
   const testAllModels = async () => {
     if (isTesting("llm-all") || !await confirmBatchTest("测试全部大模型")) return;
@@ -2424,7 +2424,7 @@ export function SettingsView({
     }
   };
 
-  const removeVendorModel = (group: string, entry: VendorModelEntry) => {
+  const removeVendorModel = async (group: string, entry: VendorModelEntry) => {
     if (entry.source !== "manual") {
       notify("官方更新的模型不能删除", false);
       return;
@@ -2432,7 +2432,11 @@ export function SettingsView({
     const label = entry.label && entry.label !== entry.model
       ? `${entry.label}（${entry.model}）`
       : entry.model;
-    if (!window.confirm(`确定删除手动添加的模型「${label}」？`)) return;
+    if (!await confirmAction({
+      title: "删除模型",
+      description: `删除手动添加的模型「${label}」？`,
+      confirmLabel: "删除模型", tone: "danger",
+    })) return;
     const next = modelsForVendorGroup(group).filter(
       (m) => m.model !== entry.model,
     );
@@ -2490,52 +2494,11 @@ export function SettingsView({
           <div>{renderToastMessage(toast.message)}</div>
         </div>, document.body
       )}
-      {ocrUninstallConfirm ? (
-        <div
-          className="ocr-confirm-backdrop"
-          role="presentation"
-          onMouseDown={() => setOcrUninstallConfirm(null)}
-        >
-          <div
-            className="ocr-confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="ocr-uninstall-confirm-title"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="ocr-confirm-icon" aria-hidden>
-              <svg viewBox="0 0 24 24" width="22" height="22">
-                <path
-                  fill="currentColor"
-                  d="M9 3h6l1 2h4v2H4V5h4l1-2zm-2 6h10l-.7 11H7.7L7 9zm3 2v7h2v-7h-2zm4 0v7h2v-7h-2z"
-                />
-              </svg>
-            </div>
-            <div className="ocr-confirm-copy">
-              <h3 id="ocr-uninstall-confirm-title">卸载本地模型？</h3>
-              <p>
-                {`确认卸载“${OCR_MODE_OPTIONS.find((option) => option.id === ocrUninstallConfirm.mode)?.title ?? ocrUninstallConfirm.mode}”模式？系统会先检查共享模型，其他可用模式仍需使用的文件不会删除；以后再次选择时，需要重新下载其专用模型。`}
-              </p>
-            </div>
-            <div className="ocr-confirm-actions">
-              <button
-                type="button"
-                className="ocr-confirm-remove"
-                onClick={() => void uninstallOcrMode(ocrUninstallConfirm.mode)}
-              >
-                确认卸载
-              </button>
-              <button
-                type="button"
-                className="ocr-confirm-cancel"
-                onClick={() => setOcrUninstallConfirm(null)}
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {ocrUninstallConfirm && <ConfirmDialog
+        title="卸载本地模型"
+        description={`卸载“${OCR_MODE_OPTIONS.find(option => option.id === ocrUninstallConfirm.mode)?.title ?? ocrUninstallConfirm.mode}”模式会删除其专用模型。其他模式需要的共享文件将保留。再次使用时需重新下载。`}
+        tone="danger" confirmLabel="确认卸载"
+        onConfirm={() => void uninstallOcrMode(ocrUninstallConfirm.mode)} onCancel={() => setOcrUninstallConfirm(null)} />}
       <div className="settings-tabs" role="tablist" data-tauri-drag-region="deep">
         {tabs.map((t) => (
           <button

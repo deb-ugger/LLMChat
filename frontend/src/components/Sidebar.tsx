@@ -1,3 +1,4 @@
+import { confirmAction } from "./ConfirmDialog";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { showAppNotice } from "./AppNotice";
 import { useEffect, useRef, useState } from "react";
@@ -199,10 +200,10 @@ export function Sidebar({
             className="conv-context-item danger"
             role="menuitem"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
+            onClick={async () => {
               const { id, title } = menu;
               setMenu(null);
-              if (window.confirm(`删除对话「${title}」？`)) {
+              if (await confirmAction({ title: "删除对话", description: `删除对话「${title}」？`, confirmLabel: "删除对话", tone: "danger" })) {
                 onDelete(id);
               }
             }}

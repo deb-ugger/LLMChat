@@ -1,3 +1,4 @@
+import { confirmAction } from "./ConfirmDialog";
 import { showAppNotice } from "./AppNotice";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -161,16 +162,14 @@ export function LiteraturePromptPanel({
     });
   };
 
-  const deleteEntry = () => {
+  const deleteEntry = async () => {
     if (mode.type !== "edit" || !editing) return;
     if (editing.id === GENERAL_PROMPT_ID) return;
-    if (
-      !window.confirm(
-        `确定删除提示词「${editing.tag}」？删除后不可恢复。`,
-      )
-    ) {
-      return;
-    }
+    if (!await confirmAction({
+      title: "删除提示词",
+      description: `提示词「${editing.tag}」删除后不可恢复。`,
+      confirmLabel: "删除提示词", tone: "danger",
+    })) return;
     void run(async () => {
       const nextCatalog = catalog.filter((c) => c.id !== editing.id);
       const nextActive =

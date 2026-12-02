@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { SPEECH_MODELS, type SpeechModel, type ChineseScript } from "../speech/transcription";
@@ -48,6 +49,9 @@ export function SpeechModelPanel() {
       <label>中文简繁转换<select value={models.preferences.chineseScript} onChange={event => setSpeechPreferences({ chineseScript: event.target.value as ChineseScript })}><option value="simplified">转为简体</option><option value="traditional">转为繁体</option><option value="original">不转换</option></select></label>
       <label>输出目录<div className="speech-output-picker"><input value={models.preferences.outputRoot} readOnly data-tooltip={models.preferences.outputRoot} /><button onClick={() => void pickOutput()}>选择</button></div></label>
     </div>
-    {confirm && <div className="ocr-confirm-backdrop"><div className="ocr-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="speech-uninstall-title"><div className="ocr-confirm-copy"><h3 id="speech-uninstall-title">卸载语音模型？</h3><p>将删除 {SPEECH_MODELS.find(model => model.id === confirm)?.label} 的下载缓存，再次使用时需要重新下载。</p></div><div className="ocr-confirm-actions"><button className="danger" onClick={() => { const model = confirm; setConfirm(null); void uninstallSpeechModel(model).catch(cause => setError(cause.message)); }}>确认卸载</button><button onClick={() => setConfirm(null)}>取消</button></div></div></div>}
+    {confirm && <ConfirmDialog title="卸载语音模型"
+      description={`将删除 ${SPEECH_MODELS.find(model => model.id === confirm)?.label} 的下载缓存，再次使用时需要重新下载。`}
+      tone="danger" confirmLabel="确认卸载" onCancel={() => setConfirm(null)}
+      onConfirm={() => { setConfirm(null); void uninstallSpeechModel(confirm).catch(cause => setError(cause.message)); }} />}
   </section>;
 }

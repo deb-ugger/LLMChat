@@ -4,6 +4,7 @@ import { jasnaHistoryWindowId } from "./jasnaHistoryWindow";
 import { isJasnaSchemeWindow } from "./jasnaSchemeConfiguration";
 import { recoverGamePerformanceArchives } from "./gameModelPerformance";
 import { refreshSavedGameTestConfigurations } from "./gameModelPreset";
+import { ConfirmDialogHost } from "./components/ConfirmDialog";
 import { AppNotice } from "./components/AppNotice";
 import { initAppDownloads } from "./appDownloads";
 import { initializeAppClose } from "./appClose";
@@ -61,8 +62,8 @@ async function loadWindow() {
 
 const root = createRoot(document.getElementById("root")!);
 void loadWindow().then(content => {
-  root.render(<StrictMode>{content}<AppTooltip /><AppNotice /></StrictMode>);
+  root.render(<StrictMode>{content}<AppTooltip /><AppNotice /><ConfirmDialogHost /></StrictMode>);
 }).catch(error => {
   logRuntimeError("window-load", error);
-  root.render(<p role="alert">窗口加载失败：{String(error)}</p>);
+  root.render(<><p role="alert">窗口加载失败：{String(error)}</p><ConfirmDialogHost /></>);
 });

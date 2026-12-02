@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type StorageStatus } from "../api";
@@ -19,7 +20,6 @@ const ICONS = {
   trash: ["M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"],
   warning: ["m12 3 10 18H2L12 3Z", "M12 9v5M12 17h.01"],
   arrow: ["M5 12h14M14 7l5 5-5 5"],
-  close: ["m6 6 12 12M6 18 18 6"],
 } as const;
 type IconName = keyof typeof ICONS;
 function StorageIcon({ name }: { name: IconName }) {
@@ -171,17 +171,20 @@ export function StoragePanel({ active }: { active: boolean }) {
         {status.retained.length > 0 && <div className="storage-retained"><p>迁移后保留的原位置备份：</p>{status.retained.map((e, i) => <code key={i}>{e.path}</code>)}</div>}
       </footer>
     </>}
-    {confirm && <div className="storage-modal-backdrop" role="presentation"><div className="storage-modal" role="alertdialog" aria-modal="true" aria-labelledby="storage-confirm-title" aria-describedby="storage-confirm-description" onKeyDown={e => { if (e.key === "Escape") setConfirm(null); }}>
-      <div className="storage-modal-heading"><span className={`storage-modal-icon${cleanupTarget?.destructive ? " is-danger" : ""}`}><StorageIcon name={confirm.kind === "paths" ? "folder" : cleanupTarget?.destructive ? "warning" : "trash"} /></span>
-        <button className="storage-button is-quiet is-icon" type="button" aria-label="关闭确认窗口" onClick={() => setConfirm(null)}><StorageIcon name="close" /></button></div>
-      <h2 id="storage-confirm-title">{confirm.kind === "paths" ? "更改存储位置？" : `${cleanupTarget?.destructive ? "删除" : "清理"}${CLEANUP_COPY[confirm.id].title}？`}</h2>
-      <p id="storage-confirm-description">{confirm.kind === "paths" ? "下次启动将复制到新目录，并保留原位置的文件作为备份。" : "完全退出软件并重新启动后执行，重启前可随时取消。"}</p>
-      <div className="storage-modal-body">{confirm.kind === "paths" ? changed.map(entry => <div className="storage-migration-row" key={entry.id}><strong>{entry.label}</strong><code>{entry.path}</code><StorageIcon name="arrow" /><code>{paths[entry.id]}</code></div>) : cleanupTarget && <>
+    {confirm && <ConfirmDialog
+      title={confirm.kind === "paths" ? "更改存储位置" : `${cleanupTarget?.destructive ? "删除" : "清理"}${CLEANUP_COPY[confirm.id].title}`}
+      description={confirm.kind === "paths"
+        ? "下次启动将复制到新目录，并保留原位置的文件作为备份。"
+        : "完全退出软件并重新启动后执行，重启前可随时取消。"}
+      className="confirm-dialog-details-plain storage-cleanup-confirm"
+      tone={cleanupTarget?.destructive ? "danger" : "primary"}
+      confirmLabel={confirm.kind === "paths" ? "确认更改" : cleanupTarget?.destructive ? "确认删除" : "确认清理"}
+      onConfirm={() => confirm.kind === "paths" ? void savePaths() : void scheduleCleanup(confirm.id, true)}
+      onCancel={() => setConfirm(null)}
+      details={confirm.kind === "paths" ? changed.map(entry => <div className="storage-migration-row" key={entry.id}><strong>{entry.label}</strong><code>{entry.path}</code><StorageIcon name="arrow" /><code>{paths[entry.id]}</code></div>) : cleanupTarget && <>
         <div className="storage-modal-summary"><span>{CLEANUP_COPY[cleanupTarget.id].title}</span><strong>{formatBytes(cleanupTarget.bytes)}</strong></div>
         <div className={`storage-modal-explanation${cleanupTarget.destructive ? " is-danger" : ""}`}><StorageIcon name={cleanupTarget.destructive ? "warning" : "clock"} /><p>{cleanupTarget.destructive ? `${CLEANUP_COPY[cleanupTarget.id].description}将被永久删除，包含历史备份，无法恢复。请先备份需要的数据。` : CLEANUP_COPY[cleanupTarget.id].description}</p></div>
         {status?.pending && <p className="storage-inline-hint">已安排路径迁移，将先迁移，再清理新位置。</p>}
-      </>}</div>
-      <div className="storage-modal-actions"><button className={`storage-button ${cleanupTarget?.destructive ? "is-danger-filled" : "is-primary"}`} type="button" onClick={() => confirm.kind === "paths" ? void savePaths() : void scheduleCleanup(confirm.id, true)}>{confirm.kind === "paths" ? "确认更改" : cleanupTarget?.destructive ? "确认删除" : "确认清理"}</button><button className="storage-button" type="button" autoFocus onClick={() => setConfirm(null)}>取消</button></div>
-    </div></div>}
+      </>} />}
   </div>;
 }

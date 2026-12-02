@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -20,7 +21,7 @@ const duration = (record:JasnaOutputRecord) => record.seconds === undefined ? "�
   (record.batchSize && record.batchSize > 1 ? "本批耗时 " : "耗时 ") + record.seconds.toFixed(1) + " 秒";
 
 export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputRecord[];onRemove:(id:string)=>void;busy:boolean}) {
-  const menu = useRef<HTMLDivElement>(null), confirmation = useRef<HTMLDialogElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const [context,setContext] = useState<{record:JasnaOutputRecord;x:number;y:number}>();
   const [deleting,setDeleting] = useState<JasnaOutputRecord>(), [removing,setRemoving] = useState(false);
   useEffect(() => {
@@ -30,7 +31,6 @@ export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputR
     element.style.left=point.x+"px";element.style.top=point.y+"px";
     element.querySelector<HTMLButtonElement>("button")?.focus();
   },[context]);
-  useEffect(() => { if (deleting) confirmation.current?.showModal(); },[deleting]);
   function openMenu(event:MouseEvent<HTMLElement>,record:JasnaOutputRecord) {
     event.preventDefault();event.stopPropagation();
     const rect=event.currentTarget.getBoundingClientRect();
@@ -46,7 +46,7 @@ export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputR
     setRemoving(true);
     try {
       await invoke("delete_download_file",{path:deleting.path});
-      onRemove(deleting.id);confirmation.current?.close();setDeleting(undefined);showAppNotice("结果文件已删除");
+      onRemove(deleting.id);setDeleting(undefined);showAppNotice("结果文件已删除");
     } catch (error) { report(error); }
     finally { setRemoving(false); }
   }
@@ -77,11 +77,9 @@ export function JasnaOutputHistory({records,onRemove,busy}:{records:JasnaOutputR
         <button type="button" role="menuitem" disabled={busy || removing} onClick={()=>run(()=>setDeleting(context.record))}>删除结果文件</button>
       </>}
     </div>
-    <dialog ref={confirmation} className="jasna-decision" aria-label="删除结果文件" onCancel={event=>{if(removing)event.preventDefault();else setDeleting(undefined);}}>
-      <h3>删除结果文件</h3><p>确认删除以下结果文件？同时移除这条历史记录。</p><p className="jasna-path">{deleting?.path}</p>
-      <div className="jasna-buttons"><button type="button" className="unity-btn" disabled={removing} onClick={()=>{confirmation.current?.close();setDeleting(undefined);}}>取消</button>
-        <button type="button" className="unity-btn" disabled={removing} onClick={()=>void removeFile()}>{removing?"正在删除…":"确认删除"}</button></div>
-    </dialog>
+    {deleting && <ConfirmDialog title="删除结果文件" description="删除文件后会同时移除这条历史记录。"
+      details={<div className="jasna-path">{deleting.path}</div>} disabled={removing} tone="danger"
+      confirmLabel={removing ? "正在删除…" : "确认删除"} onConfirm={() => void removeFile()} onCancel={() => setDeleting(undefined)} />}
   </aside>;
 }
 

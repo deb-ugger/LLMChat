@@ -1,3 +1,4 @@
+import { ConfirmDialog, confirmAction } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint } from "../viewportLayout";
 import { useOutputMessage } from "../appOutput";
@@ -20,7 +21,7 @@ import { downloadBrowserFile, saveOutputFile } from "../outputFiles";
 import { LangCombobox } from "./LangCombobox";
 import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { confirm as confirmDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type Settings, type TextProjectListItem } from "../api";
 import { toFriendlyError } from "../friendlyError";
 import {
@@ -662,10 +663,11 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
           closingRef.current = true;
           try {
             if (busyRef.current) {
-              const ok = await confirmDialog(
-                "正在翻译。停止后会将进行中的条目恢复为未翻译，保存工程并退出。",
-                { title: "退出 LLMChat", kind: "warning", okLabel: "停止并退出", cancelLabel: "取消" },
-              );
+              const ok = await confirmAction({
+                title: "退出 LLMChat",
+                description: "正在翻译。停止后会将进行中的条目恢复为未翻译，保存工程并退出。",
+                confirmLabel: "停止并退出", tone: "danger",
+              });
               if (!ok || disposed) return false;
               setStatusLine("正在停止翻译、保存工程并退出…");
               await showClosing("正在停止文本翻译并保存工程与断点…");
@@ -2130,13 +2132,15 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
           type="button"
           className="text-tool-btn"
           disabled={busy || !project}
-          onClick={() => {
+          onClick={async () => {
             if (!project || busy) return;
-            const ok = window.confirm(
-              project.subtitleRetiming
-                ? "重新翻译将清空译文，并按「重组时间轴」从原始字幕重新切分后再翻译，是否继续？"
-                : "重新翻译将清空全部条目的译文与状态（恢复为未译），并立即开始翻译，是否继续？",
-            );
+            const ok = await confirmAction({
+              title: "重新翻译",
+              description: project.subtitleRetiming
+                ? "重新翻译将清空译文，并按「重组时间轴」从原始字幕重新切分后再翻译。"
+                : "重新翻译将清空全部条目的译文与状态，并立即开始翻译。",
+              confirmLabel: "重新翻译", tone: "danger",
+            });
             if (!ok) return;
             void (async () => {
               const next: TextProject = {
@@ -2536,7 +2540,23 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
           </div>
         </div>
       )}
-      {compareId && (() => { const item = entries.find(entry => entry.id === compareId); return item ? <div className="ocr-confirm-backdrop"><section className="ocr-confirm-dialog" role="dialog" aria-label="译文修改对照"><div className="ocr-confirm-copy"><h3>译文修改对照</h3><p>原文：{item.src}</p><p>修改前：{item.previousDst}</p><p>当前译文：{item.dst}</p></div><div className="ocr-confirm-actions"><button type="button" onClick={() => setCompareId(null)}>关闭</button><button type="button" disabled={busy} onClick={() => { patchProject(p => ({ ...p, entries: p.entries.map(row => row.id === item.id ? { ...row, dst: row.previousDst || "", previousDst: row.dst, status: "pending", warning: undefined, error: undefined } : row) })); setCompareId(null); }}>恢复修改前译文</button></div></section></div> : null; })()}
+      {compareId && (() => {
+        const item = entries.find(entry => entry.id === compareId);
+        if (!item) return null;
+        return <ConfirmDialog title="译文修改对照" confirmLabel="恢复修改前译文" cancelLabel="关闭"
+          confirmDisabled={busy} onCancel={() => setCompareId(null)}
+          details={<dl className="text-compare-details">
+            <dt>原文</dt><dd>{item.src}</dd>
+            <dt>修改前</dt><dd>{item.previousDst}</dd>
+            <dt>当前译文</dt><dd>{item.dst}</dd>
+          </dl>}
+          onConfirm={() => {
+            patchProject(p => ({ ...p, entries: p.entries.map(row => row.id === item.id
+              ? { ...row, dst: row.previousDst || "", previousDst: row.dst, status: "pending", warning: undefined, error: undefined }
+              : row) }));
+            setCompareId(null);
+          }} />;
+      })()}
       {contextId && (() => { const index = entries.findIndex(entry => entry.id === contextId); return index < 0 ? null : <div className="ocr-confirm-backdrop"><section className="ocr-confirm-dialog" role="dialog" aria-label="条目前后文"><div className="ocr-confirm-copy"><h3>前后文</h3>{entries.slice(Math.max(0, index - 2), index + 3).filter(entry => entry.documentPath === entries[index].documentPath).map(entry => <div key={entry.id} style={{ whiteSpace: "pre-wrap", fontWeight: entry.id === contextId ? 700 : 400 }}><p>{entry.src}</p><p>{entry.dst}</p></div>)}</div><div className="ocr-confirm-actions"><button type="button" onClick={() => setContextId(null)}>关闭</button></div></section></div>; })()}
     </div>
   );

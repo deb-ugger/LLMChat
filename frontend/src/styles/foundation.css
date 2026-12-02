@@ -293,9 +293,6 @@
 .speech-range-page > .speech-range-dialog-footer { padding: var(--space-3) 0 0; }
 .speech-range-dialog { width: min(900px, calc(100vw - 40px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); color: var(--text); box-shadow: var(--shadow-md); }
 .speech-range-dialog[open] { display: flex; flex-direction: column; }
-.speech-range-confirm { width: min(420px, calc(100vw - 40px)); }
-.speech-range-confirm .speech-range-dialog-body p { margin: 8px 0 0; font-size: var(--fs-body); line-height: 1.6; }
-.speech-view .speech-range-discard { color: var(--danger); }
 .speech-range-dialog::backdrop { background: #16223966; }
 .speech-range-dialog-header { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: var(--space-4); padding: 18px 20px; border-bottom: 1px solid var(--border); }
 .speech-range-dialog-header > div { min-width: 0; }

@@ -1,3 +1,4 @@
+import { confirmAction } from "./components/ConfirmDialog";
 import { showAppNotice } from "./components/AppNotice";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -9,23 +10,6 @@ let unlisten: (() => void) | undefined;
 let connecting: Promise<void> | undefined;
 let closing = false, generation = 0;
 let keepListener = false;
-
-// Keep exit prompts in the live WebView; native dialog IPC can fail during teardown.
-function closePrompt(title: string, description: string): Promise<boolean> {
-  return new Promise(resolve => {
-    const dialog = document.createElement("dialog"); dialog.className = "game-action-confirm";
-    const heading = document.createElement("h2"); heading.textContent = title;
-    const detail = document.createElement("p"); detail.textContent = description;
-    const footer = document.createElement("footer");
-    const finish = (accepted: boolean) => { dialog.close(); dialog.remove(); resolve(accepted); };
-    const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "game-confirm-cancel";
-    cancel.textContent = "继续等待"; cancel.autofocus = true; cancel.onclick = () => finish(false);
-    { const accept = document.createElement("button"); accept.type = "button"; accept.className = "game-confirm-accept"; accept.textContent = "强制退出"; accept.onclick = () => finish(true); footer.append(accept); }
-    footer.append(cancel); dialog.append(heading, detail, footer);
-    dialog.oncancel = event => { event.preventDefault(); finish(false); };
-    document.body.append(dialog); dialog.showModal();
-  });
-}
 
 async function finishAppClose() {
   logRuntimeError("app-close-native-dispatch", "Dispatching finish_app_close");
@@ -105,7 +89,11 @@ export async function registerAppCloseGuard(guard: CloseGuard) {
 }
 
 export async function requestForceAppClose() {
-  if (!await closePrompt("强制退出 LLMChat", "立即关闭窗口并退出程序？未保存的修改可能丢失；如果正在写入游戏资源，建议继续等待。")) return;
+  if (!await confirmAction({
+    title: "强制退出 LLMChat",
+    description: "立即关闭窗口并退出程序？未保存的修改可能丢失；如果正在写入游戏资源，建议继续等待。",
+    tone: "danger", confirmLabel: "强制退出", cancelLabel: "继续等待",
+  })) return;
   logRuntimeError("app-force-close-confirmed", `User confirmed force exit; previous_attempt=${generation}`);
   const previous = generation;
   generation++;

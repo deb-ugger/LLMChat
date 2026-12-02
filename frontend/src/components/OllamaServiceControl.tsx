@@ -1,13 +1,12 @@
+import { ConfirmDialog } from "./ConfirmDialog";
 import { maximumModelConcurrency } from "../gameModelPerformance";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 export function OllamaServiceControl({ apiUrl, directory, notify, active=true }: { apiUrl: string; directory: string; notify: (text: string, ok?: boolean) => void; active?:boolean }) {
   const [running, setRunning] = useState<boolean | null>(null), [statusError, setStatusError] = useState("");
   const [mode, setMode] = useState<"start" | "stop" | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [proxyEnabled, setProxyEnabled] = useState(false), [proxyUrl, setProxyUrl] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null), title = useId();
   const endpoint = () => { const url = new URL(apiUrl); return { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || (url.protocol === "https:" ? 443 : 80)) }; };
   useEffect(() => {
     if(!active)return;
@@ -23,7 +22,6 @@ export function OllamaServiceControl({ apiUrl, directory, notify, active=true }:
     document.addEventListener("visibilitychange", check);
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", check); };
   }, [apiUrl,active]);
-  useEffect(() => { if (mode) { dialog.current?.showModal(); return () => dialog.current?.close(); } }, [mode]);
   const open = () => {
     setError(""); setProxyEnabled(localStorage.getItem("llmchat-ollama-proxy-enabled") === "true");
     setProxyUrl(localStorage.getItem("llmchat-ollama-proxy-url") || "http://127.0.0.1:7890");
@@ -49,19 +47,21 @@ export function OllamaServiceControl({ apiUrl, directory, notify, active=true }:
       <span className="ollama-service-state">{running === null ? statusError ? "服务状态未知" : "正在检测服务" : running ? "服务已开启" : "服务未开启"}</span>
       {running !== null && <span className="ollama-service-action">{running ? "关闭服务" : "点击开启服务"}</span>}
     </button>
-    {mode && createPortal(<dialog className="ocr-confirm-dialog ollama-service-dialog" ref={dialog} aria-labelledby={title} onCancel={event => { event.preventDefault(); if (!busy) setMode(null); }}>
-      <div className="ocr-confirm-copy"><h3 id={title}>{mode === "start" ? "开启 Ollama 服务" : "关闭 Ollama 服务"}</h3>
-        <p>{mode === "start" ? "在后台启动本机 Ollama，已运行的服务会直接复用。" : "关闭后，正在使用此服务的翻译、识别和终端请求都会中断。是否继续？"}</p>
-      </div>
-      {<div className="ollama-service-proxy">
-        <label><input type="checkbox" checked={proxyEnabled} disabled={busy} onChange={event => setProxyEnabled(event.target.checked)} />启用代理</label>
-        <label className="settings-engine-field">代理地址（HTTP / HTTPS）<input value={proxyUrl} disabled={busy} onChange={event => setProxyUrl(event.target.value)} placeholder="http://127.0.0.1:7890" /></label>
-        <p>本机连接保持直连。修改代理后需重启服务，正在运行的请求会中断。</p>
-      </div>}
-      {error && <p className="ollama-service-error" role="alert">{error}</p>}
-      <div className="ocr-confirm-actions"><button type="button" className="settings-panel-save" disabled={busy} onClick={() => void execute(mode === "start" ? "start" : "restart")}>{busy ? "正在处理…" : mode === "start" ? "开启服务" : "保存并重启"}</button>
-        {mode === "stop" && <button type="button" className="settings-panel-delete" disabled={busy} onClick={()=>void execute("stop")}>关闭服务</button>}
-        <button type="button" className="ocr-confirm-cancel" autoFocus disabled={busy} onClick={() => setMode(null)}>取消</button></div>
-    </dialog>, document.body)}
+    {mode && <ConfirmDialog
+      title={mode === "start" ? "开启 Ollama 服务" : "关闭 Ollama 服务"}
+      description={mode === "start" ? "在后台启动本机 Ollama。已运行的服务会直接复用。" : "关闭后，正在使用此服务的翻译、识别和终端请求都会中断。"}
+      className="confirm-dialog-details-plain" disabled={busy}
+      details={<>
+        <div className="ollama-service-proxy">
+          <label><input type="checkbox" checked={proxyEnabled} disabled={busy} onChange={event => setProxyEnabled(event.target.checked)} />启用代理</label>
+          <label className="settings-engine-field">代理地址（HTTP / HTTPS）<input value={proxyUrl} disabled={busy} onChange={event => setProxyUrl(event.target.value)} placeholder="http://127.0.0.1:7890" /></label>
+          <p>本机连接保持直连。修改代理后需重启服务，正在运行的请求会中断。</p>
+        </div>
+        {error && <p className="ollama-service-error" role="alert">{error}</p>}
+      </>}
+      confirmLabel={busy ? "正在处理…" : mode === "start" ? "开启服务" : "保存并重启"}
+      onConfirm={() => void execute(mode === "start" ? "start" : "restart")}
+      extraActions={mode === "stop" ? [{ label: "关闭服务", tone: "danger", onClick: () => void execute("stop") }] : undefined}
+      onCancel={() => setMode(null)} />}
   </>;
 }

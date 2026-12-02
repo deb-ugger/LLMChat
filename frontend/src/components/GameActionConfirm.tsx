@@ -1,5 +1,5 @@
-import { Children, isValidElement, useEffect, useId, useRef, useState, type ReactNode, type MouseEvent } from "react";
-import { createPortal } from "react-dom";
+import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
+import { ConfirmDialog, DialogFrame } from "./ConfirmDialog";
 
 export function logGameButton(event: MouseEvent<HTMLElement>, output: (text: string) => void) {
   const button = (event.target as Element).closest<HTMLButtonElement>("button");
@@ -12,17 +12,16 @@ export function logGameButton(event: MouseEvent<HTMLElement>, output: (text: str
 export function GameDialog({ title, description, onCancel, disabled = false, dismissible = true, children, details, className }: {
   title: string; description: string; onCancel?: () => void; disabled?: boolean; dismissible?: boolean; children: ReactNode; details?: ReactNode; className?: string;
 }) {
-  const ref = useRef<HTMLDialogElement>(null), id = useId();
   const actions = Children.toArray(children);
-  const isCancel = (node: ReactNode) => isValidElement<{ className?: string }>(node) && node.props.className?.split(/\s+/).includes("game-confirm-cancel") ? 1 : 0;
-  actions.sort((a, b) => isCancel(a) - isCancel(b));
-  useEffect(() => { const previous = document.activeElement; const el = ref.current!; el.showModal(); return () => { el.close(); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); }; }, []);
-  return createPortal(<dialog ref={ref} className={className ? `game-action-confirm ${className}` : "game-action-confirm"} aria-labelledby={id} aria-describedby={`${id}-body`} onCancel={event => { event.preventDefault(); if (dismissible && !disabled) onCancel?.(); }}>
-    <header><h2 id={id}>{title}</h2>{dismissible && <button type="button" className="game-confirm-close" aria-label="关闭提示" disabled={disabled} onClick={onCancel}>×</button>}</header>
-    <p id={`${id}-body`}>{description}</p>{details && <section className="game-confirm-details">{details}</section>}
-    <footer>{actions}</footer>
-  </dialog>, document.body);
+  const isCancel = (node: ReactNode) => isValidElement<{ className?: string }>(node) && node.props.className?.split(/\s+/).includes("game-confirm-cancel");
+  actions.sort((a, b) => Number(!!isCancel(a)) - Number(!!isCancel(b)));
+  return <DialogFrame title={title} description={description} details={details} disabled={disabled}
+    className={["game-action-confirm", className].filter(Boolean).join(" ")} onCancel={dismissible ? onCancel : undefined}>
+    {actions.map(node => isValidElement<{ "data-confirm-cancel"?: string; autoFocus?: boolean }>(node) && isCancel(node) && node.props.autoFocus
+      ? cloneElement(node, { "data-confirm-cancel": "" }) : node)}
+  </DialogFrame>;
 }
+
 type Options = { title?: string; okLabel?: string; cancelLabel?: string; kind?: string };
 type Question = { title: string; description: string; accept: string; cancel: string; kind?: string; resolve: (accepted: boolean) => void };
 export function useGameActionConfirm(output?: (text: string) => void) {
@@ -35,9 +34,8 @@ export function useGameActionConfirm(output?: (text: string) => void) {
   });
   const ask = (title: string, description: string, accept = "确认清理") => request(title, description, accept, "取消");
   const confirm = (description: string, options: Options = {}) => request(options.title || "确认操作", description, options.okLabel || "确定", options.cancelLabel || "取消", options.kind || "warning");
-  const dialog = question && <GameDialog title={question.title} description={question.description} onCancel={() => question.resolve(false)}>
-    <button type="button" className="game-confirm-cancel" autoFocus onClick={() => question.resolve(false)}>{question.cancel}</button>
-    <button type="button" className={question.kind === "info" ? "game-confirm-primary" : "game-confirm-accept"} onClick={() => question.resolve(true)}>{question.accept}</button>
-  </GameDialog>;
+  const dialog = question && <ConfirmDialog title={question.title} description={question.description}
+    confirmLabel={question.accept} cancelLabel={question.cancel} tone={question.kind === "info" ? "primary" : "danger"}
+    onConfirm={() => question.resolve(true)} onCancel={() => question.resolve(false)} />;
   return { ask, confirm, dialog };
 }
