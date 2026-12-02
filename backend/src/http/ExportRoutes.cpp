@@ -218,7 +218,7 @@ void checkReusablePackage(const export_game::Request& request, const Json& manif
                 folder / "mosaic" / (image.imageId + "-" + image.sourceHash + ".png");
             const auto parents = pinParents(request.gamePath, relativeName);
             const auto candidate = openSource(request.gamePath, relativeName, true);
-            if (!candidate || hash(read(candidate, request.gamePath / relativeName, maxImageBytes)) != expected.at("pngSha256"))
+            if (!candidate || hash(read(candidate, request.gamePath / relativeName, maxImageBytes)) != expected.at("pngSha256").get_ref<const std::string&>())
                 throw Error("INPUT_STALE", "已确认的候选图已改变或缺失", image.imageId);
         };
         if (image.translation) verify(true, *image.translation);
