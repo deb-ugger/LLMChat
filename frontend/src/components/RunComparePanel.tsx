@@ -18,6 +18,7 @@ import { formalHistoryResults, formalRecordProject, formalRecordStep } from "../
 import { isTauri } from "@tauri-apps/api/core";
 import { showAppNotice } from "./AppNotice";
 import { useChartColors, type ChartColors } from "./chartTheme";
+import { useEChartsCanvas } from "../hooks/useEChartsCanvas";
 import {
   buildConcurrencyHeatmap,
   buildQualityScatter,
@@ -37,27 +38,18 @@ echarts.use([
   CanvasRenderer,
 ]);
 
-function useChart(hostRef: RefObject<HTMLDivElement | null>, option: Record<string, unknown> | null) {
-  const colors = useChartColors();
+function useReportChart(hostRef: RefObject<HTMLDivElement | null>, option: Record<string, unknown> | null, colors: ChartColors) {
+  const chartRef = useEChartsCanvas(hostRef, { enabled: option !== null });
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host || !option) return;
-    const chart = echarts.init(host, undefined, { renderer: "canvas" });
-    chart.setOption({
+    if (!option) return;
+    chartRef.current?.setOption({
       animation: false,
       backgroundColor: "transparent",
       textStyle: { color: colors.text, fontSize: colors.captionSize },
       ...option,
-    });
-    const observer = new ResizeObserver(() => chart.resize());
-    observer.observe(host);
-    return () => {
-      observer.disconnect();
-      chart.dispose();
-    };
-  }, [hostRef, option, colors]);
+    }, true);
+  }, [chartRef, option, colors]);
 }
-
 
 function tooltipStyle(colors: ChartColors) {
   return {
@@ -267,8 +259,8 @@ const RunComparePanel = memo(function RunComparePanel({
     };
   }, [cells, colors, itemUnit, seriesColors]);
 
-  useChart(scatterRef, labeled.length ? scatterOption : null);
-  useChart(throughputRef, cells.length ? throughputOption : null);
+  useReportChart(scatterRef, labeled.length ? scatterOption : null, colors);
+  useReportChart(throughputRef, cells.length ? throughputOption : null, colors);
 
   const [sort, setSort] = useState<{ key: "score" | "f1" | "seconds"; descending: boolean }>({ key: "score", descending: true });
   const [selectedRunId, setSelectedRunId] = useState<string>();

@@ -1,5 +1,5 @@
 import { EmptyState } from "./EmptyState";
-import type { EChartsCoreOption,EChartsType } from "echarts/core";
+import type { EChartsCoreOption } from "echarts/core";
 import type { XAxisComponentOption, YAxisComponentOption } from "echarts";
 import * as echarts from "echarts/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,6 +8,8 @@ import { GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, T
 import type { TooltipComponentOption } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { useChartColors, type ChartColors } from "./chartTheme";
+import { useEChartsCanvas } from "../hooks/useEChartsCanvas";
+
 echarts.use([BarChart, CustomChart, LineChart, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent, CanvasRenderer]);
 import {
 type PricingCurrency,
@@ -1419,12 +1421,14 @@ function UsageBarChartContent({
   }} />;
 }
 
+const usagePixelRatio = (host: HTMLDivElement) => window.devicePixelRatio * (host.currentCSSZoom || 1);
+
 function ChartCanvas({ buildOption, onSeriesClick }: {
   buildOption: (colors: ChartColors) => UsageChartOption;
   onSeriesClick: (seriesId: string | undefined) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<EChartsType | null>(null);
+  const chartRef = useEChartsCanvas(hostRef, { pixelRatio: usagePixelRatio });
   const colors = useChartColors();
   const option = useMemo(() => buildOption(colors), [buildOption, colors]);
   const lastBuildOption = useRef<typeof buildOption>(undefined);
@@ -1438,24 +1442,11 @@ function ChartCanvas({ buildOption, onSeriesClick }: {
   const click = useRef(onSeriesClick);
   useEffect(() => { click.current = onSeriesClick; }, [onSeriesClick]);
   useEffect(() => {
-    const host = hostRef.current!;
-    const chart = echarts.init(host, undefined, {
-      renderer: "canvas",
-      devicePixelRatio: window.devicePixelRatio * host.currentCSSZoom,
-    });
-    chartRef.current = chart;
-    chart.on("click", (event: unknown) => click.current((event as { seriesId?: string }).seriesId));
-    const resize = () => chart.resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(host);
-    window.addEventListener("resize", resize);
-    return () => {
-      window.removeEventListener("resize", resize);
-      observer.disconnect();
-      chart.dispose();
-      chartRef.current = null;
-    };
-  }, []);
+    const chart = chartRef.current;
+    const handleClick = (event: unknown) => click.current((event as { seriesId?: string }).seriesId);
+    chart?.on("click", handleClick);
+    return () => { if (chart && !chart.isDisposed()) chart.off("click", handleClick); };
+  }, [chartRef]);
   useEffect(() => {
     const axisStyle = {
       axisLine: { lineStyle: { color: colors.borderStrong } },
@@ -1465,7 +1456,7 @@ function ChartCanvas({ buildOption, onSeriesClick }: {
     };
     const { xAxis, yAxis, tooltip } = option;
     // Merge theme-only updates so ECharts keeps the current legend selection.
-    chartRef.current!.setOption({
+    chartRef.current?.setOption({
       ...option,
       xAxis: {
         ...axisStyle,
@@ -1486,7 +1477,7 @@ function ChartCanvas({ buildOption, onSeriesClick }: {
       },
     }, lastBuildOption.current !== buildOption);
     lastBuildOption.current = buildOption;
-  }, [option, buildOption, colors]);
+  }, [chartRef, option, buildOption, colors]);
   return <>
     {!!legend?.data?.length && <div className="stats-chart-legend" role="group" aria-label="图例">
       {legend.data.map(name => {

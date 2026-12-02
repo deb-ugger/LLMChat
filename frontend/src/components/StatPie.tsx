@@ -4,8 +4,9 @@ import { PieChart } from "echarts/charts";
 import { TooltipComponent } from "echarts/components";
 import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import type { EChartsCoreOption, EChartsType } from "echarts/core";
+import type { EChartsCoreOption } from "echarts/core";
 import { useChartColors, type ChartColors } from "./chartTheme";
+import { useEChartsCanvas } from "../hooks/useEChartsCanvas";
 
 echarts.use([
   PieChart,
@@ -132,6 +133,8 @@ function pieSeries(
   };
 }
 
+const piePixelRatio = (host: HTMLDivElement) => Math.min(window.devicePixelRatio || 1, 2) * (host.currentCSSZoom || 1);
+
 /**
  * Dual pies + custom legend.
  * - Hover a slice: only that chart's native tooltip (count OR %).
@@ -140,7 +143,7 @@ function pieSeries(
  */
 export function StatPieGroup({ slices, height = 168 }: GroupProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<EChartsType | null>(null);
+  const chartRef = useEChartsCanvas(hostRef, { pixelRatio: piePixelRatio });
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [midTip, setMidTip] = useState<MidTip | null>(null);
   const midTipActiveRef = useRef(false);
@@ -152,27 +155,6 @@ export function StatPieGroup({ slices, height = 168 }: GroupProps) {
   );
 
   const totalAll = slices.reduce((a, s) => a + Math.max(0, s.value), 0);
-  const totalVisible = visibleSlices.reduce(
-    (a, s) => a + Math.max(0, s.value),
-    0,
-  );
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const chart = echarts.init(el, undefined, {
-      renderer: "canvas",
-      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2) * el.currentCSSZoom,
-    });
-    chartRef.current = chart;
-    const onResize = () => chart.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-      chart.dispose();
-      chartRef.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     const chart = chartRef.current;
@@ -219,8 +201,7 @@ export function StatPieGroup({ slices, height = 168 }: GroupProps) {
     };
 
     chart.setOption(option, true);
-    requestAnimationFrame(() => chart.resize());
-  }, [visibleSlices, totalVisible, height, colors]);
+  }, [chartRef, visibleSlices, colors]);
 
   const highlightFromLegend = (label: string) => {
     if (hidden.has(label)) {

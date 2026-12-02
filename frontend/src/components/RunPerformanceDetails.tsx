@@ -5,6 +5,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from "echarts/compon
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef, useState } from "react";
 import { useChartColors } from "./chartTheme";
+import { useEChartsCanvas } from "../hooks/useEChartsCanvas";
 import type { StepPerformance } from "../gameModelPerformance";
 import type { SystemPerformanceMetric, SystemPerformancePoint, SystemPerformanceSample, SystemPerformanceSource } from "../benchmark/systemPerformanceTypes";
 import { fetchRunSystemPerformance } from "../systemPerformance";
@@ -32,11 +33,11 @@ const timeOf = (point: SystemPerformancePoint) => typeof point.at === "number" ?
 function PerformanceTimeline({ timelines }: { timelines: SystemPerformancePoint[][] }) {
   const host = useRef<HTMLDivElement | null>(null);
   const colors = useChartColors();
+  const chartRef = useEChartsCanvas(host);
   useEffect(() => {
-    if (!host.current) return;
-    const chart = echarts.init(host.current, undefined, { renderer: "canvas" });
+    const showSymbol = timelines.reduce((count, part) => count + part.length, 0) < 20;
     const palette = [colors.text, colors.mutedText, colors.warning, colors.success, "#b28add"];
-    chart.setOption({
+    chartRef.current?.setOption({
       animation: false,
       textStyle: { color: colors.text, fontSize: colors.captionSize },
       grid: { top: 42, right: 68, bottom: 30, left: 50 },
@@ -48,7 +49,7 @@ function PerformanceTimeline({ timelines }: { timelines: SystemPerformancePoint[
         { type: "value", min: 0, axisLabel: { formatter: (n: number) => format(n, true) }, splitLine: { show: false } },
       ],
       series: metrics.map(({ key, label, rate }, index) => ({
-        name: label, type: "line", symbolSize: 4, showSymbol: timelines.reduce((n, part) => n + part.length, 0) < 20,
+        name: label, type: "line", symbolSize: 4, showSymbol,
         yAxisIndex: rate ? 1 : 0, connectNulls: false, encode: { x: 0, y: 1, tooltip: 1 },
         itemStyle: { color: palette[index] },
         tooltip: { valueFormatter: (value: unknown) => format(typeof value === "number" ? value : null, rate) },
@@ -62,11 +63,8 @@ function PerformanceTimeline({ timelines }: { timelines: SystemPerformancePoint[
           return values;
         }),
       })),
-    });
-    const observer = new ResizeObserver(() => chart.resize());
-    observer.observe(host.current);
-    return () => { observer.disconnect(); chart.dispose(); };
-  }, [timelines, colors]);
+    }, true);
+  }, [chartRef, timelines, colors]);
   return <div className="game-run-system-chart" ref={host} role="img" aria-label="运行期间 CPU、内存、GPU、磁盘和网络变化图" />;
 }
 
