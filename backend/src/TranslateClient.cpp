@@ -2389,7 +2389,8 @@ TranslateResult TranslateClient::translateWithLlm(
         }
     }
     const bool withGameBackground = gameTranslation && !referenceSources.empty() && messages.size() == 1;
-    if (withGameBackground && lowerModel.find("hy-mt2") != std::string::npos)
+    if (withGameBackground && (lowerModel.find("hy-mt2") != std::string::npos ||
+                               lowerModel.find("hy-mt3") != std::string::npos))
     {
         std::string language = dst;
         if (dst == "zh-CN") language = "简体中文";
