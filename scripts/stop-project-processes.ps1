@@ -112,15 +112,13 @@ function Stop-ProjectProcesses {
     if ($apps.Count) { Write-Output "Waiting up to $CloseTimeoutSeconds seconds. Check LLMChat for save/cancel prompts or shutdown progress." }
     $waitSeconds = if ($apps.Count) { $CloseTimeoutSeconds } else { [Math]::Min(3, $CloseTimeoutSeconds) }
     $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
-    if ($owned.Count) {
-        do {
-            $alive = @($owned | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue })
-            if (!$alive.Count -or [DateTime]::UtcNow -ge $deadline) { break }
-            Start-Sleep -Milliseconds 250
-        } while ($true)
-    }
-    # Re-read executable paths before any forced stop; never kill by name alone.
-    $remaining = @(Get-ProjectProcesses -ExecutablePaths $ExecutablePaths)
+    # Use the same path-verified process inventory for waiting and for the final decision.
+    # During teardown a PID can disappear from Get-Process before CIM drops its row.
+    do {
+        $remaining = @(Get-ProjectProcesses -ExecutablePaths $ExecutablePaths)
+        if (!$remaining.Count -or [DateTime]::UtcNow -ge $deadline) { break }
+        Start-Sleep -Milliseconds 250
+    } while ($true)
     if ($remaining.Count -and !$KillRemaining) {
         foreach ($app in $apps) { Write-Output (Get-ProjectCloseDiagnostic $app $closeStarted) }
         $details = ($remaining | ForEach-Object { "$($_.Name) PID=$($_.ProcessId) [$($_.ExecutablePath)]" }) -join '; '
