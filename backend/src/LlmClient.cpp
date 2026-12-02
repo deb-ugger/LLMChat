@@ -100,7 +100,10 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
                         LlmHttpTrace* trace = nullptr)
 {
     LlmResponse result;
-    if (request_cancel::stopped()) { result.error = "翻译已取消"; return result; }
+    if (request_cancel::current) {
+        request_cancel::current->applyStop(result.ok, result.errorCode, result.error);
+        if (!result.errorCode.empty()) return result;
+    }
 
     bool https = true;
     std::wstring host;
@@ -138,13 +141,16 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
     };
     const auto cancellation = request_cancel::current ? request_cancel::current : std::make_shared<request_cancel::State>();
     std::string responseBody;
+    if (trace) trace->beginUnixMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
     const auto started = request_cancel::Clock::now();
     const auto elapsedMs = [started] {
         return std::chrono::duration_cast<std::chrono::milliseconds>(request_cancel::Clock::now() - started).count();
     };
     const auto response = http_transport::perform(request, {
-        [&](DWORD, const http_transport::ResponseHeaders&) {
+        [&](DWORD status, const http_transport::ResponseHeaders& headers) {
             if (trace) trace->headersMs = elapsedMs();
+            if (status == 429 || status == 503) result.retryAfterMs = headers.retryAfterMs();
             return true;
         },
         [&](std::string_view bytes) {
@@ -163,10 +169,20 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
     }
     result.externalCall = response.attemptedSend;
     using http_transport::Stage;
-    if (response.failure && response.failure->stage != Stage::read)
+    result.statusCode = static_cast<int>(response.status);
+    if (response.failure)
     {
         const auto [stage, error] = *response.failure;
-        if (stage == Stage::session) result.error = "WinHttpOpen failed";
+        if (error == ERROR_WINHTTP_TIMEOUT ||
+            (error == ERROR_WINHTTP_OPERATION_CANCELLED && cancellation->cancelled.load())) {
+            const bool timedOut = error == ERROR_WINHTTP_TIMEOUT;
+            result.errorCode = timedOut ? "TIMEOUT" : "CANCELLED";
+            const auto phase = !response.attemptedSend ? "发送前" : stage == Stage::receive ? "等待响应头" :
+                stage == Stage::read ? "读取响应体" : "发送请求";
+            result.error = std::string(timedOut ? "模型请求超时" : "模型请求已取消") +
+                "（" + phase + "，HTTP 已用 " + std::to_string(elapsedMs()) + " 毫秒）";
+        }
+        else if (stage == Stage::session) result.error = "WinHttpOpen failed";
         else if (stage == Stage::connection) result.error = "WinHttpConnect failed";
         else if (stage == Stage::request) result.error = "WinHttpOpenRequest failed";
         else if (stage == Stage::options) result.error = "网络代理配置无效";
@@ -177,13 +193,13 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
                 result.error = "无法连接本地模型服务 " + std::string(address) + ":" + std::to_string(port) +
                     "。请启动所选模型的服务（Ollama 可在「设置 → 通用 → 本地大模型」开启），再继续。";
                 result.errorCode = "LLM_LOCAL_CONNECTION_FAILED";
-            } else result.error = std::string(stage == Stage::receive ? "HTTP receive failed" : "HTTP send failed") +
+            } else result.error = std::string(stage == Stage::receive ? "HTTP receive failed" :
+                stage == Stage::read ? "HTTP body read failed" : "HTTP send failed") +
                 " (WinHTTP " + std::to_string(error) + ")";
         }
         return result;
     }
     const DWORD status = response.status;
-    result.statusCode = static_cast<int>(status);
 
     if (status < 200 || status >= 300)
     {
@@ -638,12 +654,13 @@ LlmListModelsResponse LlmClient::listModels(const LlmListModelsRequest& request)
     });
     result.externalCall = response.attemptedSend;
     using http_transport::Stage;
-    if (response.failure && response.failure->stage != Stage::read)
+    if (response.failure)
     {
         const auto stage = response.failure->stage;
         if (stage == Stage::session) result.error = "无法初始化网络组件";
         else if (stage == Stage::connection) result.error = "无法连接服务器";
         else if (stage == Stage::request) result.error = "无法创建请求";
+        else if (stage == Stage::read) result.error = "读取模型列表时连接中断";
         else result.error = "HTTP 请求失败（请检查网络或代理）";
         return result;
     }

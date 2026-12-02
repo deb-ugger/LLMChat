@@ -37,6 +37,7 @@ export type StepPerformance = {
   busyMs?: number;
   idleMs?: number;
   wallTiming?: Partial<Record<GameTimingCategory, number>>;
+  longestWindows?: Partial<Record<GameTimingCategory, { beginUnixMs: number; durationMs: number }>>;
   timing?: Partial<Record<GameTimingCategory, number>>;
   modelWallTiming?: Record<string, { requestMs: number }>;
   models: Record<string, Meter>;
@@ -291,6 +292,11 @@ function requestMeter(execution: Partial<Execution>) {
   return all[step];
 }
 
+export function gameRequestTaskId(execution: Partial<Execution> | undefined) {
+  const meter = execution && requestMeter(execution);
+  return meter?.started !== undefined ? meter.taskId : undefined;
+}
+
 type TimingWindow = { started: number; count: number };
 const timingWindows = new WeakMap<StepPerformance, Map<GameTimingCategory, TimingWindow>>();
 const modelTimingWindows = new WeakMap<StepPerformance, Map<string, TimingWindow>>();
@@ -353,7 +359,11 @@ export function startGameTiming(context: string | Partial<Execution> | undefined
     if (--interval.count === 0) {
       windows.delete(category);
       const wallTiming = meter.wallTiming ??= {};
-      wallTiming[category] = (wallTiming[category] || 0) + now - interval.started;
+      const durationMs = now - interval.started;
+      wallTiming[category] = (wallTiming[category] || 0) + durationMs;
+      const longest = meter.longestWindows ??= {};
+      if (!longest[category] || durationMs > longest[category].durationMs)
+        longest[category] = { beginUnixMs: performance.timeOrigin + interval.started, durationMs };
     }
   };
 }

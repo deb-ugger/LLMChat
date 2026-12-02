@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import http from "node:http";
 
-const [exe] = process.argv.slice(2);
+const [exe, only] = process.argv.slice(2);
 assert.ok(exe, "Usage: node run.mjs HTTP_TRANSPORT_TESTS_EXE");
 
 async function fixture(port = 0) {
@@ -35,7 +35,16 @@ async function fixture(port = 0) {
             res.setHeader("Content-Length", "64");
             res.flushHeaders();
             return;
-        case "/timeout": return;
+        case "/limited-seconds": res.writeHead(503, { "Retry-After": "2" }); break;
+        case "/limited-date": res.writeHead(503, { "Retry-After": new Date(Date.now() + 30000).toUTCString() }); break;
+        case "/limited-invalid": res.writeHead(503, { "Retry-After": "broken" }); break;
+        case "/timeout": case "/deadline": return;
+        case "/incomplete-model": {
+            const body = JSON.stringify({ choices: [{ message: { content: "incomplete" }, finish_reason: "stop" }] });
+            res.writeHead(200, { "Content-Length": Buffer.byteLength(body) + 1 });
+            res.write(body);
+            return;
+        }
         default: break;
         }
         res.end("body");
@@ -73,6 +82,15 @@ function start(port, name) {
 }
 
 let server = await fixture();
+try {
+    await start(server.port, "diagnostics").complete;
+    assert.equal(server.paths.get("/incomplete-model"), 1);
+    console.log("PASS request deadlines, blocked-read cancellation, Retry-After seconds/date and incomplete model response");
+} finally {
+    await server.close();
+}
+if (only === "diagnostics") process.exit(0);
+server = await fixture();
 try {
     await start(server.port, "legacy").complete;
     const legacy = server.connections();

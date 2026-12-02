@@ -1,4 +1,4 @@
-import { gameModelExecution, type ModelServiceTiming } from "./gameModelPerformance";
+import { gameModelExecution, gameRequestTaskId, type ModelServiceTiming } from "./gameModelPerformance";
 import { loadLlmRuntime, runModelRequest } from "./llmRuntime";
 import { withGameOllama, gameOllamaNative, prepareGameOllamaParallel, type OllamaOutput } from "./gameOllama";
 import { API_BASE, type Settings } from "./api";
@@ -27,7 +27,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
     try {
       const response = await fetch(`${API_BASE}/api/${endpoint}/model`, { method: "POST", signal,
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...connection, taskId, prompt, image, localModel,
-          gameModelRole: execution?.role, llamaCpp,
+          gameModelRole: execution?.role, performanceTaskId: gameRequestTaskId(connection), llamaCpp,
           mosaicReview: execution?.role === "mosaic",
           textSemanticReview: execution?.role === "textReview",
           imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,
@@ -39,7 +39,8 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
           maxOutputTokens: execution?.maxOutputTokens ?? loadLlmRuntime().maxOutputTokens }) });
       const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(result.error || "模型处理失败"), {
-        code: result.code, outputTokenLimit: result.outputTokenLimit, completionTokens: result.completionTokens, promptTokens: result.promptTokens,
+        code: result.code, status: response.status, transportStage: result.transportStage, retryAfterMs: result.retryAfterMs,
+        outputTokenLimit: result.outputTokenLimit, completionTokens: result.completionTokens, promptTokens: result.promptTokens,
       });
       return result as { content: unknown; completionTokens?: number; generationTokensPerSecond?: number; serviceTiming?: ModelServiceTiming };
     } finally { signal.removeEventListener("abort", cancel); }

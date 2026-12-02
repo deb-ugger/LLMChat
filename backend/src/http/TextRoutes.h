@@ -29,6 +29,7 @@ using TranslateHandler = std::function<TranslationReply(const nlohmann::json&)>;
 std::string readFileUtf8(const std::filesystem::path& path);
 void writeFileUtf8(const std::filesystem::path& path, const std::string& content);
 void appendServiceTiming(nlohmann::json& result, const std::optional<LlmServiceTiming>& timing);
+void appendHttpTrace(nlohmann::json& result, const LlmHttpTrace& trace);
 
 void registerTextProjectRoutes(httplib::Server& svr);
 void registerTextProjectFileRoute(httplib::Server& svr);

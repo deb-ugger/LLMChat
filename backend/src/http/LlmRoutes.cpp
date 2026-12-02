@@ -416,12 +416,13 @@ void registerOllamaTestRoute(httplib::Server& svr, request_cancel::Registry& tra
             event.feature = "settings_test"; event.endpoint = "ollama/test"; event.channel = "llm"; event.model = model;
             event.apiHost = UsageStore::hostFromApiUrl(url); event.vendor = "Ollama";
             withUsageLog(event, [&](UsageEvent& ev) {
-                const auto response = LlmClient::testOllama(url, model);
-                ev.ok = response.ok && !task->stopped();
+                auto response = LlmClient::testOllama(url, model);
+                task->applyStop(response.ok, response.errorCode, response.error);
+                ev.ok = response.ok;
                 ev.promptTokens = response.promptTokens; ev.completionTokens = response.completionTokens; ev.totalTokens = response.totalTokens;
-                ev.errorCode = ev.ok ? "" : task->stopped() ? "CANCELLED" : "ERROR";
-                ev.errorMessage = ev.ok ? "" : task->stopped() ? "模型加载或测试超过 5 分钟，或任务已取消" : response.error;
-                if (!ev.ok) { res.status = task->stopped() ? 499 : 502; res.set_content(errorJson(ev.errorMessage).dump(), "application/json"); return; }
+                ev.errorCode = ev.ok ? "" : response.errorCode.empty() ? "ERROR" : response.errorCode;
+                ev.errorMessage = response.error;
+                if (!ev.ok) { res.status = request_cancel::failureStatus(ev.errorCode); res.set_content(json{{"error",ev.errorMessage},{"code",ev.errorCode}}.dump(), "application/json"); return; }
                 res.set_content(json{{"ok",true},{"content",response.content}}.dump(), "application/json");
             });
         } catch (const std::exception& error) { res.status = 400; res.set_content(errorJson(error.what()).dump(), "application/json"); }

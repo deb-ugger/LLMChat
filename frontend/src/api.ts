@@ -1,5 +1,5 @@
 import { loadLlmRuntime, runModelRequest } from "./llmRuntime";
-import type { ModelServiceTiming } from "./gameModelPerformance";
+import { gameRequestTaskId, type ModelServiceTiming } from "./gameModelPerformance";
 import { createLlmTranslationScheduler } from "./llmTranslationScheduler";
 import { toFriendlyError } from "./friendlyError";
 import { ollamaRequestContext } from "./ollamaContext";
@@ -118,6 +118,7 @@ export type Settings = {
 
 export type TranslateResponse = {
   serviceTiming?: ModelServiceTiming;
+  retryAfterMs?: number;
   ok: boolean;
   source: string;
   translation: string;
@@ -494,7 +495,8 @@ export type StorageStatus = {
 async function rawTranslate(text:string,init?:RequestInit,opts?:TranslateOptions):Promise<TranslateResponse>{
     const {llmBatch:_batch,llmConcurrency:_limit,performanceScope:_scope,performanceStep:_step,...rest}=opts||{};
     const ollama = rest.provider === "llm" ? ollamaRequestContext(rest.apiUrl) : {};
-    const serverOptions = { ...rest, ...ollama, ...(ollama.ollamaNative ? { localModel: true } : {}), maxOutputTokens: loadLlmRuntime().maxOutputTokens };
+    const serverOptions = { ...rest, ...ollama, performanceTaskId: gameRequestTaskId(opts),
+      ...(ollama.ollamaNative ? { localModel: true } : {}), maxOutputTokens: loadLlmRuntime().maxOutputTokens };
     const signal = init?.signal;
     signal?.throwIfAborted();
     const taskId = crypto.randomUUID();
@@ -525,7 +527,7 @@ async function rawTranslate(text:string,init?:RequestInit,opts?:TranslateOptions
         ...init,
         method: "POST",
         body: JSON.stringify({ text, ...serverOptions, taskId }),
-      });
+      }, DEFAULT_REQUEST_TIMEOUT_MS + 10_000); // Allow the backend's 120 s deadline to report its HTTP phase.
     } catch (error) {
       // Includes timeout and a disconnected client: no orphaned backend task.
       cancel();

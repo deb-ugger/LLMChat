@@ -21,6 +21,7 @@ type Job = {
 };
 type Resource = { pending: Job[]; active: number; cooldown: number; scheduled: boolean; local: boolean; lastModel?: string; streak?: number };
 type RequestError = { status?: number; code?: string; response?: TranslateResponse };
+const maxAutomaticRetryWaitMs = 120_000;
 function estimateJobInput(job: Job) {
   return job.inputTokens ??= estimateTextTokens(JSON.stringify({ id: job.id, text: job.text, context: job.options.context || [] }));
 }
@@ -77,8 +78,12 @@ export function createLlmTranslationScheduler(raw: Raw) {
     let response: TranslateResponse;
     try {
       for (let attempt = 0; ; attempt++) {
-        const wait = resource.cooldown - Date.now();
-        if (wait > 0) await measureGameAsync(options, "queueMs", () => delay(wait, controller.signal));
+        while (resource.cooldown > Date.now()) {
+          const wait = resource.cooldown - Date.now();
+          if (wait > maxAutomaticRetryWaitMs)
+            throw Object.assign(new Error(`模型服务要求等待 ${Math.ceil(wait / 1000)} 秒后重试`), { code: "RATE_LIMIT" });
+          await measureGameAsync(options, "queueMs", () => delay(wait, controller.signal));
+        }
         try {
           controller.signal.throwIfAborted();
           recordGameTextRequestAttempt(options, attempt > 0);
@@ -93,9 +98,17 @@ export function createLlmTranslationScheduler(raw: Raw) {
           const code = failure?.code || "";
           // Completed model errors need a different batch or user action. Repeating
           // the identical request consumes tokens without resolving the failure.
-          if (controller.signal.aborted || code.startsWith("LLM_") || attempt >= 2 ||
-              !([429, 502, 503].includes(failure?.status || 0) || /(429|502|503|rate.?limit|too many|限流|timeout|timed out|超时)/i.test(message + " " + code))) throw error;
-          resource.cooldown = Date.now() + 1000 * 2 ** attempt + Math.floor(Math.random() * 200);
+          if (controller.signal.aborted || code === "CANCELLED" || code === "OLLAMA_CONTEXT_LIMIT" || code.startsWith("LLM_")) throw error;
+          const status = failure?.status;
+          const transient = status ? [429, 502, 503, 504].includes(status) :
+            /(429|502|503|rate.?limit|too many|限流|timeout|timed out|超时)/i.test(message + " " + code);
+          if (!transient || (resource.local && (code === "TIMEOUT" || code === "REQUEST_TIMEOUT"))) throw error;
+          const retryAfter = failure?.response?.retryAfterMs;
+          if (typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0)
+            resource.cooldown = Math.max(resource.cooldown, Date.now() + retryAfter);
+          if (attempt >= 2) throw error;
+          const backoff = 1000 * 2 ** attempt + Math.floor(Math.random() * 200);
+          resource.cooldown = Math.max(resource.cooldown, Date.now() + backoff);
         }
       }
       if (!batched) { settle(first, undefined, response); return; }

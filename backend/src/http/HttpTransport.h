@@ -49,7 +49,7 @@ struct Cancellation {
     const std::atomic<bool>* flag = nullptr;
     std::optional<std::chrono::steady_clock::time_point> deadline;
 
-    bool stopped() const;
+    DWORD stopError() const;
 };
 
 struct Request {
@@ -82,6 +82,7 @@ class ResponseHeaders {
 public:
     explicit ResponseHeaders(HINTERNET request) : request_(request) {}
     std::optional<DWORD> number(DWORD query) const;
+    std::optional<long long> retryAfterMs() const;
     std::wstring raw() const;
     std::wstring url() const;
 

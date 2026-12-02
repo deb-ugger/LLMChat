@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 struct LlmHttpTrace {
+    std::optional<long long> beginUnixMs;
     std::optional<long long> elapsedMs;
     std::optional<long long> headersMs;
     std::optional<long long> firstBodyMs;
@@ -53,6 +54,7 @@ struct LlmResponse {
     int cacheWriteTokens = 0;
     /** True only after an outbound HTTP attempt to the vendor API. */
     bool externalCall = false;
+    std::optional<long long> retryAfterMs;
 };
 
 struct LlmListModelsRequest {

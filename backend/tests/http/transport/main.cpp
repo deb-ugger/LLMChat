@@ -1,4 +1,6 @@
 #include "http/HttpTransport.h"
+#include "LlmClient.h"
+#include "RequestCancellation.h"
 
 #include <chrono>
 #include <future>
@@ -78,6 +80,43 @@ void cancellation(INTERNET_PORT port) {
     std::cout << "cancelMs=" << ms << '\n';
 }
 
+void retryAfter(INTERNET_PORT port, std::wstring path, long long minMs, long long maxMs) {
+    std::optional<long long> delay;
+    const auto result = perform(makeRequest(port, path), {
+        [&](DWORD, const ResponseHeaders& headers) { delay = headers.retryAfterMs(); return true; },
+    });
+    require(result.status == 503 && !result.failure, "retry-after fixture");
+    if (minMs < 0) require(!delay, "invalid Retry-After should be ignored");
+    else require(delay && *delay >= minMs && *delay <= maxMs, "Retry-After duration");
+}
+
+void llmDiagnostics(INTERNET_PORT port) {
+    request_cancel::Registry registry;
+    auto state = registry.begin("trace");
+    request_cancel::Scope scope(registry, "trace", state);
+    LlmRequest request;
+    request.proxyMode = "direct";
+    request.model = "fixture";
+    request.messages = nlohmann::json::array({{{"role", "user"}, {"content", "test"}}});
+    LlmHttpTrace trace;
+    request.httpTrace = &trace;
+    request.apiUrl = "http://127.0.0.1:" + std::to_string(port) + "/limited-seconds";
+    const auto limited = LlmClient::chat(request);
+    require(!limited.ok && limited.statusCode == 503 && limited.retryAfterMs == 2000, "LLM retry hint");
+    request.apiUrl = "http://127.0.0.1:" + std::to_string(port) + "/incomplete-model";
+    state->deadline = Clock::now() + 350ms;
+    trace = {};
+    const auto partial = LlmClient::chat(request);
+    require(!partial.ok && partial.errorCode == "TIMEOUT" && partial.content.empty(), "a partial HTTP message must not deliver valid-looking JSON");
+    require(trace.headersMs && trace.firstBodyMs && trace.failureStage && std::string_view(trace.failureStage) == "read_body", "last successful milestone");
+    require(request_cancel::failureStatus(partial.errorCode) == 504, "deadline status");
+    state->deadline = Clock::now() + 2s;
+    registry.cancel("trace");
+    const auto cancelled = LlmClient::chat(request);
+    require(!cancelled.ok && !cancelled.externalCall && cancelled.errorCode == "CANCELLED" &&
+        request_cancel::failureStatus(cancelled.errorCode) == 499, "cancel before sending a model request");
+}
+
 int main(int argc, char** argv) {
     try {
         require(argc == 3, "usage: http-transport-tests PORT CASE");
@@ -123,6 +162,18 @@ int main(int argc, char** argv) {
             std::atomic<bool> canceled{true};
             const auto early = fetch(makeRequest(port, L"/early-cancel"), {{}, &canceled}).first;
             require(early.failure && early.failure->code == ERROR_WINHTTP_OPERATION_CANCELLED, "atomic flag cancellation before send");
+        } else if (test == "diagnostics") {
+            const auto deadline = fetch(makeRequest(port, L"/deadline"), {{}, nullptr, Clock::now() + 250ms}).first;
+            require(deadline.failure && deadline.failure->stage == Stage::receive &&
+                deadline.failure->code == ERROR_WINHTTP_TIMEOUT, "deadline waiting for headers");
+            const auto stalled = fetch(makeRequest(port, L"/stall"), {{}, nullptr, Clock::now() + 250ms}).first;
+            require(stalled.failure && stalled.failure->stage == Stage::read &&
+                stalled.failure->code == ERROR_WINHTTP_TIMEOUT && stalled.status == 200, "deadline reading the response");
+            retryAfter(port, L"/limited-seconds", 2000, 2000);
+            retryAfter(port, L"/limited-date", 26000, 30000);
+            retryAfter(port, L"/limited-invalid", -1, -1);
+            cancellation(port);
+            llmDiagnostics(port);
         } else throw std::runtime_error("unknown fixture");
         return 0;
     } catch (const std::exception& error) {

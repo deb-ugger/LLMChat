@@ -15,8 +15,10 @@
 #include <cstdint>
 #include <exception>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <syncstream>
 #include <utility>
 
 namespace http_router
@@ -109,6 +111,18 @@ void appendServiceTiming(json& result, const std::optional<LlmServiceTiming>& ti
     if (timing) {
         result["serviceTiming"] = {{"totalMs", timing->totalMs}, {"loadMs", timing->loadMs},
             {"promptMs", timing->promptMs}, {"generationMs", timing->generationMs}};
+    }
+}
+
+void appendHttpTrace(json& result, const LlmHttpTrace& trace) {
+    result["sendAttempted"] = trace.attemptedSend;
+    if (trace.beginUnixMs) result["httpBeginUnixMs"] = *trace.beginUnixMs;
+    if (trace.elapsedMs) result["httpMs"] = *trace.elapsedMs;
+    if (trace.headersMs) result["headersMs"] = *trace.headersMs;
+    if (trace.firstBodyMs) result["firstBodyMs"] = *trace.firstBodyMs;
+    if (trace.failureStage) {
+        result["transportStage"] = trace.failureStage;
+        result["winHttpError"] = trace.windowsError;
     }
 }
 
@@ -564,6 +578,8 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
             const bool autoChunk = body.value("autoChunk", cfg.translateAutoChunk);
 
             TranslateResult tr;
+            LlmHttpTrace httpTrace;
+            const auto runId = body.value("performanceTaskId", "").substr(0, 96);
             std::string apiUrl;
             std::string model;
             std::string vendorHint;
@@ -626,7 +642,7 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
                     body.value("localModel", false) ? "direct" : cfg.proxyMode, cfg.httpProxy, prompt, glossary, contextJson,
                     body.value("localModel", false) && body.value("ollamaReasoningOff", false), body.value("maxOutputTokens", 0),
                     body.value("localModel", false) && body.value("ollamaNative", false), body.value("ollamaContextLength", 0),
-                    body.value("feature", "") == "unity");
+                    body.value("feature", "") == "unity", runId.empty() ? nullptr : &httpTrace);
             }
             else
             {
@@ -640,18 +656,21 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
                     usageLog.ev().engineId = tr.provider;
             }
 
-            if (!tr.ok && task->stopped()) {
-                tr.code = "CANCELLED";
-                tr.error = "翻译已取消或超过整体时限";
-                if (provider == "llm" && tr.externalCall && tr.totalTokens <= 0) {
-                    // Sent upstream, but cancelled before usage arrived: never count as free.
-                    tr.promptTokens = tr.completionTokens = tr.totalTokens = kUsageTokensUnknown;
-                    tr.cacheReadTokens = tr.cacheWriteTokens = kUsageTokensUnknown;
-                }
+            task->applyStop(tr.ok, tr.code, tr.error);
+            if (!tr.ok && (tr.code == "CANCELLED" || tr.code == "TIMEOUT") && provider == "llm" && tr.externalCall && tr.totalTokens <= 0) {
+                tr.promptTokens = tr.completionTokens = tr.totalTokens = kUsageTokensUnknown;
+                tr.cacheReadTokens = tr.cacheWriteTokens = kUsageTokensUnknown;
             }
             usageLog.ev().ok = tr.ok;
             usageLog.ev().errorCode = tr.ok ? "" : (tr.code.empty() ? "ERROR" : tr.code);
             usageLog.ev().errorMessage = tr.ok ? "" : tr.error;
+            if (provider == "llm" && !runId.empty()) {
+                json trace = {{"stage", "request_end"}, {"id", taskId}, {"performanceTaskId", runId}, {"endpoint", "translate"},
+                    {"model", model.substr(0, 160)}, {"outcome", tr.ok ? "OK" : usageLog.ev().errorCode}, {"status", tr.upstreamStatus}};
+                appendHttpTrace(trace, httpTrace);
+                appendServiceTiming(trace, tr.serviceTiming);
+                std::osyncstream(std::cerr) << "[game-model] " << trace.dump(-1, ' ', false, json::error_handler_t::replace) << '\n';
+            }
             if (provider == "llm")
             {
                 usageLog.ev().promptTokens = tr.promptTokens;
@@ -663,9 +682,9 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
 
             if (!tr.ok)
             {
-                const int status = tr.code == "CANCELLED" ? 499 : tr.code == "LENGTH_LIMIT" ? 400
-                    : (tr.code == "CONFIG_ERROR" ? 400 : 502);
-                return {status, {
+                const int status = request_cancel::failureStatus(tr.code, tr.code == "LENGTH_LIMIT" || tr.code == "CONFIG_ERROR" ? 400 :
+                    tr.upstreamStatus >= 400 && tr.upstreamStatus < 600 ? tr.upstreamStatus : 502);
+                json failure = {
                     {"ok", false},
                     {"error", tr.error},
                     {"code", tr.code.empty() ? "ERROR" : tr.code},
@@ -676,7 +695,9 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
                     {"totalTokens", tr.totalTokens},
                     {"cacheReadTokens", tr.cacheReadTokens},
                     {"cacheWriteTokens", tr.cacheWriteTokens},
-                }};
+                };
+                if (tr.retryAfterMs) failure["retryAfterMs"] = *tr.retryAfterMs;
+                return {status, std::move(failure)};
             }
 
             json result = {

@@ -13,7 +13,19 @@ struct State {
     std::atomic<bool> cancelled{false};
     Clock::time_point deadline = Clock::now() + std::chrono::seconds(120);
     bool stopped() const { return cancelled.load() || Clock::now() >= deadline; }
+    void applyStop(bool& ok, std::string& code, std::string& error) const {
+        // Prefer the transport's observed cause and phase if cleanup crossed a deadline.
+        if (!ok && (code == "TIMEOUT" || code == "CANCELLED")) return;
+        if (cancelled.load()) { ok = false; code = "CANCELLED"; error = "请求已取消"; }
+        else if (Clock::now() >= deadline) { ok = false; code = "TIMEOUT"; error = "请求超过整体时限"; }
+    }
 };
+
+inline int failureStatus(const std::string& code, int fallback = 502) {
+    if (code == "CANCELLED") return 499;
+    if (code == "TIMEOUT") return 504;
+    return fallback;
+}
 
 // One state per in-flight translation. Early cancellation markers are bounded
 // and short-lived so a cancel that overtakes its POST still prevents the work.

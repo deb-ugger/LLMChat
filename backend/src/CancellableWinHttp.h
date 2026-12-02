@@ -87,7 +87,7 @@ private:
 public:
     template<class Start>
     DWORD run(Start start, DWORD expected, DWORD* received = nullptr) {
-        if (cancellation_.stopped()) return ERROR_WINHTTP_OPERATION_CANCELLED;
+        if (const auto error = cancellation_.stopError()) return error;
         {
             std::lock_guard lock(mutex_);
             status_ = bytes_ = error_ = 0;
@@ -95,10 +95,10 @@ public:
         if (!start()) return GetLastError();
         std::unique_lock lock(mutex_);
         for (;;) {
-            if (cancellation_.stopped()) {
+            if (const auto error = cancellation_.stopError()) {
                 lock.unlock();
                 close();
-                return ERROR_WINHTTP_OPERATION_CANCELLED;
+                return error;
             }
             if (status_ == expected || error_) break;
             ready_.wait_for(lock, std::chrono::milliseconds(50));

@@ -4,6 +4,7 @@
 #include "CancellableWinHttp.h"
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -179,8 +180,9 @@ Result attempt(Session& entry, const Request& input, const Callbacks& callbacks,
 unsigned openedSessionsForTesting() { return openedSessions.load(); }
 #endif
 
-bool Cancellation::stopped() const {
-    return stop.stop_requested() || (flag && flag->load()) || (deadline && Clock::now() >= *deadline);
+DWORD Cancellation::stopError() const {
+    if (stop.stop_requested() || (flag && flag->load())) return ERROR_WINHTTP_OPERATION_CANCELLED;
+    return deadline && Clock::now() >= *deadline ? ERROR_WINHTTP_TIMEOUT : ERROR_SUCCESS;
 }
 
 std::optional<DWORD> ResponseHeaders::number(DWORD query) const {
@@ -188,6 +190,34 @@ std::optional<DWORD> ResponseHeaders::number(DWORD query) const {
     if (!WinHttpQueryHeaders(request_, query | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
         &value, &size, WINHTTP_NO_HEADER_INDEX)) return std::nullopt;
     return value;
+}
+
+std::optional<long long> ResponseHeaders::retryAfterMs() const {
+    wchar_t text[128]{};
+    DWORD size = sizeof(text);
+    if (!WinHttpQueryHeaders(request_, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_HEADER_NAME_BY_INDEX,
+        text, &size, WINHTTP_NO_HEADER_INDEX)) return std::nullopt;
+    const std::wstring_view value(text, size / sizeof(wchar_t));
+    if (value.empty()) return std::nullopt;
+    if (std::all_of(value.begin(), value.end(), [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; })) {
+        long long seconds = 0;
+        for (const auto ch : value) {
+            if (seconds > (std::numeric_limits<long long>::max() / 1000 - (ch - L'0')) / 10)
+                return std::numeric_limits<long long>::max();
+            seconds = seconds * 10 + ch - L'0';
+        }
+        return seconds * 1000;
+    }
+    SYSTEMTIME date{};
+    size = sizeof(date);
+    FILETIME target{}, now{};
+    if (!WinHttpQueryHeaders(request_, WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_SYSTEMTIME,
+        WINHTTP_HEADER_NAME_BY_INDEX, &date, &size, WINHTTP_NO_HEADER_INDEX) || !SystemTimeToFileTime(&date, &target))
+        return std::nullopt;
+    GetSystemTimeAsFileTime(&now);
+    const auto ticks = [](FILETIME t) { return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    const auto due = ticks(target), current = ticks(now);
+    return due > current ? static_cast<long long>((due - current + 9999) / 10000) : 0LL;
 }
 
 std::wstring ResponseHeaders::raw() const {
@@ -218,7 +248,7 @@ Result perform(const Request& request, const Callbacks& callbacks, const Cancell
     bool attemptedSend = false;
     for (int i = 0;; ++i) {
         Result result;
-        if (cancellation.stopped()) result.failure = Failure{Stage::send, ERROR_WINHTTP_OPERATION_CANCELLED};
+        if (const auto stop = cancellation.stopError()) result.failure = Failure{Stage::send, stop};
         else {
             Failure failure{};
             auto session = pool().take(request, failure);

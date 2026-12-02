@@ -19,6 +19,8 @@ struct TranslateResult {
     int cacheWriteTokens = 0;
     /** True only after an outbound HTTP attempt to the vendor API. */
     bool externalCall = false;
+    int upstreamStatus = 0;
+    std::optional<long long> retryAfterMs;
 };
 
 class TranslateClient {
@@ -52,7 +54,8 @@ public:
         const std::string& customPrompt = "",
         const std::string& glossaryJson = "",
         const std::string& contextJson = "",
-        bool ollamaReasoningOff = false, int maxOutputTokens = 0, bool nativeOllama = false, int ollamaContextLength = 0, bool gameTranslation = false);
+        bool ollamaReasoningOff = false, int maxOutputTokens = 0, bool nativeOllama = false, int ollamaContextLength = 0,
+        bool gameTranslation = false, LlmHttpTrace* httpTrace = nullptr);
 
     /** JSON: {ok, entry?, error?, provider?} — Bing webpage dictionary. */
     static std::string lookupDictionaryJson(

@@ -228,51 +228,50 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             event.vendor = UsageStore::vendorFromHostOrModel(event.apiHost, request.model, "");
             ScopedUsageLog usageLog(usage_, event);
             LlmHttpTrace httpTrace;
+            request.httpTrace = &httpTrace;
             const auto started = request_cancel::Clock::now();
-            const auto logMosaicReview = [&](const json& entry) {
-                std::osyncstream(std::cerr) << "[mosaic-review] "
+            const auto runId = body.value("performanceTaskId", "").substr(0, 96);
+            const auto logModel = [&](const json& entry) {
+                std::osyncstream(std::cerr) << (mosaicReview ? "[mosaic-review] " : "[game-model] ")
                     << entry.dump(-1, ' ', false, json::error_handler_t::replace) << '\n' << std::flush;
             };
             if (mosaicReview) {
-                request.httpTrace = &httpTrace;
-                logMosaicReview({{"stage", "request_begin"}, {"id", id}, {"model", request.model.substr(0, 160)},
+                logModel({{"stage", "request_begin"}, {"id", id}, {"model", request.model.substr(0, 160)},
                     {"host", event.apiHost}, {"nativeOllama", request.nativeOllama}, {"imagePayloadBytes", image.size()},
                     {"contextLength", request.ollamaContextLength},
                     {"timeoutMs", std::chrono::duration_cast<std::chrono::milliseconds>(task->deadline - started).count()}});
             }
-            const auto response = callModel(request);
+            auto response = callModel(request);
+            task->applyStop(response.ok, response.errorCode, response.error);
             auto& ev = usageLog.ev();
-            const bool cancelled = task->cancelled.load();
-            const bool timedOut = !cancelled && request_cancel::Clock::now() >= task->deadline;
-            ev.ok = response.ok && !cancelled && !timedOut;
+            ev.ok = response.ok;
             ev.promptTokens = response.promptTokens; ev.completionTokens = response.completionTokens;
             ev.totalTokens = response.totalTokens; ev.cacheReadTokens = response.cacheReadTokens; ev.cacheWriteTokens = response.cacheWriteTokens;
             if (response.externalCall && response.totalTokens <= 0) {
                 ev.promptTokens = ev.completionTokens = ev.totalTokens = kUsageTokensUnknown;
                 ev.cacheReadTokens = ev.cacheWriteTokens = kUsageTokensUnknown;
             }
-            ev.errorCode = ev.ok ? "" : cancelled ? "CANCELLED" : timedOut ? "TIMEOUT" : "ERROR";
-            if (mosaicReview) {
+            ev.errorCode = ev.ok ? "" : response.errorCode.empty() ? "ERROR" : response.errorCode;
+            if (mosaicReview || !runId.empty() || !ev.ok) {
                 json trace = {{"stage", "request_end"}, {"id", id}, {"outcome", ev.ok ? "OK" : ev.errorCode},
+                    {"endpoint", ev.endpoint}, {"model", request.model.substr(0, 160)},
                     {"elapsedMs", std::chrono::duration_cast<std::chrono::milliseconds>(request_cancel::Clock::now() - started).count()},
-                    {"sendAttempted", httpTrace.attemptedSend}, {"status", response.statusCode},
+                    {"status", response.statusCode},
                     {"completionTokens", response.completionTokens}};
-                if (httpTrace.elapsedMs) trace["httpMs"] = *httpTrace.elapsedMs;
-                if (httpTrace.headersMs) trace["headersMs"] = *httpTrace.headersMs;
-                if (httpTrace.firstBodyMs) trace["firstBodyMs"] = *httpTrace.firstBodyMs;
-                if (httpTrace.failureStage) {
-                    trace["transportStage"] = httpTrace.failureStage;
-                    trace["winHttpError"] = httpTrace.windowsError;
-                }
+                if (!runId.empty()) trace["performanceTaskId"] = runId;
+                appendHttpTrace(trace, httpTrace);
                 appendServiceTiming(trace, response.serviceTiming);
-                logMosaicReview(trace);
+                logModel(trace);
             }
-            ev.errorMessage = ev.ok ? "" : cancelled ? "模型请求已取消" : timedOut ? "模型请求超时，未在时限内返回结果" : response.error;
+            ev.errorMessage = ev.ok ? "" : response.error;
             if (!ev.ok) {
-                res.status = cancelled ? 499 : timedOut ? 504 : 502;
-                res.set_content(json{{"error", ev.errorMessage}, {"code", cancelled || timedOut ? ev.errorCode : response.errorCode},
+                res.status = request_cancel::failureStatus(ev.errorCode, response.statusCode >= 400 && response.statusCode < 600 ? response.statusCode : 502);
+                json failure = {{"error", ev.errorMessage}, {"code", ev.errorCode},
                     {"outputTokenLimit", request.options.value("max_tokens", 0)},
-                    {"promptTokens", response.promptTokens}, {"completionTokens", response.completionTokens}}.dump(), "application/json");
+                    {"promptTokens", response.promptTokens}, {"completionTokens", response.completionTokens}};
+                if (response.retryAfterMs) failure["retryAfterMs"] = *response.retryAfterMs;
+                if (httpTrace.failureStage) failure["transportStage"] = httpTrace.failureStage;
+                res.set_content(failure.dump(), "application/json");
                 return;
             }
             json result = {{"ok", true}, {"content", response.content}, {"completionTokens", response.completionTokens},

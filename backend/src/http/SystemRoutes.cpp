@@ -750,18 +750,19 @@ void registerSpeechRoutes(httplib::Server& svr, const ConfigStore& config_, Usag
             event.apiHost = UsageStore::hostFromApiUrl(request.apiUrl);
             event.vendor = UsageStore::vendorFromHostOrModel(event.apiHost, request.model, "");
             ScopedUsageLog usageLog(usage_, event);
-            const auto response = LlmClient::chat(request);
+            auto response = LlmClient::chat(request);
+            task->applyStop(response.ok, response.errorCode, response.error);
             auto& ev = usageLog.ev();
-            ev.ok = response.ok && !task->stopped();
+            ev.ok = response.ok;
             ev.promptTokens = response.promptTokens; ev.completionTokens = response.completionTokens;
             ev.totalTokens = response.totalTokens; ev.cacheReadTokens = response.cacheReadTokens; ev.cacheWriteTokens = response.cacheWriteTokens;
             if (response.externalCall && response.totalTokens <= 0) {
                 ev.promptTokens = ev.completionTokens = ev.totalTokens = kUsageTokensUnknown;
                 ev.cacheReadTokens = ev.cacheWriteTokens = kUsageTokensUnknown;
             }
-            ev.errorCode = ev.ok ? "" : task->stopped() ? "CANCELLED" : "ERROR";
-            ev.errorMessage = ev.ok ? "" : task->stopped() ? "在线任务已取消或超过时限" : response.error;
-            if (!ev.ok) { res.status = task->stopped() ? 499 : 502; res.set_content(errorJson(ev.errorMessage).dump(), "application/json"); return; }
+            ev.errorCode = ev.ok ? "" : response.errorCode.empty() ? "ERROR" : response.errorCode;
+            ev.errorMessage = response.error;
+            if (!ev.ok) { res.status = request_cancel::failureStatus(ev.errorCode); res.set_content(json{{"error",ev.errorMessage},{"code",ev.errorCode}}.dump(), "application/json"); return; }
             res.set_content(json{{"ok", true}, {"content", response.content}, {"completionTokens", response.completionTokens}, {"generationTokensPerSecond", response.generationTokensPerSecond}}.dump(), "application/json");
         } catch (const std::exception& error) { res.status = 400; res.set_content(errorJson(error.what()).dump(), "application/json"); }
     }));

@@ -807,8 +807,9 @@ TranslateResult joinChunkTranslations(
     std::ostringstream joined;
     for (size_t i = 0; i < chunks.size(); ++i)
     {
-        if (request_cancel::stopped()) {
-            result.code = "CANCELLED"; result.error = "翻译已取消"; return result;
+        if (request_cancel::current) {
+            request_cancel::current->applyStop(result.ok, result.code, result.error);
+            if (!result.code.empty()) return result;
         }
         const TranslateResult part = fn(chunks[i]);
         if (part.externalCall)
@@ -2264,7 +2265,7 @@ TranslateResult TranslateClient::translateWithLlm(
     const std::string& customPrompt,
     const std::string& glossaryJson,
     const std::string& contextJson,
-    bool ollamaReasoningOff, int maxOutputTokens, bool nativeOllama, int ollamaContextLength, bool gameTranslation)
+    bool ollamaReasoningOff, int maxOutputTokens, bool nativeOllama, int ollamaContextLength, bool gameTranslation, LlmHttpTrace* httpTrace)
 {
     TranslateResult result;
     result.provider = "llm";
@@ -2434,6 +2435,7 @@ TranslateResult TranslateClient::translateWithLlm(
     req.proxyMode = proxyMode;
     req.httpProxy = httpProxy;
     req.requireComplete = true;
+    req.httpTrace = httpTrace;
     req.nativeOllama = nativeOllama;
     req.ollamaContextLength = ollamaContextLength;
     req.ollamaRawChat = gameTranslation && nativeOllama && lowerModel.find("sakura-14b-qwen3-v1.5") != std::string::npos;
@@ -2442,6 +2444,8 @@ TranslateResult TranslateClient::translateWithLlm(
 
     const LlmResponse llm = LlmClient::chat(req);
     result.externalCall = llm.externalCall;
+    result.upstreamStatus = llm.statusCode;
+    result.retryAfterMs = llm.retryAfterMs;
     result.promptTokens = llm.promptTokens;
     result.completionTokens = llm.completionTokens;
     result.generationTokensPerSecond = llm.generationTokensPerSecond;
