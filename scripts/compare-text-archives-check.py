@@ -12,6 +12,17 @@ spec.loader.exec_module(comparison)
 
 
 class ArchiveComparison(unittest.TestCase):
+    def test_blind_sheet_separates_identity_and_preserves_context(self):
+        row = {"id": "sample", "source": "案内人", "speaker": "宿主", "context": "旅店",
+               "baseline": {"status": "failed", "translation": "旧草稿"},
+               "candidate": {"status": "completed", "translation": "向导"}}
+        sheet, system_a = comparison.blind_review([row], 111)
+        self.assertEqual(sheet[0]["context"], row["context"])
+        self.assertEqual(sheet[0]["choice"], "")
+        self.assertEqual({sheet[0]["A"], sheet[0]["B"]}, {"", "向导"})
+        self.assertEqual(sheet[0]["A"] == "向导", system_a["sample"] == "candidate")
+        self.assertNotIn("candidate", sheet[0])
+
     def test_pairs_by_id_with_coverage(self):
         from sacrebleu.metrics import CHRF
         refs = [{"source": "設定", "reference": "设置"}, {"id": "2", "reference": "返回旅店"}]

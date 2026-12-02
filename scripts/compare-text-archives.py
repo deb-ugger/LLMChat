@@ -101,15 +101,19 @@ def align(refs, baseline, candidate):
         if pair[0][:2] != pair[1][:2] or pair[0][0] in seen:
             raise ValueError("基线和候选样本身份不同，或参考集中样本重复")
         seen.add(pair[0][0])
-        yield ref["reference"], pair
+        yield ref, pair
 
 
 def compare(refs, baseline, candidate, metric, repetitions, seed):
     samples, hypotheses = [], [[], []]
     references, deltas = [], []
-    for reference, pair in align(refs, baseline, candidate):
+    for ref, pair in align(refs, baseline, candidate):
+        reference = ref["reference"]
         references.append(reference)
         summary = {"id": pair[0][0], "source": pair[0][1], "reference": reference}
+        for field in ("speaker", "context"):
+            if field in ref:
+                summary[field] = ref[field]
         scores = []
         for i, name in enumerate(("baseline", "candidate")):
             _, _, status, text = pair[i]
@@ -135,6 +139,20 @@ def compare(refs, baseline, candidate, metric, repetitions, seed):
             "bootstrapSamples": repetitions, "seed": seed, "samples": samples}
 
 
+def blind_review(samples, seed):
+    rng = random.Random(seed)
+    sheet, key = [], {}
+    for sample in samples:
+        left, right = ("baseline", "candidate") if rng.getrandbits(1) else ("candidate", "baseline")
+        entry = {k: sample[k] for k in ("id", "source", "speaker", "context") if k in sample}
+        for label, system in (("A", left), ("B", right)):
+            result = sample[system]
+            entry[label] = result["translation"] if result["status"] == "completed" else ""
+        sheet.append({**entry, "choice": "", "errorCategory": "", "severity": "", "note": ""})
+        key[sample["id"]] = left
+    return sheet, key
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--references", required=True, type=Path)
@@ -143,9 +161,15 @@ def main():
     group.add_argument("--runs", nargs=4, metavar=("BASE_TASK", "BASE_RUN", "CAND_TASK", "CAND_RUN"))
     parser.add_argument("--app", type=Path, default=ROOT / "dist-portable")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--blind-review", type=Path, help="生成仅含 A/B 译文和空白人工评价的 JSON")
     parser.add_argument("--resamples", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=111)
     args = parser.parse_args()
+    sources = {p.resolve() for p in [args.references, *(args.archives or [])]}
+    if args.output.resolve() in sources:
+        parser.error("评测报告与输入文件需要使用不同路径")
+    if args.blind_review and args.blind_review.resolve() in sources | {args.output.resolve()}:
+        parser.error("盲评表需要使用独立路径")
     if args.resamples < 100:
         parser.error("--resamples 至少为 100")
     try:
@@ -157,6 +181,10 @@ def main():
     else:
         data = [load_json(path) for path in args.archives]
     report = compare(load_json(args.references), *data, CHRF(), args.resamples, args.seed)
+    if args.blind_review:
+        sheet, report["blindReviewSystemA"] = blind_review(report["samples"], args.seed)
+        with args.blind_review.open("x", encoding="utf-8") as out:
+            json.dump(sheet, out, ensure_ascii=False, indent=2)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "samples"}, ensure_ascii=False))
 
