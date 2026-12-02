@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-llama-cpp-service"
+description = "Inspect models and manage the local llama.cpp service."
+commands.allow = ["llama_cpp_catalog", "llama_cpp_status", "llama_cpp_start", "llama_cpp_stop"]
