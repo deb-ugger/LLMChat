@@ -42,14 +42,17 @@ function syncEntry(source, destination) {
 }
 
 /** Sync only owned build outputs, retaining timestamps when their bytes match. */
-export function syncDirectory(source, destination, selectedNames) {
+export function syncDirectory(source, destination, selectedNames, additionalDirectories = {}) {
   fs.mkdirSync(destination, { recursive: true });
   const names = fs.readdirSync(source).filter(name => !selectedNames || selectedNames.includes(name));
-  const retained = new Set(names);
+  const retained = new Set([...names, ...Object.keys(additionalDirectories)]);
   for (const name of fs.readdirSync(destination)) {
     if (!retained.has(name)) fs.rmSync(path.join(destination, name), { recursive: true });
   }
-  for (const name of names) syncEntry(path.join(source, name), path.join(destination, name));
+  for (const name of retained) {
+    const input = Object.hasOwn(additionalDirectories, name) ? additionalDirectories[name] : path.join(source, name);
+    syncEntry(input, path.join(destination, name));
+  }
 }
 
 /** Keep large inference resources outside Tauri's embedded frontend. */

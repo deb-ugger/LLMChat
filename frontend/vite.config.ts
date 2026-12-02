@@ -100,11 +100,11 @@ export default defineConfig(async () => ({
     writeBundle(options) {
       const staging = path.resolve(options.dir ?? stagingDirectory);
       copyPublicAssets(frontendRoot, staging, runtimeDirectory);
-      for (const name of ["cmaps", "standard_fonts"]) {
-        syncDirectory(path.join(pdfjsDistPath, name), path.join(staging, name));
-      }
       // Tauri watches dist. Do not invalidate Rust for identical frontend output.
-      syncDirectory(staging, distDirectory);
+      syncDirectory(staging, distDirectory, undefined, {
+        cmaps: path.join(pdfjsDistPath, "cmaps"),
+        standard_fonts: path.join(pdfjsDistPath, "standard_fonts"),
+      });
     },
   }],
   clearScreen: false,
