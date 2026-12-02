@@ -240,7 +240,7 @@ export type UnityImageServices = ImageSemanticReview & {
   reuseTranslations?: boolean;
   includeRegion?: (text: string) => boolean;
   targetLanguage?: string;
-  onTranslationFailures?: (count: number) => void;
+  onTranslationFailures?: (count: number, details: string) => void;
   read: (image: UnityImage) => Promise<Blob>;
   recognize: (source: Blob, stage: (value: string) => void, worker?:number,image?:UnityImage) => Promise<PaddleOcrLine[]>;
   translate: (text: string) => Promise<string>;
@@ -482,12 +482,24 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   const failed = images.filter(image => mode === "recognize" ? !image.ocrCompleted : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
   if (failed.length) {
     report(`已处理 ${images.length} 张图片，${failed.length} 张未完成，失败详情已保存`);
+    const details = failed.map(image => {
+      const regions = mode === "recognize" ? [] : image.regions.flatMap((region, index) => {
+        if (!selectedForTranslation(region)) return [];
+        const reason = region.error || (!region.translation.trim() ? "未返回该区域的译文，可重新翻译"
+          : !matchesTarget(region.translationTarget) ? `译文目标语言不匹配：${region.translationTarget}，需要 ${target}`
+          : validate(region.text, region.translation));
+        return reason ? [`  区域 ${index + 1}：${reason}`] : [];
+      });
+      const reason = image.error || (!image.ocrCompleted ? "尚未取得识字结果"
+        : regions.length ? "" : mode === "translate-only" ? "译文处理未完成，未返回具体原因" : "尚未生成符合目标语言的译图");
+      return [`${image.name || image.file || image.id}：${reason}`, ...regions].join("\n");
+    }).join("\n");
     if (mode === "translate-only" && services.onTranslationFailures &&
         failed.every(image => image.regions.some(region => selectedForTranslation(region) && !!region.error))) {
-      services.onTranslationFailures(failed.length);
+      services.onTranslationFailures(failed.length, details);
       return next;
     }
-    throw new Error(`${failed.length} 张图片未完成，请检查图片结果后恢复，或跳过未完成的图片`);
+    throw new Error(`${failed.length} 张图片未完成，请检查图片结果后恢复，或跳过未完成的图片\n${details}`);
   }
   report(images.length ? mode === "recognize" ? "图片识别结果已保存" : mode === "translate-only" ? "图片译文已保存" : "图片翻译与译图已保存" : "当前没有选中的可处理图片");
   return next;

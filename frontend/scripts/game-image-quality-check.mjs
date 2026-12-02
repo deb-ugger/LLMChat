@@ -80,6 +80,18 @@ const savedPartial = missing.outcomes.at(-1);
 assert.equal(savedPartial.regions[0].translation,"打开");
 assert.match(savedPartial.regions[1].error,/未返回该区域的译文/);
 assert.ok(savedPartial.error);
+assert.match(missing.result.message,/menu-region\.png/);
+assert.match(missing.result.message,/区域 2：未返回该区域的译文/);
+const failedBatch = await translate([image("timeout", "timeout"), image("refused", "refused")], {
+  translate: async () => { throw new Error("模型请求超时：120 秒"); },
+});
+assert.match(failedBatch.result.message,/timeout\.png/);
+assert.match(failedBatch.result.message,/refused\.png/);
+assert.match(failedBatch.result.message,/区域 1：模型请求超时：120 秒/);
+const ocrFailed = await translate([{ ...image("ocr", "ocr"), ocrCompleted:false }], {
+  recognize: async () => { throw new Error("识别服务连接失败"); },
+}, "recognize");
+assert.match(ocrFailed.result.message,/ocr\.png：识别服务连接失败/);
 const retried = [];
 const recovered = await translate([savedPartial], {translate: async text => {retried.push(text);return "设置";}});
 assert.deepEqual(retried,["設定"]);
@@ -97,7 +109,11 @@ assert.ok(conflict.outcomes.some(row => row.regions.some(region => /多个有效
 
 const semanticInput = image("attack", "attack");
 semanticInput.regions[0].text = "攻撃力が上がる";
-const firstPass = await translate([semanticInput], { reviewModel: "reviewer", translate: async () => "防御力下降", onTranslationFailures() {} });
+let warningDetails;
+const firstPass = await translate([semanticInput], { reviewModel: "reviewer", translate: async () => "防御力下降", onTranslationFailures(count, details) { warningDetails = {count, details}; } });
+assert.equal(warningDetails.count,1);
+assert.match(warningDetails.details,/attack\.png/);
+assert.match(warningDetails.details,/区域 1：待语义复核/);
 assert.ok(!(firstPass.result instanceof Error));
 assert.equal(firstPass.result.images[0].regions[0].translation, "防御力下降");
 assert.match(firstPass.result.images[0].regions[0].error, /待语义复核/);

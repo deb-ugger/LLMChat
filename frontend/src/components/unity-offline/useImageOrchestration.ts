@@ -275,7 +275,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
       cachedRecognition: phase === "recognize" && !visionModel && localMode === "fast" ?
         image => image.screening?.recognition?.profile === "fast:1280:0.3:false" ? image.screening.recognition.lines : undefined : undefined,
       onTranslationFailures: phase === "translate" && options.imageReviewOptions ?
-        count => imageLog(count + " 张图片有待复核的区域，已保存成功译文", "warning") : undefined,
+        (count, details) => imageLog(count + " 张图片有待复核的区域，已保存成功译文\n" + details, "warning") : undefined,
       read: image => measureGameAsync(promptState.scope + ":images", "processingMs", () => readUnitySourceImage(p, image, controller.signal)),
       recognize: (blob, stage, worker = 0, image) => {
         if (!visionModel) return measureGameAsync(promptState.scope + ":images", "ocrMs",
