@@ -500,6 +500,12 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
           style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer" }}
           onClick={onConfigure}>{title}</button> : <strong className="game-flow-title">{title}</strong>}
         <span id={statusId} className="game-flow-state" role="status">{status}</span>
+      {configurationNotice && <span className="game-flow-configuration-note" role="status" data-tooltip={configurationNotice} aria-label={configurationNotice} tabIndex={0}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5" /><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none" />
+        </svg>
+        <span className="game-flow-configuration-note-text">配置已修改</span>
+      </span>}
         {groupedParameters ? <>
           {headerSummary && <span className="game-flow-header-summary">{headerSummary}</span>}
           <div className="game-flow-header-operations">{showHeaderTiming ? headerTiming : elapsedDisplay}{actionDisplay}</div>
@@ -541,12 +547,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
           <span aria-hidden="true" /><span>{cardStateLine}</span>
         </div>}
       </div>
-      {configurationNotice && <div className="game-flow-configuration-note" role="status">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-          <circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5" /><circle cx="12" cy="16.5" r=".9" fill="currentColor" stroke="none" />
-        </svg>
-        <span>{configurationNotice}</span>
-      </div>}
+
     </div>
   </article>;
 }

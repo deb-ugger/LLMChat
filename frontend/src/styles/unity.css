@@ -4782,14 +4782,13 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
 
 .game-flow-configuration-note {
   --workflow-tone-alert: #b8790a;
-  display: flex;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 6px;
-  inline-size: fit-content;
-  max-inline-size: calc(100% - 24px);
+  gap: 5px;
   box-sizing: border-box;
-  margin: 8px 12px 6px auto;
-  padding: 5px 8px;
+  padding: 3px 7px;
+  white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--workflow-tone-alert) 30%, transparent);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--workflow-tone-alert) 8%, transparent);
@@ -4797,5 +4796,11 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
   font-size: var(--fs-caption);
   line-height: 1.5;
 }
-.game-flow-configuration-note svg { flex: none; inline-size: 16px; block-size: 16px; }
+.game-flow-configuration-note svg { flex: none; inline-size: 14px; block-size: 14px; }
+.game-flow-head.is-collapsible > .game-flow-configuration-note { pointer-events: auto; }
+.game-flow-configuration-note:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@container game-flow-card (width < 560px) {
+  .game-flow-configuration-note-text { display: none; }
+  .game-flow-configuration-note { padding: 4px; }
+}
 :root[data-theme="ink"] .game-flow-configuration-note { --workflow-tone-alert: #f0b23c; }
