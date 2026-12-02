@@ -23,6 +23,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
     try {
       const response = await fetch(`${API_BASE}/api/${endpoint}/model`, { method: "POST", signal,
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...connection, taskId, prompt, image, localModel,
+          gameModelRole: execution?.role,
           mosaicReview: execution?.role === "mosaic",
           textSemanticReview: execution?.role === "textReview",
           imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,

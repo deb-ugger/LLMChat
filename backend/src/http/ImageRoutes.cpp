@@ -106,8 +106,10 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             request.proxyMode = body.value("localModel", false) ? "direct" : cfg.proxyMode; request.httpProxy = cfg.httpProxy;
             const auto prompt = body.at("prompt").get<std::string>(), image = body.value("image", "");
             const bool imageClassification = !image.empty() && body.value("imageClassification", false);
+            const auto modelFamily = request.model.substr(0, request.model.find(':'));
+            const bool qwenReviewThinking = modelFamily == "qwen3.5" || modelFamily == "qwen3" || modelFamily == "qwen3-14b-ms";
             if (textReview && request.nativeOllama && image.empty()) {
-                if (request.model == "qwen3.5" || request.model.starts_with("qwen3.5:"))
+                if (qwenReviewThinking)
                     request.options["reasoning_effort"] = "none";
                 request.options["format"] = json::parse(R"schema({
                     "type":"array","items":{"type":"object","required":["id","verdict","reason"],
@@ -117,7 +119,7 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                 })schema");
             }
             if (!textScreening && request.nativeOllama && image.empty() && body.value("imageSemanticReview", false)) {
-                if (request.model == "qwen3.5" || request.model.starts_with("qwen3.5:"))
+                if (qwenReviewThinking)
                     request.options["reasoning_effort"] = "none";
                 request.options["temperature"] = 0;
                 request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 512) : 512;
@@ -201,6 +203,17 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             auto event = UsageStore::makeEventSkeleton();
             event.feature = textReview ? "unity" : textScreening ? "game_text_screening" : "game_image_model";
             event.endpoint = textReview ? "game-text/review" : textScreening ? "game-text/model" : "game-images/model"; event.channel = "llm"; event.model = request.model;
+            const auto role = body.value("gameModelRole", "");
+            if (textReview) event.note = "正文语义复核";
+            else if (textScreening) event.note = "文本筛选";
+            else if (imageClassification) event.note = "图片文字预筛";
+            else if (mosaicReview) event.note = "打码复筛";
+            else if (role == "mosaic-target") event.note = "蒙版部位识别";
+            else if (role == "review") event.note = "图片语义复核";
+            else if (role == "layout") event.note = "译图断行";
+            else if (role == "refine") event.note = "图片复筛";
+            else if (role == "screen") event.note = "图片筛选";
+            else if (role == "recognize") event.note = body.value("groupedImageOcr", false) ? "分组识字或局部补读" : "整图识字与定位";
             event.apiHost = UsageStore::hostFromApiUrl(request.apiUrl);
             event.vendor = UsageStore::vendorFromHostOrModel(event.apiHost, request.model, "");
             ScopedUsageLog usageLog(usage_, event);

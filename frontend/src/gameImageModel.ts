@@ -17,6 +17,11 @@ import { imageLayoutPrompt, imageLayoutRegions, imageLayoutText } from "./gameIm
 
 class InvalidImageRegions extends Error {}
 
+function modelRequestTimedOut(error: unknown) {
+  const failure = error as { code?: string; name?: string } | null;
+  return failure?.code === "TIMEOUT" || failure?.code === "NETWORK_TIMEOUT" || failure?.name === "TimeoutError";
+}
+
 export function gameImageTranslationProblem(source: string, translation: string, target = "") {
   const base = unityTranslationProblem(source, translation);
   if (base) return base;
@@ -240,6 +245,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
                 await save();
               } catch (error) {
                 signal.throwIfAborted();
+                if (modelRequestTimedOut(error)) throw error;
                 failed.push(index + 1);
                 firstError ||= error instanceof Error ? error.message : String(error);
               }
@@ -319,7 +325,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
         }
       } catch (error) {
         signal.throwIfAborted();
-        if (groupingPrepared) throw error;
+        if (groupingPrepared || modelRequestTimedOut(error)) throw error;
         report?.(`分组识别失败，改用整图识别 · ${String(error)}`, "info");
       }
     }
@@ -357,6 +363,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     const code = failure?.code;
     const truncated = code === "LLM_OUTPUT_TRUNCATED";
     const contextLimited = code === "OLLAMA_CONTEXT_LIMIT";
+    const timedOut = modelRequestTimedOut(error);
     const limit = failure?.outputTokenLimit;
     const tokens = failure?.completionTokens;
     const input = failure?.promptTokens;
@@ -365,22 +372,26 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
       ? `，输入 ${input} + 输出 ${tokens} = ${input + tokens} token` : `，服务报告已生成 ${tokens} token` : "";
     const message = error instanceof Error ? error.message : String(error);
     const reason = truncated && !message.startsWith("Ollama") ? `视觉识字输出被截断（请求输出上限 ${limitLabel}${usage}）` : message;
-    if (!fallback || !(error instanceof InvalidImageRegions || code === "GAME_MODEL_INVALID_JSON" || truncated || contextLimited || code === "LLM_NO_FINAL_ANSWER")) {
+    if (!fallback || !(timedOut || error instanceof InvalidImageRegions || code === "GAME_MODEL_INVALID_JSON" || truncated || contextLimited || code === "LLM_NO_FINAL_ANSWER")) {
       if (reason !== message) throw Object.assign(new Error(reason, { cause: error }), { code });
       throw error;
     }
     report?.(`${model} · ${reason.replace(/。$/, "")}。软件已自动启动本地 OCR。`, "error");
+    let lines: PaddleOcrLine[];
     try {
-      const lines = await measureGameAsync(execution, "processingMs", () => scene === "recognize" ? recognizeLocalGameImage(blob, fallback, signal) : fallback(blob));
+      lines = await measureGameAsync(execution, "processingMs", () => scene === "recognize" ? recognizeLocalGameImage(blob, fallback, signal) : fallback(blob));
       signal.throwIfAborted();
-      const regions = scene === "recognize" ? mergeGameImageFieldLines(lines) : lines;
-      report?.(`本地 OCR 已完成，${regions.length ? `得到 ${regions.length} 个文字区域` : "未识别到文字"}。`, "success");
-      return regions;
     } catch (fallbackError) {
       signal.throwIfAborted();
       throw Object.assign(new Error(reason.replace(/。$/, "") + "；本地 OCR 也未完成：" +
         (fallbackError instanceof Error ? fallbackError.message : String(fallbackError)), { cause: fallbackError }), { code });
     }
+    if (timedOut && !lines.length) {
+      throw Object.assign(new Error(reason.replace(/。$/, "") + "；本地 OCR 未找到文字，请核对原图后重试", { cause: error }), { code });
+    }
+    const regions = scene === "recognize" ? mergeGameImageFieldLines(lines) : lines;
+    report?.(`本地 OCR 已完成，${regions.length ? `得到 ${regions.length} 个文字区域` : "未识别到文字"}。`, "success");
+    return regions;
   } finally { bitmap.close(); }
 }
 
@@ -410,7 +421,7 @@ export async function renderGameImage(settings: Settings, model: string, blob: B
   } catch (error) {
     signal.throwIfAborted();
     const code = (error as { code?: string } | null)?.code;
-    if (code !== "GAME_MODEL_INVALID_JSON" && code !== "LLM_OUTPUT_TRUNCATED" && code !== "OLLAMA_CONTEXT_LIMIT" && code !== "LLM_NO_FINAL_ANSWER") throw error;
+    if (!modelRequestTimedOut(error) && code !== "GAME_MODEL_INVALID_JSON" && code !== "LLM_OUTPUT_TRUNCATED" && code !== "OLLAMA_CONTEXT_LIMIT" && code !== "LLM_NO_FINAL_ANSWER") throw error;
     report?.(`${model} · ${error instanceof Error ? error.message : String(error)}。本图自动换行。`, "error");
     return render(regions);
   }
