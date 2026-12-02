@@ -61,6 +61,17 @@ export async function runWithCleanup(work, cleanup, save, logError = console.err
   return result;
 }
 
+export function adaptDirectoryDialog(source) {
+  if (!source.includes("plugin:dialog|open")) return { script: source, calls: 0 };
+  let calls = 0;
+  const script = source.replace(/(?<![\w$])([\w$]+)\(\s*(["'])plugin:dialog\|open\2\s*,\s*\{\s*options:\s*([\w$]+)\s*\}\s*\)/gu,
+    (nativeCall, _invoke, _quote, options) => {
+      calls++;
+      return "window.__LLMCHAT_FORMAL_E2E_OPEN__(" + options + ",()=>" + nativeCall + ")";
+    });
+  return { script, calls };
+}
+
 function packageFixture(directory) {
   let original, candidate, provenance;
   if (directory) {
@@ -189,15 +200,18 @@ function bootstrap({ backend, config, reportPath, packageDirectory }) {
   const probe = JSON.parse(localStorage.getItem("llmchat-formal-e2e-probe") || '{"requests":{},"operations":[],"inferenceRequests":0}');
   const saveProbe = () => localStorage.setItem("llmchat-formal-e2e-probe", JSON.stringify(probe));
   if (reportPath) {
-    const nativeInvoke = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
-    window.__TAURI_INTERNALS__.invoke = (command, input, ...rest) => {
-      if (command === "plugin:dialog|open" && input?.options?.directory && input.options.title === "选择成品包输出目录") {
+    const descriptor = Object.getOwnPropertyDescriptor(window.__TAURI_INTERNALS__, "invoke");
+    probe.invokeDescriptor = { writable: descriptor?.writable, configurable: descriptor?.configurable };
+    window.__LLMCHAT_FORMAL_E2E_OPEN__ = (options, nativeOpen) => {
+      if (options?.directory && options.title === "选择成品包输出目录") {
         probe.directorySelections = (probe.directorySelections || 0) + 1;
         saveProbe();
         return Promise.resolve(packageDirectory);
       }
-      return nativeInvoke(command, input, ...rest);
+      return nativeOpen();
     };
+    probe.directoryAdapterReady = true;
+    saveProbe();
   }
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -235,6 +249,13 @@ function bootstrap({ backend, config, reportPath, packageDirectory }) {
         return Response.json({ error: "E2E: inspection failed" }, { status: 503 });
     }
     const response = await nativeFetch(input, init);
+    if (reportPath && url.origin === backend && url.pathname === "/api/game-image-exports/confirmation-status") {
+      const lookup = JSON.parse(init.body);
+      const result = await response.clone().json();
+      probe.lastConfirmation = { imageId: lookup.imageId, layer: lookup.layer, state: result.state,
+        reason: result.reason, candidateVersion: result.candidateVersion, pngSha256: result.pngSha256 };
+      saveProbe();
+    }
     if (tracked && url.pathname.startsWith("/api/game-image-exports/")) {
       const body = await response.clone().json();
       if (body.operationId) { probe.operations.push({ path: url.pathname, operationId: body.operationId }); saveProbe(); }
@@ -262,7 +283,10 @@ function bootstrap({ backend, config, reportPath, packageDirectory }) {
         .find(button => !button.disabled && ["继续更新", ...(reportPath ? ["应用成品包", "重新应用"] : [])].includes(button.textContent.trim()));
       update?.click();
       if (reportPath) await window.__TAURI_INTERNALS__.invoke("write_file_bytes", {
-        path: reportPath, contents: Array.from(new TextEncoder().encode(JSON.stringify(probe))),
+        path: reportPath, contents: Array.from(new TextEncoder().encode(JSON.stringify({ ...probe,
+          page: { dialogs: dialogs.map(node => node.innerText.slice(0, 1200)),
+            text: document.body?.innerText.slice(0, 4000) ?? "" },
+        }))),
       });
     } finally { polling = false; }
   }, 250);
@@ -318,6 +342,17 @@ async function run(fixture) {
   writeJson(path.join(app, "storage-paths.json"), { active });
   writeFileSync(path.join(active.data, "config.ini"), `[General]\nport=${backendPort}\napiUrl=http://127.0.0.1:1/v1/chat/completions\napiKey=\nproxyMode=direct\n`);
   cpSync(sourceFrontend, version, { recursive: true, dereference: true });
+  if (args["api-regression"]) {
+    const assets = path.join(version, "assets");
+    let patchedCalls = 0;
+    for (const file of readdirSync(assets).filter(name => name.endsWith(".js"))) {
+      const filename = path.join(assets, file);
+      const adapted = adaptDirectoryDialog(readFileSync(filename, "utf8"));
+      if (adapted.calls) { writeFileSync(filename, adapted.script); patchedCalls += adapted.calls; }
+    }
+    assert.ok(patchedCalls > 0, "Copied preview has no matching directory-dialog call for the fixture adapter");
+    report.push({ kind: "preview-directory-adapter", patchedCalls });
+  }
   writeFileSync(path.join(preview, "active-version"), "test");
   const config = {
     "llmchat-main-view": { page: "unity" },
@@ -408,12 +443,21 @@ async function run(fixture) {
     const generateTarget = "package.generate", applyTarget = "package.apply";
     report.push({ kind: "api-regression-input", ...image.provenance, originalSha256: sha(image.original),
       candidateSha256: sha(image.candidate), injectedFaults: ["held inspection followed by pause", "HTTP inspection failure"],
-      directorySelection: "preview supplies the isolated package directory to the normal dialog callback" });
+      directorySelection: "copied preview dialog call returns the isolated package directory" });
     async function probe() {
       return waitFor(async () => existsSync(reportPath) && readJson(reportPath), "WebView probe was not written");
     }
     async function count(key, expected) {
-      return waitFor(async () => (await probe()).requests[key] === expected, key + " request count did not reach " + expected);
+      let latest;
+      try {
+        return await waitFor(async () => {
+          latest = await probe();
+          return latest.requests[key] === expected;
+        }, key + " request count did not reach " + expected);
+      } catch (cause) {
+        report.push({ kind: "request-wait-diagnostics", key, expected, probe: latest });
+        throw cause;
+      }
     }
     async function once(operation, id, taskId) {
       const fields = { scope, target: id, taskId, requestId: randomUUID() };
@@ -495,6 +539,7 @@ async function run(fixture) {
     await ready();
     await status(generateTarget, "ready", "start");
     await archived(failed.taskId, "失败", "generateText");
+    assert.equal((await probe()).directoryAdapterReady, true, "directory fixture adapter is not installed");
 
     await setControl({ fault: "hold-package-generate" });
     await once("start", generateTarget);

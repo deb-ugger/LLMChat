@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createControlWriter, runWithCleanup } from "./formal-deployment-e2e.mjs";
+import { adaptDirectoryDialog, createControlWriter, runWithCleanup } from "./formal-deployment-e2e.mjs";
 
 function memoryFiles() {
   const target = "isolated/e2e-control.json";
@@ -139,18 +139,36 @@ console.log("PASS cleanup always saves evidence and preserves the first failure"
   const block = source.slice(source.indexOf("function bootstrap("), source.indexOf("\nasync function run(fixture)"));
   const memory = new Map();
   const storage = { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) };
-  let tick, releaseWrite, writes = 0;
+  let tick, releaseWrite, writes = 0, nativeDialogs = 0;
   const window = {
     fetch: async () => Response.json({}),
-    __TAURI_INTERNALS__: { invoke: async command => {
-      assert.equal(command, "write_file_bytes");
-      writes++;
-      if (writes === 1) await new Promise(resolve => { releaseWrite = resolve; });
-    } },
+    __TAURI_INTERNALS__: {},
   };
+  const nativeInvoke = async command => {
+    if (command === "plugin:dialog|open") { nativeDialogs++; return "native-other-dialog"; }
+    assert.equal(command, "write_file_bytes");
+    writes++;
+    if (writes === 1) await new Promise(resolve => { releaseWrite = resolve; });
+  };
+  // Tauri's actual core.js exposes invoke with these property attributes.
+  Object.defineProperty(window.__TAURI_INTERNALS__, "invoke", { value: nativeInvoke });
   const bootstrap = new Function("window", "localStorage", "sessionStorage", "setInterval", "document",
     block + "\nreturn bootstrap;")(window, storage, storage, callback => { tick = callback; }, { querySelectorAll: () => [] });
-  bootstrap({ backend: "http://127.0.0.1:1", config: {}, reportPath: "isolated/probe.json" });
+  bootstrap({ backend: "http://127.0.0.1:1", config: {}, reportPath: "isolated/probe.json", packageDirectory: "isolated/packages" });
+  assert.equal(window.__TAURI_INTERNALS__.invoke, nativeInvoke);
+  const snippet = 'async function open(a={}){return await U("plugin:dialog|open",{options:a})}; return open;';
+  const adapted = adaptDirectoryDialog(snippet);
+  assert.equal(adapted.calls, 1);
+  const open = new Function("window", "U", adapted.script)(window, nativeInvoke);
+  assert.equal(await open({ directory: true, title: "选择成品包输出目录" }), "isolated/packages");
+  assert.equal(nativeDialogs, 0);
+  assert.equal(await open({ directory: false, title: "other" }), "native-other-dialog");
+  assert.equal(nativeDialogs, 1);
+  const probe = JSON.parse(memory.get("llmchat-formal-e2e-probe"));
+  assert.equal(probe.directorySelections, 1);
+  assert.equal(probe.directoryAdapterReady, true);
+  assert.deepEqual(probe.invokeDescriptor, { writable: false, configurable: false });
+  assert.equal(adaptDirectoryDialog('const x = "unrelated";').calls, 0);
   const first = tick();
   while (!releaseWrite) await new Promise(resolve => setTimeout(resolve, 1));
   await tick();
@@ -161,3 +179,4 @@ console.log("PASS cleanup always saves evidence and preserves the first failure"
   assert.equal(writes, 2);
 }
 console.log("PASS WebView polling serializes probe reads and writes");
+console.log("PASS copied-preview directory adapter works with Tauri's read-only invoke and preserves other dialogs");
