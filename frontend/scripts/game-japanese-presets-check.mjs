@@ -11,11 +11,11 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { presets, prompts, screening, defaults, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
 assert.deepEqual(gameDefaultOcrModel, { id: "qwen3-vl:4b-instruct", concurrency: 2 });
@@ -73,6 +73,21 @@ assert.equal(japaneseDefault.text.options.skipTargetLanguage, false);
 assert.equal(japaneseDefault.text.roles.text.prompt, "builtin:text");
 assert.equal(japaneseDefault.images.options.translation.source, "en");
 assert.equal(defaults.gameJapaneseTextDefaults("auto", "zh-CN", "zh"), undefined);
+const freshEntries = ["鍵を探してください", "準備は終わりました", "橋を渡らないで", "これを持っていますか", "もう少し待っていて", "回復薬", "案内人", "金貨", "旅人"].map((source, id) => ({ source, id: String(id) }));
+const fresh = presets.gameTextProjectOptions({}, unityLanguageScope(freshEntries, "auto").language, [q8, gameDefaultTextModel.id, "qwen3.5:latest"]);
+assert.equal(fresh.source, "ja");
+assert.equal(fresh.model, gameDefaultTextModel.id);
+assert.equal(fresh.nameModel, "qwen3.5:latest");
+assert.equal(fresh.onlySourceLanguage, false);
+assert.equal(fresh.skipTargetLanguage, false);
+assert.equal(unityLanguageScope(freshEntries, fresh.source, fresh.onlySourceLanguage).count, freshEntries.length);
+const freshSourceFilter = fresh.onlySourceLanguage ? fresh.source : "auto";
+for (const entry of freshEntries) assert.equal(gameTextScreeningResult(entry.source, fresh.target, freshSourceFilter, fresh.skipTargetLanguage).unchanged, false);
+const customText = { ...fresh, model: q8, reviewModel: "", source: "en", onlySourceLanguage: true, skipTargetLanguage: true };
+assert.deepEqual(presets.gameTextProjectOptions(customText, "ja", [gameDefaultTextModel.id]), customText);
+assert.equal(presets.gameTextProjectOptions({}, "en", [q8]).source, "auto");
+assert.equal(presets.gameTextProjectOptions({}, "en", [q8]).model, q8);
+console.log("PASS new Japanese projects retain shared Han entries and saved project options take precedence");
 assert.equal(JSON.stringify(current), original);
 const textScenes = ["textScreen", "text", "dialogue", "names", "textReview", "line"];
 const imageScenes = ["screen", "refine", "recognize", "image", "review", "layout"];

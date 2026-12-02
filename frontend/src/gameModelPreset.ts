@@ -150,6 +150,17 @@ export function recommendedGameModels(available: readonly string[] = []) {
   return { text, dialogue: text, names: review, review, vision };
 }
 
+export function gameTextProjectOptions(saved: Partial<GameTextOptions>, detectedSource: string, available: readonly string[]): GameTextOptions {
+  const models = recommendedGameModels(available);
+  const fresh = Object.keys(saved).length === 0;
+  return {
+    kind: "llm", source: "auto", target: "zh-CN", joinLines: true, skipTargetLanguage: true, onlySourceLanguage: true, includeContext: true,
+    model: models.text ?? "", reviewModel: models.review,
+    ...(fresh && { nameModel: models.names, ...gameJapaneseTextDefaults("auto", "zh-CN", detectedSource) }),
+    ...saved,
+  };
+}
+
 export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[]): GameTestConfiguration {
   const value = structuredClone(current);
   const models = recommendedGameModels(available);

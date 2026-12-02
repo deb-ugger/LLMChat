@@ -141,7 +141,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [translationKind, setTranslationKind] = useState<GameTranslationKind>("llm");
   const [llmModel, setLlmModel] = useState(() => recommendedGameModels().text || "");
   const [dialogueModel, setDialogueModel] = useState("");
-  const [nameModel, setNameModel] = useState("");
+  const [nameModel, setNameModel] = useState(() => recommendedGameModels().names || "");
   const [imageModel, setImageModel] = useState(() => defaultGameImageTranslation(gameAvailableModels(settings)) || "");
   const [imageReviewModel, setImageReviewModel] = useState(() => defaultGameImageReview(gameAvailableModels(settings)) || "");
   const [engine, setEngine] = useState<TranslateProvider>("bing");
@@ -317,7 +317,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       restoredStageRoot.current = "";
       setProject(null); setPatch(null); setDirty(false); textDraftOriginals.current.clear(); imageDraftOriginals.current.clear();pendingImageMasks.current.clear(); pendingEdits.current.clear(); setImportPreview(null); setSaveComplete(false); setPage(0); setSearch(""); setFileStatus(null); setRowJump(null);
       setReviewFilter("all"); setQualityIssueId(null); setImportMode("fill");
-      setError(""); setActionError(""); setMessage(""); setFontPath(""); setLlmModel(recommendedGameModels().text || ""); setDialogueModel(""); setNameModel(""); setImageModel(""); setImageReviewModel(""); setJoinLines(true); setIncludeContext(false); setOnlySourceLanguage(true);
+      const models = recommendedGameModels(gameAvailableModels(settings));
+      setError(""); setActionError(""); setMessage(""); setFontPath(""); setLlmModel(models.text || ""); setDialogueModel(""); setNameModel(models.names || ""); setImageModel(models.text || ""); setImageReviewModel(models.review || ""); setImageVisionModel(models.vision); setJoinLines(true); setIncludeContext(false); setOnlySourceLanguage(true);
       setLineMode("local"); setLineModel("");
       setImageConfidenceThreshold(50);
       setGeneration(null); setApplied(false); setInstalled(false);

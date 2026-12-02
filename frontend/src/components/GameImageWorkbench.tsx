@@ -30,7 +30,7 @@ import { createPortal } from "react-dom";
 import { UnityDescriptionSelect } from "./UnityDescriptionSelect";
 import {useGameImageTask,imageTaskDuration,type GameImageTask} from "../hooks/useGameImageTask";
 import { LocalPaddleOcr } from "../ocr/paddleOcr";
-import { classifyImageText, screenGameImages, ScreeningModelError, needsGameImageScreening, needsGameImageRefinement, restoreReviewSelection, clearGameImageRefinement, refineGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, imagePresenceThresholds, imageRefinementKeyMatches, gameImageAlreadyTarget, gameImageMatchesSource, skipGameImageOutsideSource, restoreGameImageSourceSkip, restoreGameImageRecognition, gameImageTranslationReadiness, GAME_IMAGE_SCREENING_LANES, localGameImageScreeningLanes } from "../gameImageScreening";
+import { classifyImageText, screenGameImages, ScreeningModelError, needsGameImageScreening, needsGameImageRefinement, restoreReviewSelection, clearGameImageRefinement, refineGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, imagePresenceThresholds, imageRefinementKeyMatches, gameImageAlreadyTarget, gameImageMatchesSource, skipGameImageOutsideSource, restoreGameImageSourceSkip, restoreGameImageRecognition, gameImageTranslationReadiness, localGameImageScreeningLanes } from "../gameImageScreening";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { importedConfirmation, renderedConfirmation, saveGameImageConfirmation, supportsGameImageConfirmation, useImageConfirmationNotice } from "../gameImageConfirmation";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -113,7 +113,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const reportDevice=(text:string,fallback:boolean)=>{if(!deviceMessages.current.has(text)){deviceMessages.current.add(text);onMessage(text,fallback?"warning":"info");}};
   useEffect(()=>{if(workflowStage==="apply")setStep("restore");else if(workflowStage==="images")setStep(previous=>previous==="restore"?"filter":previous);},[workflowStage]);
   const [savedOptions] = useState<Partial<NonNullable<GameImageTask["options"]>>>(()=>{try{return JSON.parse(localStorage.getItem("llmchat-game-image-options:"+gamePath)||"{}");}catch{return {};}});
-  const [strategy,setStrategy]=useState<"staged"|"full">(savedOptions.strategy||task.task?.options?.strategy||"staged"),[concurrency,setConcurrency]=useState(()=>savedOptions.concurrency||task.task?.options?.concurrency||(navigator.hardwareConcurrency>=4?GAME_IMAGE_SCREENING_LANES:1));
+  const [strategy,setStrategy]=useState<"staged"|"full">(savedOptions.strategy||task.task?.options?.strategy||"full"),[concurrency,setConcurrency]=useState(()=>savedOptions.concurrency||task.task?.options?.concurrency||2);
   const [mode,setMode]=useState<OcrMode>(savedOptions.mode||task.task?.options?.mode||settings.imageOcrMode as OcrMode||"fast");
   const [provider,setProvider]=useState(savedOptions.provider||task.task?.options?.provider||settings.ocrTranslateProvider),[source,setSource]=useState(savedOptions.source||task.task?.options?.source||settings.ocrTranslateSource||"auto"),[target,setTarget]=useState(savedOptions.target||task.task?.options?.target||settings.ocrTranslateTarget||"zh-CN");
   const models = gameAvailableModels(settings);
@@ -140,7 +140,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     const saved = localStorage.getItem("llmchat-image-stage-models:"+gamePath);
     if (saved) { try { return JSON.parse(saved); } catch { /* Use initial settings after an invalid value. */ } }
     const recognize = defaultGameImageVision(models);
-    return recognize ? { recognize } : {};
+    return { refineMethod: "local", refineOcr: "precise", ...(recognize && { recognize }) };
   });
   useEffect(()=>{localStorage.setItem("llmchat-image-stage-models:"+gamePath,JSON.stringify(stageModels));},[gamePath,stageModels]);
   const [redrawingId, setRedrawingId] = useState<string>();

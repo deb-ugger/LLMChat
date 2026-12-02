@@ -5,6 +5,7 @@ import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerform
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
 import { UnityImageLayoutError } from "./unityImages";
+export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
 
 type Box = [number, number, number, number];
 export type StyleRedrawProfileId = "2511" | "turbo" | "custom";
@@ -29,10 +30,6 @@ type OcrSheet = { kind?: "lettering" | "annotated"; image?: string; contextImage
 let detectedDirectory: Promise<string> | undefined;
 let programQueue: Promise<unknown> = Promise.resolve();
 let ocrPreparationQueue: Promise<unknown> = Promise.resolve();
-
-export function defaultGameImageVision(models: string[]) {
-  return models.find(model => model === "qwen3-vl:8b-instruct");
-}
 
 export function isGameLogoName(name = "") {
   return /logo|title|wordmark/i.test(name);
@@ -66,14 +63,6 @@ export function createGameImageOcrReuse(timingScope?: string) {
       return (await pending).map(region => ({ ...region }));
     },
   };
-}
-
-export function defaultGameImageTranslation(models: string[]) {
-  return models.find(model => /hy-mt2-7b.*q8_0/i.test(model));
-}
-
-export function defaultGameImageReview(models: string[]) {
-  return models.find(model => /^qwen3\.5:(?:latest|9b(?:-q4_k_m)?)$/i.test(model));
 }
 
 export function gameImageCleanBase(image: UnityImage, images: UnityImage[], read: (source: UnityImage) => Promise<Blob>) {

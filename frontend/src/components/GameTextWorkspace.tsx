@@ -15,7 +15,7 @@ import { GamePageNumber } from "./GamePageNumber";
 import { wrapGameTextToSource, validateGameNaturalLines } from "../gameTextLayout";
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { GameFlowSequence, type GameStepConfigurationCommit } from "./GameFlowSequence";
-import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, recommendedGameModels, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
+import { applyGameTestRoles, captureGameTestRoles, gameTextProjectOptions, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameTextParameters } from "./GameTextParameters";
 import { gameAvailableModels, GameModelSelect, GameProcessingMethod, GameTranslationMethod } from "./GameTranslationTabs";
 import { GameTextScreenedEditor, GameTextScreenedSource } from "./GameTextScreening";
@@ -185,8 +185,8 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       setState(restored);
       setProgress(restored !== "idle" ? { completed, total: selected.length, detail: `已恢复工程 · 有效译文 ${completed}/${selected.length} 条 · 失败 ${failed} 条` } : null);
       setProgressFailure("");
-      const merged: GameTextOptions = { kind: "llm", source: "auto", target: "zh-CN", joinLines: true, skipTargetLanguage: true, onlySourceLanguage: true, includeContext: true,
-        ...value.options, reviewModel: value.options.reviewModel ?? recommendedGameModels().review, model: value.options.model || recommendedGameModels().text || "" };
+      const detected = Object.keys(value.options).length ? "" : unityLanguageScope(value.entries, "auto").language;
+      const merged = gameTextProjectOptions(value.options, detected, gameAvailableModels(settings));
       baseline.current = { ...value, options: merged };
       setOptions(merged);
       setLoadResult({ path: sourcePath });
