@@ -4,6 +4,59 @@ import { gameFormatTokens, gameJapaneseTextIssue } from "./gameDisplayText";
 
 export type GameProjectTerm = { src: string; dst: string; target: string };
 type Term = { src: string; dst: string; enabled?: boolean; info?: string };
+type GlossarySource = { src: string };
+type GlossaryNode = { children: Map<string, GlossaryNode>; indices?: number[] };
+const glossaryIndexes = new WeakMap<readonly GlossarySource[], GlossaryNode>();
+
+function glossaryIndex(terms: readonly GlossarySource[]) {
+  const existing = glossaryIndexes.get(terms);
+  if (existing) return existing;
+  const root: GlossaryNode = { children: new Map() };
+  terms.forEach(({ src }, index) => {
+    let node = root;
+    for (let offset = 0; offset < src.length; offset++) {
+      const char = src[offset];
+      let child = node.children.get(char);
+      if (!child) {
+        child = { children: new Map() };
+        node.children.set(char, child);
+      }
+      node = child;
+    }
+    (node.indices ??= []).push(index);
+  });
+  glossaryIndexes.set(terms, root);
+  return root;
+}
+
+/** Returns all matching rows, including overlapping terms, in glossary order. */
+export function matchingGameGlossary<T extends GlossarySource>(terms: readonly T[], sources: readonly string[], minSubstringLength = 0): T[] {
+  if (!terms.length || !sources.length) return [];
+  const root = glossaryIndex(terms);
+  const matched = new Set<number>();
+  const add = (node: GlossaryNode) => node.indices?.forEach(index => matched.add(index));
+  if (minSubstringLength === 0) add(root);
+  for (const source of sources) {
+    for (let start = 0; start < source.length; start++) {
+      let node = root;
+      for (let end = start; end < source.length; end++) {
+        const child = node.children.get(source[end]);
+        if (!child) break;
+        node = child;
+        if (end - start + 1 >= minSubstringLength && node.indices) add(node);
+      }
+    }
+    if (minSubstringLength) {
+      const trimmed = source.trim();
+      if (trimmed.length < minSubstringLength) {
+        let node: GlossaryNode | undefined = root;
+        for (let offset = 0; node && offset < trimmed.length; offset++) node = node.children.get(trimmed[offset]);
+        if (node) add(node);
+      }
+    }
+  }
+  return [...matched].sort((a, b) => a - b).map(index => terms[index]);
+}
 
 export function gameProjectTermProblem(term: GameProjectTerm) {
   if (!term.src.trim() || !term.dst.trim()) return "请填写原词和译名";

@@ -1,5 +1,5 @@
 import type { UnityEntry } from "./unityOffline";
-import type { GameProjectTerm } from "./gameProjectGlossary";
+import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
 
 export type GameSemanticIssue = { code: string; detail: string };
@@ -24,8 +24,8 @@ export function gameTextManuallyConfirmed(entry: ReviewedText, target: string) {
 
 export function gameTextTermIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[]) {
   const issues: GameSemanticIssue[] = [];
-  for (const term of terms) {
-    if (term.target !== target || !(entry.source.trim() === term.src || term.src.length >= 2 && entry.source.includes(term.src))) continue;
+  for (const term of matchingGameGlossary(terms, [entry.source], 2)) {
+    if (term.target !== target) continue;
     if (!entry.translation.includes(term.dst))
       issues.push({ code: "term", detail: `正式词表要求「${term.src}」使用「${term.dst}」` });
     else if (gameTermRepeated(entry.source, entry.translation, term.src, term.dst))

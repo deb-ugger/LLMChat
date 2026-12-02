@@ -685,10 +685,12 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           (name, context) => options.kind !== "engine" ? request("llm", name, context) : pool!.translate(name), abort.signal,
           (detail, completed, total) => setProgress({ detail, completed, total, textStage: "names", model: options.kind !== "engine" ? options.nameModel || options.model : undefined }), gamePath, !next.workflow.freshTerms);
         terminology = preparedTerms.terms;
+        const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));
         for (const entry of taskEntries) {
           if (gameTextManuallyConfirmed(entry, options.target)) continue;
-          const term = glossary.find(term => term.src === entry.source.trim());
-          if (term) { entry.translation = term.dst; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined; }
+          const translation = exactTerms.get(entry.source.trim());
+          if (translation === undefined) continue;
+          entry.translation = translation; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined;
         }
         const partialValues = new Map(next.entries.filter(entry => gameTextImportPartial(entry)).map(entry => [entry.source, entry.translation]));
         const validateTranslation = gameTextProblem;

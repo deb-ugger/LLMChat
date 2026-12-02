@@ -227,7 +227,12 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       (name, dialogue) => request(name, undefined, dialogue), signal,
       (detail, completed, total) => progress({ detail, completed, total, textStage: "names", model: models.names.model }));
     terms = preparedTerms.terms;
-    for (const entry of rows) { const term = glossary.find(term => term.src === entry.source.trim()); if (term) { entry.translation = term.dst; entry.translationTarget = config.target; entry.error = ""; } }
+    const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));
+    for (const entry of rows) {
+      const translation = exactTerms.get(entry.source.trim());
+      if (translation === undefined) continue;
+      entry.translation = translation; entry.translationTarget = config.target; entry.error = "";
+    }
     textTiming.termsMs = performance.now() - termsStarted;
     const bodyStarted = performance.now();
     await translateUnitySession(rows, new Map(), {

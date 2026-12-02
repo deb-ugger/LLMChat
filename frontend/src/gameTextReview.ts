@@ -1,4 +1,4 @@
-import type { GameProjectTerm } from "./gameProjectGlossary";
+import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { currentGameSemanticReview, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
@@ -24,7 +24,7 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
       parameters: parameters(entry), context: references,
     };
   });
-  const relevant = glossary.filter(term => entries.some(row => row.source.includes(term.src)));
+  const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
   return (items[0]?.candidates ? comparisonRules : rules) + "\n" + JSON.stringify({ target, glossary: relevant, entries });
 }
 

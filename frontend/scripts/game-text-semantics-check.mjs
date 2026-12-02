@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 Error.stackTraceLimit = 0;
 globalThis.localStorage = { getItem: () => null };
 globalThis.window = { location: { hostname: "localhost" } };
-const bundle = await build({ stdin: { contents: `export * as display from './gameDisplayText'; export * as params from './gameTextParameters'; export * as semantics from './gameTextSemantics'; export * as review from './gameTextReview'; export * as project from './gameTextProject'; export * as context from './gameTranslationContext'; export * as prompts from './gamePrompts';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" }, bundle: true, write: false, platform: "browser", format: "esm", define: { "import.meta.env.VITE_API_BASE": '""' } });
-const { display, params, semantics, review, project, context, prompts } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const bundle = await build({ stdin: { contents: `export * as display from './gameDisplayText'; export * as params from './gameTextParameters'; export * as semantics from './gameTextSemantics'; export * as review from './gameTextReview'; export * as project from './gameTextProject'; export * as glossary from './gameProjectGlossary'; export * as context from './gameTranslationContext'; export * as prompts from './gamePrompts';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" }, bundle: true, write: false, platform: "browser", format: "esm", define: { "import.meta.env.VITE_API_BASE": '""' } });
+const { display, params, semantics, review, project, glossary, context, prompts } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const source = String.raw`\C[2]\P[1]は本を開いた。`;
 let calls = 0;
 assert.equal(await display.translateGameDisplayText(source, async (input, reference) => {
@@ -141,6 +141,21 @@ const limited = JSON.parse(review.gameTextReviewPrompt("规则","zh-CN",
   ()=>[{source:"背景".repeat(1000),translation:""},{source:"说话人：旅人",translation:""}],()=>"").split("\n").slice(1).join("\n"));
 assert.deepEqual(limited.glossary,[{src:"青風港",dst:"青岚港"}]);
 assert.deepEqual(limited.entries[0].context,[{source:"说话人：旅人",translation:""}]);
+const overlapping = ["港", "風港", "青風", "青風港", "風港", "HP", "hp", "👾", ""]
+  .map((src, index) => ({ src, dst: String(index), target: "zh-CN" }));
+for (const sources of [[], [""], ["　港 "], ["青風港のHP👾", "HTTP"], ["青風港、青風港", "風港"]]) {
+  for (const minimum of [0, 2]) {
+    const expected = overlapping.filter(term => sources.some(source =>
+      term.src.length >= minimum ? source.includes(term.src) : source.trim() === term.src));
+    assert.deepEqual(glossary.matchingGameGlossary(overlapping, sources, minimum), expected);
+  }
+}
+const reviewTerms = glossary.mergeGameGlossary([{src:"港", dst:"停用", enabled:false}, {src:"青風",dst:"青岚"}],
+  [{src:"風港",dst:"风港",target:"zh-CN"}, {src:"HP",dst:"Health",target:"en"}], "zh-CN");
+const overlapPrompt = review.gameTextReviewPrompt("规则","zh-CN", [{id:0,entry:row("overlap","青風港のHP","港口"),issues:[]}], reviewTerms, () => [], () => "");
+assert.deepEqual(JSON.parse(overlapPrompt.slice(overlapPrompt.indexOf("\n") + 1)).glossary, reviewTerms);
+assert.deepEqual(display.gameDisplayTermInputs("HTTP HP 、青風港 青の", "zh-CN",
+  new Map([["青","蓝"],["青風","青岚"],["風港","风港"],["HP","生命值"]])), [["HP","生命值"],["青風","青岚"]]);
 const termRow=row("term","青風港に着いた。","到港了。");
 await review.reviewGameText([termRow],{target:"zh-CN",terms:[{src:"青風港",dst:"青岚港",target:"zh-CN"}],
   signal:new AbortController().signal,request:async()=>[{id:0,verdict:"revise",translation:"到达港口。",reason:"确认"}],
