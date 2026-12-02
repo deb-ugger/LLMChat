@@ -540,32 +540,21 @@ void registerTranslateCancelRoute(httplib::Server& svr, request_cancel::Registry
 
 TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStore& config_, UsageStore& usage_, request_cancel::Registry& translationTasks, std::atomic<unsigned long long>& nextTask)
 {
-    const TranslateHandler translateHandler = withCors([&config_, &usage_, &translationTasks, &nextTask](const httplib::Request& req, httplib::Response& res) {
+    const TranslateHandler translateHandler = [&config_, &usage_, &translationTasks, &nextTask](const json& body) -> TranslationReply {
         try
         {
-            const json body = json::parse(req.body);
             std::string taskId = body.value("taskId", "");
             if (taskId.empty()) taskId = "server-" + std::to_string(++nextTask);
             if (taskId.size() > 96) throw std::runtime_error("invalid taskId");
             auto task = translationTasks.begin(taskId);
-            if (!task) {
-                res.status = 429;
-                res.set_content(json{{"error", "翻译任务较多，请稍后重试"}, {"code", "BUSY"}}.dump(), "application/json");
-                return;
-            }
+            if (!task)
+                return {429, {{"error", "翻译任务较多，请稍后重试"}, {"code", "BUSY"}}};
             request_cancel::Scope cancellation(translationTasks, taskId, task);
-            if (task->stopped()) {
-                res.status = 499;
-                res.set_content(json{{"error", "翻译已取消"}, {"code", "CANCELLED"}}.dump(), "application/json");
-                return;
-            }
+            if (task->stopped())
+                return {499, {{"error", "翻译已取消"}, {"code", "CANCELLED"}}};
             const std::string text = body.value("text", "");
             if (text.empty())
-            {
-                res.status = 400;
-                res.set_content(errorJson("text required").dump(), "application/json");
-                return;
-            }
+                return {400, errorJson("text required")};
 
             const AppConfig cfg = config_.snapshot();
             const std::string source = body.value("source", cfg.translateSource);
@@ -674,21 +663,20 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
 
             if (!tr.ok)
             {
-                res.status = tr.code == "CANCELLED" ? 499 : tr.code == "LENGTH_LIMIT" ? 400
+                const int status = tr.code == "CANCELLED" ? 499 : tr.code == "LENGTH_LIMIT" ? 400
                     : (tr.code == "CONFIG_ERROR" ? 400 : 502);
-                res.set_content(json{
+                return {status, {
                     {"ok", false},
                     {"error", tr.error},
                     {"code", tr.code.empty() ? "ERROR" : tr.code},
                     {"provider", tr.provider},
                     {"promptTokens", tr.promptTokens},
                     {"completionTokens", tr.completionTokens},
-                {"generationTokensPerSecond", tr.generationTokensPerSecond},
+                    {"generationTokensPerSecond", tr.generationTokensPerSecond},
                     {"totalTokens", tr.totalTokens},
                     {"cacheReadTokens", tr.cacheReadTokens},
                     {"cacheWriteTokens", tr.cacheWriteTokens},
-                }.dump(), "application/json");
-                return;
+                }};
             }
 
             json result = {
@@ -704,15 +692,23 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
                 {"cacheWriteTokens", tr.cacheWriteTokens},
             };
             appendServiceTiming(result, tr.serviceTiming);
-            res.set_content(result.dump(), "application/json");
+            return {200, std::move(result)};
         }
         catch (const std::exception& ex)
         {
+            return {400, errorJson(ex.what())};
+        }
+    };
+    svr.Post("/api/translate", withCors([translateHandler](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const auto reply = translateHandler(json::parse(req.body));
+            res.status = reply.status;
+            res.set_content(reply.body.dump(), "application/json");
+        } catch (const std::exception& ex) {
             res.status = 400;
             res.set_content(errorJson(ex.what()).dump(), "application/json");
         }
-    });
-    svr.Post("/api/translate", translateHandler);
+    }));
     return translateHandler;
 }
 
@@ -723,9 +719,8 @@ void registerTextRequestRoutes(httplib::Server& svr, TextTaskQueue& textQueue, c
             auto body = json::parse(req.body); const auto id = body.at("taskId").get<std::string>();
             if (id.empty() || id.size() > 96 || body.value("feature", "") != "text") throw std::runtime_error("文本任务参数无效");
             if (!textQueue.submit(id, [body = std::move(body), &translateHandler] {
-                httplib::Request request; request.body = body.dump(); httplib::Response response; response.status = 200;
-                translateHandler(request, response);
-                return json{{"status", response.status}, {"body", json::parse(response.body)}};
+                auto reply = translateHandler(body);
+                return json{{"status", reply.status}, {"body", std::move(reply.body)}};
             })) { res.status = 429; res.set_content(errorJson("文本请求队列已满或编号重复").dump(), "application/json"); return; }
             res.set_content(json{{"ok", true}, {"taskId", id}}.dump(), "application/json");
         } catch (const std::exception& e) { res.status = 400; res.set_content(errorJson(e.what()).dump(), "application/json"); }

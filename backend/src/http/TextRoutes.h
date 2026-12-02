@@ -20,7 +20,11 @@ namespace http_router
 {
 using DictionaryLookup = std::string (*)(const std::string&, const std::string&, const std::string&,
     const std::string&, const std::string&);
-using TranslateHandler = std::function<void(const httplib::Request&, httplib::Response&)>;
+struct TranslationReply {
+    int status;
+    nlohmann::json body;
+};
+using TranslateHandler = std::function<TranslationReply(const nlohmann::json&)>;
 
 std::string readFileUtf8(const std::filesystem::path& path);
 void writeFileUtf8(const std::filesystem::path& path, const std::string& content);
