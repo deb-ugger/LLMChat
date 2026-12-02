@@ -3,7 +3,8 @@ import { benchmarkBlockingReason, useBenchmarkRunning } from "../benchmark/bench
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { countMissingGlyphEntries, type UnityEntry, type UnityFontPlan, type UnityPatch } from "../unityOffline";
 
-import { deploymentMetrics, type DeploymentMetrics } from "../unityWorkflow";
+import { deploymentMetricScope, deploymentMetrics, type DeploymentMetrics } from "../unityWorkflow";
+import { useFormalWorkflowTargets, type FormalTaskState } from "../benchmark/formalWorkflowTargets";
 import { formatFlowThroughput } from "../gameFlowMetrics";
 import { GameFlowPerformance, StepRunningMetrics } from "./GameFlowSequence";
 import { StandaloneGameFlowCard, type GameFlowActivity } from "./GameFlowCard";
@@ -63,14 +64,23 @@ function imagePackageSize(bytes: number | undefined) {
   return bytes + " B";
 }
 
-export function ImageExportPackageSection({ state, actions, locked }: {
+export function ImageExportPackageSection({ state, actions, locked, scope }: {
   state: ImageExportPackage;
   actions: ImageExportActions;
   locked: boolean;
+  scope?: string;
 }) {
   const { activity, path, confirmed, needsConfirmation, percent, layers, applied, needsRecovery } = state;
   const warning = useSyncExternalStore(subscribeGameImageExportWarnings, () => gameImageExportWarning(path));
   const ready = !locked && !activity && state.canUsePackage;
+  useFormalWorkflowTargets(scope, () => [
+    { id: "package.generate", label: "生成图片成品包", state: activity === "generate" ? "running" : path ? "done" : "ready",
+      progress: { percent: percent ?? undefined }, start: !activity && !path && !locked && state.canGenerate && !state.legacyInstalled ? actions.generate : undefined,
+      pause: activity === "generate" && state.canCancel ? actions.cancel : undefined },
+    { id: "package.apply", label: "应用图片成品包", state: activity === "apply" ? "running" : applied ? "done" : "ready",
+      start: ready && !!path && !needsRecovery && !state.targetChanged && (applied || !state.used && !state.legacyInstalled) ? actions.apply : undefined,
+      pause: activity === "apply" && state.canCancel ? actions.cancel : undefined },
+  ]);
   const button = (label: string, variant: "" | "primary" | "danger", disabled: boolean, onClick?: () => void) =>
     <button type="button" className={"dpl-btn" + (variant ? " dpl-btn-" + variant : "")} disabled={disabled} onClick={onClick}>{label}</button>;
   const layerLabel = (kind: GameImageExportKind) => {
@@ -758,6 +768,42 @@ export function UnityDeploymentPanel({ model, actions, mosaic, onFocusStep, onFl
   const fontChecked = !!plan?.fontChecked;
 
   const enabled = (phase: DeploymentPhase) => !model.plan.disabled.includes(phase);
+  useFormalWorkflowTargets(model.root || undefined, () => {
+    const stateFor = (step: DeploymentStep): FormalTaskState => {
+      if (running && model.run?.steps.includes(step)) return "running";
+      if (model.stoppedStep === step) return "paused";
+      if (model.completed.includes(step)) return "done";
+      return "ready";
+    };
+    const canBegin = !testing && !model.locked && !model.run;
+    const canStop = model.canStop && !model.run?.stopping;
+    const canExecute = canBegin && !validateDeploymentPlan(model.plan).issues.length;
+    const primaryState: FormalTaskState = running || model.run ? "running" : model.stoppedStep ? "paused" :
+      model.progress?.state === "error" ? "failed" : model.applied ? "done" : "ready";
+    const phases = { text: "generate", image: "generateImages", mosaic: "generateMosaic" } as const;
+    const progress = model.run ? { completed: model.run.completed, total: model.run.total,
+      percent: model.run.total ? 100 * model.run.completed / model.run.total : undefined } : undefined;
+    return [{
+      id: "deployment.workflow", label: "生成与应用流程", state: primaryState, progress,
+      performanceScope: deploymentMetricScope(model.root, "apply"),
+      start: canExecute && primaryState !== "paused" && primaryState !== "failed" ? actions.execute : undefined,
+      resume: canExecute && (primaryState === "paused" || primaryState === "failed") ? actions.execute : undefined,
+      pause: primaryState === "running" && canStop ? actions.stop : undefined,
+    }, ...deploymentPhases.filter(phase => !model.supportedPhases || model.supportedPhases.includes(phase)).map(phase => {
+      const state = stateFor(phase), metric = phases[phase];
+      const generatePhase = canBegin && enabled(phase) && model.completed.includes("scan") ? () => actions.generatePhase(phase) : undefined;
+      return { id: "deployment.generate." + phase, label: "生成" + deploymentStepLabels[phase] + "产物", state,
+        taskId: model.metrics?.[metric]?.taskId, performanceScope: deploymentMetricScope(model.root, metric),
+        start: state !== "paused" ? generatePhase : undefined, resume: state === "paused" ? generatePhase : undefined,
+        pause: state === "running" && canStop && model.run?.mode === "single" ? actions.stop : undefined };
+    }), {
+      id: "deployment.apply", label: "应用补丁", state: stateFor("apply"), taskId: model.metrics?.apply?.taskId,
+      performanceScope: deploymentMetricScope(model.root, "apply"),
+      start: canBegin && model.stoppedStep !== "apply" ? model.applied ? actions.reapply : model.patch ? actions.apply : undefined : undefined,
+      resume: canBegin && !!model.patch && model.stoppedStep === "apply" ? actions.apply : undefined,
+      pause: stateFor("apply") === "running" && canStop && model.run?.mode === "single" ? actions.stop : undefined,
+    }];
+  });
   const generate = (phase: DeploymentPhase) => <button type="button" className="dpl-btn" disabled={testing || !enabled(phase) || model.locked || !model.completed.includes("scan")} title={testTitle} onClick={() => actions.generatePhase(phase)}>生成</button>;
 
   const percent = model.progress?.percent ?? (model.completed.includes("apply") ? 100 : model.patch ? 80 : 0);

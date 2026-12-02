@@ -1,8 +1,12 @@
 import { WindowControls } from "./components/WindowControls";
 import { FeatureIcon } from "./components/FeatureIcon";
 import { SystemPerfBar } from "./components/SystemPerfBar";
-import { attachBenchmarkRunner } from "./benchmark/benchmarkRunner";
-import { openProjectBenchmark } from "./gameBenchmarkWindow";
+import { attachBenchmarkRunner, benchmarkRunner } from "./benchmark/benchmarkRunner";
+import { openProjectBenchmark, readProjectBenchmarkInput } from "./gameBenchmarkWindow";
+import { createFormalWorkflowApi } from "./benchmark/formalWorkflowApi";
+import { currentFormalProject, readFormalWorkflowTargets } from "./benchmark/formalWorkflowTargets";
+import { registerFormalQueueHandler } from "./benchmark/benchmarkQueueIpc";
+import { readGameFormalHistory } from "./gameTextBenchmark";
 import { ApplicationHelpPage } from "./components/GameWorkflowHelp";
 import { openGameTextBenchmark } from "./components/GameTextBenchmarkDialog";
 import { GlobalOutputView, OutputBadge } from "./components/GlobalOutputView";
@@ -89,6 +93,12 @@ function PagePanel({ feature, active, children }: { feature: Page; active: boole
 
 export default function App() {
   useEffect(attachBenchmarkRunner, []);
+  useEffect(() => registerFormalQueueHandler(createFormalWorkflowApi({
+    currentScope: () => currentFormalProject() ?? readProjectBenchmarkInput()?.scope,
+    targets: readFormalWorkflowTargets,
+    snapshot: () => benchmarkRunner.snapshot(),
+    history: () => readGameFormalHistory(),
+  })), []);
   const [savedView] = useState(loadAppView);
   const [page, setPage] = useState<Page>(savedView?.page ?? "chat");
   const [mosaicWorkflow, setMosaicWorkflow] = useState<MosaicComfyWorkflow>();

@@ -1,3 +1,4 @@
+import { formalTaskState, formalViews, useFormalProject, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
 import { saveMosaicSettings } from "../gameMosaic";
 import { hasMosaicDrafts, mosaicAdoptionChangedEvent, saveMosaicDrafts, useHasMosaicDrafts, type MosaicAdoptionChange } from "./game-mosaic/mosaicDrafts";
 import { benchmarkBlockingReason, isBenchmarkRunning, useBenchmarkRunning, useFormalWorkflowActivity } from "../benchmark/benchmarkRunner";
@@ -919,7 +920,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
                 </span>
               </div>
               <LegacyImagePatchSection legacy={exportPackage.legacy} state={exportState} actions={exportPackage.actions} locked={exportLocked || exportBusy} />
-              <ImageExportPackageSection state={exportState} actions={exportPackage.actions} locked={exportLocked || exportBusy} />
+              <ImageExportPackageSection scope={game.path} state={exportState} actions={exportPackage.actions} locked={exportLocked || exportBusy} />
             </> : <div className="dpl-row">
               <span className="dpl-row-label">写入图片</span>
               <span className="dpl-row-state">{artifacts.images?.applied ? "已应用" : imageWorkflow.valid ? "待应用" : "无译图"}</span>
@@ -1062,11 +1063,46 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     mosaic: { enabled: selfMosaic, count: mosaicHandle.current?.selectedIds().length ?? 0 },
     progress: deploymentRunning ? { state: "active", percent: null, detail: phaseStatus, label: phaseLabel } : null,
   };
+  const workspaceViews = [{id:"1",label:"扫描资源"},{id:"2.1",label:"文本翻译"},...(imageProject?[{id:"2.2",label:"图片翻译"}]:[]),...(selfMosaic?[{id:"2.3",label:"图片去码"}]:[]),{id:"3",label:"生成与应用"}];
+  useFormalProject(active ? game.path + ":text" : undefined);
+  useFormalWorkflowTargets(game.path, () => {
+    const canScan = !testing && !busy && (needsLooseLocres || canUseTextResources);
+    const canExecute = !testing && !canvas.locked && !validation.issues.length;
+    const deployState = deploymentRunning ? "running" : deploymentUnfinished
+      ? deployment?.state === "error" ? "failed" : "paused" : applied ? "done" : "ready";
+    const phase = (id: keyof typeof deploymentLabels, target: string, allowed: boolean, action: () => unknown,
+      metric: Parameters<typeof deploymentMetricScope>[1]) => {
+      const state = deployment?.phase === id ? formalTaskState(deployment.state) : "ready";
+      return { id: target, label: deploymentLabels[id], state, taskId: canvas.metrics?.[metric]?.taskId,
+        performanceScope: deploymentMetricScope(game.path, metric),
+        start: allowed && state !== "running" ? action : undefined,
+        pause: state === "running" && deployment?.mode === "manual" ? stopDeployment : undefined };
+    };
+    return [...formalViews(workspaceViews.map(view => ({ ...view, onSelect: () => selectWorkflow(view.id) }))),
+      { id: "deployment.workflow", label: "生成与应用流程", state: deployState,
+        performanceScope: deploymentMetricScope(game.path, "apply"), progress: run ? { completed: run.completed, total: run.total } : undefined,
+        start: canExecute && !deploymentUnfinished ? runAutomatic : undefined,
+        resume: canExecute && deploymentUnfinished ? runAutomatic : undefined, pause: deploymentRunning ? stopDeployment : undefined },
+      ...(canUseTextResources ? [
+        phase("generateText", "deployment.generate.text", !testing && !busy && canGenerate, generateTextPatch, "generate"),
+        phase("applyText", "deployment.apply.text", canWritePatch && canApplyText, applyTextPatch, "apply"),
+      ] : []),
+      ...(imageProject ? [phase("generateImages", "deployment.generate.image", !testing && !busy && imageWorkflow.loaded, generateImages, "generateImages")] : []),
+      ...(imageProject && !imageExport ? [phase("applyImages", "deployment.apply.image", canWritePatch && !!imageWorkflow.valid, applyImages, "applyImages")] : []),
+      ...(selfMosaic && !imageExport ? [
+        phase("generateMosaic", "deployment.generate.mosaic", !testing && !busy && imageWorkflow.loaded, generateMosaic, "generateMosaic"),
+        phase("applyMosaic", "deployment.apply.mosaic", canWritePatch && !!artifacts.mosaic?.ids.length && !artifacts.mosaic.stale, applyMosaic, "applyMosaic"),
+      ] : []),
+      { id: "scan", label: "扫描资源", state: formalTaskState(scanProgress?.state),
+        taskId: scanProgress?.measurement?.taskId, performanceScope: deploymentMetricScope(game.path, "scan"),
+        progress: scanProgress ? { completed: scanProgress.completed, total: scanProgress.total ?? undefined } : undefined,
+        start: canScan ? () => start("extract") : undefined, pause: scanning ? stopScan : undefined }];
+  });
   const workflowSteps=<GameWorkflowSteps idPrefix="embed-step" panelId="embed-step-panel"
     edges={deploymentPage ? validation.effectiveEdges.map(({ from, to }) => ({ from: stageIds[from], to: stageIds[to] })) : undefined}
     skipped={plan.disabled.map(id => stageIds[id])}
     enabled={deploymentPage ? validation.enabledSteps.map(id => stageIds[id]) : undefined}
-    disconnected={deploymentPage ? validation.disconnected.map(id => stageIds[id]) : undefined} steps={[{id:"1",label:"扫描资源"},{id:"2.1",label:"文本翻译"},...(imageProject?[{id:"2.2",label:"图片翻译"}]:[]),...(selfMosaic?[{id:"2.3",label:"图片去码"}]:[]),{id:"3",label:"生成与应用"}].map(item=>{
+    disconnected={deploymentPage ? validation.disconnected.map(id => stageIds[id]) : undefined} steps={workspaceViews.map(item=>{
     const selected=item.id===activeWorkflowId;
     const operationStep=(pending ? pendingAction : status.action)==="extract"?"1":"3";
     const imageStep=imageWorkflow.stage==="restore"?"3":"2.2";

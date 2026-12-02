@@ -1,3 +1,4 @@
+import { formalViews, useFormalProject, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
 import { configurationSignature } from "../configurationSignature";
 import { hasMosaicDrafts, mosaicDraftsOf, saveMosaicDrafts, useHasMosaicDrafts } from "./game-mosaic/mosaicDrafts";
 import { GameTextParameters } from "./GameTextParameters";
@@ -1711,10 +1712,12 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     if (activeStep === 2 && imagePart && tab.id !== "2.2" && imageLeaveGuard.current) imageLeaveGuard.current(change);
     else change();
   };
+  const startResourceScan = () => preparingRescan ? startWorkflow(1, 1, false, false, true)
+    : scanStarted ? restartStage(1) : startWorkflow(1, 1);
   const cardActions = <>
       {activeStep !== 2 && !(activeStep === 3 && busy) && taskAction}
       {activeStep === 1 && !busy && !restoring && <button className="unity-btn unity-btn-primary" disabled={testing || !root || !output} title={testTitle}
-        onClick={() => void (preparingRescan ? startWorkflow(1, 1, false, false, true) : scanStarted ? restartStage(1) : startWorkflow(1, 1))}>
+        onClick={() => void startResourceScan()}>
         {!preparingRescan && scanStarted ? "重新扫描资源" : "开始扫描"}
       </button>}
       {activeStep === 1 && project && !busy && !restoring && !saving && <button type="button" className="unity-btn unity-btn-warning" onClick={() => void clearResourceScan()}>清理扫描</button>}
@@ -2119,6 +2122,19 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         const selectedTab = !mosaicPage && activeStep === step && (step !== 2 || imagePart === tab.imageOnly);
         const title = state === "outdated" || state === "optional-update" ? `${label} · ${scanUpdate.label}` : undefined;
         return {id,label,title,state,selected:selectedTab,running:runningHere || id === "2.1" && textScreening,paused:step===2?!subReady&&partProgress?.state==="stopped":state!=="complete"&&generation?.step===step&&generation.state==="stopped",onSelect:()=>selectWorkflowStage(tab)};
+  });
+  useFormalProject(active && game && root ? promptState.scope : undefined);
+  useFormalWorkflowTargets(game && root ? root : undefined, () => {
+    const current = checkpoint?.step === 1 ? checkpoint.progress : undefined;
+    const scanning = current?.state === "running" && !!workflowBusy && !restoring;
+    const canStart = !testing && !!output && !busy && !restoring && !saving && !importPreview && !applyingTestConfiguration;
+    return [...formalViews(UNITY_STAGE_TABS.map(tab => ({ ...tab, onSelect: () => selectWorkflowStage(tab) }))), { id: "scan", label: "扫描资源",
+      state: scanning ? "running" : pausedScan ? current?.state === "error" ? "failed" : "paused" : scanReady ? "done" : "ready",
+      performanceScope: deploymentMetricScope(root, "scan"),
+      taskId: stepPerformance(deploymentMetricScope(root, "scan"), "scan").taskId,
+      progress: current ? { completed: current.completed ?? undefined, total: current.total ?? undefined } : undefined,
+      start: canStart && !pausedScan ? startResourceScan : undefined, resume: canStart && pausedScan ? resumeTask : undefined,
+      pause: scanning ? stop : undefined }];
   });
   const scanConfiguration = !mosaicPage && activeStep === 1 ? (
           <div className="unity-scan-settings-body">

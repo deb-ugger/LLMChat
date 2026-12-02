@@ -1,3 +1,4 @@
+import { formalTaskState, useFormalWorkflowTargets } from "../../benchmark/formalWorkflowTargets";
 import { MosaicJasnaConfiguration } from "./MosaicJasnaConfiguration";
 import { MosaicScreeningFields } from "./MosaicScreeningFields";
 import { useRef, type CSSProperties, type ReactNode } from "react";
@@ -96,6 +97,25 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
     : hasGroupAction ? "按图片组重绘已勾选图片，规则见下方「重绘规则」" : "重绘当前画风组内已勾选的图片";
   const stage = { screen, refine, redraw };
   const order = ["screen", "refine", "redraw"] as const;
+  useFormalWorkflowTargets(configurationKey, () => {
+    const run = {
+      screen: screen.targetCount ? () => screen.start() : undefined,
+      refine: refine.targetCount ? () => refine.start(!refine.pendingCount) : undefined,
+      redraw: !redraw.batchReason ? redraw.start : undefined,
+    };
+    const titles = { screen: "筛选打码图片", refine: "复筛打码图片", redraw: "重绘打码区域" };
+    return order.map(id => {
+      const outcome = stage[id].status;
+      const state = formalTaskState(outcome?.state);
+      const resumable = state === "paused" || state === "failed";
+      const activate = !actionsDisabled && !testing && state !== "running" ? run[id] : undefined;
+      return { id: "mosaic." + id, label: titles[id], state, taskId: measurements[id].formalMeasurement.taskId,
+        performanceScope: configurationKey + ":mosaic:" + id,
+        progress: outcome ? { completed: outcome.completed, total: outcome.total } : undefined,
+        pause: state === "running" && !aborting ? () => onStop(id) : undefined,
+        start: resumable ? undefined : activate, resume: resumable ? activate : undefined };
+    });
+  });
   const defaultStep = order.find(id => stage[id].status?.state === "running") ??
     order.find(id => benchmarkProgress?.state === "running" && benchmarkProgress.step === benchmarkSteps[id]) ??
     order.find(id => stage[id].status?.state !== "done" && stage[id].status?.state !== "skipped" &&

@@ -9,6 +9,7 @@ import { openGameAuxWindow } from "../gameAuxWindows";
 import { GameFlowCard, useGameFlowExpansion, type GameFlowActivity } from "./GameFlowCard";
 import type { BenchmarkParameter } from "../benchmark/benchmarkParameters";
 import { benchmarkBlockingReason, isBenchmarkRunning, resumeBenchmarkJob, useBenchmarkProgress, useBenchmarkRunning, usePausedBenchmarkProgress, type BenchmarkState, type BenchmarkTarget } from "../benchmark/benchmarkRunner";
+import { formalTaskState, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
 
 export type GameFlowStep = {
   id: string;
@@ -387,12 +388,13 @@ export function StepRunningMetrics({ measured = emptyPerformance, models = [], p
 
 export type GameStepConfigurationCommit = (step: string) => Promise<boolean>;
 
-export function GameFlowSequence({ configurationCommit, steps, configured, onConfigure, onRun, actions, activity, children, onSaveConfiguration, configurationScope, configuration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions }: {
+export function GameFlowSequence({ configurationCommit, steps, configured, onConfigure, onRun, actions, activity, children, onSaveConfiguration, configurationScope, configuration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope }: {
   configurationCommit?: RefObject<GameStepConfigurationCommit | null>;
   steps: GameFlowStep[];
   configured: string | null;
   onConfigure: (step: string | null) => void;
   onRun?: () => void;
+  formalScope?: string;
   testConfigurations?: GameTestConfigurationAccess;
   testConfigurationDisabled?: boolean;
   configurationRevision?: number;
@@ -414,9 +416,15 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   const pausedBenchmark = usePausedBenchmarkProgress(scope, imageFlow ? imageBenchmarkTargets : textBenchmarkTargets);
   const testing = useBenchmarkRunning();
   const testTitle = testing ? benchmarkBlockingReason : undefined;
-  const runConfigured = (action?: () => void, step?: string) => {
-    if (isBenchmarkRunning()) return;
-    void withConfiguration(() => { if (!isBenchmarkRunning()) action?.(); }, step);
+  const runConfigured = async (action?: () => void, step?: string) => {
+    if (isBenchmarkRunning()) return false;
+    let dispatched = false;
+    await withConfiguration(() => {
+      if (!action || isBenchmarkRunning()) return;
+      action();
+      dispatched = true;
+    }, step);
+    return dispatched;
   };
   const benchmarkRunning = !!benchmark && (benchmark.step === "screen" || benchmark.step === "translate") !== imageFlow;
   const [, refreshPerformance] = useState(0);
@@ -427,6 +435,29 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
     return () => { window.removeEventListener("llmchat-game-performance", refresh); window.clearInterval(timer); };
   }, [performanceScope, activity?.state]);
   const [savingConfiguration, setSavingConfiguration] = useState(false);
+  useFormalWorkflowTargets(formalScope ?? (configurationScope && scope.endsWith(":unity") ? configurationScope : undefined), () => {
+    const group = imageFlow ? "images" : "text";
+    const formals = steps.map(step => {
+      const live = activity?.step === step.id ? activity : undefined;
+      const state = formalTaskState(live?.state === "running" || live?.state === "stopped" || live?.state === "error" ? live.state : step.state);
+      const measurement = stepPerformance(performanceScope, step.id);
+      const run = step.run && !step.runDisabled && !savingConfiguration && state !== "running"
+        ? () => runConfigured(step.run, step.id) : undefined;
+      return { id: group + "." + step.id, label: step.title, state, taskId: measurement.taskId,
+        performanceScope, progress: live?.progress ? { completed: live.progress.current ?? live.progress.completed,
+          total: live.progress.total, percent: live.progress.percent ?? undefined } : undefined,
+        start: state === "paused" || state === "failed" ? undefined : run,
+        resume: state === "paused" || state === "failed" ? run : undefined,
+        pause: state === "running" && !step.stopDisabled ? step.stop : undefined };
+    });
+    const current = formals.find(target => target.state === "running") ??
+      formals.find(target => target.state === "paused" || target.state === "failed");
+    const workflowState = current?.state ?? (formals.every(target => target.state === "done") ? "done" : "ready");
+    const run = onRun && !savingConfiguration && workflowState !== "running" ? () => runConfigured(onRun) : undefined;
+    return [...formals, { ...current, id: group + ".workflow", label: imageFlow ? "图片翻译流程" : "文本翻译流程",
+      state: workflowState, performanceScope, start: workflowState === "paused" || workflowState === "failed" ? undefined : run,
+      resume: workflowState === "paused" || workflowState === "failed" ? run : undefined }];
+  });
   const pendingSave = useRef<Promise<boolean> | null>(null);
   const [configurationError, setConfigurationError] = useState("");
   const [concurrencyDrafts, setConcurrencyDrafts] = useState<Record<string, ConcurrencyEdit[]>>({});

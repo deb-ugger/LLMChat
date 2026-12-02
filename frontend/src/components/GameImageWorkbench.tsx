@@ -1020,7 +1020,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     : configured === "recognize" ? recognizeSettings : configured === "render" ? renderSettings : null;
   const operationContent=<>
 
-    <div className="unity-step-panel game-image-configuration"><GamePromptContext.Provider value={promptState}><GameFlowSequence runningParameters={[
+    <div className="unity-step-panel game-image-configuration"><GamePromptContext.Provider value={promptState}><GameFlowSequence formalScope={project ? gamePath : undefined} runningParameters={[
       { scope: "config", label: "原文语言", value: UNITY_LANGUAGES.find(language => language.value === source)?.label ?? "自动检测" },
       { scope: "config", label: "目标语言", value: UNITY_LANGUAGES.find(language => language.value === target)?.label ?? target },
       { scope: "config", label: "仅翻译原语言", value: onlySourceLanguage ? "开启" : "关闭" },
