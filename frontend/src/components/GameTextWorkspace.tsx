@@ -501,8 +501,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       clearGamePerformance(promptState.scope + ":text", ["translate"]);
       setScreened(screened || forTranslation); setProgress(null); setState(screened || forTranslation ? "screened" : "idle");
       if (!screened && !forTranslation) setScreenStarted(false);
-      report(forTranslation ? "所选译文已清除，点击开始翻译继续" : "所选译文已清除，点击开始筛选继续");
-    } catch (error) { setState("error"); report(String(error), "error"); }
+      report(forTranslation ? "所选译文已清除" : "所选译文已清除，点击开始筛选继续");
+      return true;
+    } catch (error) { setState("error"); report(String(error), "error"); return false; }
     finally { setSaving(false); }
   };
   const run = async (automatic = false, failedOnly = false, entryId?: string) => {
@@ -748,6 +749,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     };
     work.current = task(); return await work.current;
   };
+  const retranslate = async () => {
+    if (!current.current?.entries.some(entry => entry.selected)) return;
+    if (await resetTranslation(true)) await run(true);
+  };
   const importFile = async (file: GameImportSource, mode = importMode) => {
     const importing = current.current;
     if (!importing) return;
@@ -974,10 +979,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         {role:"names",id:options.nameModel || options.model}, {role:"text",id:options.model}, {role:"dialogue",id:options.dialogueModel || options.model},
       ], summary: options.kind === "engine" ? "翻译引擎" : options.model.split("/").pop(),
         state: textReady ? "done" : screenComplete ? "current" : "waiting",
-        run: screenComplete && (!textReady || configurationChanges.translate !== undefined) ? () => void run() : undefined,
+        run: screenComplete ? textReady ? () => void retranslate() : () => void run() : undefined,
         stop: running ? () => controller.current?.abort() : undefined,
-        runLabel: state === "stopped" || state === "error" ? "继续" : configurationChanges.translate !== undefined ? "重新运行" : pendingQuality && stats.coverageCompleted === selected.length ? "复核" : "开始",
-        runDisabled: !running && (busy || options.kind !== "engine" && !models.includes(options.model)),
+        runLabel: textReady ? "重新翻译" : state === "stopped" || state === "error" ? "继续" : configurationChanges.translate !== undefined ? "重新运行" : pendingQuality && stats.coverageCompleted === selected.length ? "复核" : "开始",
+        runDisabled: !running && (busy || !selected.length || options.kind !== "engine" && !models.includes(options.model)),
         clear: !busy && textCleanupAvailable ? () => void resetTranslation(true) : undefined },
     ]}><div className="unity-translation-settings game-flow-parameter-layout">
     {configured === "screen" && <GameTextParameters step="screen"
