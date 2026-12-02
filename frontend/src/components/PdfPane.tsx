@@ -3235,8 +3235,8 @@ export function PdfPane({
                   <button
                     key={id}
                     type="button"
-                    role="menuitem"
-                    className={fitMode === id ? "is-checked" : undefined}
+                    role="menuitemradio"
+                    aria-checked={fitMode === id}
                     onClick={() => {
                       applyFitMode(id);
                       closeImgMenu();

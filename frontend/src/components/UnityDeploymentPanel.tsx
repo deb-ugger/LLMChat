@@ -692,7 +692,7 @@ export function DeploymentCanvas({ model, actions, percent, running, onFocusStep
       aria-label={menuStep ? deploymentStepLabels[menuStep] : "依赖连线"}>
       {menu.kind === "edge" ? <>
         <strong>{deploymentStepLabels[menu.edge.from]} → {deploymentStepLabels[menu.edge.to]}</strong>
-        <button type="button" role="menuitem" disabled={locked} onClick={() => deleteEdge(menu.edge)}>删除连线</button>
+        <button type="button" role="menuitem" data-danger disabled={locked} onClick={() => deleteEdge(menu.edge)}>删除连线</button>
       </> : <>
         <strong>{deploymentStepLabels[menu.step]}</strong>
         <button type="button" role="menuitem" disabled={!onFocusStep || !!run} onClick={() => jump(menu.step)}>跳转到该步骤</button>

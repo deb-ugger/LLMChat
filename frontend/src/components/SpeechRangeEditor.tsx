@@ -186,6 +186,6 @@ export function SpeechRangeEditor({ duration, ranges = [], disabled, onChange }:
           }} /></label>)}
         {!disabled && <button type="button" aria-label={`删除片段 ${index + 1}`} onClick={event => { event.stopPropagation(); remove(index); }}>×</button>}
       </div>)}</div>
-      {menu && !disabled && <ContextMenu className="speech-range-menu"  style={{ left: menu.x, top: menu.y }}><button type="button" role="menuitem" autoFocus onClick={() => { remove(menu.index); bar.current?.focus(); }}>删除片段 <span>Delete</span></button></ContextMenu>}
+      {menu && !disabled && <ContextMenu className="speech-range-menu"  style={{ left: menu.x, top: menu.y }}><button type="button" role="menuitem" data-danger autoFocus onClick={() => { remove(menu.index); bar.current?.focus(); }}>删除片段 <span>Delete</span></button></ContextMenu>}
   </section>;
 }

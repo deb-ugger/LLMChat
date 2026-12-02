@@ -256,16 +256,9 @@
   display: grid;
   min-width: min(192px, 100%);
   padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--flow-ink) 32%, var(--border));
-  border-radius: 12px;
-  background: var(--flow-card);
-  box-shadow: var(--shadow-md);
   cursor: default;
 }
 .dpl-menu strong { padding: 3px 8px; color: var(--text-muted); font-size: var(--fs-caption); }
-.dpl .dpl-menu button { min-height: 29px; padding: 3px 8px; text-align: left; border: 0; border-radius: 5px; color: var(--text); background: transparent; }
-.dpl .dpl-menu button:hover:not(:disabled), .dpl .dpl-menu button:focus-visible { background: var(--bg-hover); }
-.dpl .dpl-menu button:first-of-type { color: var(--flow-ink); }
 
 
 .dpl-run {

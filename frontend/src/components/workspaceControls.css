@@ -1,4 +1,7 @@
 .app-context-menu.app-context-menu {
+  --context-menu-hover: color-mix(in srgb, var(--accent) 9%, var(--bg-panel));
+  --context-menu-selected: color-mix(in srgb, var(--accent) 16%, var(--bg-panel));
+  --context-menu-active: color-mix(in srgb, var(--accent) 22%, var(--bg-panel));
   position: fixed;
   box-sizing: border-box;
   min-inline-size: min(144px, calc(100vw - 16px));
@@ -7,7 +10,7 @@
   overflow: auto;
   margin: 0;
   padding: 4px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid color-mix(in srgb, var(--text) 52%, var(--bg-panel));
   border-radius: var(--radius-md);
   background: var(--bg-panel);
   color: var(--text);
@@ -28,15 +31,33 @@
   white-space: normal;
   overflow-wrap: anywhere;
   font: inherit;
+  transition: none;
 }
-.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(.danger, [data-danger]) { color: var(--danger); }
-.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
-  background: var(--bg-hover);
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(.danger, [data-danger]) {
+  color: color-mix(in srgb, var(--danger) 84%, var(--text));
+}
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):not(:disabled, [aria-disabled="true"]) {
   cursor: pointer;
 }
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
+  background: var(--context-menu-hover);
+}
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]):not(:disabled, [aria-disabled="true"]) {
+  border-inline-start-color: var(--accent);
+  background: var(--context-menu-selected);
+  font-weight: 600;
+}
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is([aria-checked="true"], [aria-selected="true"], [aria-pressed="true"]):is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
+  background: var(--context-menu-active);
+}
+.app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):is(:disabled, [aria-disabled="true"]) {
+  color: var(--text-muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
 .app-context-menu.app-context-menu > :is(button, [role^="menuitem"]):focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .image-list-toolbar.image-list-toolbar {
