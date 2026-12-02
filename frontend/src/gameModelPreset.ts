@@ -2,18 +2,16 @@ import { defaultMosaicSettings } from "./gameMosaic";
 import { jasnaMaskOptions } from "./jasna";
 import { api, type OcrMode, type TranslateProvider } from "./api";
 import { loadLocalModelProfiles, saveLocalModelProfiles } from "./modelPresets";
-import { gameDefaultTextModel, modelConcurrency, saveModelConcurrency } from "./gameModelPerformance";
+import { modelConcurrency, saveModelConcurrency } from "./gameModelPerformance";
+import { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameDefaultOcrModel, gameDefaultTextModel,
+  gameJapaneseTextDefaults, gameTranslationDefaultConcurrency, gameVisionDefaultConcurrency } from "./gameModelDefaults";
 import { gameJapanesePromptId, type GamePromptScene, type GamePromptSelection } from "./gamePrompts";
 import type { GameTextOptions } from "./gameTextProject";
 import { loadUnityEngines, normalizeUnityEngines, UNITY_ENGINE_CHOICES_KEY, type UnityEngineChoice } from "./unityEnginePool";
 import type { UnityLineMode } from "./unityLineLayout";
 import { GAME_IMAGE_SCREENING_LANES } from "./gameImageScreening";
 
-const testModels = {
-  hy: gameDefaultTextModel,
-  qwen: { id: "qwen3.5:latest", pattern: /^qwen3\.5(?::(?:latest|9b(?:-q4_k_m)?))?$/i },
-  vision: { id: "qwen3-vl:8b-instruct", pattern: /^qwen3-vl:8b-instruct$/i },
-} as const;
+const defaultReviewModel = "qwen3.5:latest";
 const imageLayoutModel = "qwen3.5:4b";
 
 export type GameTestRole = { model?: string; prompt: string; concurrency: number };
@@ -143,24 +141,27 @@ export async function prepareGameTestModels(value: GameTestConfiguration, availa
   if (missing.some(model => !loadLocalModelProfiles()[model]?.apiUrl)) throw new Error("Ollama 模型配置保存失败");
 }
 
-export function recommendedGameModels() {
-  const models = Object.entries(loadLocalModelProfiles()).filter(([, profile]) => profile.apiUrl?.trim()).map(([model]) => model);
-  const text = models.find(model => testModels.hy.pattern.test(model));
-  const review = models.find(model => testModels.qwen.pattern.test(model));
-  const vision = models.find(model => testModels.vision.pattern.test(model));
-  return { text, dialogue: text, names: text, review, vision };
+export function recommendedGameModels(available: readonly string[] = []) {
+  const configured = Object.entries(loadLocalModelProfiles()).filter(([, profile]) => profile.apiUrl?.trim()).map(([model]) => model);
+  const models = [...configured, ...available];
+  const text = defaultGameImageTranslation(models);
+  const review = defaultGameImageReview(models);
+  const vision = defaultGameImageVision(models);
+  return { text, dialogue: text, names: review, review, vision };
 }
 
-export function defaultGameTestConfiguration(current: GameTestConfiguration): GameTestConfiguration {
+export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[]): GameTestConfiguration {
   const value = structuredClone(current);
-  const profiles = loadLocalModelProfiles();
-  const configured = Object.keys(profiles).filter(model => profiles[model].apiUrl?.trim());
-  const modelId = (spec: typeof testModels[keyof typeof testModels]) => configured.find(model => spec.pattern.test(model)) || spec.id;
-  const normal = modelId(testModels.hy);
+  const models = recommendedGameModels(available);
+  const normal = models.text ?? gameDefaultTextModel.id;
+  const review = models.review ?? defaultReviewModel;
+  const vision = models.vision ?? gameDefaultOcrModel.id;
+  const translationConcurrency = gameTranslationDefaultConcurrency(normal);
   const setRole = (roles: GameTestRoles, scene: GamePromptScene, model?: string, concurrency = 1) => {
     roles[scene] = { model, concurrency, prompt: "builtin:" + scene };
   };
   const text = value.text;
+  Object.assign(text.options, gameJapaneseTextDefaults(text.options.source, text.options.target, value.detectedSource));
   text.options.kind = "llm";
   text.options.includeContext = true;
   text.options.semanticReview = true;
@@ -171,9 +172,9 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration): Ga
   delete text.options.lineModel;
   setRole(text.roles, "textScreen"); setRole(text.roles, "line");
   for (const scene of ["text", "dialogue"] as const)
-    setRole(text.roles, scene, normal, gameDefaultTextModel.concurrency);
-  setRole(text.roles, "names", modelId(testModels.qwen));
-  setRole(text.roles, "textReview", modelId(testModels.qwen));
+    setRole(text.roles, scene, normal, translationConcurrency);
+  setRole(text.roles, "names", review);
+  setRole(text.roles, "textReview", review);
   const images = value.images;
   if (!images) return value;
   images.options.mosaic = { ...structuredClone(defaultMosaicSettings), ...images.options.mosaic,
@@ -184,24 +185,26 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration): Ga
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";
-  images.options.concurrency = GAME_IMAGE_SCREENING_LANES;
-  if (hasScreeningStep) images.options.strategy = "full";
-  if (hasScreeningStep && !images.options.refine) images.options.refine = { method: "local", mode: "precise", concurrency: 2, confidence: 50 };
-  else if (images.options.refine) Object.assign(images.options.refine, { method: "local", mode: "precise", concurrency: 2 });
+  images.options.concurrency = hasScreeningStep ? 2 : GAME_IMAGE_SCREENING_LANES;
+  if (hasScreeningStep) {
+    images.options.strategy = "full";
+    images.options.confidence = 50;
+  }
+  if (hasScreeningStep || images.options.refine) images.options.refine = { method: "local", mode: "precise", concurrency: 2, confidence: 50 };
   if (images.options.translation) Object.assign(images.options.translation, { kind: "llm", provider: "llm" });
   setRole(images.roles, "screen"); setRole(images.roles, "refine");
-  setRole(images.roles, "layout", modelId(testModels.qwen));
-  setRole(images.roles, "recognize", hasScreeningStep ? modelId(testModels.vision) : undefined, 1);
-  setRole(images.roles, "image", normal, gameDefaultTextModel.concurrency);
-  setRole(images.roles, "review", modelId(testModels.qwen));
+  setRole(images.roles, "layout", review);
+  setRole(images.roles, "recognize", hasScreeningStep ? vision : undefined, hasScreeningStep ? gameVisionDefaultConcurrency(vision) : 1);
+  setRole(images.roles, "image", normal, translationConcurrency);
+  setRole(images.roles, "review", review);
   return value;
 }
 
-export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false): GameTestConfiguration {
-  const value = defaultGameTestConfiguration(current);
-  const language = { source: "ja", target: "zh-CN", onlySourceLanguage: true, skipTargetLanguage: true };
-  Object.assign(value.text.options, language);
-  if (value.images?.options.translation) Object.assign(value.images.options.translation, language);
+export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false, available?: readonly string[]): GameTestConfiguration {
+  const value = defaultGameTestConfiguration(current, available);
+  const language = { source: "ja", target: "zh-CN" };
+  Object.assign(value.text.options, language, gameJapaneseTextDefaults(language.source, language.target));
+  if (value.images?.options.translation) Object.assign(value.images.options.translation, language, { onlySourceLanguage: true, skipTargetLanguage: true });
   if (value.images?.options.strategy) value.images.options.mode = "manga";
   value.detectedSource = "ja";
   for (const part of [value.text, value.images]) if (part) {
@@ -314,11 +317,11 @@ export function refreshSavedGameTestConfigurations() {
   localStorage.setItem(revision, String(refreshed));
 }
 
-export function builtinGameTestConfigurations(current: GameTestConfiguration): SavedGameTestConfiguration[] {
-  const value = defaultGameTestConfiguration(current);
+export function builtinGameTestConfigurations(current: GameTestConfiguration, available?: readonly string[]): SavedGameTestConfiguration[] {
+  const value = defaultGameTestConfiguration(current, available);
   return [
     { id: DEFAULT_GAME_TEST_CONFIGURATION_ID, name: "默认配置", value },
-    { id: JAPANESE_GAME_TEST_CONFIGURATION_ID, name: "日语配置", value: japaneseGameTestConfiguration(current) },
-    { id: JAPANESE_R18_GAME_TEST_CONFIGURATION_ID, name: "日语 R18 配置", value: japaneseGameTestConfiguration(current, true) },
+    { id: JAPANESE_GAME_TEST_CONFIGURATION_ID, name: "日语配置", value: japaneseGameTestConfiguration(current, false, available) },
+    { id: JAPANESE_R18_GAME_TEST_CONFIGURATION_ID, name: "日语 R18 配置", value: japaneseGameTestConfiguration(current, true, available) },
   ];
 }

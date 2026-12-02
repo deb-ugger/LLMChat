@@ -11,11 +11,14 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export {gameDefaultTextModel} from './gameModelPerformance'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, gameDefaultTextModel, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { presets, prompts, screening, defaults, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
+assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
+assert.deepEqual(gameDefaultOcrModel, { id: "qwen3-vl:4b-instruct", concurrency: 2 });
 const current = {
   text: { options: { source: "en", target: "en", kind: "engine", joinLines: true, wrapMode: "join", lineMode: "model", onlySourceLanguage: false, skipTargetLanguage: false, engines: [] }, roles: {} },
   images: { options: { mode: "english", concurrency: 1, strategy: "full", translation: { source: "en", target: "en", kind: "engine", provider: "bing", engines: [] } }, roles: {} },
@@ -33,15 +36,43 @@ for (const preset of all) {
   assert.equal(preset.value.images.roles.layout.model, "qwen3.5:latest");
   assert.equal(preset.value.images.roles.layout.concurrency, 1);
   assert.equal(preset.value.images.options.strategy,"full");
+  assert.equal(preset.value.images.options.concurrency, 2);
+  assert.equal(preset.value.images.options.confidence, 50);
+  assert.deepEqual(preset.value.images.options.refine, { method: "local", mode: "precise", concurrency: 2, confidence: 50 });
   assert.equal(preset.value.images.options.mosaic.scope,"all");
   assert.equal(preset.value.images.options.mosaic.screening.localZoom,true);
   assert.equal(preset.value.images.options.mosaic.refine,true);
-  assert.equal(preset.value.images.roles.recognize.model,"qwen3-vl:8b-instruct");
-  assert.equal(preset.value.images.roles.recognize.concurrency,1);
+  assert.equal(preset.value.images.roles.recognize.model,gameDefaultOcrModel.id);
+  assert.equal(preset.value.images.roles.recognize.concurrency,gameDefaultOcrModel.concurrency);
   assert.equal(preset.value.images.roles.image.model,gameDefaultTextModel.id);
   assert.equal(preset.value.images.roles.review.model,"qwen3.5:latest");
   assert.equal(preset.value.text.roles.textReview.model,"qwen3.5:latest");
 }
+const q8 = "hf.co/tencent/Hy-MT2-7B-GGUF:Q8_0";
+const ocr8b = "qwen3-vl:8b-instruct";
+const fallback = presets.builtinGameTestConfigurations(current, [q8, ocr8b])[0].value;
+assert.equal(fallback.text.roles.text.model, q8);
+assert.equal(fallback.images.roles.image.model, q8);
+assert.equal(fallback.images.roles.recognize.model, ocr8b);
+const customEndpoint = { apiUrl: "http://127.0.0.1:17814/v1/chat/completions", apiKey: "fixture", runtime: "llama.cpp" };
+const q4Alias = "Hy-MT2-7B-Q4_K_M.gguf";
+saveLocalModelProfiles({ [q8]: customEndpoint, [q4Alias]: customEndpoint, [ocr8b]: customEndpoint, [gameDefaultOcrModel.id]: customEndpoint });
+assert.equal(presets.recommendedGameModels().text, q4Alias);
+assert.equal(presets.recommendedGameModels().vision, gameDefaultOcrModel.id);
+await presets.prepareGameTestModels(presets.builtinGameTestConfigurations(current)[0].value, ["qwen3.5:latest"], "text");
+assert.equal(presets.defaultGameTestConfiguration(current).text.roles.text.concurrency, 2);
+assert.deepEqual(loadLocalModelProfiles()[q4Alias], customEndpoint);
+assert.deepEqual(loadLocalModelProfiles()[q8], customEndpoint);
+saveLocalModelProfiles({});
+const japaneseDefault = presets.defaultGameTestConfiguration({
+  ...current, detectedSource: "ja", text: { ...current.text, options: { ...current.text.options, source: "auto", target: "zh-CN", onlySourceLanguage: true, skipTargetLanguage: true } },
+});
+assert.equal(japaneseDefault.text.options.source, "ja");
+assert.equal(japaneseDefault.text.options.onlySourceLanguage, false);
+assert.equal(japaneseDefault.text.options.skipTargetLanguage, false);
+assert.equal(japaneseDefault.text.roles.text.prompt, "builtin:text");
+assert.equal(japaneseDefault.images.options.translation.source, "en");
+assert.equal(defaults.gameJapaneseTextDefaults("auto", "zh-CN", "zh"), undefined);
 assert.equal(JSON.stringify(current), original);
 const textScenes = ["textScreen", "text", "dialogue", "names", "textReview", "line"];
 const imageScenes = ["screen", "refine", "recognize", "image", "review", "layout"];
@@ -50,9 +81,9 @@ assert.equal(new Set(catalog.map(row => row.id)).size, catalog.length);
 for (const r18 of [false, true]) {
   const id = r18 ? presets.JAPANESE_R18_GAME_TEST_CONFIGURATION_ID : presets.JAPANESE_GAME_TEST_CONFIGURATION_ID;
   const value = all.find(row => row.id === id).value;
-  for (const options of [value.text.options, value.images.options.translation]) {
+  for (const [options, filter] of [[value.text.options, false], [value.images.options.translation, true]]) {
     assert.equal(options.source, "ja"); assert.equal(options.target, "zh-CN");
-    assert.equal(options.onlySourceLanguage, true); assert.equal(options.skipTargetLanguage, true);
+    assert.equal(options.onlySourceLanguage, filter); assert.equal(options.skipTargetLanguage, filter);
   }
   assert.equal(value.detectedSource, "ja");
   assert.equal(value.images.options.mode, "manga");
@@ -61,7 +92,7 @@ for (const r18 of [false, true]) {
   assert.equal(value.text.roles.dialogue.concurrency, gameDefaultTextModel.concurrency);
   assert.equal(value.text.roles.names.concurrency, 1);
   assert.equal(value.images.roles.image.concurrency, gameDefaultTextModel.concurrency);
-  assert.equal(value.images.roles.recognize.concurrency, 1);
+  assert.equal(value.images.roles.recognize.concurrency, 2);
   for (const [part, scenes] of [[value.text, textScenes], [value.images, imageScenes]]) {
     for (const scene of scenes) {
       const role = part.roles[scene]; assert.ok(role, `missing ${scene}`);
@@ -189,7 +220,7 @@ console.log("PASS mosaic-only model readiness excludes unrelated translators and
 
 for(const row of presets.builtinGameTestConfigurations({...current,images:{...current.images,options:{...current.images.options,redrawProfile:"turbo"}}}))
   assert.equal(row.value.images.options.redrawProfile,"2511");
-console.log("PASS all three built-ins share quality models, full filtering, local zoom, single-lane OCR and full image-edit workflow");
+console.log("PASS all three built-ins share quality models, full filtering, local zoom, two-lane OCR and full image-edit workflow");
 
 for (const row of presets.builtinGameTestConfigurations(current)) {
   assert.equal(row.value.images.options.mosaic.model, "jasna", row.name + " uses Jasna for mosaic repair");
@@ -250,6 +281,7 @@ try {
     assert.equal(url, llamaUrl);
     assert.equal(loadLocalModelProfiles()[future], undefined);
     calls.push("restart");
+    return true;
   });
   assert.deepEqual(calls, ["list", "restart", "list"]);
   assert.equal(refreshed.restarted, true);

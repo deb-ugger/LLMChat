@@ -67,11 +67,13 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   onApply: (row: SavedGameTestConfiguration, part?: GameTestConfigurationPart, parts?: GameTestConfigurationPart[]) => Promise<void>; onClose: () => void;
 }) {
   const [rows, setRows] = useState(() => readGameTestConfigurations(setup.scope));
-  const presets = useMemo(() => builtinGameTestConfigurations(setup.current), [setup.current]);
-  const [draft, setDraft] = useState(() => presets[0]);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
+  const models = useMemo(() => [...new Set([...setup.models, ...ollamaModels])].sort(), [setup.models, ollamaModels]);
+  const presets = useMemo(() => builtinGameTestConfigurations(setup.current, models), [setup.current, models]);
+  const [savedDraft, setDraft] = useState(() => presets[0]);
+  const draft = presets.find(preset => preset.id === savedDraft.id) ?? savedDraft;
   const [configurationSession, setConfigurationSession] = useState(0);
   const [part, setPart] = useState(setup.initialPart);
-  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState<{ row: SavedGameTestConfiguration; part?: GameTestConfigurationPart; plan: GameTestApplyPlan }>();
   const [applyError, setApplyError] = useState("");
@@ -79,7 +81,6 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   useEffect(() => { if (confirmation && !working) cancelApply.current?.focus(); }, [confirmation, working]);
   const prompts = useGamePromptCatalog();
   const value = draft?.value;
-  const models = [...new Set([...setup.models, ...ollamaModels])].sort();
   const localProfiles = loadLocalModelProfiles();
   const modelBadges = Object.fromEntries(models.map(model => [model, !localProfiles[model] && ollamaModels.includes(model)
     ? "Ollama" : modelProviderLabel(model, localProfiles[model])]));
@@ -201,7 +202,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
       </select></label>
       <button type="button" className="unity-btn" disabled={working} onClick={create}>新增配置单</button>
       <button type="button" className="unity-btn" disabled={working} onClick={() => void run(async () => { const installed = await listGameTestOllamaModels(); setOllamaModels(installed); showAppNotice(`已读取 ${installed.length} 个 Ollama 模型`); })}>读取 Ollama 模型</button>
-      {!builtIn && <button type="button" className="unity-btn" disabled={working} onClick={() => updateValue(defaultGameTestConfiguration(value))}>填入默认配置</button>}
+      {!builtIn && <button type="button" className="unity-btn" disabled={working} onClick={() => updateValue(defaultGameTestConfiguration(value, models))}>填入默认配置</button>}
       {!builtIn && <label>名称<input value={draft.name} disabled={working} maxLength={80} aria-invalid={duplicateName}
         onChange={event => setDraft({ ...draft, name: event.target.value })} />{duplicateName && <small role="alert">已存在同名配置单</small>}</label>}
     </div>
