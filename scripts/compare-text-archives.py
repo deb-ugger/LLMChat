@@ -186,7 +186,7 @@ def main():
         with args.blind_review.open("x", encoding="utf-8") as out:
             json.dump(sheet, out, ensure_ascii=False, indent=2)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({k: v for k, v in report.items() if k != "samples"}, ensure_ascii=False))
+    print(json.dumps({k: v for k, v in report.items() if k not in ("samples", "blindReviewSystemA")}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
