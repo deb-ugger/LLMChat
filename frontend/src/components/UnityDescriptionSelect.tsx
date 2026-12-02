@@ -21,9 +21,9 @@ export const UNITY_LINE_CHOICES: readonly Choice[] = [
 ];
 
 /** Descriptions are visible only in the open menu; the trigger shows the short label. */
-export function UnityDescriptionSelect({ label, value, choices, disabled, onChange, menuWidth = 440, onOptionContextMenu, triggerContent }: {
+export function UnityDescriptionSelect({ label, value, choices, disabled, onChange, onOpen, menuWidth = 440, onOptionContextMenu, triggerContent }: {
   label: string; value: string; choices: readonly Choice[]; disabled?: boolean; onChange: (value: string) => void;
-  menuWidth?: number; onOptionContextMenu?: (value: string, event: MouseEvent<HTMLButtonElement>) => void; triggerContent?: string;
+  onOpen?: () => void; menuWidth?: number; onOptionContextMenu?: (value: string, event: MouseEvent<HTMLButtonElement>) => void; triggerContent?: string;
 }) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -40,10 +40,11 @@ export function UnityDescriptionSelect({ label, value, choices, disabled, onChan
   }, [menuWidth]);
   const close = (focus = false) => { menu.current?.hidePopover(); if (focus) trigger.current?.focus(); };
   const show = () => {
-    if (disabled) return;
+    if (disabled || menu.current!.matches(":popover-open")) return;
     position(); menu.current!.showPopover();
     const selectedOption = menu.current!.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled)');
     (selectedOption ?? menu.current!.querySelector<HTMLButtonElement>('[role="option"]:not(:disabled)'))?.focus();
+    onOpen?.();
   };
   useEffect(() => {
     if (!open) return;

@@ -14,7 +14,6 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { requestGameModelJson } from "../gameModelRequest";
 import { showAppNotice } from "./AppNotice";
 import { loadOllamaContext, maxOllamaContext, saveOllamaContext, validOllamaContext } from "../ollamaContext";
-import { UnityDescriptionSelect } from "./UnityDescriptionSelect";
 import { useEffect,useLayoutEffect,useMemo,useRef,useState,type ChangeEvent,type FocusEvent,type MouseEvent,type ReactNode } from "react";
 import {
 api,
@@ -24,7 +23,7 @@ type TranslateOptions,
 type TranslateProvider,
 } from "../api";
 import { toFriendlyError } from "../friendlyError";
-import { open as chooseOllamaDirectory } from "@tauri-apps/plugin-dialog";
+import { ModelDirectorySelect, modelDirectoryKey, uniqueModelDirectories } from "./ModelDirectorySelect";
 import {
 DEFAULT_LIT_PROMPT_GENERAL,
 GENERAL_PROMPT_ID,
@@ -669,35 +668,33 @@ export function SettingsView({
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [ollamaOpen, setOllamaOpen] = useState(true);
   const [ollamaDirectory, setOllamaDirectory] = useState(() => localStorage.getItem("llmchat-ollama-directory") || "");
-  const ollamaPathKey = (path: string) => path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const [ollamaDirectories, setOllamaDirectories] = useState<string[]>(() => {
     let stored: unknown;
     try { stored = JSON.parse(localStorage.getItem("llmchat-ollama-directories") || "[]"); } catch { stored = []; }
     const paths = [localStorage.getItem("llmchat-ollama-directory") || "", ...(Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : [])];
-    return [...new Map(paths.filter(path => path.trim()).map(path => [ollamaPathKey(path), path])).values()];
+    return uniqueModelDirectories(paths);
   });
   const [ollamaPathBusy, setOllamaPathBusy] = useState(false);
+  const [searchingModelDirectories, setSearchingModelDirectories] = useState(false);
+  const directorySearchInFlight = useRef(false);
   const updateOllamaDirectories = (paths: string[], removed = "") => setOllamaDirectories(previous => {
-    const next = [...new Map([...previous.filter(path => !removed || ollamaPathKey(path) !== ollamaPathKey(removed)), ...paths]
-      .map(path => [ollamaPathKey(path), path])).values()];
+    const next = uniqueModelDirectories([...previous.filter(path => !removed || modelDirectoryKey(path) !== modelDirectoryKey(removed)), ...paths]);
     localStorage.setItem("llmchat-ollama-directories", JSON.stringify(next));
     return next;
   });
-  const discoverOllamaDirectories = async () => {
-    setOllamaPathBusy(true);
+  const discoverModelDirectories = async () => {
+    if (directorySearchInFlight.current) return;
+    directorySearchInFlight.current = true;
+    setSearchingModelDirectories(true);
     try {
       const result = await api.ollamaDirectories();
       updateOllamaDirectories(result.directories);
-      notify(result.directories.length ? `找到 ${result.directories.length} 个 Ollama 模型目录` : "常用位置未找到模型目录，请手动选择");
     } catch (error) { notify(error instanceof Error ? error.message : String(error), false); }
-    finally { setOllamaPathBusy(false); }
+    finally {
+      directorySearchInFlight.current = false;
+      setSearchingModelDirectories(false);
+    }
   };
-  useEffect(() => {
-    let active = true;
-    void api.ollamaDirectories().then(result => { if (active) updateOllamaDirectories(result.directories); })
-      .catch(error => { if (active) notify(error instanceof Error ? error.message : String(error), false); });
-    return () => { active = false; };
-  }, []);
   const validateOllamaDirectory = async (directory: string) => {
     const path = directory.trim();
     if (!path) { setOllamaDirectory(""); localStorage.removeItem("llmchat-ollama-directory"); return ""; }
@@ -2912,21 +2909,10 @@ export function SettingsView({
                           <div className="settings-engine-field">
                             <span>Ollama 模型目录</span>
                             <div className="settings-vendor-add-row">
-                              <UnityDescriptionSelect label="Ollama 模型目录" disabled={ollamaPathBusy || ollamaBusy}
-                                value={ollamaDirectories.find(path => ollamaPathKey(path) === ollamaPathKey(ollamaDirectory)) || ""}
-                                choices={[
-                                  { value: "__manual", label: "手动选择目录…" },
-                                  { value: "", label: "从服务读取", description: "向正在运行的 Ollama 获取模型列表，无需指定模型目录。" },
-                                  ...ollamaDirectories.map(path => ({ value: path, label: path })),
-                                ]}
-                                onChange={async path => {
-                                  if (path !== "__manual") { await selectOllamaDirectory(path); return; }
-                                  try {
-                                    const selected = await chooseOllamaDirectory({ directory: true, multiple: false, defaultPath: ollamaDirectory || undefined });
-                                    if (typeof selected === "string") await selectOllamaDirectory(selected);
-                                  } catch (error) { notify(error instanceof Error ? error.message : String(error), false); }
-                                }} />
-                              <button type="button" className="settings-panel-cancel" disabled={ollamaPathBusy || ollamaBusy} onClick={() => void discoverOllamaDirectories()}>{ollamaPathBusy ? "正在验证…" : "自动搜索"}</button>
+                              <ModelDirectorySelect label="Ollama 模型目录" value={ollamaDirectory} directories={ollamaDirectories}
+                                searching={searchingModelDirectories} onSearch={discoverModelDirectories} disabled={ollamaPathBusy || ollamaBusy}
+                                serviceDescription="向正在运行的 Ollama 获取模型列表，无需指定模型目录。"
+                                onChange={selectOllamaDirectory} onError={error => notify(String(error), false)} />
                             </div>
                           </div>
                           <label className="settings-engine-field">服务地址<input value={ollamaUrl} onChange={event => setOllamaUrl(event.target.value)} placeholder="http://127.0.0.1:11434/v1/chat/completions" /></label>
@@ -2979,20 +2965,10 @@ export function SettingsView({
                             <div className="settings-engine-field">
                               <span>llama.cpp 模型目录</span>
                               <div className="settings-vendor-add-row">
-                                <UnityDescriptionSelect label="llama.cpp 模型目录" value={llamaDirectory} disabled={llamaBusy}
-                                  choices={[
-                                    { value: "__manual", label: "手动选择目录…" },
-                                    { value: "", label: "从服务读取" },
-                                    ...[...new Set([...ollamaDirectories, llamaDirectory, ollamaDirectory].filter(Boolean))].map(path => ({ value: path, label: path })),
-                                  ]}
-                                  onChange={async path => {
-                                    if (path !== "__manual") { setLlamaDirectory(path); return; }
-                                    try {
-                                      const picked = await chooseOllamaDirectory({ directory: true, multiple: false, defaultPath: llamaDirectory || undefined });
-                                      if (typeof picked === "string") setLlamaDirectory(picked);
-                                    } catch (error) { notify(String(error), false); }
-                                  }} />
-                                <button type="button" className="settings-panel-cancel" disabled={llamaBusy || ollamaPathBusy} onClick={() => void discoverOllamaDirectories()}>自动搜索</button>
+                                <ModelDirectorySelect label="llama.cpp 模型目录" value={llamaDirectory}
+                                  directories={[...ollamaDirectories, ollamaDirectory]} searching={searchingModelDirectories}
+                                  onSearch={discoverModelDirectories} disabled={llamaBusy}
+                                  onChange={setLlamaDirectory} onError={error => notify(String(error), false)} />
                               </div>
                             </div>
                             <label className="settings-engine-field">服务地址
