@@ -8,7 +8,7 @@ import { LocalMangaOcr } from "./ocr/mangaOcr";
 import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
-import { needsImageSemanticReview } from "./gameImageSemanticReview";
+import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
 
 type ImageSemanticReview = { reviewModel?: string; reviewPrompt?: string; review?: (image: UnityImage, region: UnityImageRegion) => Promise<string> };
 async function reviewImageRegion(image: UnityImage, region: UnityImageRegion, signal: AbortSignal, target: string | undefined,
@@ -413,7 +413,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
             region.translation = translation; region.translationTarget = target;
           }
           await reviewImageRegion(image, region, signal, target, validate, services);
-          region.error = needsImageSemanticReview(region, services.reviewModel, target, services.reviewPrompt) ? "待语义复核：请运行复核与重译" : "";
+          region.error = needsImageSemanticReview(region, services.reviewModel, target, services.reviewPrompt) ? imageSemanticReviewPending : "";
         } catch (error) {
           if (signal.aborted) throw error;
           region.error = error instanceof Error ? error.message : String(error);
@@ -422,7 +422,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       const regionResults=await Promise.allSettled(Array.from({length:Math.min(selectedRegions.length,Math.max(1,services.regionConcurrency||1))},regionWorker));
       const regionFailure=regionResults.find((value):value is PromiseRejectedResult=>value.status==="rejected");if(regionFailure)throw regionFailure.reason;
 
-      const failedRegions = selectedRegions.filter(region => !!region.error);
+      const failedRegions = selectedRegions.filter(region => region.error && (mode !== "translate-only" || region.error !== imageSemanticReviewPending));
       if (failedRegions.length) throw new Error(`${failedRegions.length} 个文字区域翻译失败，已保留成功译文和失败详情`);
       if (!selectedRegions.length) {
         image.completed = true; image.noTranslationNeeded = true; image.renderedTarget = target;
@@ -444,10 +444,10 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       image.completed = true; image.error = ""; completed++; await publish();
       report(`已完成图片：${image.name}${image.regions.length ? selectedRegions.length ? "" : "（没有达到翻译阈值的区域）" : "（未识别出文字）"}`);
     } catch (error) {
-      image.error = signal.aborted ? "" : error instanceof Error ? error.message : String(error);
+      if (signal.aborted) { await publish(); throw error; }
+      image.error = error instanceof Error ? error.message : String(error);
       if (error instanceof UnityImageLayoutError) for (const failure of error.failures) image.regions[failure.index].error = failure.message;
       await publish();
-      if (signal.aborted) throw error;
       completed++;
       report(`图片处理失败，已记录并继续：${image.name}`);
     }

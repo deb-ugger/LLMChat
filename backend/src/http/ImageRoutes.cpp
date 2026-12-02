@@ -116,6 +116,17 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     "translation":{"type":"string"}}}
                 })schema");
             }
+            if (!textScreening && request.nativeOllama && image.empty() && body.value("imageSemanticReview", false)) {
+                if (request.model == "qwen3.5" || request.model.starts_with("qwen3.5:"))
+                    request.options["reasoning_effort"] = "none";
+                request.options["temperature"] = 0;
+                request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 512) : 512;
+                request.options["format"] = json::parse(R"schema({
+                    "type":"object","required":["verdict","translation","reason"],"additionalProperties":false,
+                    "properties":{"verdict":{"enum":["accept","correct","uncertain"]},
+                    "translation":{"type":"string"},"reason":{"type":"string"}}
+                })schema");
+            }
             if (imageClassification) {
                 request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 256) : 256;
                 request.options["temperature"] = 0;

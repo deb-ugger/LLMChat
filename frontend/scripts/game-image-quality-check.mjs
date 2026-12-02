@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import Zip from "jszip";
 
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { processUnityImages, translateCurrentUnityImage } from './unityImages';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, processUnityImages, translateCurrentUnityImage, delivery } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 const screened = { id: "missed", sourceFile: "source", sourceHash: "hash", selected: false,
   ocrCompleted: false, completed: false, regions: [], screening: { version: 1, sourceHash: "hash",
@@ -117,6 +118,57 @@ assert.match(warningDetails.details,/区域 1：待语义复核/);
 assert.ok(!(firstPass.result instanceof Error));
 assert.equal(firstPass.result.images[0].regions[0].translation, "防御力下降");
 assert.match(firstPass.result.images[0].regions[0].error, /待语义复核/);
+assert.equal(firstPass.result.images[0].error, "", "waiting for review is not a translation failure");
+const waiting = firstPass.result.images[0];
+assert.deepEqual(gameImageBatchErrors([{ ...waiting, error: "1 个文字区域翻译失败，已保留成功译文和失败详情" }]), []);
+const timedOut = { ...waiting, regions: [...waiting.regions, { ...waiting.regions[0], error: "模型请求超时" }] };
+assert.deepEqual(gameImageBatchErrors([timedOut]), [{ id: timedOut.id, detail: "区域 2：模型请求超时" }]);
+
+const reviewImage = { ...semanticInput, file: "save-menu.png", regions: [
+  { ...semanticInput.regions[0], text: "セーブしますか？", translation: "要存档吗？" },
+] };
+const reviewPrompt = semantic.imageSemanticReviewPrompt(reviewImage, reviewImage.regions[0], "zh-CN", {review:"builtin:ja-zh-cn-r18:review"});
+assert.match(reviewPrompt, /只输出一个 JSON 对象/);
+assert.doesNotMatch(reviewPrompt, /只输出(?:最终译文|完整最终译文)/);
+const previousFetch = globalThis.fetch;
+try {
+  globalThis.fetch = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    assert.match(url, /game-images\/model$/);
+    assert.equal(payload.imageSemanticReview, true);
+    assert.equal(payload.textSemanticReview, false);
+    return Response.json({content:'{"verdict":"accept","translation":"","reason":"语义一致"}'});
+  };
+  const model = "qwen3.5:latest";
+  const accepted = await semantic.reviewGameImageTranslation(
+    {model, apiUrl:"http://127.0.0.1:11434/v1/chat/completions", apiKey:""}, model, reviewImage, reviewImage.regions[0], "zh-CN", signal);
+  assert.equal(accepted, "要存档吗？");
+} finally { globalThis.fetch = previousFetch; }
+
+if (process.env.GAME_IMAGE_REVIEW_LOCAL === "1") {
+  const route = await readFile(new URL("../../backend/src/http/ImageRoutes.cpp", import.meta.url), "utf8");
+  const branch = route.match(/body\.value\("imageSemanticReview", false\)[\s\S]*?R"schema\(([\s\S]*?)\)schema"/);
+  const format = JSON.parse(branch[1]);
+  const samples = [
+    ["セーブしますか？", "要存档吗？", "accept"],
+    ["防御力が下がる", "防御力提高", "correct"],
+    ["薬を3個手に入れた", "获得了5个药品", "correct"],
+  ];
+  for (const [source, translation, expected] of samples) {
+    const region = { ...reviewImage.regions[0], text: source, translation };
+    const content = semantic.imageSemanticReviewPrompt({...reviewImage,regions:[region]}, region, "zh-CN");
+    const start = performance.now();
+    const response = await fetch("http://127.0.0.1:11434/api/chat", { method:"POST", headers:{"content-type":"application/json"},
+      signal:AbortSignal.timeout(20000), body:JSON.stringify({ model:"qwen3.5:latest", messages:[{role:"user",content}],
+        stream:false, think:false, format, options:{temperature:0,num_predict:512} }) });
+    assert.equal(response.ok, true);
+    const data = await response.json(), verdict = JSON.parse(data.message.content);
+    assert.equal(verdict.verdict, expected);
+    const reviewed = semantic.parseImageSemanticReview(verdict, translation);
+    if (expected === "correct") assert.match(reviewed, source.includes("3") ? /3|三/ : /下降|降低|减少/);
+    console.log(`LOCAL ${expected} ${((performance.now()-start)/1000).toFixed(2)}s · tokens ${data.eval_count} · thinking ${(data.message.thinking || "").length}`);
+  }
+}
 let rendered = 0;
 const blockedRender = await translate(firstPass.result.images, { render: async () => { rendered++; return new Blob(); } }, "render");
 assert.ok(blockedRender.result instanceof Error);

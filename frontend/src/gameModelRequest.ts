@@ -25,6 +25,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...connection, taskId, prompt, image, localModel,
           mosaicReview: execution?.role === "mosaic",
           textSemanticReview: execution?.role === "textReview",
+          imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,
           imageClassification: execution?.imageClassification === true,
           groupedImageOcr: execution?.groupedImageOcr === true,
           imageLayout: execution?.role === "layout",

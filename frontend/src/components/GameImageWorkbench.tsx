@@ -433,11 +433,14 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       return translate(buildUnityTranslateOptions(settings, "llm", source, target, reviewModel, false, !!loadLocalModelProfiles()[reviewModel],gameTaskPrompt("review",promptState.selection,{source,target}), "keep", {selection:promptState.selection,role:"review"}));
     };
     const pool=translationKind==="engine"&&stage!=="review"?createUnityEnginePool(engines.filter(row=>engineReady(parseEngineKeys(settings.translateEngineKeys),row.id)),signal,request,{timingScope:promptState.scope + ":images"}):null;
+    const translationLanes = modelConcurrency(promptState.scope, "image", translationModel || settings.model);
+    const reviewLanes = modelConcurrency(promptState.scope, "review", reviewModel);
+    const lanes = pool ? Math.max(1, pool.concurrency) : stage === "review" ? reviewLanes : translationLanes;
     return {translate:(text:string)=>pool?pool.translate(text):request("llm",text),
       reviewModel: reviewModel || undefined,
       reviewPrompt: promptState.selection.review || "builtin:review",
       review: reviewModel ? (image: UnityImage, region: UnityImageRegion) => reviewGameImageTranslation(settings, reviewModel, image, region, target, signal, promptState.selection, onMessage) : undefined,
-      concurrency:pool?Math.max(1,pool.concurrency):modelConcurrency(promptState.scope,"image",translationModel || settings.model),regions:pool?1:Math.max(modelConcurrency(promptState.scope,"image",translationModel || settings.model),modelConcurrency(promptState.scope,"review",reviewModel)),dispose:()=>pool?.dispose()};
+      concurrency: lanes, regions: pool ? 1 : stage === "combined" ? Math.max(translationLanes, reviewLanes) : lanes, dispose:()=>pool?.dispose()};
   };
   const process=(phase:"recognize"|"translate",only?:UnityImage,ocrMode=mode, outputMode: "translate" | "translate-only" | "review" | "render" = "translate", signal?: AbortSignal)=>execute(phase==="recognize"?"识别图片":outputMode==="render"?"生成译图":outputMode==="review"?"复核与重译":"翻译图片",async()=>{
     if(phase==="recognize"&&stageModels.recognize!==undefined&&!stageModels.recognize)throw new Error("请选择识字视觉模型");

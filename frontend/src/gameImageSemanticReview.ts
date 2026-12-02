@@ -4,6 +4,8 @@ import { gameTaskPrompt, type GamePromptSelection } from "./gamePrompts";
 import type { OllamaOutput } from "./gameOllama";
 import { requestGameModelJson } from "./gameModelRequest";
 
+export const imageSemanticReviewPending = "待语义复核：请运行复核与重译";
+
 export function needsImageSemanticReview(region: UnityImageRegion, model: string | undefined, target?: string, prompt?: string) {
   if (!model || !region.translation.trim()) return false;
   const previous = region.beforeReview;
@@ -21,15 +23,24 @@ export function parseImageSemanticReview(value: unknown, original: string) {
   throw new Error("语义复核模型未返回有效的判断或修正译文");
 }
 
+export function imageSemanticReviewPrompt(image: UnityImage, region: UnityImageRegion, target: string, selection?: GamePromptSelection) {
+  const chosen = selection?.review;
+  const guidance = chosen && !chosen.startsWith("builtin:") ? gameTaskPrompt("review", selection, { target }) : "";
+  const index = image.regions.indexOf(region);
+  const nearbyText = (index < 0 ? [] : image.regions.slice(Math.max(0, index - 2), index + 3))
+    .filter(other => other !== region).map(other => other.text.slice(0, 160));
+  return [
+    "核对游戏图片的一处既有译文。检查动作主体与对象、数值、否定、增减方向、遗漏和占位符。保留原文语气，避免遗漏或添加信息。",
+    "文件名和相邻原文只用于理解语境。只输出一个 JSON 对象，字段为 verdict、translation、reason。",
+    "正确时 verdict 为 accept，明确有误时用 correct 并给出完整修正译文，证据不足时用 uncertain。非 correct 时 translation 留空，reason 只写一句。",
+    guidance && "补充翻译规则只用于判断语义和生成修正译文，输出格式始终遵循上述 JSON 约定：\n" + guidance,
+    JSON.stringify({ target, file: image.file, source: region.text, translation: region.translation, nearbyText }),
+  ].filter(Boolean).join("\n");
+}
+
 export async function reviewGameImageTranslation(settings: Settings, model: string, image: UnityImage, region: UnityImageRegion,
   target: string, signal: AbortSignal, selection?: GamePromptSelection, report?: OllamaOutput) {
-  const prompt = gameTaskPrompt("review", selection, { target }) + "\n核对游戏图片区域的原文与译文，重点检查动作对象、数值、否定、增减方向和遗漏。" +
-    "图片文件名和邻近原文仅提供语境，不替换待核对的原文。内容证据不足时返回 uncertain。" +
-    '只返回 JSON：{"verdict":"accept|correct|uncertain","translation":"修正后的完整译文","reason":"简短理由"}。' +
-    "accept 保留现有译文，correct 必须提供目标语言的完整修正译文，保留占位符。" + JSON.stringify({
-      target, file: image.file, source: region.text, translation: region.translation,
-      nearbyText: image.regions.filter(other => other !== region).slice(0, 8).map(other => other.text.slice(0, 160)),
-    });
+  const prompt = imageSemanticReviewPrompt(image, region, target, selection);
   const value = await requestGameModelJson(settings, model, prompt, signal, undefined, "game-images", report,
     { selection, role: "review" });
   return parseImageSemanticReview(value, region.translation);

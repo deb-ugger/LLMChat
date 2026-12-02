@@ -3,6 +3,7 @@ import { useState } from "react";
 import { GamePageNumber } from "./GamePageNumber";
 import type { UnityImage } from "../unityOffline";
 import type { ImageIndexIssue } from "../gameImageGroupChanges";
+import { imageSemanticReviewPending } from "../gameImageSemanticReview";
 import { imageManuallyExcluded, IMAGE_PRESENCE_CONFLICT, IMAGE_PRESENCE_REVIEW_HINT } from "../gameImageScreening";
 
 export type BatchRow = { id: string; label: string; detail: string; group?: string } & (
@@ -12,9 +13,13 @@ export function gameImageBatchErrors(images: UnityImage[], includeExcluded = fal
   const errors: ImageIndexIssue[] = [];
   for (const image of images) {
     const screening = image.screening;
-    const error = screening?.redrawError || image.error ||
-      (screening?.refineFailed || screening?.state === "failed" ? screening.reason : undefined) ||
-      image.regions.find(region => region.selected && region.error)?.error;
+    const pending = image.regions.some(region => region.selected && region.error === imageSemanticReviewPending);
+    const regionErrors = image.regions.flatMap((region, index) => region.selected && region.error && region.error !== imageSemanticReviewPending
+      ? [`区域 ${index + 1}：${region.error}`] : []);
+    const aggregate = /^\d+ 个文字区域翻译失败/.test(image.error);
+    const imageError = aggregate && (pending || regionErrors.length) ? "" : image.error;
+    const error = screening?.redrawError || imageError ||
+      (screening?.refineFailed || screening?.state === "failed" ? screening.reason : undefined) || regionErrors.join("\n");
     if (error && (includeExcluded || !imageManuallyExcluded(image))) {
       const conflict = error.indexOf(IMAGE_PRESENCE_CONFLICT);
       const detail = conflict < 0 ? error : error.slice(0, conflict + IMAGE_PRESENCE_CONFLICT.length) + "。" + IMAGE_PRESENCE_REVIEW_HINT;

@@ -27,7 +27,7 @@ async function callback(file, name, environment, variable) {
   let arrow;
   function visit(node) {
     if (variable && ts.isVariableDeclaration(node) && node.name.getText(parsed) === variable)
-      arrow = node.initializer.properties.find(prop => prop.name?.getText(parsed) === name).initializer;
+      arrow = name ? node.initializer.properties.find(prop => prop.name?.getText(parsed) === name).initializer : node.initializer;
     if (!variable && ts.isPropertyAssignment(node) && node.name.getText(parsed) === name && ts.isArrowFunction(node.initializer)) arrow = node.initializer;
     ts.forEachChild(node, visit);
   }
@@ -68,6 +68,38 @@ const imageEnvironment = { testConfigurationDisabled: false, busy: "", clearing:
 const applyImage = await callback("GameImageWorkbench.tsx", "applyTestConfiguration", imageEnvironment);
 await applyImage({ ...reorder(picture), options: { ...reorder(picture.options), mosaic: undefined } });
 await applyImage({ ...picture, roles: { image: { ...picture.roles.image, model: undefined } }, options: { ...picture.options, mosaic: undefined } });
+
+const affected = { id: "menu", selected: true, completed: true, regions: [{ selected:true, text:"日本語" }] };
+const configurationStorage = { source: "en", target: "zh-CN", onlySourceLanguage: true, skipTargetLanguage: false,
+  filter: "en", targetFilter: "" };
+let rejectWrite = true, usedThreshold, cleared;
+const saveImageEnvironment = {
+  gamePath: "save-fixture", committedSource: { current: configurationStorage }, current: { current: { images: [affected] } },
+  gameImageMatchesSource: (_text, language) => language === "ja", gameImageAlreadyTarget: () => false,
+  save: async () => {}, flushImages() {}, restoreGameImageSourceSkip: row => row,
+  unityImageTranslationRegions: (regions, threshold) => { usedThreshold = threshold; return regions; },
+  persistMany: async (rows, clear) => { if (rejectWrite) throw Error("disk-failed"); cleared = clear ? rows : []; },
+};
+const saveImage = await callback("GameImageWorkbench.tsx", null, saveImageEnvironment, "saveConfiguration");
+const nextImageOptions = { ...configurationStorage, source: "ja", skipTargetLanguage: true };
+const imageStorageKey = "llmchat-game-image-options:save-fixture";
+await assert.rejects(saveImage(nextImageOptions, {confidence:"65"}), /disk-failed/);
+assert.equal(store.has(imageStorageKey), false, "a failed image write does not persist the new filter");
+assert.equal(saveImageEnvironment.committedSource.current, configurationStorage);
+rejectWrite = false;
+await saveImage(nextImageOptions, {confidence:"65"});
+assert.equal(usedThreshold, 65);
+assert.deepEqual(cleared, [affected]);
+assert.equal(JSON.parse(store.get(imageStorageKey)).skipTargetLanguage, true);
+
+const translator = await callback("GameImageWorkbench.tsx", null, {
+  translationKind:"llm", translationModel:"initial", reviewModel:"reviewer", settings:{}, promptState:{scope:"fixture", selection:{}},
+  modelConcurrency: (_scope, role) => role === "review" ? 1 : 4,
+}, "createTranslator");
+assert.equal(translator(new AbortController().signal, "initial").concurrency, 4);
+const review = translator(new AbortController().signal, "review");
+assert.equal(review.concurrency, 1, "Ollama preparation must use the review setting");
+assert.equal(review.regions, 1, "a review cannot inherit the initial translation's region concurrency");
 
 const current = { text: { ...preset, roles: { ...preset.roles, line: { ...preset.roles.line, model: "" } } }, images: picture };
 const unityEnvironment = { latest: { current: {} }, testConfigurationDisabled: false, translationJobs: { current: null }, textScreening: false, imageEditorWork: { current: null }, mosaicBusy: false,
