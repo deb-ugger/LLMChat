@@ -189,8 +189,9 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   setRole(text.roles, "textReview", review);
   const images = value.images;
   if (!images) return value;
+  const jasnaOptions = { ...jasnaMaskOptions("mask-repair"), strength: 0.2 };
   images.options.mosaic = { ...structuredClone(defaultMosaicSettings), ...images.options.mosaic,
-    model: "jasna", steps: 35, jasna: { options: jasnaMaskOptions("mask-repair"), config: images.options.mosaic?.jasna?.config },
+    model: "jasna", steps: jasnaOptions.steps, jasna: { options: jasnaOptions, config: images.options.mosaic?.jasna?.config },
     scope: "all", refine: true, refineConcurrency: 1,
     screening: { ...defaultMosaicSettings.screening, ...images.options.mosaic?.screening, localZoom: true } };
   if (images.options.redrawProfile) images.options.redrawProfile = "2511";

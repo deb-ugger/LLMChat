@@ -11,11 +11,13 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
+    export {readMosaicSettings,saveMosaicSettings} from './gameMosaic';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
+  readMosaicSettings, saveMosaicSettings } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
 assert.deepEqual(gameDefaultOcrModel, { id: "qwen3-vl:4b-instruct", concurrency: 2 });
@@ -268,10 +270,21 @@ for(const row of presets.builtinGameTestConfigurations({...current,images:{...cu
 console.log("PASS all three built-ins share quality models, full filtering, local zoom, two-lane OCR and full image-edit workflow");
 
 for (const row of presets.builtinGameTestConfigurations(current)) {
-  assert.equal(row.value.images.options.mosaic.model, "jasna", row.name + " uses Jasna for mosaic repair");
-  assert.equal(row.value.images.options.mosaic.steps, 35);
+  const mosaic = row.value.images.options.mosaic;
+  const options = mosaic.jasna.options;
+  assert.equal(mosaic.model, "jasna", row.name + " uses Jasna for mosaic repair");
+  assert.equal(mosaic.steps, 35);
+  assert.equal(options.steps, 35);
+  assert.equal(options.strength, 0.2);
+  assert.equal(options.seed, 111);
+  assert.equal(options.detectionMode, "mask-repair");
+  assert.equal(options.cli["--detection-model"], "rfdetr-v6");
+  assert.equal(options.cli["--detection-score-threshold"], ".25");
+  assert.equal(saveMosaicSettings(row.id, mosaic), true);
+  assert.deepEqual(readMosaicSettings(row.id).jasna.options, options);
+  assert.equal(saveMosaicSettings(row.id, mosaic), false);
 }
-console.log("PASS all three built-ins select Jasna mosaic repair");
+console.log("PASS all three built-ins save the tuned Jasna mosaic repair settings without a duplicate write");
 
 const originalFetch = globalThis.fetch;
 const { model: reviewer, apiUrl: llamaUrl } = gameLlamaReviewer;
