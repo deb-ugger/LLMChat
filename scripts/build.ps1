@@ -63,12 +63,15 @@ function Get-PortableDesktopCacheArguments([string]$TargetRoot) {
     # independently, and portable settings and caches belong to the user.
     $inputs = @(
         'scripts', 'tools/UnityOffline', 'tools/UnityOffline/obj/project.assets.json', 'tools/FontSymbols',
-        'assets', 'config.ini.example', 'build.cmd', '.cargo',
+        'config.ini.example', 'build.cmd', '.cargo',
         'frontend/src', 'frontend/public', 'frontend/build', 'frontend/dist', 'frontend/.cargo',
         'frontend/node_modules/.package-lock.json',
         'frontend/src-tauri/src', 'frontend/src-tauri/capabilities', 'frontend/src-tauri/permissions',
         'frontend/src-tauri/icons', 'frontend/src-tauri/resources', 'frontend/src-tauri/.cargo'
     ) | ForEach-Object { Join-Path $projectRoot $_ }
+    # Scheme environments, their Python packages and generated results are read at runtime.
+    $inputs += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'assets') -Force |
+        Where-Object Name -ne 'scheme-tests' | Select-Object -ExpandProperty FullName)
     $inputs += @(Get-ChildItem -LiteralPath $frontend,$desktop -File -Force |
         Where-Object Extension -ne '.tsbuildinfo' | Select-Object -ExpandProperty FullName)
 
