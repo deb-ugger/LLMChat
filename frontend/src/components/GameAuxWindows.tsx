@@ -83,7 +83,7 @@ export function GameAuxiliaryHost() {
         await prepareGameTestModels(request.row.value, source.models, request.part);
         if (sessions.configuration?.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
         await gameTestSource(setup.scope).apply(request.row.value, request.part);
-        showAppNotice(`已应用「${request.row.name}」${request.part ? `的${request.part === "text" ? "文本翻译" : "图片翻译"}部分` : "的全部配置"}`);
+        showAppNotice(`已应用「${request.row.name}」${request.part ? `的${request.part === "text" ? "文本翻译" : request.part === "mosaic" ? "图片去码" : "图片翻译"}部分` : "的全部配置"}`);
       } finally { applying = false; }
     };
     channel.onmessage = async event => {

@@ -96,7 +96,8 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
   const text = value?.text, images = value?.images;
   const updateText = (patch: Partial<GameTestTextOptions>) => { if (value && text) updateValue({ ...value, text: { ...text, options: { ...text.options, ...patch } } }); };
   const updateImages = (patch: Partial<NonNullable<typeof images>["options"]>) => { if (value && images) updateValue({ ...value, images: { ...images, options: { ...images.options, ...patch } } }); };
-  const mosaic = images?.options.mosaic && normalizeMosaicSettings(images.options.mosaic);
+  const mosaic = images && normalizeMosaicSettings(images.options.mosaic);
+  const partLabel = part === "text" ? "文本翻译" : part === "images" ? "图片翻译" : "图片去码";
   const updateMosaic = (patch: Partial<NonNullable<typeof mosaic>>) => {
     if (mosaic) updateImages({ mosaic: { ...mosaic, ...patch } });
   };
@@ -129,8 +130,11 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
   const duplicateName = !builtIn && rows.some(row => row.id !== draft.id && row.name === draft.name.trim());
   const named = draft.name.trim() && !duplicateName ? { ...draft, name: draft.name.trim() } : undefined;
   const apply = (section?: GameTestConfigurationPart) => named && void run(async () => {
-    if (!builtIn) save(named);
-    await onApply(named, section); onClose();
+    const application = images && mosaic ? { ...named, value: { ...named.value,
+      images: { ...images, options: { ...images.options, mosaic } },
+    } } : named;
+    if (!builtIn) save(application);
+    await onApply(application, section); onClose();
   });
   return <main className="game-test-page" aria-label="测试配置">
     <header className="game-test-toolbar">
@@ -152,6 +156,7 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
     {images && <div className="game-test-tabs" role="group" aria-label="配置步骤">
       <button type="button" className="unity-btn" disabled={working} aria-pressed={part === "text"} onClick={() => setPart("text")}>文本翻译</button>
       <button type="button" className="unity-btn" disabled={working} aria-pressed={part === "images"} onClick={() => setPart("images")}>图片翻译</button>
+      <button type="button" className="unity-btn" disabled={working} aria-pressed={part === "mosaic"} onClick={() => setPart("mosaic")}>图片去码</button>
     </div>}
     </header>
     <div className="game-test-scroll">
@@ -209,32 +214,40 @@ export function GameTestConfigurations({ setup, capture, onApply, onClose }: {
         {(imageTranslation || textOptions.kind !== "engine") && <Group title="复核与重译">{roleFields("images", "review", "校验失败重译模型", "关闭")}</Group>}
         {imageOptions.redrawProfile && <Group title="AI 风格重绘"><Select label="模型工作流" value={imageOptions.redrawProfile}
           choices={[{value:"turbo",label:"Qwen Image 2.1 Turbo"},{value:"2511",label:"Qwen Image Edit 2511"},{value:"custom",label:"自定义工作流"}]} change={redrawProfile => updateImages({redrawProfile})}/></Group>}
-        {mosaic && <Group title="图片去码">
+        <Group title="生成译图">{toggleModel("images", "layout", "排版方式", "本地原位排版")}</Group>
+      </>}
+      {part === "mosaic" && images && <>
+        {mosaic && <>
+        <Group title="筛选图片" fieldsClass="game-test-mosaic-fields">
           <Select label="筛选范围" value={mosaic.scope} choices={[{value:"scenes",label:"场景图片"},{value:"all",label:"全部图片"}]} change={scope=>updateMosaic({scope})}/>
           <Select label="筛选方式" value={mosaic.detector} choices={[{value:"grid",label:"方格规则"},{value:"anime",label:"高召回初筛（分类＋定位）"}]} change={detector=>updateMosaic({detector})}/>
           {mosaic.detector !== "grid" && <MosaicScreeningFields value={mosaic.screening} disabled={working}
             onChange={screening => updateMosaic({ screening })} />}
+        </Group>
+        <Group title="复筛候选区域" fieldsClass="game-test-mosaic-fields">
           <Count label="图片处理并发" value={mosaic.concurrency ?? 2} choices={[1,2,4]} change={concurrency=>updateMosaic({concurrency})}/>
           <Flag label="自动流程执行视觉复筛" value={mosaic.refine!==false} change={refine=>updateMosaic({refine})}/>
           <Select label="候选区域推理模型" value={mosaic.refineModel || "qwen3.5:latest"} choices={[...new Set(["qwen3.5:latest",...setup.models])].map(model=>({value:model,label:model.split("/").pop() || model}))} change={refineModel=>updateMosaic({refineModel})}/>
           <Select label="纹理与漏检复核模型" value={mosaic.refineGuardModel || "qwen3-vl:8b-instruct"} choices={[...new Set(["qwen3-vl:8b-instruct",...setup.models])].map(model=>({value:model,label:model.split("/").pop() || model}))} change={refineGuardModel=>updateMosaic({refineGuardModel})}/>
           <Count label="去码复筛并发" value={mosaic.refineConcurrency ?? 1} choices={mosaicRefineConcurrencyChoices} change={refineConcurrency=>updateMosaic({refineConcurrency})}/>
+        </Group>
+        <Group title="修复图片" fieldsClass="game-test-mosaic-fields">
           <Select label="去码模型" value={mosaic.model} choices={mosaicModelChoices} change={model=>updateMosaic({model,steps:mosaicDefaultSteps[model]})}/>
           {mosaic.model!=="turbo" && mosaic.model!=="2511-lightning" && <label>步数<input type="number" min={1} max={100} value={mosaic.steps} disabled={mosaicUsesFixedSteps(mosaic.model)} onChange={e=>updateMosaic({steps:Math.max(1,Math.min(100,Number(e.target.value)))})}/></label>}
           <Flag label="保护已识别文字" value={mosaic.protect} change={protect=>updateMosaic({protect})}/>
-        </Group>}
-        <Group title="生成译图">{toggleModel("images", "layout", "排版方式", "本地原位排版")}</Group>
+        </Group>
+        </>}
       </>}
     </div></fieldset>
     </div>
     <footer className="game-test-actions">
       {working && <span role="status">正在处理…</span>}
       <button type="button" className="unity-btn" disabled={!named || builtIn || working} onClick={() => named && void run(async () => { save(named); showAppNotice("已保存测试配置单"); })}>保存配置单</button>
-      <button type="button" className="unity-btn" disabled={!named || working || !value?.[part]}
-        data-tooltip={`仅应用当前「${part === "text" ? "文本翻译" : "图片翻译"}」页签中的全部步骤和参数。`}
+      <button type="button" className="unity-btn" disabled={!named || working || (part === "text" ? !text : !images)}
+        data-tooltip={`仅应用当前「${partLabel}」页签中的全部步骤和参数。`}
         onClick={() => apply(part)}>仅应用当前部分</button>
       <button type="button" className="unity-btn unity-btn-primary" disabled={!named || working}
-        data-tooltip="应用整份配置单中包含的全部步骤和参数，包括文本翻译和图片翻译。"
+        data-tooltip="应用整份配置单中包含的全部步骤和参数，包括文本翻译、图片翻译和图片去码。"
         onClick={() => apply()}>全部应用</button>
       <button type="button" className="unity-btn" disabled={working} onClick={onClose}>关闭</button>
     </footer>

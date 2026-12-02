@@ -2742,6 +2742,9 @@ body.ocr-image-resizing * {
 .game-test-group { margin: 0; padding: 6px 10px 10px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-panel); }
 .game-test-group legend { padding: 0 5px; font-weight: 650; }
 .game-test-fields { grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); align-items: end; }
+.game-test-group:has(.game-test-mosaic-fields) { grid-column: 1 / -1; }
+.game-test-fields.game-test-mosaic-fields { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.game-test-mosaic-fields > .hint { grid-column: 1 / -1; margin: 0; }
 .game-test-role, .game-test-engines, .game-test-options { grid-column: 1 / -1; }
 .game-test-role { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(54px, .35fr); }
 .game-test-role.has-method { grid-template-columns: minmax(85px, .8fr) minmax(0, 1.5fr) minmax(0, 1fr) minmax(54px, .35fr); }

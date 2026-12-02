@@ -30,8 +30,17 @@ for (const preset of all) {
   assert.equal(preset.value.text.options.joinLines, true);
   assert.equal(preset.value.text.options.lineMode, "local");
   assert.equal(preset.value.text.options.lineModel, undefined);
-  assert.equal(preset.value.images.roles.layout.model, "qwen3.5:4b");
+  assert.equal(preset.value.images.roles.layout.model, "qwen3.5:latest");
   assert.equal(preset.value.images.roles.layout.concurrency, 1);
+  assert.equal(preset.value.images.options.strategy,"full");
+  assert.equal(preset.value.images.options.mosaic.scope,"all");
+  assert.equal(preset.value.images.options.mosaic.screening.localZoom,true);
+  assert.equal(preset.value.images.options.mosaic.refine,true);
+  assert.equal(preset.value.images.roles.recognize.model,"qwen3-vl:8b-instruct");
+  assert.equal(preset.value.images.roles.recognize.concurrency,1);
+  assert.equal(preset.value.images.roles.image.model,gameDefaultTextModel.id);
+  assert.equal(preset.value.images.roles.review.model,"qwen3.5:latest");
+  assert.equal(preset.value.text.roles.textReview.model,"qwen3.5:latest");
 }
 assert.equal(JSON.stringify(current), original);
 const textScenes = ["textScreen", "text", "dialogue", "names", "textReview", "line"];
@@ -52,7 +61,7 @@ for (const r18 of [false, true]) {
   assert.equal(value.text.roles.dialogue.concurrency, gameDefaultTextModel.concurrency);
   assert.equal(value.text.roles.names.concurrency, 1);
   assert.equal(value.images.roles.image.concurrency, gameDefaultTextModel.concurrency);
-  assert.equal(value.images.roles.recognize.concurrency, 2);
+  assert.equal(value.images.roles.recognize.concurrency, 1);
   for (const [part, scenes] of [[value.text, textScenes], [value.images, imageScenes]]) {
     for (const scene of scenes) {
       const role = part.roles[scene]; assert.ok(role, `missing ${scene}`);
@@ -173,3 +182,11 @@ storage.set(workflowKey, JSON.stringify(oldWorkflow));
 presets.refreshSavedGameTestConfigurations();
 assert.deepEqual(JSON.parse(storage.get(workflowKey)), oldWorkflow, "later manual zoom choices remain effective");
 console.log("PASS quality-first local zoom for defaults, all saved configurations and existing workspaces");
+
+await presets.prepareGameTestModels(all[0].value,["qwen3.5:latest","qwen3-vl:8b-instruct"],"mosaic");
+assert.equal(presets.defaultGameTestConfiguration({...current,images:{...current.images,options:{...current.images.options,mosaic:{model:"jasna"}}}}).images.options.mosaic.model,"jasna");
+console.log("PASS mosaic-only model readiness excludes unrelated translators and preserves the chosen restoration engine");
+
+for(const row of presets.builtinGameTestConfigurations({...current,images:{...current.images,options:{...current.images.options,redrawProfile:"turbo"}}}))
+  assert.equal(row.value.images.options.redrawProfile,"2511");
+console.log("PASS all three built-ins share quality models, full filtering, local zoom, single-lane OCR and full image-edit workflow");

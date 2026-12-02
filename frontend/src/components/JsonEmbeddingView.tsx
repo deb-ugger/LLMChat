@@ -1,3 +1,4 @@
+import { saveMosaicSettings } from "../gameMosaic";
 import { hasMosaicDrafts, mosaicAdoptionChangedEvent, saveMosaicDrafts, useHasMosaicDrafts, type MosaicAdoptionChange } from "./game-mosaic/mosaicDrafts";
 import { benchmarkBlockingReason, isBenchmarkRunning, useBenchmarkRunning, useFormalWorkflowActivity } from "../benchmark/benchmarkRunner";
 import { writeOutput, type OutputLevel } from "../appOutput";
@@ -282,6 +283,13 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     },
     apply: async (preset, part) => {
       const text = textHandle.current, images = imageHandle.current;
+      if (part === "mosaic") {
+        if (busyRef.current || mosaicBusy || deploymentRunning) throw new Error("请等待当前任务结束");
+        if (!preset.images?.options.mosaic) throw new Error("配置单中没有图片去码部分");
+        saveMosaicSettings(game.path, preset.images.options.mosaic);
+        appendLog("已应用图片去码测试配置", "success");
+        return;
+      }
       const applyText = part !== "images";
       const applyImages = part !== "text" && !!preset.images;
       const loaded = !!textInfo.sourcePath || applyImages && imageWorkflow.loaded;
@@ -291,7 +299,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       try {
         if (applyText && text) await text.applyTestConfiguration(preset.text);
         if (applyImages && preset.images && images) {
-          try { await images.applyTestConfiguration(preset.images); }
+          try { await images.applyTestConfiguration(part === "images" ? { ...preset.images, options: { ...preset.images.options, mosaic: undefined } } : preset.images); }
           catch (error) {
             if (applyText) throw new Error(`文本测试配置已保存，图片配置保存失败：${error instanceof Error ? error.message : String(error)}`);
             throw error;

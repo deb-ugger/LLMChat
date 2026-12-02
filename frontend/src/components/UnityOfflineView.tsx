@@ -1118,6 +1118,13 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       if (testConfigurationDisabled || !current || running.current || imageEditorWork.current) throw new Error("请先完成工程读取或等待当前任务结束");
       setApplyingTestConfiguration(true);
       try {
+        if (part === "mosaic") {
+          if (!preset.images?.options.mosaic) throw new Error("配置单中没有图片去码部分");
+          saveMosaicSettings(root, preset.images.options.mosaic);
+          setConfigurationRevision(value => value + 1);
+          logAction("已应用图片去码测试配置", "success");
+          return;
+        }
         const applyText = part !== "images";
         const { options, roles } = (applyText ? preset : testConfigurations.capture()).text;
         const images = part === "text" ? undefined : preset.images;
@@ -1164,7 +1171,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           applyGameTestRoles(images.roles, promptState, { image: next.imageModel || settings.model });
         }
         if (images?.options.translation) changePicture(images.options.translation);
-        if (images?.options.mosaic) saveMosaicSettings(root, images.options.mosaic);
+        if (part !== "images" && images?.options.mosaic) saveMosaicSettings(root, images.options.mosaic);
         setConfigurationRevision(value => value + 1);
         logAction(part ? `已应用${part === "text" ? "文本翻译" : "图片翻译"}测试配置` : "已应用全部测试配置", "success");
       } finally { setApplyingTestConfiguration(false); }

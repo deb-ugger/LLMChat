@@ -6,7 +6,6 @@ import { gameJapanesePromptId, type GamePromptScene, type GamePromptSelection } 
 import type { GameTextOptions } from "./gameTextProject";
 import { loadUnityEngines, normalizeUnityEngines, UNITY_ENGINE_CHOICES_KEY, type UnityEngineChoice } from "./unityEnginePool";
 import type { UnityLineMode } from "./unityLineLayout";
-import { defaultGameImageVision } from "./gameImagePlacement";
 import { GAME_IMAGE_SCREENING_LANES } from "./gameImageScreening";
 
 const testModels = {
@@ -32,7 +31,7 @@ export type GameTestImageOptions = {
   };
 };
 export type GameTestConfiguration = { text: GameTestPart<GameTestTextOptions>; images?: GameTestPart<GameTestImageOptions>; detectedSource?: string };
-export type GameTestConfigurationPart = "text" | "images";
+export type GameTestConfigurationPart = "text" | "images" | "mosaic";
 export type GameTestConfigurationAccess = {
   scope: string; models: string[]; capture: () => GameTestConfiguration; apply: (value: GameTestConfiguration, part?: GameTestConfigurationPart) => Promise<void>;
 };
@@ -88,8 +87,8 @@ export function listGameTestOllamaModels() {
 }
 
 export async function prepareGameTestModels(value: GameTestConfiguration, available: string[], part?: GameTestConfigurationPart) {
-  const text = part === "images" ? undefined : value.text;
-  const images = part === "text" ? undefined : value.images;
+  const text = part === undefined || part === "text" ? value.text : undefined;
+  const images = part === undefined || part === "images" ? value.images : undefined;
   const roles: (GameTestRole | undefined)[] = [];
   if (text) {
     roles.push(text.roles.textScreen);
@@ -103,6 +102,11 @@ export async function prepareGameTestModels(value: GameTestConfiguration, availa
     const modelTranslation = (images.options.translation?.kind ?? value.text.options.kind) !== "engine";
     if (modelTranslation) roles.push(images.roles.image);
     if (modelTranslation || images.options.translation) roles.push(images.roles.review);
+  }
+  const mosaic = part === undefined || part === "mosaic" ? value.images?.options.mosaic : undefined;
+  if (mosaic && mosaic.refine !== false) {
+    for (const model of [mosaic.refineModel, mosaic.refineGuardModel])
+      if (model) roles.push({ model, prompt: "", concurrency: mosaic.refineConcurrency ?? 1 });
   }
   const profiles = loadLocalModelProfiles();
   const missing = [...new Set(roles.flatMap(role => role?.model && !available.includes(role.model) && !profiles[role.model]?.apiUrl?.trim() ? [role.model] : []))];
@@ -149,19 +153,21 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration): Ga
   setRole(text.roles, "textReview", modelId(testModels.qwen));
   const images = value.images;
   if (!images) return value;
-  if (images.options.mosaic) images.options.mosaic = { ...defaultMosaicSettings };
-  if (images.options.redrawProfile) images.options.redrawProfile = "turbo";
+  images.options.mosaic = { ...structuredClone(defaultMosaicSettings), ...images.options.mosaic,
+    scope: "all", refine: true, refineConcurrency: 1,
+    screening: { ...defaultMosaicSettings.screening, ...images.options.mosaic?.screening, localZoom: true } };
+  if (images.options.redrawProfile) images.options.redrawProfile = "2511";
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";
   images.options.concurrency = GAME_IMAGE_SCREENING_LANES;
-  if (hasScreeningStep) images.options.strategy = "staged";
+  if (hasScreeningStep) images.options.strategy = "full";
   if (hasScreeningStep && !images.options.refine) images.options.refine = { method: "local", mode: "precise", concurrency: 2, confidence: 50 };
   else if (images.options.refine) Object.assign(images.options.refine, { method: "local", mode: "precise", concurrency: 2 });
   if (images.options.translation) Object.assign(images.options.translation, { kind: "llm", provider: "llm" });
   setRole(images.roles, "screen"); setRole(images.roles, "refine");
-  setRole(images.roles, "layout", imageLayoutModel);
-  setRole(images.roles, "recognize", hasScreeningStep ? defaultGameImageVision(configured) || modelId(testModels.vision) : undefined, 2);
+  setRole(images.roles, "layout", modelId(testModels.qwen));
+  setRole(images.roles, "recognize", hasScreeningStep ? modelId(testModels.vision) : undefined, 1);
   setRole(images.roles, "image", normal, gameDefaultTextModel.concurrency);
   setRole(images.roles, "review", modelId(testModels.qwen));
   return value;
