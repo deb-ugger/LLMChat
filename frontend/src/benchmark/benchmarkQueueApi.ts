@@ -6,6 +6,7 @@ import { readImageBenchmarkDetails } from "./imageBenchmarkHistory";
 import { imageBenchmarkSteps, type ImageBenchmarkStep } from "../gameImageBenchmark";
 import { readMosaicSettings } from "../gameMosaic";
 import type { BenchmarkInput, BenchmarkSnapshot, BenchmarkRequest } from "./benchmarkRunner";
+import type { QueueControlCommand, TaskControlCommand } from "./benchmarkQueueControl";
 import type { BenchmarkResult } from "../gameTextBenchmark";
 import { redactRuntimeMessage } from "../runtimeLog";
 
@@ -13,6 +14,9 @@ export const benchmarkQueueProtocolVersion=1;
 export const benchmarkQueueMaxBytes=8*1024*1024;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const receiptPrefix="llmchat-benchmark-ipc-receipt-v1:";
+const taskOperations = { start: "benchmark-start", stop: "benchmark-stop", remove: "benchmark-remove" } as const;
+const mutationsWithReceipt = ["import", "start-all", "pause-all", ...Object.keys(taskOperations)];
+const operations = ["capabilities", "status", "validate", "results", ...mutationsWithReceipt];
 type Request={version:number;requestId:string;operation:string;scope?:string;plan?:string;taskId?:string;runId?:string;offset?:number;limit?:number;selection?:"keep"|"replace"};
 type Receipt={hash:string;scope:string;taskIds:string[];state:"processing"|"saved"};
 type Runner={
@@ -23,7 +27,7 @@ type Runner={
 export type BenchmarkQueueApiDependencies={
   runner:Runner;getInput:()=>BenchmarkInput|undefined;
   validateModels:(requests:readonly BenchmarkRequest[])=>Promise<void>;
-  control:(kind:"benchmark-start-queue"|"benchmark-pause-queue")=>unknown;
+  control:(kind:QueueControlCommand|TaskControlCommand,taskId?:string)=>unknown;
   history:()=>Promise<BenchmarkResult[]>;storage:Pick<Storage,"getItem"|"setItem"|"removeItem">;
 };
 export class QueueError extends Error { constructor(readonly code:string,message:string){super(message);} }
@@ -53,7 +57,7 @@ function parseRequest(raw:unknown):Request {
   const r=raw as Request;
   if(r.version!==1)fail("UNSUPPORTED_VERSION","只支持测试队列协议版本1");
   if(typeof r.requestId!=="string"||!uuid.test(r.requestId))fail("INVALID_REQUEST","requestId须为UUID");
-  if(!["capabilities","status","validate","import","start-all","pause-all","results"].includes(r.operation))
+  if(!operations.includes(r.operation))
     fail("UNSUPPORTED_OPERATION","不支持的测试队列操作");
   if(Object.keys(r).some(key=>!["version","requestId","operation","scope","plan","taskId","selection","runId","offset","limit"].includes(key)))
     fail("INVALID_REQUEST","请求含未支持的字段");
@@ -61,7 +65,7 @@ function parseRequest(raw:unknown):Request {
   if(["validate","import"].includes(r.operation)&&typeof r.plan!=="string")fail("INVALID_PLAN","缺少配置单文本");
   if(r.plan!==undefined&&!["validate","import"].includes(r.operation))fail("INVALID_REQUEST","该操作不接受配置单");
   if(r.scope!==undefined&&(typeof r.scope!=="string"||r.scope.length>4096))fail("INVALID_REQUEST","工程标识无效");
-  if(r.operation==="results"&&(typeof r.taskId!=="string"||!uuid.test(r.taskId)))fail("INVALID_TASK_ID","测试任务ID无效");
+  if((r.operation==="results"||Object.hasOwn(taskOperations,r.operation))&&(typeof r.taskId!=="string"||!uuid.test(r.taskId)))fail("INVALID_TASK_ID","测试任务ID无效");
   if(r.runId!==undefined&&!uuid.test(r.runId))fail("INVALID_RUN_ID","运行编号无效");
   if((r.offset!==undefined&&(!Number.isSafeInteger(r.offset)||r.offset<0))||
      (r.limit!==undefined&&(!Number.isSafeInteger(r.limit)||r.limit<1||r.limit>100)))fail("INVALID_PAGE","分页参数无效，每页最多100项");
@@ -167,7 +171,7 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
   };
   async function execute(r:Request) {
     if(r.operation==="capabilities")return {version:1,maxBytes:benchmarkQueueMaxBytes,
-      operations:["validate","import","status","start-all","pause-all","results"],textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true},
+      operations,textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true},
       otherTypes:{jasna:{format:"llmchat-jasna-presets",selection:["keep","replace"]},mosaic:{versions:[1,2,3,4],redraw:"llmchat-mosaic-redraw-test-plan"},images:{kind:"llmchat-image-test-plan",steps:Object.keys(imageBenchmarkSteps)}},
       persistence:"应用原队列快照；导入请求回执按requestId持久化",results:"已归档运行结果和性能，不含配置凭证或任意文件读取"};
     if(r.operation==="status"){
@@ -191,6 +195,34 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
         return {taskId:r.taskId,runId:r.runId,state:"archived",offset,total:details.samples.length,items};
       }
       return {taskId:r.taskId,state:"archived",runs};
+    }
+    if (Object.hasOwn(taskOperations, r.operation)) {
+      const operation = r.operation as keyof typeof taskOperations;
+      const input = project(r.scope);
+      const id = r.taskId!;
+      const checkedJob = () => {
+        const snapshot = deps.runner.snapshot();
+        if (pausing || snapshot.stopping) fail("QUEUE_PAUSING", "正在保存并暂停，请稍后重试");
+        const job = snapshot.jobs.find(item => item.id === id);
+        if (!job) fail("TASK_NOT_FOUND", "队列中没有此测试任务");
+        if (job.needsProject || job.requestScope !== input.scope) fail("PROJECT_REQUIRED", "请打开该测试任务对应的工程");
+        const allowed = operation === "start" ? ["待开始", "已暂停"].includes(job.status)
+          : operation === "stop" ? job.status === "运行中" : job.status !== "运行中";
+        if (!allowed) fail("TASK_STATE_CONFLICT", "当前任务状态不支持此操作");
+        if (operation === "remove" && snapshot.blockedTaskId === id)
+          fail("TASK_CONFIRMATION_REQUIRED", "请先处理队列的启动确认");
+        return job;
+      };
+      checkedJob();
+      if (operation === "start") {
+        const request = deps.runner.requestFor(id);
+        if (!request) fail("TASK_NOT_FOUND", "找不到测试任务的配置");
+        await deps.validateModels([request]);
+        project(input.scope);
+        checkedJob();
+      }
+      await deps.control(taskOperations[operation], id);
+      return { taskId: id, accepted: true, ...status() };
     }
     if(r.operation==="pause-all"){
       if(!pausing) {
@@ -262,7 +294,7 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
     catch(error){const e=error as QueueError;return {version:1,ok:false,error:{code:e.code??"INVALID_REQUEST",message:e.message}};}
     try{
       let data:unknown;
-      if(["import","start-all","pause-all"].includes(r.operation)) {
+      if(mutationsWithReceipt.includes(r.operation)) {
         const body=JSON.stringify(r),old=inflight.get(r.requestId);
         if(old&&old.body!==body)fail("REQUEST_ID_CONFLICT","同一requestId不能提交不同操作");
         if(old)data=await old.result;

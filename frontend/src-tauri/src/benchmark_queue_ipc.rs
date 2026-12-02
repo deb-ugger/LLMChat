@@ -10,7 +10,7 @@ pub fn validate(request: &Value) -> Result<(), Value> {
     if request["version"] != 1 { return Err(error("UNSUPPORTED_VERSION","只支持测试队列协议版本1")); }
     let operation=request["operation"].as_str().unwrap_or("");
     let formal=operation.starts_with("formal-")&&operation.len()<=64&&operation.bytes().all(|c|c.is_ascii_lowercase()||c==b'-');
-    if !formal && !matches!(operation,"capabilities"|"status"|"validate"|"import"|"start-all"|"pause-all"|"results") {
+    if !formal && !matches!(operation,"capabilities"|"status"|"validate"|"import"|"start-all"|"pause-all"|"start"|"stop"|"remove"|"results") {
         return Err(error("UNSUPPORTED_OPERATION","不支持的测试队列操作"));
     }
     Ok(())

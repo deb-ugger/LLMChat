@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('capabilities','status','validate','import','start-all','pause-all','results')]
+    [ValidateSet('capabilities','status','validate','import','start-all','pause-all','start','stop','remove','results')]
     [string]$Operation = 'status',
     [string]$ApplicationDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist-portable'),
     [string]$Plan,

@@ -87,9 +87,8 @@ function controlQueue(kind: BenchmarkQueueCommand, data?: BenchmarkQueueArgument
     if (kind === "benchmark-set-task-dirty" && "dirty" in data) return benchmarkRunner.setTaskDirty(data.taskId, data.dirty);
   }
   if (kind === "benchmark-restart" && typeof data === "string") return benchmarkRunner.restart(data);
-  if (kind === "benchmark-start" && typeof data === "string") benchmarkRunner.start(data);
-  if (kind === "benchmark-stop" && typeof data === "string") benchmarkRunner.stop(data);
-  if (kind === "benchmark-remove" && typeof data === "string") return benchmarkRunner.remove(data);
+  if ((kind === "benchmark-start" || kind === "benchmark-stop" || kind === "benchmark-remove") && typeof data === "string")
+    return controlBenchmarkQueue(kind, data);
 }
 
 const BenchmarkHeader = createContext<HTMLDivElement | null>(null);

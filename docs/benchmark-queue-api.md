@@ -31,6 +31,9 @@ $task = $receipt.data.taskIds[0]
 | import | 保存待开始任务，按配置单顺序返回 taskIds。相同请求 ID 和内容复用回执，冲突返回 REQUEST_ID_CONFLICT |
 | start-all | 按现有顺序启动等待项、待开始项、恢复可执行的暂停测试。单项立即开始仍享有优先权 |
 | pause-all | 先停止调度，随后中止当前测试并按现有安全点保存。查询 status 直到 stopping/pausing 结束，检查任务的 status 和 saved |
+| start | 用 TaskId 开始待开始任务或恢复暂停任务。沿用界面单项立即开始的优先顺序 |
+| stop | 用 TaskId 中止正在运行的测试并暂停队列调度。继续查询 status 确认保存 |
+| remove | 用 TaskId 移出未运行的测试任务。已归档结果仍可用 results 读取 |
 | results | 以任务 ID 取归档运行 ID、状态、计数、耗时、模型和用量。含逐图归档时，加 runId、offset、limit 取图片、区域、原因及译文，每页最多100张 |
 
 归档使用原应用已保存的数据。正文测试的归档包含运行统计，逐图详情仅在相应运行写入它们时存在。暂停、完成或失败的正式工作均由正式工作流管理。运行中的正式工作优先，等待期间返回 waiting-formal。
