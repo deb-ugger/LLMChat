@@ -14,7 +14,9 @@ Unity 辅助程序用可空数值保存此状态，旧工程缺少 confidence �
 
 已有独立桌面队列的六张合成图中，Hunyuan 的原始回复含 14 个文字框，两张无字图均返回空数组。Qwen3-VL 4B 对同批样本命中 7/14。历史桥接填写的 100 只用于旧客户端实验。生产解析会将此模型的结果标为未知。
 
-实测原始回复保存在 `E:/Cursor Project/LLMChat/tmp/optimization-20261203/hunyuanocr/desktop-verified/results.json`，对照在 `E:/Cursor Project/LLMChat/tmp/optimization-20261203/hunyuanocr/qwen-baseline/results.json`。这些数据用于格式回放与实现依据，新的生产路径仍需统一构建后由主会话安排桌面推理验收。
+正式便携版已用自身的 Hunyuan 协议在隔离合成工程完成真实队列验收。13 张图均归档，20 个标注区中 17 个同时达到文本匹配和框 IoU ≥ 0.5。4 张无字图有 1 张误识为纯符号，已标为不自动翻译。21 个预测区均保留未评分状态。结果见工作区的 `tmp/optimization-20261203/hunyuanocr/native-formal-all/results.json`。完整对照与测试边界见[本地游戏翻译和图片流程验收](performance-20261203.md)。
+
+早期桥接实验的原始回复可在 `tmp/optimization-20261203/hunyuanocr/desktop-verified/results.json` 回放，旧版同六图的 Qwen 对照在 `tmp/optimization-20261203/hunyuanocr/qwen-baseline/results.json`。
 
 轻量离线验证可从仓库根目录运行以下命令，模型请求由内存桩返回，回放读取已保存的原始 JSON。
 
@@ -25,4 +27,4 @@ cd frontend
 node node_modules/typescript/bin/tsc -b --noEmit
 ```
 
-回归覆盖本机模型识别、错误框与普通模型缺评分的拒绝、裁区映射、阈值零时保留待确认状态、人工勾选、工程 JSON 重读、逐图归档和后端 schema。C++ 与 Unity 辅助程序的编译、生产协议的真机推理和界面显示由统一构建后验收。
+回归覆盖本机模型识别、错误框与普通模型缺评分的拒绝、裁区映射、阈值零时保留待确认状态、人工勾选、工程 JSON 重读、逐图归档和后端 schema。
