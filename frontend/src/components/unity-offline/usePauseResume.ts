@@ -23,6 +23,7 @@ type ScanOptions = Parameters<typeof unityScanOptionChanges>[1];
 type Progress = (value: UnityProgress) => void;
 type Execution = ReturnType<Parameters<typeof runTextBranch<RunCheckpoint>>[3]["getExecution"]> & {
   translateImages: (project: UnityProject, controller: AbortController, run: RunCheckpoint, report: Progress) => Promise<UnityProject>;
+  imageArtifactsReady: (project: UnityProject, run: RunCheckpoint, signal: AbortSignal) => Promise<boolean>;
 };
 
 type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
@@ -208,13 +209,15 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
           const live = unityTranslationReadiness(p, rows, unityTranslationError, false, run.target, picture.target);
           const textComplete = !run.layoutOnly && live.textReady;
           const screening = run.imageScreeningOptions ?? defaultUnityImageScreening;
-          const imageComplete = live.imagesReady && !(p.images || []).some(image =>
-            needsUnityImageScreening(image, picture.source, picture.target, screening) || unityImageRefinementPending(image, screening.refine) ||
-            gameImageRedrawSelected(image));
-          const initial = { text: p.textSkipped && !run.layoutOnly ? "skipped" : textComplete ? "done" : "pending", images: p.imagesSkipped ? "skipped" : imageComplete ? "done" : "pending" } as const;
-          const oldParts = run.translationRuns;
           const requestedParts: UnityTranslationPart[] = deployment?.parts ??
             (automatic && !run.layoutOnly ? ["text", "images"] : [part || (run.imageOnly ? "images" : "text")]);
+          const execution = getExecution();
+          const imageComplete = live.imagesReady && !(p.images || []).some(image =>
+            needsUnityImageScreening(image, picture.source, picture.target, screening) || unityImageRefinementPending(image, screening.refine) ||
+            gameImageRedrawSelected(image)) && (!requestedParts.includes("images") || p.imagesSkipped ||
+              await execution.imageArtifactsReady(p, { ...run, ...execution.parameters }, controller.signal));
+          const initial = { text: p.textSkipped && !run.layoutOnly ? "skipped" : textComplete ? "done" : "pending", images: p.imagesSkipped ? "skipped" : imageComplete ? "done" : "pending" } as const;
+          const oldParts = run.translationRuns;
           run = { ...run, translationRuns: {
             text: !automatic && !requestedParts.includes("text") && oldParts?.text ? oldParts.text : { ...(oldParts?.text || run.progress), step: 2, state: initial.text, detail: textComplete ? "文本结果已保留" : "等待开始翻译文本" },
             images: !automatic && !requestedParts.includes("images") && oldParts?.images ? oldParts.images : { ...(oldParts?.images || { completed: 0, total: null }), step: 2, state: initial.images, detail: imageComplete ? "图片结果已保留" : "等待开始图片翻译" },

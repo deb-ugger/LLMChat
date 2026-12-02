@@ -7,7 +7,7 @@ import { requestGameModelJson } from "./gameModelRequest";
 export const imageSemanticReviewPending = "待语义复核：请运行复核与重译";
 
 export function needsImageSemanticReview(region: UnityImageRegion, model: string | undefined, target?: string, prompt?: string) {
-  if (!model || !region.translation.trim()) return false;
+  if (!model || region.translationManual || !region.translation.trim()) return false;
   const previous = region.beforeReview;
   if (previous?.reviewedSource === region.text && previous.reviewedTranslation === region.translation &&
       previous.reviewedTarget === target && previous.reviewedModel === model && previous.reviewedPrompt === prompt) return false;

@@ -43,7 +43,7 @@ import { UnityEngineList } from "./UnityEngineList";
 import { OCR_MODE_OPTIONS } from "../ocr/modes";
 import { normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
 import type { UnityImage, UnityImageRegion, UnityProgress, UnityProject } from "../unityOffline";
-import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, isAdoptedImageRender } from "../gameImageArtifacts";
+import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender } from "../gameImageArtifacts";
 import { unityImageReadyForTarget, unityImageWorkDone, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, measureDeploymentStage } from "../unityWorkflow";
 import { ImagePreviewReaderContext, UnityImageWorkbench } from "./UnityImageWorkbench";
 import { reconcileImageEdit } from "../unityImageEdits";
@@ -426,21 +426,9 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const pageRenderInputs = (project: UnityProject, signal: AbortSignal) => gameImageRenderInputs(
     settings, stageModels.render || "", promptState.selection, { source, target },
     image => gameImageCleanBase(image, project.images || [], row => readImage(row, false, false, signal)));
-  const needsRender = async (project: UnityProject, signal: AbortSignal) => {
-    const input = pageRenderInputs(project, signal);
-    for (const image of project.images || []) {
-      signal.throwIfAborted();
-      if (!image.selected || image.noTranslationNeeded) continue;
-      if (!unityImageWorkDone(image, target)) return true;
-      if (!isAdoptedImageRender(image)) {
-        const regions = unityImageTranslationRegions(image.regions, confidence, image)
-          .map(region => includesRegion(region.text) ? region : { ...region, selected: false });
-        if (image.renderedInput !== image.renderedHash + ":" + await input(image, regions)) return true;
-      }
-      if (!await imageRenderFileExists(project, image)) return true;
-    }
-    return false;
-  };
+  const needsRender = (project: UnityProject, signal: AbortSignal) => needsGameImageRender(project, target, pageRenderInputs(project, signal),
+    image => unityImageTranslationRegions(image.regions, confidence, image)
+      .map(region => includesRegion(region.text) ? region : { ...region, selected: false }), signal);
   const createTranslator=(signal:AbortSignal, stage: "combined" | "initial" | "review" = "combined", names?: ImageNameMemory)=>{
     const request=async(engine:typeof provider,text:string)=>{
       if (engine === "llm" && !models.includes(stage === "review" ? reviewModel : translationModel)) throw new Error("请选择图片文字翻译模型");
@@ -594,7 +582,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       onMessage(regionIndex === undefined ? "当前图片译文已更新" : `区域 ${regionIndex+1} 译文已更新`,"success");
     } finally { translator.dispose(); }
   });
-  const render=(image:UnityImage)=>void execute("生成译图",async()=>{const controller=new AbortController();abort.current=controller;if(stageModels.render!==undefined&&!stageModels.render)throw new Error("请选择断行排版模型");const regions=unityImageTranslationRegions(image.regions,confidence,image).map(region=>includesRegion(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==target))throw new Error("请先翻译成当前目标语言");const blob=await renderGameImage(settings,stageModels.render||"",await readImage(image),regions,abort.current!.signal,promptState.selection,{source,target},(message,level)=>onMessage(`${image.name} · ${message}`,level),{assetName:image.name,cleanBase:gameImageCleanBase(image,current.current?.images||[],candidate=>readImage(candidate,false,false,controller.signal))});const result=await write(image,blob,renderedConfirmation(image,regions,target));await persist({...image,renderedFile:result.path,renderedHash:result.hash,renderedKind:"generated",renderedTarget:target,noTranslationNeeded:false,completed:true,error:""});onMessage("译图已保存","success");});
+  const render=(image:UnityImage)=>void execute("生成译图",async()=>{const controller=new AbortController();abort.current=controller;if(stageModels.render!==undefined&&!stageModels.render)throw new Error("请选择断行排版模型");const regions=unityImageTranslationRegions(image.regions,confidence,image).map(region=>includesRegion(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==target))throw new Error("请先翻译成当前目标语言");const blob=await renderGameImage(settings,stageModels.render||"",await readImage(image),regions,abort.current!.signal,promptState.selection,{source,target},(message,level)=>onMessage(`${image.name} · ${message}`,level),{assetName:image.name,cleanBase:gameImageCleanBase(image,current.current?.images||[],candidate=>readImage(candidate,false,false,controller.signal))});const input=await pageRenderInputs(current.current!,controller.signal)(image,regions);const result=await write(image,blob,renderedConfirmation(image,regions,target));await persist({...image,renderedFile:result.path,renderedHash:result.hash,renderedInput:result.hash+":"+input,renderedKind:"generated",renderedTarget:target,noTranslationNeeded:false,completed:true,error:""});onMessage("译图已保存","success");});
   const importImage=(image:UnityImage,source?:GameImportSource,modelCandidate=false)=>execute("替换译图",async()=>{const path=source||await open({multiple:false,filters:[{name:"静态图片",extensions:["png","jpg","jpeg","webp","bmp"]}]});if(!path)return;const result=await write(image,await imageImportPng(path,image),importedConfirmation(image));await persist({...image,renderedFile:result.path,renderedHash:result.hash,renderedKind:"imported",...(modelCandidate?{screening:savedGameImageRedraw(image,result.hash)}:{}),completed:true,error:""});onMessage("替换译图已保存","success");});
   const images=project?.images||EMPTY_GAME_IMAGES;
   const patchConflicts = useMemo(() => matchImagePatchConflicts(patchConflictPaths, images), [patchConflictPaths, images]);
@@ -842,7 +830,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const translated = (image: UnityImage) => image.ocrCompleted && (image.renderedKind === "imported" ||
     (groupByLanguage(mergeRecognizedRegions(image)).selected === image.selected &&
       translationRegions(image).every(region => !!region.translation.trim() && !region.error && (!region.translationTarget || region.translationTarget === target) &&
-        !validateImageTranslation(region.text, region.translation) && !(!region.translationManual && needsImageSemanticReview(region, reviewModel, target, gameTaskPrompt("review", promptState.selection, { target }))))));
+        !validateImageTranslation(region.text, region.translation) && !needsImageSemanticReview(region, reviewModel, target, gameTaskPrompt("review", promptState.selection, { target })))));
   const recognitionReady = complete.filter && complete.refine && complete.recognize;
   const { textDone, reviewReady } = gameImageTranslationReadiness(recognitionReady,
     initialInterrupted || selected.some(requiresInitial), selected.some(image => !translated(image)), !!reviewModel);

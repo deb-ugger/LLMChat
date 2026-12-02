@@ -1,3 +1,4 @@
+import { blobSha256Hex } from "../../fileFingerprint";
 import { mosaicRunImageOutcome } from "../../benchmark/formalRunHistory";
 import { groupMosaicScenes, isIllustriousMosaicModel, matchesMosaicDetectorKey, mosaicDefaultSteps, mosaicModelLabels, mosaicUsesFixedSteps, type MosaicBox, type MosaicScan } from "../../gameMosaic";
 import { mosaicInitialScreening, mosaicScreeningStatus, removeContainedMosaicBoxes, type MosaicInitialScreeningSnapshot } from "../../gameMosaicStatus";
@@ -488,17 +489,16 @@ export async function runMosaicRedraw(plan: RedrawPlan, initial: number, signal:
       const input = await mosaicInputKey(original, boxes);
       const referenceImage = automatic?.source === "adopted" ? automatic.image
         : !automatic && style.reference?.id !== image.id ? style.reference : undefined;
-      const referenceKey = automatic ? [automatic.source, style.group, automatic.image.id, isAnchor]
-        : referenceImage && [referenceImage.id, referenceImage.sourceHash];
       const usesReference = [...pending].some(engine => engine !== "jasna");
       const reference = isAnchor || !usesReference ? undefined : automatic?.blob ?? (referenceImage ? await readReference(referenceImage) : undefined);
+      const referenceKey = reference && await blobSha256Hex(reference);
       for (const engine of pending) {
         signal.throwIfAborted();
         const title = image.name + " · " + mosaicModelLabels[engine] +
           (automatic ? (isAnchor ? " · 生成本组参考" : " · 按本组参考重绘") : "");
         setProgress(title);
         const stepCount = mosaicRedrawStepCount(plan, engine);
-        const key = JSON.stringify([engine, stepCount, engine === "jasna" ? plan.jasna : undefined, input, keep, style.seed, referenceKey, targetParts]);
+        const key = JSON.stringify([engine, stepCount, engine === "jasna" ? plan.jasna : undefined, input, keep, style.seed, engine === "jasna" ? undefined : referenceKey, targetParts]);
         const promptId = promptIds?.[engine];
         let outcome = cache.get(key);
         if (!outcome) {

@@ -30,6 +30,7 @@ import { GamePageNumber } from "./GamePageNumber";
 import { gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "../gameImageModel";
 import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, styleRedrawLabels, type StyleRedrawProfileId } from "../gameImagePlacement";
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
+import { gameImageRenderInputs, hasStaleImageTranslation, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
 import type { GameStepConfigurationCommit } from "./GameFlowSequence";
 import { formatFlowThroughput } from "../gameFlowMetrics";
@@ -75,7 +76,7 @@ import { OCR_MODE_OPTIONS } from "../ocr/modes";
 import { UnityEngineList } from "./UnityEngineList";
 import { createUnityEnginePool, loadUnityEngines, normalizeUnityEngines, defaultUnityEngines, UNITY_ENGINE_CHOICES_KEY, type UnityEngineChoice } from "../unityEnginePool";
 import { UnityDescriptionSelect, UNITY_WRAP_CHOICES, UNITY_LINE_CHOICES, UNITY_SEGMENT_CHOICES } from "./UnityDescriptionSelect";
-import { runImageRegionTranslation, runImageTranslation, unityImagePhaseNames, unityImagePhases,
+import { unityImageTranslationInputs, runImageRegionTranslation, runImageTranslation, unityImagePhaseNames, unityImagePhases,
   useImageOrchestration, type UnityImagePhase } from "./unity-offline/useImageOrchestration";
 import { usePersistedWidth } from "../hooks/usePersistedWidth";
 import { useGameWorkspaceSplit } from "../hooks/useGameWorkspaceSplit";
@@ -968,11 +969,12 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const updateImagePreview = (image: UnityImage, imported = false,importSource?:GameImportSource, modelCandidate = false) => imageOperation(imported ? "替换译图" : "生成译图", async () => {
     const base=latest.current;if(!base)return;
     let blob: Blob;
+    let input: string | undefined;
     if (imported) { const selected = importSource||await open({ filters: [{ name: "静态图片", extensions: ["png","jpg","jpeg","webp","bmp"] }] }); if (!selected) return; blob = await imageImportPng(selected,image); }
-    else {const controller=new AbortController();imageEditorAbort.current=controller;try{if(imageLayoutModel!==undefined&&!imageLayoutModel)throw new Error("请选择断行排版模型");const include=gameImageRegionLanguageFilter(picture.source,picture.target,picture.onlySourceLanguage !== false,picture.skipTargetLanguage !== false);const regions=unityImageTranslationRegions(image.regions,imageConfidenceThreshold,image).map(region=>include(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==picture.target))throw new Error("请先翻译成当前目标语言");const issue=regions.filter(region=>region.selected).map(region=>gameImageJapaneseTextIssue(region.text,region.translation,target)).find(Boolean);if(issue)throw new Error(issue);blob=await renderGameImage(settings,imageLayoutModel||"",await readUnitySourceImage(base,image,controller.signal),regions,controller.signal,promptState.selection,{source:picture.source,target:picture.target},logAction,{assetName:image.name,cleanBase:gameImageCleanBase(image,base.images||[],candidate=>readUnitySourceImage(base,candidate,controller.signal))});}finally{imageEditorAbort.current=null;}}
+    else {const controller=new AbortController();imageEditorAbort.current=controller;try{if(imageLayoutModel!==undefined&&!imageLayoutModel)throw new Error("请选择断行排版模型");const include=gameImageRegionLanguageFilter(picture.source,picture.target,picture.onlySourceLanguage !== false,picture.skipTargetLanguage !== false);const regions=unityImageTranslationRegions(image.regions,imageConfidenceThreshold,image).map(region=>include(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==picture.target))throw new Error("请先翻译成当前目标语言");const issue=regions.filter(region=>region.selected).map(region=>gameImageJapaneseTextIssue(region.text,region.translation,target)).find(Boolean);if(issue)throw new Error(issue);input=await gameImageRenderInputs(settings,imageLayoutModel||"",promptState.selection,picture,row=>gameImageCleanBase(row,base.images||[],candidate=>readUnitySourceImage(base,candidate,controller.signal)))(image,regions);blob=await renderGameImage(settings,imageLayoutModel||"",await readUnitySourceImage(base,image,controller.signal),regions,controller.signal,promptState.selection,{source:picture.source,target:picture.target},logAction,{assetName:image.name,cleanBase:gameImageCleanBase(image,base.images||[],candidate=>readUnitySourceImage(base,candidate,controller.signal))});}finally{imageEditorAbort.current=null;}}
     const result = await writeImage(base, image, blob);
     pendingImageMasks.current.delete(image.id);
-    const current=latest.current||base;if(!imageDraftOriginals.current.has(image.id))imageDraftOriginals.current.set(image.id,image);const next = { ...current, imagesSkipped: false, images: (current.images || []).map(item => item.id === image.id ? { ...image, completed: true, error: "", renderedFile: result.path, renderedHash: result.hash,...(modelCandidate ? { screening: savedGameImageRedraw(image,result.hash) } : {}),renderedKind:imported?"imported" as const:"generated" as const,renderedTarget:imported?undefined:target,noTranslationNeeded:false } : item) };
+    const current=latest.current||base;if(!imageDraftOriginals.current.has(image.id))imageDraftOriginals.current.set(image.id,image);const next = { ...current, imagesSkipped: false, images: (current.images || []).map(item => item.id === image.id ? { ...image, completed: true, error: "", renderedFile: result.path, renderedHash: result.hash,...(modelCandidate ? { screening: savedGameImageRedraw(image,result.hash) } : {}),renderedKind:imported?"imported" as const:"generated" as const,renderedTarget:imported?undefined:picture.target,renderedInput:input && result.hash + ":" + input,noTranslationNeeded:false } : item) };
     pendingEdits.current.add(`译图${imported ? "替换" : "生成"}：${image.name || image.id}`);
     publish(next); setDirty(true); setSaveNotice(""); invalidatePatch(); setMessage(imported ? "译图已替换" : "译图已生成");
   });
@@ -1210,11 +1212,28 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   };
   useGameTestConfigurationSource(testConfigurations);
   const viewingProgress = !!generation && activeStep === Math.min(generation.step, 3) && (activeStep !== 2 || (!!checkpoint?.translationRuns || imagePart === !!checkpoint?.imageOnly));
+  async function imageArtifactsReady(p: UnityProject, run: RunCheckpoint, signal: AbortSignal) {
+    const selected = (p.images || []).filter(image => image.selected);
+    if (!selected.length) return true;
+    if (selected.some(image => image.regions.some(region => region.translationInput))) {
+      const options = await translationOptions(run, true);
+      const names = collectGameImageNames(p.entries, root, options.target || run.target, settings.textGlossary);
+      const include = gameImageRegionLanguageFilter(options.source || "auto", options.target || run.target,
+        !!options.onlySourceLanguage, !!options.skipTargetLanguage);
+      if (await hasStaleImageTranslation(selected, unityImageTranslationInputs(options, names), include, signal)) return false;
+    }
+    const render = gameImageRenderInputs(settings, run.imageLayoutModel || "", promptState.selection, run,
+      image => gameImageCleanBase(image, p.images || [], source => readUnitySourceImage(p, source, signal)));
+    const include = gameImageRegionLanguageFilter(run.source || "auto", run.target, !!run.onlySourceLanguage, !!run.skipTargetLanguage);
+    return !await needsGameImageRender(p, run.target, render, image =>
+      unityImageTranslationRegions(image.regions, run.imageConfidenceThreshold ?? 50, image)
+        .map(region => include(region.text) ? region : { ...region, selected: false }), signal);
+  }
   const currentExecution = {
     parameters: { translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices,
       source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage,
       lineMode, lineModel, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold, imageScreeningOptions },
-    prompts: promptState.selection, translationOptions, translateImages, translateProject,
+    prompts: promptState.selection, translationOptions, translateImages, translateProject, imageArtifactsReady,
   };
   const execution = useRef(currentExecution);
   execution.current = currentExecution;

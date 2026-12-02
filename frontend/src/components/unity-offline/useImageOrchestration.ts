@@ -6,7 +6,7 @@ import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gam
 import { gameImageTranslationProblem, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
 import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
 import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, type redrawGameImages, type StyleRedrawProfileId } from "../../gameImagePlacement";
-import { translateNamedImageText, type collectGameImageNames } from "../../gameImageNames";
+import { translateNamedImageText, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
 import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../../gameImageScreening";
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
   type refineUnityImagesLocally, type recognizeUnityReviewCrops, type UnityImageScreeningOptions } from "../../unityImageFiltering";
@@ -87,6 +87,11 @@ export const unityImagePhaseNames = { filter: "筛选图片", refine: "复筛图
   review: "复核与重译", render: "生成译图", redraw: "AI 风格重绘" } as const;
 export type UnityImagePhase = keyof typeof unityImagePhaseNames;
 export const unityImagePhases = Object.keys(unityImagePhaseNames) as UnityImagePhase[];
+
+export function unityImageTranslationInputs(options: ImageTranslationOptions, names: ImageNameMemory) {
+  return gameImageTranslationInputs(
+    [options.provider, options.engineIds, options.source, options.model, options.apiUrl, options.prompt], options.target || "zh-CN", names);
+}
 
 export async function runImageRegionTranslation(options: ImageTranslationOptions, provider: string, text: string,
   parentSignal: AbortSignal, phase: "translate" | "review" | undefined, { translateGameWithOllama, imageLog }: ImageRequestPorts) {
@@ -267,8 +272,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
       targetLanguage: options.target,
       reviewModel: options.imageReviewOptions?.model,
       reviewPrompt: gameTaskPrompt("review", promptState.selection, { target: options.target || run.target }),
-      translationInput: phase === "translate" ? gameImageTranslationInputs(
-        [options.provider, options.engineIds, options.source, options.model, options.apiUrl, options.prompt], options.target || run.target, imageNames) : undefined,
+      translationInput: phase === "translate" ? unityImageTranslationInputs(options, imageNames) : undefined,
       renderInput: phase === "render" ? gameImageRenderInputs(settings, run.imageLayoutModel || "", promptState.selection, run,
         image => gameImageCleanBase(image, p.images || [], row => readUnitySourceImage(p, row, controller.signal))) : undefined,
       checkRendered: imageRenderFileExists,

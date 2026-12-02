@@ -6,6 +6,7 @@ import { gameTaskPrompt, type GamePromptSelection } from "./gamePrompts";
 import { fileStat } from "./localDocFile";
 import { resolveFeatureLlm } from "./modelPresets";
 import type { UnityImage, UnityImageRegion, UnityProject } from "./unityOffline";
+import { unityImageWorkDone } from "./unityWorkflow";
 
 const digest = (values: unknown) => sha256Hex(new TextEncoder().encode(JSON.stringify(values)).buffer);
 
@@ -53,6 +54,18 @@ export async function hasStaleImageTranslation(images: readonly UnityImage[], in
 
 export function isAdoptedImageRender(image: UnityImage) {
   return image.renderedKind === "imported" || !!image.renderedHash && image.screening?.redrawResultHash === image.renderedHash;
+}
+
+export async function needsGameImageRender(project: UnityProject, target: string,
+  input: ReturnType<typeof gameImageRenderInputs>, regions: (image: UnityImage) => UnityImageRegion[], signal: AbortSignal) {
+  for (const image of project.images || []) {
+    signal.throwIfAborted();
+    if (!image.selected || image.noTranslationNeeded) continue;
+    if (!unityImageWorkDone(image, target)) return true;
+    if (!isAdoptedImageRender(image) && image.renderedInput !== image.renderedHash + ":" + await input(image, regions(image))) return true;
+    if (!await imageRenderFileExists(project, image)) return true;
+  }
+  return false;
 }
 
 export async function imageRenderFileExists(project: UnityProject, image: UnityImage) {
