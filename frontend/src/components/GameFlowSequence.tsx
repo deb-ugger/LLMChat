@@ -14,6 +14,7 @@ export type GameFlowStep = {
   id: string;
   title: string;
   groupedParameters?: boolean;
+  configurationNotice?: string;
   hideConfigurationShortcut?: boolean;
   summary?: string;
   models?: { role: string; id?: string }[];
@@ -594,6 +595,8 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         const liveActivity = matchesActivity && (!benchmarkRunning || activity.state === "running") ? activity : undefined;
         const elapsed = liveActivity?.elapsed ?? (measured.elapsedMs > 0 || measured.started !== undefined
           ? gameDuration(measured.elapsedMs) : undefined);
+        const stepDetails = !testMetrics && (liveActivity?.details ?? (!step.groupedParameters && !Object.keys(measured.models).length && !configuredModels.length && step.summary &&
+          <small className="game-flow-model-rates">{step.summary}</small>));
         return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
           groupedParameters={step.groupedParameters} headerSummary={step.summary} stepMeasurement={measured}
           disclosure={{ expanded, toggle: expanded ? () => expansion.setExpanded(expansionId(step), false) : openConfiguration }}
@@ -607,8 +610,8 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
           statusLine={liveActivity?.statusLine}
           parametersLocked={configurationLocked}
           runningParameters={step.runningParameters ?? (matchesActivity ? runningParameters : undefined)}
-          details={!testMetrics && (liveActivity?.details ?? (!step.groupedParameters && !Object.keys(measured.models).length && !configuredModels.length && step.summary &&
-            <small className="game-flow-model-rates">{step.summary}</small>))}
+          details={stepDetails}
+          configurationNotice={step.configurationNotice}
           performance={(expanded || state === "running" || formalPaused || testMetrics) &&
             <GameFlowPerformance measured={measured} models={configuredModels} />}
           actions={<>

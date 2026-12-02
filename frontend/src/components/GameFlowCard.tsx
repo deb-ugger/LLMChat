@@ -320,6 +320,7 @@ type CardProps = GameFlowActivity & {
   onConfigure?: () => void;
   body?: ReactNode;
   resultLine?: string;
+  configurationNotice?: string;
   configuration?: ReactNode;
   configurationActions?: ReactNode;
   runningParameters?: readonly BenchmarkParameter[];
@@ -338,7 +339,7 @@ export function StandaloneGameFlowCard({ stepId, ...props }: Omit<CardProps, "di
 }
 
 export function GameFlowCard({ title, state, current, benchmark, label, elapsed, progress, details, statusLine, performance,
-  actions, onConfigure, body, resultLine, configuration, configurationActions, runningParameters, information, foldedSummary,
+  actions, onConfigure, body, resultLine, configurationNotice, configuration, configurationActions, runningParameters, information, foldedSummary,
   parametersLocked, saveConfiguration, disclosure, groupedParameters = false, headerSummary, stepMeasurement }: CardProps) {
   const detailsId = useId();
   const settingsId = useId();
@@ -540,6 +541,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
           <span aria-hidden="true" /><span>{cardStateLine}</span>
         </div>}
       </div>
+      {configurationNotice && <p className="game-flow-configuration-note" role="status">{configurationNotice}</p>}
     </div>
   </article>;
 }

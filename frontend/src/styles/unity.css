@@ -4779,3 +4779,5 @@ input.game-flow-chip-value::-webkit-outer-spin-button,.game-flow-chip-value::-we
     .game-text-parameters .game-flow-group-fields .game-model-prompt-row > label { grid-column:4;grid-row:1;grid-template-columns:42px minmax(0,1fr); }
   }
 }
+
+.game-flow-configuration-note { margin: 0; padding: 6px 12px; color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.5; }

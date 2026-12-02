@@ -167,7 +167,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const [savedStage] = useState(() => loadGameStage(game.path, imageProject, selfMosaic));
   const [textStep,setTextStep]=useState(Math.min(savedStage?.step ?? 1, 3));
   const [scanPath,setScanPath]=useState("");
-  const [textInfo,setTextInfo]=useState<GameTextInfo>({count:0,selected:0,sourcePath:"",done:0,changed:0,dirty:false,running:false,state:"idle",translationPath:""});
+  const [textInfo,setTextInfo]=useState<GameTextInfo>({ready:false,count:0,selected:0,sourcePath:"",done:0,changed:0,dirty:false,running:false,state:"idle",translationPath:""});
   const scanLoadError = textInfo.loadResult?.path === scanPath ? textInfo.loadResult.error : undefined;
   const textHandle=useRef<GameTextHandle|null>(null);
   const textTarget = useRef<string | undefined>(undefined);
@@ -1008,7 +1008,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const completed: CanvasStep[] = [];
   if (hasTextScan || (!canUseTextResources && imageWorkflow.loaded)) completed.push("scan");
   if (!textBusy && textInfo.sourcePath && !textInfo.loadResult?.error &&
-      (workflow.textSkipped || textInfo.selected === textInfo.done)) completed.push("text");
+      (workflow.textSkipped || textInfo.ready)) completed.push("text");
   if (!imageBusy && (imageWorkflow.complete || workflow.imagesSkipped)) completed.push("image");
   if (!mosaicBusy && (mosaicComplete || imageWorkflow.loaded && imageWorkflow.count === 0)) completed.push("mosaic");
   const appliedIds = (artifact: ImageArtifact | undefined, ids: string[]) => {
