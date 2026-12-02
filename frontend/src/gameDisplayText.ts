@@ -281,7 +281,8 @@ export async function translateGameDisplayText(source: string, translate: (text:
   // Only presentation controls can disappear from the model's sentence edges.
   const prefix = firstSemantic ? edgePrefix.slice(0, firstSemantic.index) : edgePrefix;
   const rest = protectedText.slice(prefix.length);
-  const edgeSuffix = rest.match(/(?:\s|\{LLMCHAT_FORMAT_\d+\})*$/)?.[0] || "";
+  // Rating stars can surround a trailing colour control in RPG skill names.
+  const edgeSuffix = rest.match(/(?:\s|[★☆]|\{LLMCHAT_FORMAT_\d+\})*$/)?.[0] || "";
   const lastSemantic = [...edgeSuffix.matchAll(/\{LLMCHAT_FORMAT_\d+\}/g)].filter(match => semantic.has(markerIndex(match[0]))).at(-1);
   const suffix = lastSemantic ? edgeSuffix.slice(lastSemantic.index! + lastSemantic[0].length) : edgeSuffix;
   const body = rest.slice(0, rest.length - suffix.length);
@@ -317,7 +318,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
   retryReason ||= JSON.stringify(result.match(markerPattern) || []) !== JSON.stringify(expectedMarkers) ?
     "译文中的格式标记丢失、重复或顺序错误" : problemWith(restoreMarkers(result));
   if (retryReason) {
-    const pieces = semantic.size ? [protectedText] : splitGameTranslationSpans(protectedText);
+    const pieces = semantic.size ? [body] : splitGameTranslationSpans(body);
     const translatedPieces: string[] = [];
     const retriedSpans = new Map<string, string>();
     for (const piece of pieces) {
@@ -351,7 +352,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
       retriedSpans.set(input, translated);
       translatedPieces.push(leading + translated + trailing);
     }
-    result = translatedPieces.join("");
+    result = prefix + translatedPieces.join("") + suffix;
   }
   for (let index = tokens.length - 1; index >= 0; index--) {
     const token = tokens[index];

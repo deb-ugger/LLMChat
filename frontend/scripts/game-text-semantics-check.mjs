@@ -14,6 +14,31 @@ assert.equal(await display.translateGameDisplayText(source, async (input, refere
   return input.replace("は本を開いた。", "打开了书。");
 }, "zh-CN", "ja"), String.raw`\C[2]\P[1]打开了书。`);
 assert.equal(calls, 1);
+for (const [name, translated] of [["理性蒸発", "理性蒸发"], ["ｲﾋﾞﾙｷﾗｰ", "邪恶克星"], ["ﾀﾞﾌﾞﾙｷｬｽﾄ", "双重施法"]]) {
+  for (const rating of [String.raw`★\tx[c_gray]☆☆☆☆`, String.raw`★★\tx[c_gray]☆☆☆`]) {
+    let requests = 0;
+    const result = await display.translateGameDisplayText(name + rating, async input => {
+      requests++;
+      assert.equal(input, name, "rating stars and trailing presentation controls are restored locally");
+      return translated;
+    }, "zh-CN", "ja");
+    assert.equal(result, translated + rating);
+    assert.equal(requests, 1);
+    assert.equal(project.gameTextProblem(name + rating, result), "");
+  }
+}
+let ratingRetries = 0;
+assert.equal(await display.translateGameDisplayText(String.raw`理性蒸発★\tx[c_gray]☆☆`, async input => {
+  assert.equal(input, "理性蒸発");
+  return ++ratingRetries === 1 ? input : "理性蒸发";
+}, "zh-CN", "ja"), String.raw`理性蒸发★\tx[c_gray]☆☆`);
+assert.equal(ratingRetries, 2);
+await assert.rejects(display.translateGameDisplayText("魔力が★%1☆☆", async input => {
+  assert.match(input, /LLMCHAT_FORMAT_0/, "dynamic parameters stay in the model's semantic input");
+  return "魔力增加";
+}, "zh-CN", "ja"), /标记|控制符/);
+await assert.rejects(display.translateGameDisplayText(String.raw`理性蒸発★\tx[c_gray]☆☆`, async () => "[理性蒸发]",
+  "zh-CN", "ja"), /括号|引用/);
 assert.match(params.gameSystemMessageContext("obtainExp"), /%1 表示获得的经验数量/);
 assert.match(params.gameSystemMessageContext("actorDrain"), /%3 表示被吸取的数量/);
 for (const [message, source, translated] of [
