@@ -11,12 +11,12 @@ import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
   type refineUnityImagesLocally, type recognizeUnityReviewCrops, type UnityImageScreeningOptions } from "../../unityImageFiltering";
 import type { measureGameAsync, modelConcurrency } from "../../gameModelPerformance";
-import type { gameTaskPrompt } from "../../gamePrompts";
+import { gameTaskPrompt } from "../../gamePrompts";
+import { gameImageRenderInputs, gameImageTranslationInputs, imageRenderFileExists } from "../../gameImageArtifacts";
 import type { loadLocalModelProfiles, resolveFeatureLlm } from "../../modelPresets";
 import type { readUnitySourceImage } from "../../unityImagePreview";
 import { createUnityImageOcr, unityImageTranslationRegions, type processUnityImages } from "../../unityImages";
 import type { UnityProject, UnityImage, UnityProgress } from "../../unityOffline";
-import { unityImageWorkDone } from "../../unityWorkflow";
 import type { buildUnityTranslateOptions, GameTranslationKind } from "../../unityTranslation";
 import { createUnityEnginePool, type UnityEngineChoice } from "../../unityEnginePool";
 import type { OcrMode } from "../../api";
@@ -223,7 +223,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
   }
   if(phase==="recognize"&&run.imageVisionModel!==undefined&&!run.imageVisionModel)throw new Error("请选择识字视觉模型");
   if(phase==="render"&&run.imageLayoutModel!==undefined&&!run.imageLayoutModel)throw new Error("请选择断行排版模型");
-  if (!(p.images || []).some(image => image.selected && (phase === "recognize" ? !image.ocrCompleted : image.ocrCompleted && !unityImageWorkDone(image, run.target)))) { onProgress({ completed: 0, total: 0, detail: "图片已完成或没有选中的图片" }); return p; }
+  if (!(p.images || []).some(image => image.selected && (phase === "recognize" ? !image.ocrCompleted : image.ocrCompleted))) { onProgress({ completed: 0, total: 0, detail: "图片已完成或没有选中的图片" }); return p; }
   const visionModel = phase === "recognize" ? run.imageVisionModel : undefined;
   const recognitionGroup = visionModel ? (image: UnityImage) => gameImageVisionForAsset(visionModel, image.name, gameModels) : undefined;
   const localMode = run.imageOcrMode || "fast";
@@ -266,7 +266,12 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
       translationConcurrency: Math.max(translationLanes, layoutLanes), regionConcurrency: translationLanes,
       targetLanguage: options.target,
       reviewModel: options.imageReviewOptions?.model,
-      reviewPrompt: promptState.selection.review || "builtin:review",
+      reviewPrompt: gameTaskPrompt("review", promptState.selection, { target: options.target || run.target }),
+      translationInput: phase === "translate" ? gameImageTranslationInputs(
+        [options.provider, options.engineIds, options.source, options.model, options.apiUrl, options.prompt], options.target || run.target, imageNames) : undefined,
+      renderInput: phase === "render" ? gameImageRenderInputs(settings, run.imageLayoutModel || "", promptState.selection, run,
+        image => gameImageCleanBase(image, p.images || [], row => readUnitySourceImage(p, row, controller.signal))) : undefined,
+      checkRendered: imageRenderFileExists,
       review: phase === "review" && options.imageReviewOptions?.model ? (image, region) =>
         reviewGameImageTranslation(settings, options.imageReviewOptions!.model!, image, region, options.target || run.target,
           controller.signal, promptState.selection, imageLog) : undefined,

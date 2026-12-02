@@ -11,13 +11,17 @@ using StbImageWriteSharp;
 
 namespace LLMChat.UnityOffline;
 
-public sealed record ImageReviewSnapshot(string Translation, string? TranslationTarget, string Error);
+public sealed record ImageReviewSnapshot(string Translation, string? TranslationTarget, string Error,
+    string? ReviewedSource = null, string? ReviewedTranslation = null, string? ReviewedTarget = null,
+    string? ReviewedModel = null, string? ReviewedPrompt = null);
 
 public sealed class ImageRegion
 {
     public string Text { get; set; } = "";
     public string Translation { get; set; } = "";
     public string? TranslationTarget { get; set; }
+    public string? TranslationInput { get; set; }
+    public bool? TranslationManual { get; set; }
     public double Confidence { get; set; }
     public double X0 { get; set; } public double Y0 { get; set; }
     public double X1 { get; set; } public double Y1 { get; set; }
@@ -47,6 +51,7 @@ public sealed class ImageResource
     public string RenderedHash { get; set; } = "";
     public string RenderedKind {get;set;} = "";
     public string? RenderedTarget { get; set; }
+    public string? RenderedInput { get; set; }
     public bool NoTranslationNeeded { get; set; }
     public string DependencyFile { get; set; } = "";
     public string DependencyHash { get; set; } = "";
@@ -427,7 +432,7 @@ public static class ImageResources
     }
 
     static void ClearRendered(ImageResource image) {
-        image.RenderedFile = ""; image.RenderedHash = ""; image.RenderedKind = ""; image.RenderedTarget = null;
+        image.RenderedFile = ""; image.RenderedHash = ""; image.RenderedKind = ""; image.RenderedTarget = null; image.RenderedInput = null;
     }
 
     static void RestoreInitialScreening(ImageResource image) {
@@ -540,6 +545,7 @@ public static class ImageResources
                     image.RenderedFile = "images/rendered/" + image.Id + ".png";
                     var target = Program.Within(scanned.Folder, image.RenderedFile); Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                     File.Copy(source, target, true); image.RenderedHash = saved.RenderedHash;image.RenderedKind=saved.RenderedKind;
+                    image.RenderedInput = saved.RenderedInput;
                 } else {
                     image.Completed = false;
                     image.Error = "旧译图缺失或校验失败，已保留识别和翻译结果，可重新生成译图";

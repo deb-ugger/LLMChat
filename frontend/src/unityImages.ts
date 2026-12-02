@@ -7,6 +7,7 @@ import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
 import { LocalMangaOcr } from "./ocr/mangaOcr";
 import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
+import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
 
@@ -238,6 +239,9 @@ export type UnityImageServices = ImageSemanticReview & {
   translationConcurrency?:number;
   regionConcurrency?:number;
   reuseTranslations?: boolean;
+  translationInput?: (text: string) => Promise<string>;
+  renderInput?: (image: UnityImage, regions: readonly UnityImageRegion[]) => Promise<string>;
+  checkRendered?: (project: UnityProject, image: UnityImage) => Promise<boolean>;
   includeRegion?: (text: string) => boolean;
   targetLanguage?: string;
   onTranslationFailures?: (count: number, details: string) => void;
@@ -293,13 +297,14 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     services.validate(source, translation) || gameImageJapaneseTextIssue(source, translation, target));
   const selectedForTranslation = (region: UnityImageRegion) => region.selected && (services.includeRegion?.(region.text) ?? true);
   const matchesTarget = (value?: string) => !target || !value || value === target;
-  const imageDone = (image: UnityImage) => mode === "recognize" ? image.ocrCompleted :
-    unityImageWorkDone(image, target);
+  const imageDone = (image: UnityImage) => mode === "recognize" ? image.ocrCompleted : unityImageWorkDone(image, target);
+  const prepareRender = (image: UnityImage) => unityImageTranslationRegions(image.regions, confidenceThreshold, image)
+    .map(region => region.selected && !selectedForTranslation(region) ? { ...region, selected: false } : region);
   if (!Number.isFinite(confidenceThreshold) || confidenceThreshold < 0 || confidenceThreshold > 100) throw new Error("翻译置信度阈值必须在 0% 到 100% 之间");
   // This lane only changes images; retain the read-only text/resource collections.
   const next = { ...project, images: (project.images || []).map(original => {
     const image = normalizeUnityImageSelection(original);
-    return image.selected && !imageDone(image) ? structuredClone(image) : image;
+    return image.selected && (mode !== "recognize" || !imageDone(image)) ? structuredClone(image) : image;
   }), imagesSkipped: false };
   const images = (next.images || []).filter(image => image.selected && canSelectUnityImage(image) && unityImageParticipates(image) && (mode !== "translate" || image.ocrCompleted));
   let recognitionGroups = [images];
@@ -315,16 +320,16 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   }
   const cache = new Map<string, string>();
   const translationKey = (image: UnityImage, text: string) => JSON.stringify([image.file, image.name, image.sourceHash || image.id, text]);
-  let savedTranslations: Map<string, string[]> | undefined;
-  const findSavedTranslation = (text: string, image: UnityImage) => {
+  let savedTranslations: Map<string, UnityImageRegion[]> | undefined;
+  const findSavedTranslation = (text: string, image: UnityImage, input?: string) => {
     if (services.reuseTranslations === false) return;
     if (!savedTranslations) {
-      const index = new Map<string, string[]>();
-      const remember = (source: string, value: { translation: string; translationTarget?: string; error?: string }) => {
+      const index = new Map<string, UnityImageRegion[]>();
+      const remember = (source: string, value: UnityImageRegion) => {
         if (!value.translation || value.error || !matchesTarget(value.translationTarget)) return;
         const candidates = index.get(source);
-        if (candidates) candidates.push(value.translation);
-        else index.set(source, [value.translation]);
+        if (candidates) candidates.push(value);
+        else index.set(source, [value]);
       };
       // Read the input project so edits made by this run cannot become saved candidates.
       for (const image of project.images || []) for (const region of image.regions) remember(translationKey(image, region.text), region);
@@ -334,18 +339,19 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     const values = savedTranslations.get(key);
     savedTranslations.delete(key);
     if (!values) return;
-    const candidates = [...new Set(values.filter(value => !validate(text, value)))];
+    const candidates = [...new Set(values.filter(value => !input || value.translationInput === input)
+      .map(value => value.translation).filter(value => !validate(text, value)))];
     if (candidates.length > 1) throw new Error("同一原图的原文存在多个有效译名，请确认后再复用：" + text);
     return candidates[0];
   };
   const pendingTranslations=new Map<string,Promise<string>>();
-  const translateText = (text: string, image: UnityImage) => {
+  const translateText = (text: string, image: UnityImage, input?: string) => {
     const key = translationKey(image, text);
     const existing = cache.get(key);
     if (existing !== undefined) return Promise.resolve(existing);
     const pending = pendingTranslations.get(key);
     if (pending) return pending;
-    const saved = findSavedTranslation(text, image);
+    const saved = findSavedTranslation(text, image, input);
     if (saved !== undefined) {
       cache.set(key, saved);
       return Promise.resolve(saved);
@@ -360,14 +366,35 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     pendingTranslations.set(key, request);
     return request;
   };
-  let completed = images.filter(imageDone).length;
+  let completed = 0;
   const samples=[{time:performance.now(),completed}];
   const report = (detail: string) => {if(completed!==samples[samples.length-1].completed){samples.push({time:performance.now(),completed});if(samples.length>64)samples.shift();}const first=samples[0],last=samples[samples.length-1],rate=(last.completed-first.completed)/(last.time-first.time);const etaMs=completed===images.length?0:samples.length>=3&&rate>0?(images.length-completed)/rate:undefined;progress({ completed, total: images.length, detail,etaMs });};
   const runImage=async(image:UnityImage,worker=0,prefetch?:Promise<{blob?:Blob;error?:unknown}>,cached?:PaddleOcrLine[])=>{
     signal.throwIfAborted();
-    if (imageDone(image)) return;
     const publish = async () => services.persist(next, image);
     try {
+      const adopted = isAdoptedImageRender(image);
+      if (adopted && mode !== "recognize") {
+        if (mode !== "translate-only" && services.checkRendered && !await services.checkRendered(project, image))
+          throw new Error("人工采用的译图文件缺失，请恢复或重新导入：" + image.name);
+        completed++;
+        report("保留已采用译图：" + image.name);
+        return;
+      }
+      if (imageDone(image) && mode !== "translate-only" && (mode === "recognize" || !services.translationInput && !services.renderInput ||
+          (mode === "render" && !!image.noTranslationNeeded))) {
+        completed++;
+        report("复用已完成图片：" + image.name);
+        return;
+      }
+      if (mode === "render" && imageDone(image) && services.renderInput &&
+          image.renderedInput === image.renderedHash + ":" + await services.renderInput(image, prepareRender(image)) &&
+          (!services.checkRendered || await services.checkRendered(project, image))) {
+        completed++;
+        report("复用已保存译图：" + image.name);
+        return;
+      }
+      const previousRender = JSON.stringify(imageRegionRenderInputs(image.regions));
       report(cached ? `复用识字缓存：${image.name}` : `读取图片：${image.name}`);
       let source:Blob|undefined;if(!image.ocrCompleted && !cached)source=await(async()=>{if(!prefetch)return services.read(image);const value=await prefetch;if(value.error)throw value.error;return value.blob!;})();signal.throwIfAborted();
       if (!image.ocrCompleted) {
@@ -399,18 +426,26 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       const regionWorker=async()=>{while(regionCursor<selectedRegions.length){const region=selectedRegions[regionCursor++];
         signal.throwIfAborted(); regionNumber++;
         if (mode === "render" && region.error) continue;
+        const input = mode !== "render" && !region.translationManual && services.translationInput
+          ? await services.translationInput(region.text) : undefined;
+        const stale = !!input && !!region.translationInput && input !== region.translationInput;
         const existingProblem = region.translation ? matchesTarget(region.translationTarget) ? validate(region.text, region.translation) : "译文属于旧目标语言，请重新翻译" : "";
-        const semanticReview = needsImageSemanticReview(region, services.reviewModel, target, services.reviewPrompt);
-        if (region.translation && !existingProblem && !semanticReview) { region.error = ""; continue; }
+        const semanticReview = !region.translationManual && needsImageSemanticReview(region, services.reviewModel, target, services.reviewPrompt);
+        if (mode !== "render" && region.translationManual && region.translation && existingProblem) {
+          region.error = existingProblem;
+          continue;
+        }
+        if (region.translation && !existingProblem && !stale && !semanticReview) { region.error = ""; continue; }
         if (mode === "render") { region.error ||= existingProblem || "请先完成此区域的翻译"; continue; }
         if (services.trackReview) region.beforeReview ??= {
           translation: region.translation, translationTarget: region.translationTarget, error: region.error,
         };
         report(`${image.name} · 翻译文字 ${regionNumber} / ${selectedRegions.length}`);
         try {
-          if (!region.translation || existingProblem) {
-            const translation = await translateText(region.text, image); signal.throwIfAborted();
-            region.translation = translation; region.translationTarget = target;
+          if (!region.translation || existingProblem || stale) {
+            const translation = await translateText(region.text, image, input); signal.throwIfAborted();
+            if (translation !== region.translation) region.beforeReview = undefined;
+            region.translation = translation; region.translationTarget = target; region.translationInput = input;
           }
           await reviewImageRegion(image, region, signal, target, validate, services);
           region.error = needsImageSemanticReview(region, services.reviewModel, target, services.reviewPrompt) ? imageSemanticReviewPending : "";
@@ -427,16 +462,20 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       if (!selectedRegions.length) {
         image.completed = true; image.noTranslationNeeded = true; image.renderedTarget = target;
         image.selected = false; image.selectionManual = false;
-        image.renderedFile = ""; image.renderedHash = ""; image.error = "";
+        image.renderedFile = ""; image.renderedHash = ""; image.renderedInput = undefined; image.error = "";
         completed++; await publish(); report(`无需生成译图：${image.name}`); return;
       }
       if (mode === "translate-only") {
+        if (previousRender !== JSON.stringify(imageRegionRenderInputs(image.regions))) image.completed = false;
         image.error = ""; completed++; await publish(); report(`文字已翻译：${image.name}`); return;
       }
       {
         report(`${image.name} · 生成译图`);
-        const regions = image.regions.map(region => region.selected && !selectedForTranslation(region) ? { ...region, selected: false } : region);
+        const regions = prepareRender(image);
+        const input = await services.renderInput?.(image, regions);
+        signal.throwIfAborted();
         const result = await services.write(next, image, await services.render(source||await services.read(image), regions, image)); signal.throwIfAborted();
+        image.renderedInput = input && result.hash + ":" + input;
         image.regions = regions;
         image.renderedFile = result.path; image.renderedHash = result.hash;image.renderedKind="generated";
       }
@@ -479,7 +518,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     if (rejected) throw rejected.reason;
   }
   signal.throwIfAborted();
-  const failed = images.filter(image => mode === "recognize" ? !image.ocrCompleted : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
+  const failed = images.filter(image => mode === "translate-only" && isAdoptedImageRender(image) ? false : mode === "recognize" ? !image.ocrCompleted : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
   if (failed.length) {
     report(`已处理 ${images.length} 张图片，${failed.length} 张未完成，失败详情已保存`);
     const details = failed.map(image => {

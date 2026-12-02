@@ -219,12 +219,15 @@ export function gameTermRepeated(source: string, translation: string, from: stri
     !source.includes(to + to) && translation.includes(to + to);
 }
 
-/** Keep the whole body and speaker together instead of translating tag-separated fragments. */
-export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true) {
-  const translateVisible = (text: string, context?: string, reason?: string) =>
-    translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")), context, reason);
+function prepareGameDisplayText(source: string, target: string, sourceLanguage: string, terms: ReadonlyMap<string, string>,
+  skipTarget: boolean, preserveDialogueLines: boolean, preserveSemanticParameters: boolean) {
+  const appliedTerms = new Map<string, string>();
   const confirmed = terms.get(source.trim());
-  if (confirmed !== undefined) return source.replace(/\S[\s\S]*\S|\S/, () => confirmed);
+  if (confirmed !== undefined) {
+    appliedTerms.set(source.trim(), confirmed);
+    return { immediate: source.replace(/\S[\s\S]*\S|\S/, () => confirmed), appliedTerms } as const;
+  }
+  const speakerTerms = new Map<string, string>();
   const tokens: string[] = [];
   const semantic = new Set<number>();
   const protect = (value: string, meaningful = false) => {
@@ -233,8 +236,8 @@ export async function translateGameDisplayText(source: string, translate: (text:
     return `{LLMCHAT_FORMAT_${index}}`;
   };
   const keepTarget = !!target && skipTarget;
-  if (!gameTextMatchesSource(source, sourceLanguage)) return source;
-  if (keepTarget && gameTextNeedsNoTranslation(source, target)) return source;
+  if (!gameTextMatchesSource(source, sourceLanguage) || keepTarget && gameTextNeedsNoTranslation(source, target))
+    return { immediate: source, appliedTerms } as const;
   // A Chinese body with a Japanese speaker only needs the speaker translated.
   // Protect target-language runs verbatim, including their original whitespace.
   const speakers = new RegExp(speaker, "gi");
@@ -254,7 +257,10 @@ export async function translateGameDisplayText(source: string, translate: (text:
     if (name !== undefined) {
       if (/[\\{}]/.test(name)) return protect(token);
       const canonical = terms.get(name.trim());
-      if (canonical !== undefined) return protect(token.slice(0, token.indexOf("<") + 1) + canonical + ">");
+      if (canonical !== undefined) {
+        speakerTerms.set(name.trim(), canonical);
+        return protect(token.slice(0, token.indexOf("<") + 1) + canonical + ">");
+      }
       if (keepTarget && target.startsWith("zh") && gameTextNeedsNoTranslation(token, target)) return protect(token);
       return protect(token.slice(0, token.indexOf("<") + 1)) + name + protect(">");
     }
@@ -270,7 +276,6 @@ export async function translateGameDisplayText(source: string, translate: (text:
     termPattern = escaped.length ? new RegExp(escaped.join("|"), "gu") : null;
     termPatterns.set(terms, termPattern);
   }
-  const appliedTerms = new Map<string, string>();
   const termMarkers = new Map<string, { from: string; to: string }>();
   const protectedText = termPattern ? screenedText.split(/(\{LLMCHAT_FORMAT_\d+\})/).map(part => /^\{LLMCHAT_FORMAT_\d+\}$/.test(part) ? part : part.replace(termPattern, (term: string, offset: number, input: string) => {
     if (/^[A-Za-z0-9_]/.test(term) && offset > 0 && /[A-Za-z0-9_]/.test(input[offset - 1]) || /[A-Za-z0-9_]$/.test(term) && /[A-Za-z0-9_]/.test(input[offset + term.length] || "")) return term;
@@ -281,6 +286,21 @@ export async function translateGameDisplayText(source: string, translate: (text:
     termMarkers.set(marker, { from: term, to: translation });
     return marker;
   })).join("") : screenedText;
+  return { tokens, semantic, appliedTerms, speakerTerms, termMarkers, protectedText };
+}
+
+export function gameDisplayTermInputs(source: string, target: string, terms: ReadonlyMap<string, string>) {
+  const prepared = prepareGameDisplayText(source, target, "auto", terms, false, false, true);
+  return [...(prepared.speakerTerms ?? []), ...prepared.appliedTerms];
+}
+
+/** Keep the whole body and speaker together instead of translating tag-separated fragments. */
+export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true) {
+  const translateVisible = (text: string, context?: string, reason?: string) =>
+    translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")), context, reason);
+  const prepared = prepareGameDisplayText(source, target, sourceLanguage, terms, skipTarget, preserveDialogueLines, preserveSemanticParameters);
+  if (prepared.immediate !== undefined) return prepared.immediate;
+  const { tokens, semantic, appliedTerms, termMarkers, protectedText } = prepared;
   const restoreProtectedFormatting = (input: string, output: string) => {
     let value = restoreModelFormatting(input, output);
     for (const [marker, { from, to }] of termMarkers) {

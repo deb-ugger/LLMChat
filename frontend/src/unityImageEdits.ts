@@ -1,4 +1,5 @@
 import type { UnityImage, UnityImageRegion } from "./unityOffline";
+import { imageRegionRenderInputs } from "./gameImageArtifacts";
 
 function sameImageData(left: unknown, right: unknown): boolean {
   if (left === right) return true;
@@ -14,8 +15,13 @@ export function reconcileImageEdit(value: UnityImage, previous: UnityImage, save
   const checked = (region: UnityImageRegion) => region.selected && (region.confidence >= threshold || !!region.manualSelected);
   const regions = value.regions === saved.regions ? value.regions : value.regions.map((region, index) => {
     const original = saved.regions[index];
-    return original && checked(region) === checked(original) &&
-      sameImageData({ ...region, manualSelected: original.manualSelected, error: original.error }, original) ? original : region;
+    if (original && checked(region) === checked(original) &&
+      sameImageData({ ...region, manualSelected: original.manualSelected, error: original.error,
+      translationInput: original.translationInput, translationManual: original.translationManual }, original)) return original;
+    if (!original || region.translation !== original.translation) return {
+      ...region, translationInput: undefined, translationManual: !!region.translation || undefined,
+    };
+    return region;
   });
   const selectionManual = value.selected === saved.selected && sameImageData(value.screening, saved.screening)
     ? saved.selectionManual
@@ -26,5 +32,7 @@ export function reconcileImageEdit(value: UnityImage, previous: UnityImage, save
     if (next.selected === saved.selected && selectionManual === saved.selectionManual) return saved;
     return sameImageData(restored, previous) ? previous : restored;
   }
+  const rendered = next.renderedKind !== "imported" && next.renderedFile === previous.renderedFile && !!next.renderedFile;
+  if (rendered && !sameImageData(imageRegionRenderInputs(next.regions), imageRegionRenderInputs(previous.regions))) next.completed = false;
   return sameImageData(next, previous) ? previous : next;
 }

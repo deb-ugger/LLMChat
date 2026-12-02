@@ -1,5 +1,5 @@
 import { API_BASE } from "./api";
-import { gameSpeakerNames, translateGameDisplayText } from "./gameDisplayText";
+import { gameDisplayTermInputs, gameSpeakerNames, translateGameDisplayText } from "./gameDisplayText";
 import type { UnityEntry } from "./unityOffline";
 
 type Term = { src: string; dst: string; enabled?: boolean };
@@ -144,6 +144,12 @@ export function gameImageHeadingName(text: string, names?: ImageNameMemory) {
   }).sort((a,b)=>a.score-b.score);
   if (candidates.length && candidates[0].score<=1 && candidates[1]?.score!==candidates[0].score)
     return { label: heading[1], name: candidates[0].name };
+}
+
+export function gameImageNameInputs(text: string, target: string, names?: ImageNameMemory) {
+  const heading = target.startsWith("zh") ? gameImageHeadingName(text, names) : undefined;
+  return heading ? ["heading", heading.label, heading.name] : names?.terms.size
+    ? gameDisplayTermInputs(text, target, names.terms) : [];
 }
 
 export async function translateNamedImageText(text: string, translate: (input: string) => Promise<string>,

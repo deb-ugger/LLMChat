@@ -248,7 +248,7 @@ public:
             }
         }
         if(!previous.is_null()) {
-            for(auto& image:previous["images"]) { image["regions"]=Json::array(); image["ocrCompleted"]=false; image["completed"]=false; image["selected"]=false; image["selectionManual"]=false; image["error"]=""; image.erase("screening"); image["renderedFile"]=""; image["renderedHash"]=""; image.erase("renderedKind"); }
+            for(auto& image:previous["images"]) { image["regions"]=Json::array(); image["ocrCompleted"]=false; image["completed"]=false; image["selected"]=false; image["selectionManual"]=false; image["error"]=""; image.erase("screening"); image["renderedFile"]=""; image["renderedHash"]=""; image.erase("renderedKind"); image.erase("renderedInput"); }
             store(game).save(previous["images"]); saveJson(folder(game)/"project.json",previous); catalogs_[game]=previous;
             for(const auto& image:previous["images"]) { const auto imageId=image.at("id").get<std::string>(); validId(imageId); std::filesystem::remove(folder(game)/"rendered"/(imageId+".png")); }
         }
@@ -304,12 +304,13 @@ public:
             const auto imageId=edit.at("id").get<std::string>();
             validId(imageId);
             auto image=imageRow(game,imageId);
-            for(auto key:{"selected","selectionManual","screening","ocrCompleted","completed","error","regions","renderedKind","renderedTarget","noTranslationNeeded"})
+            for(auto key:{"selected","selectionManual","screening","ocrCompleted","completed","error","regions","renderedKind","renderedTarget","renderedInput","noTranslationNeeded"})
                 if(edit.contains(key))image[key]=edit[key];
             if(edit.value("clearRendered",false)){
                 image["renderedFile"]="";
                 image["renderedHash"]="";
                 image.erase("renderedKind");
+                image.erase("renderedInput");
                 image["completed"]=edit.value("noTranslationNeeded",false);
                 clearedFiles.push_back(folder(game)/"rendered"/(imageId+".png"));
             }

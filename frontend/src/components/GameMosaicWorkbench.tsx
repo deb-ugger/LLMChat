@@ -676,7 +676,10 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
         const existing = await readSavedMosaicSources(gamePath, signal);
         const reusable = usable.filter(image => {
           const row = resultFor(rows, image);
-          return row.checked && (row.saved || existing[image.id] === image.sourceHash && row.discardedHash !== image.sourceHash);
+          if (!row.checked) return false;
+          const available = existing[image.id] === image.sourceHash;
+          if (!available && row.saved && row.manualRedraw) throw new Error(image.name + " · 已采用的人工去码图文件缺失，请恢复或重新采用候选");
+          return available && row.discardedHash !== image.sourceHash;
         });
         const timingScope = deploymentMetricScope(gamePath, "mosaic");
         return runAutomaticMosaic({
