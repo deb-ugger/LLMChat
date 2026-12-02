@@ -107,6 +107,23 @@ await assert.rejects(review.reviewGameText(Array.from({length:12},(_,i)=>row(Str
   target:"zh-CN",terms:[],signal:new AbortController().signal,request:async()=>{timeouts++;throw Error("TIMEOUT");},
   persist:async items=>{savedTimeouts+=items.length;},validate:project.gameTextProblem}),/剩余 4 条尚未请求/);
 assert.equal(timeouts,2);assert.equal(savedTimeouts,8);
+for (const code of ["OLLAMA_CONTEXT_LIMIT", "LLM_OUTPUT_TRUNCATED"]) {
+  const input = Array.from({length:4},(_,i)=>row(String(i),"こちらを見た。","看见了我。"));
+  const attempted = [], written = [];
+  const result = await review.reviewGameText(input,{
+    target:"zh-CN",terms:[],signal:new AbortController().signal,
+    request:async items=>{
+      attempted.push(items.map(item=>item.entry.id));
+      if (attempted.length === 1 || items[0].entry.id === "2") throw Object.assign(Error(code), {code});
+      return items.map(({id})=>({id,verdict:"keep",reason:"已核对"}));
+    }, persist:async items=>{written.push(items.map(item=>item.id));},validate:project.gameTextProblem,
+  });
+  assert.deepEqual(attempted,[["0","1","2","3"],["0","1"],["2","3"]]);
+  assert.deepEqual(written,[["0","1"],["2","3"]]);
+  assert.deepEqual(result,{total:4,changed:0,unresolved:2});
+  assert.equal(input[0].semanticReview.state,"checked");
+  assert.equal(input[2].semanticReview.reason,code);
+}
 const limited = JSON.parse(review.gameTextReviewPrompt("规则","zh-CN",
   [{id:0,entry:row("s","青風港に着いた。","港口到了。"),issues:[]}],
   [{src:"青風港",dst:"青岚港"},{src:"薬草",dst:"药草"}],

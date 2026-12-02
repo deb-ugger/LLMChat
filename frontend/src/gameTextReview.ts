@@ -95,12 +95,22 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     }
     catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
+      const code = (error as { code?: string } | null)?.code;
+      if (canRetry && items.length > 1 && (code === "OLLAMA_CONTEXT_LIMIT" || code === "LLM_OUTPUT_TRUNCATED")) {
+        consecutiveTimeouts = 0;
+        const midpoint = Math.ceil(items.length / 2);
+        for (const slice of [items.slice(0, midpoint), items.slice(midpoint)]) {
+          const smaller = slice.map((item, id) => ({ ...item, id }));
+          await submit(smaller, promptFor(smaller), false);
+        }
+        return;
+      }
       for (const item of items) {
         options.signal.throwIfAborted();
         await applyDecision(item, undefined, reason);
       }
       await checkpoint(items);
-      const timeout = (error as { code?: string } | null)?.code === "TIMEOUT" || /超时|timed?\s*out/i.test(reason);
+      const timeout = code === "TIMEOUT" || /超时|timed?\s*out/i.test(reason);
       consecutiveTimeouts = timeout ? consecutiveTimeouts + 1 : 0;
       if (consecutiveTimeouts >= 2 && completed < pending.length)
         throw new Error(`语义复核连续两次请求超时，${status()}，剩余 ${pending.length - completed} 条尚未请求`);
