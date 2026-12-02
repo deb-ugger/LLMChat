@@ -40,7 +40,7 @@ const calls = [];
 const environment = {
   textHandle: { current: { applyTestConfiguration: async () => calls.push("text") } },
   imageHandle: { current: { applyTestConfiguration: async data => { calls.push("images"); assert.equal(data.options.mosaic, undefined); } } },
-  busyRef: { current: false }, mosaicBusy: false, deploymentRunning: false, textInfo: { sourcePath: "MTool.json" },
+  configurationBusy: false, textBusy: false, imageBusy: false, mosaicBusy: false, deploymentRunning: false, textInfo: { sourcePath: "MTool.json" },
   imageWorkflow: { loaded: true }, game: { path: "fixture" },
   setApplyingTestConfiguration() {}, appendLog() {},
   saveMosaicSettings: (_root, data) => { assert.equal(data, value.images.options.mosaic); calls.push("mosaic"); },
@@ -52,7 +52,11 @@ calls.length = 0;
 await apply(value, undefined, ["text", "mosaic"]);
 assert.deepEqual(calls, ["text", "mosaic"]);
 calls.length = 0;
-environment.busyRef.current = true;
+environment.textBusy = true;
+await apply(value, undefined, ["images"]);
+assert.deepEqual(calls, ["images"], "an unrelated text task does not block image configuration");
+calls.length = 0;
+environment.imageBusy = true;
 await assert.rejects(apply(value, undefined, ["images"]), /任务/);
 assert.deepEqual(calls, [], "execution guard still prevents a task-start race from writing configurations");
 

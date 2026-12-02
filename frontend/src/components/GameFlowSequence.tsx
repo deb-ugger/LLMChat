@@ -553,7 +553,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   const expansionId = (step: GameFlowStep) => imageFlow && step.id === "translate" ? "imageTranslate" : step.id;
   const isExpanded = (step: GameFlowStep) => expansion.isExpanded(expansionId(step), step === defaultStep);
   const expandedRun = steps.find(step => isExpanded(step) && (step.id === formalStep || benchmarkRunning && step.id === benchmarkStep));
-  const editorStep = expandedRun ?? steps.find(step => step.id === configured && isExpanded(step)) ?? steps.find(isExpanded);
+  const editorStep = steps.find(step => step.id === configured && isExpanded(step)) ?? expandedRun ?? steps.find(isExpanded);
   const editorId = editorStep?.id ?? null;
   useLayoutEffect(() => {
     if (configured !== editorId) onConfigure(editorId);
@@ -561,7 +561,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   return <div className="game-flow">
     <div className="game-flow-list">
       {(onRun || actions || testConfigurations) && <div className="game-flow-run">
-        {testConfigurations && <button type="button" className="unity-btn" disabled={testConfigurationDisabled || configurationLocked || savingConfiguration} onClick={openTestConfiguration}>应用测试配置</button>}
+        {testConfigurations && <button type="button" className="unity-btn" disabled={testConfigurationDisabled || savingConfiguration} onClick={openTestConfiguration}>应用测试配置</button>}
         {onRun && <button type="button" className="unity-btn unity-btn-primary" disabled={testing || savingConfiguration} title={testTitle} onClick={() => runConfigured(onRun)}>运行流程</button>}
         {actions}
       </div>}
@@ -608,7 +608,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
             models: modelRows.length ? modelRows.map(model => model.model) : configuredModels.map(model => model.model),
             concurrency: Math.max(0, ...(modelRows.length ? modelRows : configuredModels).map(model => model.concurrency)) }}
           statusLine={liveActivity?.statusLine}
-          parametersLocked={configurationLocked}
+          parametersLocked={formalStep === step.id || benchmarkRunning && benchmarkStep === step.id}
           runningParameters={step.runningParameters ?? (matchesActivity ? runningParameters : undefined)}
           details={stepDetails}
           configurationNotice={step.configurationNotice}
@@ -623,7 +623,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
               <button type="button" className="unity-btn game-flow-clear" disabled={!clearAllowed || configurationLocked || savingConfiguration} aria-label={`清理${step.title}`} onClick={step.clear}>清理</button>
           </>}
           saveConfiguration={hasConfiguration && onSaveConfiguration ? {
-            disabled: savingConfiguration || configurationLocked || !configurationSteps(step.id).some(changed),
+            disabled: savingConfiguration || formalStep === step.id || benchmarkRunning && benchmarkStep === step.id || !configurationSteps(step.id).some(changed),
             saving: savingConfiguration,
             run: () => void withConfiguration(undefined, step.id, true),
             cancel: () => cancelConfiguration(step.id),

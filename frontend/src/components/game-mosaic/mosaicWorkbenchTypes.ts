@@ -32,6 +32,7 @@ export type MosaicRedrawReference = {
   blob?: Blob;
 };
 export type RedrawPlan = {
+  jasna?: MosaicSettings["jasna"];
   targets: { image: UnityImage; boxes: MosaicBox[]; keep: MosaicBox[]; pending: Set<MosaicModel>; style: RedrawStyle;
     promptIds?: Partial<Record<MosaicModel, string>> }[];
   models: MosaicModel[];
@@ -206,6 +207,7 @@ export type MosaicRedrawPorts = {
 };
 
 export type MosaicAutomaticPlan = {
+  jasna?: MosaicSettings["jasna"];
   selected: readonly UnityImage[];
   scoped: readonly UnityImage[];
   usable: readonly UnityImage[];

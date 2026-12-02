@@ -18,7 +18,7 @@ export const mosaicModelLabels: Record<MosaicModel, string> = {
   "2511": "Qwen Image Edit 2511", "2511-lightning": "Qwen Image Edit 2511 · Lightning 4 步",
   turbo: "Qwen Image 2.1 Turbo", "diffusion-cream": "DiffusionCreamPy · 动漫局部修复",
 };
-export const mosaicModelChoices = (["illustrious", "illustrious-line-refine", "turbo", "2511-lightning", "2511", "diffusion-cream", "jasna"] as const)
+export const mosaicModelChoices = (["jasna", "illustrious", "illustrious-line-refine", "turbo", "2511-lightning", "2511", "diffusion-cream"] as const)
   .map(value => ({ value, label: mosaicModelLabels[value] }));
 const illustriousSteps = 22;
 export const mosaicEdgeRefineSteps = 12;
@@ -66,11 +66,12 @@ export function createMosaicGridScanner() {
 }
 
 export type MosaicSettings = {
+  jasna?: { options: import("./jasna").JasnaOptions; config?: import("./jasna").JasnaConfig };
   screening?: Partial<MosaicScreening>;
   concurrency?: number; refine?: boolean; refineModel?: string; refineGuardModel?: string; refineScope?: "all" | "suspected" | "selected"; refineConcurrency?: number;
   detector: "grid" | "anime"; scope: "scenes" | "all"; model: MosaicModel; steps: number; protect: boolean; regionTargeting?: boolean;
 };
-export const defaultMosaicSettings: MosaicSettings = { detector: "anime", screening: { ...defaultMosaicScreening }, concurrency: 2, refine: true, refineModel: "qwen3.5:latest", refineGuardModel: "qwen3-vl:8b-instruct", refineScope: "selected", refineConcurrency: 1, scope: "scenes", model: "illustrious", steps: mosaicDefaultSteps.illustrious, protect: true };
+export const defaultMosaicSettings: MosaicSettings = { detector: "anime", screening: { ...defaultMosaicScreening }, concurrency: 2, refine: true, refineModel: "qwen3.5:latest", refineGuardModel: "qwen3-vl:8b-instruct", refineScope: "selected", refineConcurrency: 1, scope: "scenes", model: "jasna", steps: mosaicDefaultSteps.jasna, protect: true };
 export const mosaicRefineConcurrencyChoices = [1, 2, 4];
 
 export function mosaicRefineConcurrency(value?: number) {
@@ -221,6 +222,7 @@ async function encoded(blob: Blob) {
 
 type Weights = { model: string; clip: string; vae: string };
 type MosaicRedrawInput = {
+  jasna?: MosaicSettings["jasna"];
   source: Blob; boxes: MosaicBox[]; reference?: Blob; keep: MosaicBox[]; model: MosaicModel; steps: number; seed: number;
   targetParts?: MosaicTargetPart[];
 };
@@ -299,8 +301,9 @@ export async function redrawMosaic(input: MosaicRedrawInput & {
   if (!isTauri()) throw new Error("图片重绘需要桌面端");
   if (input.model === "jasna") {
     const { jasnaMaskOptions, loadJasnaConfig, cancelJasna } = await import("./jasna");
-    const config = await loadJasnaConfig();
-    if (!config.executable || !config.python) throw new Error("请在 Jasna 设置中选择官方程序与 Python 环境");
+    const config = input.jasna?.config ?? await loadJasnaConfig();
+    const options = input.jasna?.options ?? jasnaMaskOptions("mask-repair");
+    if (!config.executable || !config.python) throw new Error("请在「配置 Jasna」中选择官方程序与 Python 环境");
     const promptId = input.promptId ?? crypto.randomUUID();
     const progress = new Channel<string>();
     progress.onmessage = message => { if (!input.signal.aborted) input.progress(message); };
@@ -310,9 +313,9 @@ export async function redrawMosaic(input: MosaicRedrawInput & {
     input.signal.addEventListener("abort", cancel, { once: true });
     try {
       const result = await invoke<{ image: string }>("run_style_redraw", {
-        directory: config.executable.replace(/[^/\\]+$/, ""), image, steps: 35,
+        directory: config.executable.replace(/[^/\\]+$/, ""), image, steps: options.steps,
         regions: input.boxes.map(box => ({ box })), mode: "scheme-test", progress,
-        profile: { ...config, ...jasnaMaskOptions("mask-repair"), engine: "jasna", operation: "scheme-image",
+        profile: { ...config, ...options, engine: "jasna", operation: "scheme-image",
           gameRedraw: true, keep: input.keep, promptId },
       });
       input.signal.throwIfAborted();

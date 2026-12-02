@@ -1,4 +1,4 @@
-import { isBenchmarkRunning, useBenchmarkRunning } from "../benchmark/benchmarkRunner";
+import { isBenchmarkRunning } from "../benchmark/benchmarkRunner";
 import { readMosaicSettings, saveMosaicSettings } from "../gameMosaic";
 import { GameMosaicWorkbench, type GameMosaicDeploymentHandle } from "./GameMosaicWorkbench";
 import type { MosaicOutput } from "./game-mosaic/mosaicWorkbenchTypes";
@@ -676,7 +676,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         { screen: stageModels.filter, refine: stageModels.filterRefine, recognize: stageModels.recognize, image: translationModel || settings.model, review: reviewModel, layout: stageModels.render }),
     }),
     applyTestConfiguration: async preset => {
-      if (disabled || busy || clearing || operationActive.current) throw new Error("请等待当前图片任务结束");
+      if (testConfigurationDisabled || busy || clearing || operationActive.current) throw new Error("请等待当前图片任务结束");
       const { mode, concurrency, strategy, refine, translation } = preset.options;
       const nextStages = { ...stageModels, confidence: String(preset.options.confidence ?? confidence) } as Record<string,string>;
       for (const [key, model] of [["filter", preset.roles.screen?.model], ["filterRefine", preset.roles.refine?.model], ["recognize", preset.roles.recognize?.model], ["render", preset.roles.layout?.model]] as const) {
@@ -930,8 +930,10 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       if (step === "render") promptState.select("layout", prompt("layout"));
     }
   };
-  const configLocked = useBenchmarkRunning() || clearing || !project || !!busy && (configured === operationStep.current || imageFlow.some(step => step.id === configured && step.state === "done"));
+  const configurationLockedFor = (step: string) => clearing || !project || !!busy && operationStep.current === step;
+  const configLocked = configurationLockedFor(configured || "");
   const imageProcessingSettings = (step: "filter" | "recognize" | "render") => {
+    const configLocked = configurationLockedFor(step);
     const model = stageModels[step];
     const label = step === "render" ? "译图排版" : step === "recognize" ? "识别方式" : "筛选方式";
     const setModel = (value: string | undefined) => setStageModels(previous => {
@@ -1004,7 +1006,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       { scope: "config", label: "仅翻译原语言", value: onlySourceLanguage ? "开启" : "关闭" },
       { scope: "config", label: "跳过目标语言", value: skipTargetLanguage ? "开启" : "关闭" },
       { scope: "config", label: "本地并发", value: String(concurrency) },
-    ]} configurationCommit={configurationCommit} configurationRevision={configurationRevision} onSaveConfiguration={saveConfiguration} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || flowBusy} configurationScope={gamePath} configuration={configuration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={disabled || clearing || !!busy || skipped} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: operationStep.current, state: progressState,
+    ]} configurationCommit={configurationCommit} configurationRevision={configurationRevision} onSaveConfiguration={saveConfiguration} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || clearing || !project} configurationScope={gamePath} configuration={configuration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={disabled || clearing || !!busy || skipped} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: operationStep.current, state: progressState,
       label: clearing ? "正在清理" : redrawSummary?.label, elapsed: imageTaskDuration(task.elapsed),
       progress: { current: redrawSummary ? undefined : progressCount, total: redrawSummary ? undefined : stepProgress?.total || undefined,
         count: redrawSummary?.count, percent: redrawSummary?.percent ?? (stepProgress?.total ? Math.floor(progressCount / stepProgress.total * 100) : undefined),
@@ -1085,7 +1087,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       <TranslationConfirmationNotice gamePath={gamePath} image={image} active={active && !busy && !dirty} />} onDiscard={discardChanges} onSave={()=>execute("保存",()=>save())}/></ImagePreviewReaderContext.Provider>:<div className="game-image-empty">{busy==="扫描图片"?"正在扫描图片…":busy?"正在读取图片工程…":project?"未找到可读取的 PNG 图片资源":progress?.state==="stopped"?"图片工程读取已停止":progress?.state==="error"?"图片工程读取失败，请查看输出":existing===true?"正在恢复已有图片工程…":existing===false?"当前游戏没有已有图片工程，请在步骤 1 扫描资源":"正在检查已有图片工程…"}</div>}</>;
   return <>{(mosaicActive || mosaicDeployment) && workspaceTargets.results && workspaceTargets.controls && (project
     ? createPortal(<GameMosaicWorkbench packageOnly={packageOnly} onDeploymentSelectionChange={onPackageMosaicSelection} settings={settings} gamePath={gamePath} images={project.images || EMPTY_GAME_IMAGES} backupMode={backupMode}
-      read={readMosaicSource} controls={workspaceTargets.controls} deploymentHandle={mosaicDeployment} visible={!!mosaicActive} disabled={mosaicDisabled || !!busy} onBusy={onMosaicBusy} onMosaicOutput={onMosaicOutput} />, workspaceTargets.results)
+      read={readMosaicSource} controls={workspaceTargets.controls} deploymentHandle={mosaicDeployment} visible={!!mosaicActive} disabled={mosaicDisabled || !!busy} configurationDisabled={testConfigurationDisabled || clearing || !project} onBusy={onMosaicBusy} onMosaicOutput={onMosaicOutput} />, workspaceTargets.results)
     : mosaicActive && createPortal(<div className="engine-workflow-content"><p className="game-mosaic-empty">{busy ? "正在准备图片索引…" : "请先在步骤 1 扫描图片资源"}</p></div>, workspaceTargets.controls))}
     {active && busy === "读取图片工程" && <UnityProjectLoading project={gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "游戏工程"} path={gamePath} detail={progress?.detail || "正在读取图片、识别结果和处理进度…"}/ >}{confirmation.dialog}{closingPhase&&<ClosingProgress phase={closingPhase}/>}{workspaceTargets.controls&&workflowStage!=="apply"&&createPortal(<div hidden={!active} className="engine-workflow-content">{operationContent}</div>,workspaceTargets.controls)}{workspaceTargets.results&&createPortal(<div hidden={!active} className="unity-image-result-pane">{resultContent}</div>,workspaceTargets.results)}</>;
 }

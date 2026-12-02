@@ -1,4 +1,5 @@
 import { GameDialog } from "./GameActionConfirm";
+import { MosaicJasnaConfiguration } from "./game-mosaic/MosaicJasnaConfiguration";
 import { MosaicScreeningFields } from "./game-mosaic/MosaicScreeningFields";
 import { mosaicDefaultSteps, mosaicModelChoices, mosaicRefineConcurrencyChoices, mosaicUsesFixedSteps, normalizeMosaicSettings } from "../gameMosaic";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -65,6 +66,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const [rows, setRows] = useState(() => readGameTestConfigurations(setup.scope));
   const presets = useMemo(() => builtinGameTestConfigurations(setup.current), [setup.current]);
   const [draft, setDraft] = useState(() => presets[0]);
+  const [configurationSession, setConfigurationSession] = useState(0);
   const [part, setPart] = useState(setup.initialPart);
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
@@ -89,6 +91,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   };
   const create = () => void run(async () => {
     setDraft(newConfiguration(await capture()));
+    setConfigurationSession(value => value + 1);
     setPart(setup.initialPart);
   });
   const save = (row: SavedGameTestConfiguration) => {
@@ -179,7 +182,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
     <div className="game-test-picker">
       <label>配置单<select disabled={working} value={draft.id} onChange={event => {
         const row = [...presets, ...rows].find(row => row.id === event.target.value);
-        if (row) setDraft(row);
+        if (row) { setDraft(row); setConfigurationSession(value => value + 1); }
       }}>
         {presets.map(preset => <option value={preset.id} key={preset.id}>{preset.name}（内置）</option>)}
         {edited && <option value={draft.id}>{draft.name || "新配置单"}（草稿）</option>}
@@ -271,7 +274,8 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
         </Group>
         <Group title="修复图片" fieldsClass="game-test-mosaic-fields">
           <Select label="去码模型" value={mosaic.model} choices={mosaicModelChoices} change={model=>updateMosaic({model,steps:mosaicDefaultSteps[model]})}/>
-          {mosaic.model!=="turbo" && mosaic.model!=="2511-lightning" && <label>步数<input type="number" min={1} max={100} value={mosaic.steps} disabled={mosaicUsesFixedSteps(mosaic.model)} onChange={e=>updateMosaic({steps:Math.max(1,Math.min(100,Number(e.target.value)))})}/></label>}
+          {mosaic.model === "jasna" && <MosaicJasnaConfiguration key={configurationSession} value={mosaic.jasna} disabled={working} onChange={jasna=>updateMosaic({jasna})}/>}
+          {mosaic.model!=="jasna" && mosaic.model!=="turbo" && mosaic.model!=="2511-lightning" && <label>步数<input type="number" min={1} max={100} value={mosaic.steps} disabled={mosaicUsesFixedSteps(mosaic.model)} onChange={e=>updateMosaic({steps:Math.max(1,Math.min(100,Number(e.target.value)))})}/></label>}
           <Flag label="保护已识别文字" value={mosaic.protect} change={protect=>updateMosaic({protect})}/>
         </Group>
         </>}

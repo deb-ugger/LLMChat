@@ -447,7 +447,8 @@ export function canResumeMosaicRedraw(plan: RedrawPlan, usable: readonly UnityIm
   });
 }
 
-export function mosaicRedrawStepCount(plan: Pick<RedrawPlan, "models" | "steps">, engine: RedrawPlan["models"][number]) {
+export function mosaicRedrawStepCount(plan: Pick<RedrawPlan, "models" | "steps" | "jasna">, engine: RedrawPlan["models"][number]) {
+  if (engine === "jasna" && plan.jasna) return plan.jasna.options.steps;
   if (mosaicUsesFixedSteps(engine)) return mosaicDefaultSteps[engine];
   return plan.models.length === 1 ? plan.steps : mosaicDefaultSteps[engine];
 }
@@ -497,14 +498,14 @@ export async function runMosaicRedraw(plan: RedrawPlan, initial: number, signal:
           (automatic ? (isAnchor ? " · 生成本组参考" : " · 按本组参考重绘") : "");
         setProgress(title);
         const stepCount = mosaicRedrawStepCount(plan, engine);
-        const key = JSON.stringify([engine, stepCount, input, keep, style.seed, referenceKey, targetParts]);
+        const key = JSON.stringify([engine, stepCount, engine === "jasna" ? plan.jasna : undefined, input, keep, style.seed, referenceKey, targetParts]);
         const promptId = promptIds?.[engine];
         let outcome = cache.get(key);
         if (!outcome) {
           const start = performance.now();
           try {
             const blob = await usage!.measure(mosaicModelLabels[engine], 1, () => redrawMosaic({
-              source: original, boxes, keep, model: engine, steps: stepCount, seed: style.seed, signal, reference, targetParts,
+              source: original, boxes, keep, model: engine, steps: stepCount, jasna: plan.jasna, seed: style.seed, signal, reference, targetParts,
               keepResultOnStop: true, promptId, timingScope: usage?.scope,
               progress: detail => setProgress(title + " · " + detail),
             }));
@@ -642,7 +643,7 @@ export async function runAutomaticMosaic(plan: MosaicAutomaticPlan, signal: Abor
         const resolveTargets = model === "jasna" ? undefined : ports.resolveTargets;
         if (resolveTargets) setProgress("识别蒙版部位 · " + image.name, index, redrawTargets.length);
         const targetParts = await resolveTargets?.(image, original, boxes, signal);
-        const rendered = await redrawMosaic({ source: original, boxes, keep: ports.keep(image), model, steps,
+        const rendered = await redrawMosaic({ source: original, boxes, keep: ports.keep(image), model, steps, jasna: plan.jasna,
           seed, reference, signal, timingScope, progress: detail => setProgress(detail, index, redrawTargets.length), targetParts });
         await measureGameAsync(timingScope, "saveMs", () => ports.writeCandidate(image, rendered, signal));
         if (useCompletedReferences && !style.reference) references.set(style.group, image);

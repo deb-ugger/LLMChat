@@ -3,7 +3,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as choose } from "@tauri-apps/plugin-dialog";
 import { defaultJasnaOptions, jasnaCliFields, jasnaFieldBounds, jasnaFieldEnabled, jasnaFieldValue, inspectJasnaModels, type JasnaConfig, type JasnaOptions, type JasnaView, type JasnaModelStatus } from "../jasna";
-import { requestJasnaScheme, jasnaSchemeScope, jasnaSchemeTitle } from "../jasnaSchemeConfiguration";
+import { requestJasnaScheme, jasnaSchemeScope, jasnaSchemeTitle, jasnaMosaicConfiguration } from "../jasnaSchemeConfiguration";
 import { readJasnaPresets, saveJasnaPreset, writeJasnaPresets, jasnaPresetOptions, jasnaOptionsSignature } from "../jasnaPresets";
 import type { JasnaNumericField } from "../jasnaSession";
 import type { JasnaTab } from "../jasnaLayout";
@@ -107,7 +107,7 @@ export function JasnaSchemeConfigurationWindow() {
   }
   async function save() {
     const next=validated();if(!next)return;setPending(true);setError("");
-    try{await requestJasnaScheme("save",{options:next,config});apply(next);setBaseline(signature(next,config));showAppNotice("Jasna 测试配置已保存");}
+    try{await requestJasnaScheme("save",{options:next,config});apply(next);setBaseline(signature(next,config));showAppNotice("Jasna 配置已保存");}
     catch(error){setError(String(error));}finally{setPending(false);}
   }
   async function browse(field:"executable"|"python") {
@@ -116,8 +116,8 @@ export function JasnaSchemeConfigurationWindow() {
   }
   const close=()=>{if(isTauri())void getCurrentWindow().close();else window.close();};
   return <AuxiliaryWindowChrome title={jasnaSchemeTitle}><main className="jasna-history-window">
-    <header className="jasna-history-metadata"><p>{jasnaSchemeScope ? "使用官方 Jasna 图片批处理，支持按当前配置生成多个变体。" : "使用 SD 1.5 自动检测修复，无需预先添加蒙版。预处理可选重叠分块或现有区域补修；局部补修无框时使用原生整图。每次比较一张结果。"}</p>
-      <p>{jasnaSchemeScope ? "仅修改当前任务的临时配置，不改变 Jasna 页面、程序设置或已保存预设。任务输出和运行目录按配置、轮次独立归档。" : "Jasna 使用方案测试页面顶部的“测试种子”；在此修改种子并保存后，会同步更新测试页的种子。"}</p>
+    <header className="jasna-history-metadata"><p>{jasnaMosaicConfiguration ? "使用当前蒙版交给 Jasna 补检与修复。" : jasnaSchemeScope ? "使用官方 Jasna 图片批处理，支持按当前配置生成多个变体。" : "使用 SD 1.5 自动检测修复，无需预先添加蒙版。预处理可选重叠分块或现有区域补修；局部补修无框时使用原生整图。每次比较一张结果。"}</p>
+      <p>{jasnaMosaicConfiguration ? "参数保存在对应工程或配置单中，运行中的任务保持原配置。" : jasnaSchemeScope ? "仅修改当前任务的临时配置，不改变 Jasna 页面、程序设置或已保存预设。任务输出和运行目录按配置、轮次独立归档。" : "Jasna 使用方案测试页面顶部的“测试种子”；在此修改种子并保存后，会同步更新测试页的种子。"}</p>
       <div className="jasna-runtime-fields">
         <label>Jasna 程序<SearchableSelect aria-label="Jasna 测试程序" value={config.executable} disabled={pending} preserveOrder placeholder="选择 Jasna 程序" onOpen={()=>void discover()}
           onChange={event=>{const path=event.target.value;if(path==="__manual__")void browse("executable");else setConfig(previous=>({...previous,executable:path}));}}>

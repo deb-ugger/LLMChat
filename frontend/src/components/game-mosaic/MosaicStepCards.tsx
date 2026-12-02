@@ -1,3 +1,4 @@
+import { MosaicJasnaConfiguration } from "./MosaicJasnaConfiguration";
 import { MosaicScreeningFields } from "./MosaicScreeningFields";
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import type { BenchmarkState } from "../../benchmark/benchmarkRunner";
@@ -10,9 +11,9 @@ import { ModelFilterSelect, type ModelFilter } from "../ModelFilterSelect";
 import type { MosaicStep, StepRun } from "./mosaicWorkbenchTypes";
 
 type Props = {
+  configurationKey: string;
   paneVisible: boolean;
   hiddenStyle?: CSSProperties;
-  busy: boolean;
   aborting?: boolean;
   actionsDisabled: boolean;
   onStop: (step: MosaicStep) => void;
@@ -80,7 +81,7 @@ type Props = {
   retryCount: number;
 };
 
-export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, actionsDisabled,
+export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, aborting, actionsDisabled,
   onStop, preferences, changePreferences, detectorLabels, reviewModels, testing, parametersLocked, testTitle, benchmarkProgress,
   measurements, now, progress, statusLineStep, error, screen, refine, redraw, unresolvedRefineFailures, retryCount }: Props) {
   const { scope, detector: detectorKind, model, steps, protect } = preferences;
@@ -161,7 +162,7 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
           : id === "redraw" ? [mosaicModelLabels[model]] : [],
         concurrency: Number(recordedLanes) || Math.max(0, ...models.map(model => model.concurrency)),
       }}
-      runningParameters={status?.parameters} parametersLocked={busy || testing || parametersLocked}
+      runningParameters={status?.parameters} parametersLocked={parametersLocked}
       performance={expanded &&
         <GameFlowPerformance measured={benchmark ? benchmark.performance : measured} />}
       details={!benchmark && (screeningMethodChanged || refineSummary || id !== "refine" && failed > 0) && <small className="game-flow-model-rates">
@@ -178,27 +179,27 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
       configuration={expanded && settings} /></li>;
   };
   const screenRuntime = <>
-        <label>筛选范围<select aria-label="筛选范围" value={scope} disabled={busy} onChange={event => screen.changeScope(event.target.value as typeof scope)}>
+        <label>筛选范围<select aria-label="筛选范围" value={scope} disabled={parametersLocked} onChange={event => screen.changeScope(event.target.value as typeof scope)}>
           <option value="scenes">场景图片</option><option value="all">全部图片</option>
         </select></label>
-        <label>筛选方式<select aria-label="打码筛选方式" value={detectorKind} disabled={busy} onChange={event => changePreferences({ detector: event.target.value as typeof detectorKind })}>
+        <label>筛选方式<select aria-label="打码筛选方式" value={detectorKind} disabled={parametersLocked} onChange={event => changePreferences({ detector: event.target.value as typeof detectorKind })}>
           <option value="grid">{detectorLabels.grid}</option><option value="anime">{detectorLabels.anime}</option>
         </select></label>
   </>;
   const screenConcurrency = <GameFlowNumberChip label="处理并发" ariaLabel="图片处理并发" choices={[1, 2, 4]}
-    value={preferences.concurrency ?? 2} disabled={busy} onChange={concurrency => changePreferences({ concurrency })} />;
+    value={preferences.concurrency ?? 2} disabled={parametersLocked} onChange={concurrency => changePreferences({ concurrency })} />;
   const screenAction = screen.screenedCount > 0 && screen.remainingCount > 0 &&
     <button type="button" className="unity-btn is-secondary" disabled={testing || actionsDisabled} title={testTitle}
           onClick={() => screen.start(true)}>重新筛选已勾选图片</button>;
   const customDetector = <>
-    <label data-tooltip="载入替代定位模型文件，检测效果取决于所选 ONNX 权重"><input type="checkbox" role="switch" checked={!!screen.detectorFile} disabled={busy}
+    <label data-tooltip="载入替代定位模型文件，检测效果取决于所选 ONNX 权重"><input type="checkbox" role="switch" checked={!!screen.detectorFile} disabled={parametersLocked}
       onChange={event => event.target.checked ? detectorInput.current?.click() : screen.useBuiltInDetector()} />自定义定位 ONNX</label>
-    <input ref={detectorInput} type="file" accept=".onnx" hidden disabled={busy} onChange={event => {
+    <input ref={detectorInput} type="file" accept=".onnx" hidden disabled={parametersLocked} onChange={event => {
       const file = event.target.files?.[0];
       if (file) screen.chooseDetectorFile(file);
       event.target.value = "";
     }} />
-    {screen.detectorFile && <button type="button" className="unity-btn is-secondary" disabled={busy}
+    {screen.detectorFile && <button type="button" className="unity-btn is-secondary" disabled={parametersLocked}
       onClick={() => detectorInput.current?.click()}>更换模型文件</button>}
   </>;
   return <div className="game-mosaic-controls game-flow" data-output-handled hidden={!paneVisible} style={hiddenStyle}>
@@ -212,7 +213,7 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
         <GameFlowParameterGroup kind="scope" title="范围与方式">{screenRuntime}</GameFlowParameterGroup>
         <GameFlowParameterGroup kind="runtime" title="运行"><div className="game-flow-chip-row">{screenConcurrency}</div></GameFlowParameterGroup>
         <GameFlowParameterGroup kind="actions">{screenAction}</GameFlowParameterGroup>
-      </> : <MosaicScreeningFields value={preferences.screening} disabled={busy}
+      </> : <MosaicScreeningFields value={preferences.screening} disabled={parametersLocked}
         onChange={screening => changePreferences({ screening })}
         groups={{ scope: screenRuntime, concurrency: screenConcurrency, actions: screenAction, customDetector }} />)}
       {stepCard("refine","复筛打码图片", <>
@@ -225,14 +226,14 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
           <div className="game-mosaic-model-field">
             <span>候选区域</span>
             <ModelFilterSelect label="候选区域推理模型" value={preferences.refineModel || "qwen3.5:latest"}
-              models={[...new Set(["qwen3.5:latest",...reviewModels])]} disabled={busy}
+              models={[...new Set(["qwen3.5:latest",...reviewModels])]} disabled={parametersLocked}
               filter={refine.modelFilter} setFilter={refine.setModelFilter}
               onChange={model=>changePreferences({refineModel:model})} />
           </div>
           <div className="game-mosaic-model-field">
             <span>纹理复核</span>
             <ModelFilterSelect label="纹理与漏检复核模型" value={preferences.refineGuardModel || "qwen3-vl:8b-instruct"}
-              models={[...new Set(["qwen3-vl:8b-instruct",...reviewModels])]} disabled={busy}
+              models={[...new Set(["qwen3-vl:8b-instruct",...reviewModels])]} disabled={parametersLocked}
               filter={refine.guardFilter} setFilter={refine.setGuardFilter}
               onChange={model=>changePreferences({refineGuardModel:model})} />
           </div>
@@ -240,12 +241,12 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
         <GameFlowParameterGroup kind="runtime" title="运行">
           <div className="game-flow-chip-row">
             <GameFlowNumberChip label="复筛并发" choices={mosaicRefineConcurrencyChoices} value={preferences.refineConcurrency ?? 1}
-              disabled={busy} onChange={refineConcurrency => changePreferences({ refineConcurrency })} />
+              disabled={parametersLocked} onChange={refineConcurrency => changePreferences({ refineConcurrency })} />
             <GameFlowParameterValue label="手动复筛范围" value={refineSelection} />
           </div>
           <div className="game-flow-chip-row">
             <label data-tooltip="自动流程复筛初筛后仍勾选的图片。关闭后可在工作台逐张确认。">
-              <input type="checkbox" role="switch" checked={preferences.refine !== false} disabled={busy}
+              <input type="checkbox" role="switch" checked={preferences.refine !== false} disabled={parametersLocked}
                 onChange={e => changePreferences({ refine: e.target.checked })} />执行视觉复筛</label>
           </div>
           <p className="hint">推理模型核对检测候选，复核模型检查纹理补检和未检出图片。按模型分批处理，思考模型逐图复筛耗时较长。</p>
@@ -270,22 +271,22 @@ export function MosaicStepCards({ paneVisible, hiddenStyle, busy, aborting, acti
           aria-label="清理重绘" disabled={actionsDisabled} onClick={() => void redraw.clear()}>清理</button>}
       </>, <>
         <GameFlowParameterGroup kind="generation" title="生成">
-          <label className="game-flow-field-wide">工作流<select aria-label="去码模型工作流" value={model} disabled={busy}
+          <label className="game-flow-field-wide">处理方案<select aria-label="去码处理方案" value={model} disabled={parametersLocked}
             data-tooltip={redraw.paused ? "继续重绘使用原任务的工作流，当前选项用于新任务" : undefined} onChange={event => {
             const next = event.target.value as MosaicModel; changePreferences({ model: next, steps: mosaicDefaultSteps[next] });
           }}>
             {mosaicModelChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           <div className="game-flow-chip-row">
-            {model === "jasna" ? <GameFlowParameterValue label="蒙版补检" value="v6 · 0.25 · 8px 重打码 · 外扩 16px" /> : model === "illustrious-line-refine" ? <GameFlowParameterValue label="步数"
+            {model === "jasna" ? <MosaicJasnaConfiguration key={configurationKey} value={preferences.jasna} disabled={parametersLocked || redraw.status?.state === "running"} onChange={jasna => changePreferences({jasna})}/> : model === "illustrious-line-refine" ? <GameFlowParameterValue label="步数"
               value={`${mosaicDefaultSteps.illustrious} 步轮廓 + ${mosaicEdgeRefineSteps} 步边缘`} />
               : model !== "turbo" && model !== "2511-lightning" && <GameFlowNumberChip label="步数" min={1} max={100}
-                value={steps} disabled={busy || mosaicUsesFixedSteps(model)} onChange={steps => changePreferences({ steps })} />}
+                value={steps} disabled={parametersLocked || mosaicUsesFixedSteps(model)} onChange={steps => changePreferences({ steps })} />}
           </div>
-          <div className="game-flow-chip-row"><label><input type="checkbox" role="switch" checked={protect} disabled={busy}
+          <div className="game-flow-chip-row"><label><input type="checkbox" role="switch" checked={protect} disabled={parametersLocked}
             onChange={event => changePreferences({ protect: event.target.checked })} />保护已识别文字</label>
             <label data-tooltip="同场景蒙版匹配时复用判断；其余优先使用已启用的小分类器，置信度不足时调用复筛模型。无法确认的图片留待处理。">
-              <input type="checkbox" role="switch" checked={!!preferences.regionTargeting} disabled={busy || redraw.paused}
+              <input type="checkbox" role="switch" checked={!!preferences.regionTargeting} disabled={parametersLocked || redraw.paused}
                 onChange={event => changePreferences({ regionTargeting: event.target.checked })} />识别下半身部位
             </label>
           </div>

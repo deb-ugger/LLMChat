@@ -1,3 +1,4 @@
+import { jasnaMaskOptions, loadJasnaConfig } from "../jasna";
 import { formatMosaicParameters, type BenchmarkParameter } from "../benchmark/benchmarkParameters";
 import { archiveFormalMosaicImages } from "../benchmark/formalRunHistory";
 import { benchmarkImageInput, type ImageBenchmarkInput, type ImageBenchmarkOutcome } from "../benchmark/imageBenchmarkHistory";
@@ -192,7 +193,7 @@ async function readSavedMosaicSources(gamePath: string, signal: AbortSignal): Pr
   return candidates;
 }
 
-export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, storage, read, prepareSources, controls, visible: paneVisible = true, disabled = false, onBusy, deploymentHandle, onMosaicOutput, packageOnly = false, onDeploymentSelectionChange }: Props & { packageOnly?: boolean; onDeploymentSelectionChange?: (ids: string[]) => void }) {
+export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, storage, read, prepareSources, controls, visible: paneVisible = true, disabled = false, configurationDisabled = false, onBusy, deploymentHandle, onMosaicOutput, packageOnly = false, onDeploymentSelectionChange }: Props & { configurationDisabled?: boolean; packageOnly?: boolean; onDeploymentSelectionChange?: (ids: string[]) => void }) {
   const task = useRef<AbortController | null>(null);
   const activeOutput = useRef<{ step?: MosaicStep; detail?: string } | undefined>(undefined);
   const onCompletionChange = useContext(GameMosaicCompletionContext);
@@ -252,7 +253,9 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   const [preferences, setPreferences] = useState(() => readMosaicSettings(gamePath));
   const { scope, detector: detectorKind, model, steps, protect } = preferences;
   const changePreferences = (patch: Partial<typeof preferences>) => {
-    if (task.current || disabled || isBenchmarkRunning()) return;
+    const part = Object.keys(patch).some(key => ["detector", "screening", "concurrency", "scope"].includes(key)) ? "screen"
+      : Object.keys(patch).some(key => key.startsWith("refine")) ? "refine" : "redraw";
+    if (configurationDisabled || task.current && statusLineStep === part) return;
     saveMosaicSettings(gamePath, { ...preferences, ...patch });
   };
   useEffect(() => {
@@ -602,6 +605,10 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   const candidatePath = (image: UnityImage) => API_BASE + "/api/game-images/mosaic?" +
     new URLSearchParams({ gamePath, id: image.id, sourceHash: image.sourceHash });
   const renderedMosaics = useRef(new WeakMap<Blob, Pick<Parameters<typeof redrawMosaic>[0], "boxes" | "keep" | "model">>());
+  const captureJasnaConfiguration = async (value: typeof preferences.jasna) => ({
+    options: structuredClone(value?.options ?? jasnaMaskOptions("mask-repair")),
+    config: structuredClone(value?.config ?? await loadJasnaConfig()),
+  });
   const redrawWithConfirmation = async (input: Parameters<typeof redrawMosaic>[0]) => {
     const clone = (rect: typeof input.boxes[number]): typeof input.boxes[number] => [...rect];
     const evidence = { boxes: input.boxes.map(clone), keep: input.keep.map(clone), model: input.model };
@@ -673,7 +680,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
         });
         const timingScope = deploymentMetricScope(gamePath, "mosaic");
         return runAutomaticMosaic({
-          selected: reusable, scoped, usable, rows, detectorKey, refine: preferences.refine, model, steps, timingScope,
+          selected: reusable, scoped, usable, rows, detectorKey, refine: preferences.refine, model, steps, jasna: model === "jasna" ? await captureJasnaConfiguration(preferences.jasna) : undefined, timingScope,
         }, signal, {
           read, readSaved, keep: image => keepText(image, protect),
           performReviews: (targets, signal, report) => performReviews(targets, signal, report, false, true, undefined, timingScope),
@@ -1008,7 +1015,10 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     const references = new Map(plan.targets.flatMap(({ style }) =>
       style.reference ? [[style.reference.id, style.reference.name] as const] : []));
     const groupCount = new Set(plan.targets.map(({ style }) => style.group)).size;
-    const running = run("生成去码候选", (signal, report, usage) => runMosaicRedraw(plan, initial, signal, report, usage, {
+    const running = run("生成去码候选", async (signal, report, usage) => {
+      if (plan.models.includes("jasna") && !plan.jasna?.config) plan.jasna = await captureJasnaConfiguration(plan.jasna);
+      signal.throwIfAborted();
+      return runMosaicRedraw(plan, initial, signal, report, usage, {
       read, readSaved, mosaicInputKey, redrawMosaic: redrawWithConfirmation, recordGameCacheHit, update, setProgress: text => setProgress(text, "redraw"), setError,
       setPending: storePendingRedraw,
       resolveTargets: createMosaicTargetResolver(gamePath, plan.models.some(engine => engine !== "jasna") ? plan.regionTargeting : undefined, rows, () => settings || api.getSettings()),
@@ -1022,7 +1032,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
         updateCandidates({ ...candidateRows.current, [image.id]: candidate });
         if ((!plan.manualRedraw || version.model === "illustrious-line-refine" || version.model === "jasna") && isPreviewing(image)) setPreferredResult(version.id);
       },
-    }), { id: "redraw", targets: plan.targets.map(target => target.image), total, completed: initial, summary, parameters: [
+    }); }, { id: "redraw", targets: plan.targets.map(target => target.image), total, completed: initial, summary, parameters: [
       ...plan.models.map((engine): BenchmarkParameter => ({
         scope: "config", label: mosaicModelLabels[engine], value: mosaicRedrawStepCount(plan, engine) + " 步",
       })),
@@ -1065,7 +1075,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     }
     const groupReferences = mode === "automatic" && !models.every(engine => engine === "jasna") ? new Map([...groups].map(([group, batch]) =>
       [group, existingRedraw.references.get(group) ?? { image: batch[0].image, source: "generate" as const }])) : undefined;
-    startRedraw({ targets: [...groups.values()].flat(), models, steps, referenceGuide: mode === "reference", groupReferences,
+    startRedraw({ targets: [...groups.values()].flat(), models, steps, jasna: structuredClone(preferences.jasna), referenceGuide: mode === "reference", groupReferences,
       regionTargeting: mosaicRegionTargeting(preferences) });
   }
 
@@ -1083,7 +1093,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     startRedraw({
       targets: [{ image: active, boxes: activeResult.boxes, keep: keepText(active, protect), pending: new Set(models),
         style: mosaicRedrawStyle(active, rows, redrawReferences) }],
-      models, steps, manualRedraw: true, regionTargeting: mosaicRegionTargeting(preferences),
+      models, steps, jasna: structuredClone(preferences.jasna), manualRedraw: true, regionTargeting: mosaicRegionTargeting(preferences),
     });
   }
 
@@ -1507,8 +1517,8 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   };
   return <section className="unity-offline-workbench unity-image-workbench game-mosaic-workbench" aria-label="图片去码" hidden={!paneVisible} style={hiddenStyle}>
     {confirmation.dialog}
-    {createPortal(<MosaicStepCards paneVisible={paneVisible} hiddenStyle={hiddenStyle}
-      busy={!!busy} aborting={task.current?.signal.aborted} actionsDisabled={actionsDisabled || !!draftReason}
+    {createPortal(<MosaicStepCards configurationKey={gamePath} paneVisible={paneVisible} hiddenStyle={hiddenStyle}
+      aborting={task.current?.signal.aborted} actionsDisabled={actionsDisabled || !!draftReason}
       onStop={id => {
         if (id === "redraw") { void interruptRedrawTask(false); return; }
         if (!task.current || task.current.signal.aborted) return;
@@ -1516,7 +1526,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
         stopMosaicBatch(task.current, text => setProgress(text, id));
       }}
       preferences={preferences} changePreferences={changePreferences} detectorLabels={detectorLabels} reviewModels={reviewModels}
-      testing={testing} parametersLocked={disabled} testTitle={testTitle} benchmarkProgress={benchmarkProgress} measurements={{
+      testing={testing} parametersLocked={configurationDisabled} testTitle={testTitle} benchmarkProgress={benchmarkProgress} measurements={{
         screen: cardMeasurement("screen"), refine: cardMeasurement("refine"), redraw: cardMeasurement("redraw"),
       }} now={performance.now()} progress={progress} statusLineStep={statusLineStep} error={error}
       screen={{

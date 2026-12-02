@@ -1099,7 +1099,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const executingStep = generation && generation.state !== "done" ? generation.step : completedThrough < 4 ? completedThrough + 1 : undefined;
   const scanParametersLocked = !!busy || restoring || scanStarted && !preparingRescan && !pausedScan;
   const parametersLocked = activeStep === 1 ? scanParametersLocked : locked || activeStep <= completedThrough || activeStep === 2 && (imagePart ? imagesReady : textReady);
-  const testConfigurationDisabled = !scanReady || !project || !!busy || restoring || saving || applyingTestConfiguration || !!importPreview || !!imageEditorBusy;
+  const testConfigurationDisabled = !scanReady || !project || restoring || saving || applyingTestConfiguration || !!importPreview || (!!workflowBusy && !translationJobs.current);
   const testConfigurations: GameTestConfigurationAccess = {
     scope: "unity:" + root, models: gameModels,
     capture: () => ({
@@ -1114,15 +1114,17 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           { screen: imageScreeningOptions.filterModel, refine: imageRefineModel, recognize: imageVisionModel, image: imageModel || settings.model, review: imageReviewModel, layout: imageLayoutModel }) },
     }),
     blockedParts: () => {
-      const reason = running.current || imageEditorWork.current || busy
-        ? "当前工程正在执行任务，请等待或中止完成后再修改"
-        : testConfigurationDisabled ? "工程正在读取、保存或处理导入内容" : !latest.current ? "工程尚未读取" : undefined;
-      return { text: reason, images: reason, mosaic: reason };
+      const reason = testConfigurationDisabled ? "工程正在读取、保存或处理整体操作" : undefined;
+      return {
+        text: reason || (translationJobs.current?.state("text") === "running" || textScreening ? "文本流程正在运行" : undefined),
+        images: reason || (translationJobs.current?.state("images") === "running" || imageEditorWork.current ? "图片翻译正在运行或保存图片" : undefined),
+        mosaic: reason || (mosaicBusy ? "图片去码正在运行" : undefined),
+      };
     },
     apply: async (preset, part, parts) => {
       const requested = parts ?? (part ? [part] : ["text", "images", "mosaic"]);
       const current = latest.current;
-      if (testConfigurationDisabled || !current || running.current || imageEditorWork.current) throw new Error("请先完成工程读取或等待当前任务结束");
+      if (testConfigurationDisabled || !current || requested.includes("text") && (translationJobs.current?.state("text") === "running" || textScreening) || requested.includes("images") && (translationJobs.current?.state("images") === "running" || imageEditorWork.current) || requested.includes("mosaic") && mosaicBusy) throw new Error("请先完成对应流程或等待工程读取结束");
       setApplyingTestConfiguration(true);
       try {
         if (requested.length === 1 && requested[0] === "mosaic") {
@@ -1582,11 +1584,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const flowProgressState = !imagePart && textScreening || partRunning ? "running" :
     redrawPhase && partProgressState === "error" ? "error" : (imagePart ? imagesReady : textReady) ? "done" : partProgressState;
   const sharedLanguageLocked = testing || !!busy || textScreening || restoring || saving || applyingTestConfiguration || !scanReady || !!importPreview;
-  const flowConfigComplete = imagePart ? flowConfig === "filter" ? !imagesNeedScreen : flowConfig === "refine" ? !imagesNeedRefine :
-    flowConfig === "recognize" ? !imagesNeedRecognition : flowConfig === "translate" || flowConfig === "review" ? imageTextDone : imagesReady :
-    flowConfig === "screen" ? screenComplete : textReady;
-  const flowConfigLocked = testing || restoring || saving || applyingTestConfiguration || !scanReady || !!importPreview ||
-    (!!busy || textScreening) && (flowConfigComplete || flowProgressState === "running" && flowConfig === runningFlowStep);
+  const flowConfigLocked = restoring || saving || applyingTestConfiguration || !scanReady || !!importPreview ||
+    flowProgressState === "running" && flowConfig === runningFlowStep;
 
   const prompt = (scene: keyof typeof promptState.selection) => promptState.selection[scene] || "builtin:" + scene;
   const sharedConfiguration = [translationKind, target, skipTargetLanguage,
@@ -2200,25 +2199,26 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               runLabel: textPartPaused ? "继续" : "开始", runDisabled: partActionDisabled, clear: !busy && textCleanupAvailable ? () => void restartStage(2, true) : undefined },
           ],
   } : undefined;
+  const recognitionConfigLocked = flowConfigLocked || currentParts?.images.state === "running" && imageTask.current === "recognize";
   const imageRecognitionMethod = {
-    label: "识别方式", localLabel: "本地 OCR", disabled: flowConfigLocked,
+    label: "识别方式", localLabel: "本地 OCR", disabled: recognitionConfigLocked,
     value: imageVisionModel !== undefined ? "llm" as const : "local" as const,
     onChange: (value: "local" | "llm") => setImageVisionModel(value === "llm" ? "" : undefined),
   };
   const imageRecognitionModel = imageVisionModel !== undefined && <GameModelSelect label="视觉模型（需支持图片输入）" promptKey="recognize"
-    models={gameModels} value={imageVisionModel} disabled={flowConfigLocked} onChange={setImageVisionModel} />;
-  const imageOcrModeField = <label>{flowConfig === "translate" ? "识别模式" : "图片识别"}<select value={imageOcrMode} disabled={flowConfigLocked} onChange={event => setImageOcrMode(event.target.value as OcrMode)}>
+    models={gameModels} value={imageVisionModel} disabled={recognitionConfigLocked} onChange={setImageVisionModel} />;
+  const imageOcrModeField = <label>{flowConfig === "translate" ? "识别模式" : "图片识别"}<select value={imageOcrMode} disabled={recognitionConfigLocked} onChange={event => setImageOcrMode(event.target.value as OcrMode)}>
       {OCR_MODE_OPTIONS.map(mode => <option key={mode.id} value={mode.id}>{mode.title}</option>)}
     </select></label>;
   const imageRecognitionRuntime = imageVisionModel === undefined && <>
     {imageOcrModeField}
-    <label>识别并发<select aria-label="Unity 图片识别并发" value={imageConcurrency} disabled={flowConfigLocked}
+    <label>识别并发<select aria-label="Unity 图片识别并发" value={imageConcurrency} disabled={recognitionConfigLocked}
       onChange={event => setImageConcurrency(Number(event.currentTarget.value))}>
       {[1, 2, 3, 4, 6, 8].map(value => <option key={value}>{value}</option>)}
     </select></label>
     <label data-tooltip="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。">翻译置信度阈值（%）
       <input aria-label="图片翻译置信度阈值" type="number" min={0} max={100} step={1}
-        value={imageConfidenceThreshold} disabled={flowConfigLocked}
+        value={imageConfidenceThreshold} disabled={recognitionConfigLocked}
         onBlur={event => { event.currentTarget.value = String(imageConfidenceThreshold); }}
         onChange={event => {
           const value = Number(event.currentTarget.value);
@@ -2229,7 +2229,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     </label>
   </>;
   const imageRecognitionBehavior = imageVisionModel !== undefined && <label className="unity-inline-check">
-    <input type="checkbox" role={flowConfig === "translate" ? "switch" : undefined} checked={imageOcrMode === "manga"} disabled={flowConfigLocked}
+    <input type="checkbox" role={flowConfig === "translate" ? "switch" : undefined} checked={imageOcrMode === "manga"} disabled={recognitionConfigLocked}
       onChange={event => setImageOcrMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
   </label>;
   const imageRecognitionHelp = imageVisionModel === undefined && <p className="hint">可用底图优先按原像素恢复</p>;
@@ -2427,7 +2427,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       mosaic={mosaicMounted ? { visible: mosaicPage, onCompletion: reportMosaicCompletion,
         workbench: active && scanReady && mosaicControls && mosaicStorage && project?.images?.some(image => image.sourceFile && image.width > 0 && image.height > 0)
           ? { settings, gamePath: root, images: project.images, read: readMosaicSource, prepareSources: prepareMosaicSources,
-            controls: mosaicControls, storage: mosaicStorage, visible: mosaicPage, disabled: mosaicDisabled, onBusy: reportMosaicBusy, onMosaicOutput: mosaicOutput }
+            controls: mosaicControls, storage: mosaicStorage, visible: mosaicPage, disabled: mosaicDisabled, configurationDisabled: testConfigurationDisabled, onBusy: reportMosaicBusy, onMosaicOutput: mosaicOutput }
           : undefined,
       } : undefined}
       image={{ visible: activeStep === 2 && imagePart && !mosaicPage, revision: imageResetRevision, workbench: {

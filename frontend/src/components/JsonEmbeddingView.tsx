@@ -247,6 +247,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const otherWorkflowBusy = applyingTestConfiguration || checkingTextSource || deploymentRunning || pending || detecting || imageBusy || textBusy || status.state === "running" || launching;
   const workflowBusy = otherWorkflowBusy || exportBusy || projectSaving;
   const busy = workflowBusy || mosaicBusy;
+  const configurationBusy = applyingTestConfiguration || checkingTextSource || deploymentRunning || pending || detecting || status.state === "running" || launching || exportBusy || projectSaving;
   const textUnfinished = !workflow.textSkipped && !!textInfo.sourcePath && !textInfo.loadResult?.error &&
     (textInfo.state === "screen-stopped" || textInfo.selected > textInfo.done && ["stopped", "error"].includes(textInfo.state));
   const imageUnfinished = !workflow.imagesSkipped && imageWorkflow.loaded && !imageWorkflow.complete &&
@@ -282,18 +283,18 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       return { text: text.captureTestConfiguration(), images: imageHandle.current?.captureTestConfiguration(), detectedSource: text.detectedSource };
     },
     blockedParts: () => {
-      const reason = busyRef.current ? "当前工程正在执行任务，请等待或中止完成后再修改" : undefined;
+      const reason = configurationBusy ? "工程正在读取、保存或执行整体流程" : undefined;
       return {
-        text: reason || (!textHandle.current || !textInfo.sourcePath ? "文本工程尚未读取" : undefined),
-        images: reason || (!imageHandle.current || !imageWorkflow.loaded ? "图片工程尚未读取" : undefined),
-        mosaic: reason || (!selfMosaic ? "当前工程不支持此流程" : !imageWorkflow.loaded ? "图片工程尚未读取" : undefined),
+        text: reason || (textBusy ? "文本翻译正在执行，当前文本配置不可替换" : undefined) || (!textHandle.current || !textInfo.sourcePath ? "文本工程尚未读取" : undefined),
+        images: reason || (imageBusy ? "图片翻译正在执行，当前图片配置不可替换" : undefined) || (!imageHandle.current || !imageWorkflow.loaded ? "图片工程尚未读取" : undefined),
+        mosaic: reason || (mosaicBusy ? "图片去码正在执行，当前去码配置不可替换" : undefined) || (!selfMosaic ? "当前工程不支持此流程" : !imageWorkflow.loaded ? "图片工程尚未读取" : undefined),
       };
     },
     apply: async (preset, part, parts) => {
       const requested = parts ?? (part ? [part] : ["text", "images", "mosaic"]);
       const text = textHandle.current, images = imageHandle.current;
       if (requested.length === 1 && requested[0] === "mosaic") {
-        if (busyRef.current || mosaicBusy || deploymentRunning) throw new Error("请等待当前任务结束");
+        if (configurationBusy || mosaicBusy) throw new Error("请等待当前任务结束");
         if (!preset.images?.options.mosaic) throw new Error("配置单中没有图片去码部分");
         saveMosaicSettings(game.path, preset.images.options.mosaic);
         appendLog("已应用图片去码测试配置", "success");
@@ -302,7 +303,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       const applyText = requested.includes("text");
       const applyImages = requested.includes("images") && !!preset.images;
       const loaded = !!textInfo.sourcePath || applyImages && imageWorkflow.loaded;
-      if (busyRef.current || applyText && (!text || !textInfo.sourcePath) || applyImages && !images || !loaded || !applyText && !applyImages)
+      if (configurationBusy || applyText && textBusy || applyImages && imageBusy || requested.includes("mosaic") && mosaicBusy || applyText && (!text || !textInfo.sourcePath) || applyImages && !images || !loaded || !applyText && !applyImages)
         throw new Error("请等待工程读取或当前任务结束");
       setApplyingTestConfiguration(true);
       try {
@@ -1151,8 +1152,8 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
         {textStep===3&&fileConflicts.length>0&&<div className="unity-step-batch"><GameBatchResults errors={fileConflicts} onLocate={locateBatch}/></div>}
         {textStep===3&&imageProject&&patch.conflicts.some(path=>matchedImageConflicts.has(path))&&<button type="button" className="unity-btn" onClick={()=>selectWorkflow("2.2")}>查看图片补丁冲突</button>}
         </div></div>,controlsTarget)}
-      <GameTextWorkspace testConfigurations={testConfigurations} testConfigurationDisabled={busy || !textInfo.sourcePath} gamePath={game.path} settings={settings} sourcePath={scanPath} controls={controlsTarget} results={resultsTarget} batchResults={textBatch} visible={part==="text"} step={textStep} active={active} disabled={projectSaving||mosaicBusy||deploymentRunning||pending||detecting||status.state==="running"} skipped={workflow.textSkipped} onSkip={()=>void skipPart(false)} handle={textHandle} onInfo={textInfoChanged} onBatchFailures={setTextFailures} onBatchCorrections={setTextRepairs} onMessage={textLog}/>
-      {imageProject&&<GameMosaicCompletionContext.Provider value={setMosaicComplete}><GameImageWorkbench packageOnly={imageExport} onPackageMosaicSelection={imageExport ? updatePackageMosaicIds : undefined} mosaicDeployment={selfMosaic ? mosaicHandle : undefined} mosaicActive={active&&selfMosaic&&part==="mosaic"} mosaicDisabled={workflowBusy} onMosaicBusy={setMosaicBusy} onMosaicOutput={mosaicOutput} testConfigurations={testConfigurations} testConfigurationDisabled={busy || !(textInfo.sourcePath || imageWorkflow.loaded)} patchConflictPaths={patch.conflicts} onMatchedPatchConflicts={setMatchedImageConflicts} handle={imageHandle} workspaceTargets={{controls:controlsTarget,results:resultsTarget}} scanRequest={imageScanRequest} skipped={workflow.imagesSkipped} onSkip={skipImages} onResetSkipped={()=>{if(workflowRef.current.imagesSkipped)void updateWorkflow({imagesSkipped:false});}} leaveGuard={imageLeaveGuard} onTaskStateChange={setImageWorkflow} workflowStage={textStep===3?"apply":"images"} backupScopes={backupScopes} gamePath={game.path} settings={settings} backupMode={backupMode} active={active&&part==="images"} disabled={projectSaving||mosaicBusy||deploymentRunning||pending||detecting||status.state==="running"} onBusy={setImageBusy} onMessage={imageLog}/></GameMosaicCompletionContext.Provider>}
+      <GameTextWorkspace testConfigurations={testConfigurations} testConfigurationDisabled={configurationBusy || !textInfo.sourcePath} gamePath={game.path} settings={settings} sourcePath={scanPath} controls={controlsTarget} results={resultsTarget} batchResults={textBatch} visible={part==="text"} step={textStep} active={active} disabled={projectSaving||mosaicBusy||deploymentRunning||pending||detecting||status.state==="running"} skipped={workflow.textSkipped} onSkip={()=>void skipPart(false)} handle={textHandle} onInfo={textInfoChanged} onBatchFailures={setTextFailures} onBatchCorrections={setTextRepairs} onMessage={textLog}/>
+      {imageProject&&<GameMosaicCompletionContext.Provider value={setMosaicComplete}><GameImageWorkbench packageOnly={imageExport} onPackageMosaicSelection={imageExport ? updatePackageMosaicIds : undefined} mosaicDeployment={selfMosaic ? mosaicHandle : undefined} mosaicActive={active&&selfMosaic&&part==="mosaic"} mosaicDisabled={workflowBusy} onMosaicBusy={setMosaicBusy} onMosaicOutput={mosaicOutput} testConfigurations={testConfigurations} testConfigurationDisabled={configurationBusy || !(textInfo.sourcePath || imageWorkflow.loaded)} patchConflictPaths={patch.conflicts} onMatchedPatchConflicts={setMatchedImageConflicts} handle={imageHandle} workspaceTargets={{controls:controlsTarget,results:resultsTarget}} scanRequest={imageScanRequest} skipped={workflow.imagesSkipped} onSkip={skipImages} onResetSkipped={()=>{if(workflowRef.current.imagesSkipped)void updateWorkflow({imagesSkipped:false});}} leaveGuard={imageLeaveGuard} onTaskStateChange={setImageWorkflow} workflowStage={textStep===3?"apply":"images"} backupScopes={backupScopes} gamePath={game.path} settings={settings} backupMode={backupMode} active={active&&part==="images"} disabled={projectSaving||mosaicBusy||deploymentRunning||pending||detecting||status.state==="running"} onBusy={setImageBusy} onMessage={imageLog}/></GameMosaicCompletionContext.Provider>}
 
     </main>
 

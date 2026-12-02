@@ -190,3 +190,9 @@ console.log("PASS mosaic-only model readiness excludes unrelated translators and
 for(const row of presets.builtinGameTestConfigurations({...current,images:{...current.images,options:{...current.images.options,redrawProfile:"turbo"}}}))
   assert.equal(row.value.images.options.redrawProfile,"2511");
 console.log("PASS all three built-ins share quality models, full filtering, local zoom, single-lane OCR and full image-edit workflow");
+
+for (const row of presets.builtinGameTestConfigurations(current)) {
+  assert.equal(row.value.images.options.mosaic.model, "jasna", row.name + " uses Jasna for mosaic repair");
+  assert.equal(row.value.images.options.mosaic.steps, 35);
+}
+console.log("PASS all three built-ins select Jasna mosaic repair");

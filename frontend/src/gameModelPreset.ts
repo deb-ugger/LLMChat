@@ -1,4 +1,5 @@
 import { defaultMosaicSettings } from "./gameMosaic";
+import { jasnaMaskOptions } from "./jasna";
 import { api, type OcrMode, type TranslateProvider } from "./api";
 import { loadLocalModelProfiles, saveLocalModelProfiles } from "./modelPresets";
 import { gameDefaultTextModel, modelConcurrency, saveModelConcurrency } from "./gameModelPerformance";
@@ -176,6 +177,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration): Ga
   const images = value.images;
   if (!images) return value;
   images.options.mosaic = { ...structuredClone(defaultMosaicSettings), ...images.options.mosaic,
+    model: "jasna", steps: 35, jasna: { options: jasnaMaskOptions("mask-repair"), config: images.options.mosaic?.jasna?.config },
     scope: "all", refine: true, refineConcurrency: 1,
     screening: { ...defaultMosaicSettings.screening, ...images.options.mosaic?.screening, localZoom: true } };
   if (images.options.redrawProfile) images.options.redrawProfile = "2511";
