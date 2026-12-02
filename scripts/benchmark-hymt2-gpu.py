@@ -2,6 +2,10 @@
 
 Requires Python with psutil, PowerShell 7 and NVIDIA SMI. From the repository:
     python -X utf8 -B scripts/benchmark-hymt2-gpu.py --out tmp/hymt2-gpu-run
+
+For a small check of one configuration with the cohorts swapped and a fresh
+server for each repeat:
+    python -X utf8 -B scripts/benchmark-hymt2-gpu.py --out tmp/hymt2-ba --profiles s2-c2-f16 --short-only --sample-order ba --repeats 2
 """
 
 import argparse
@@ -20,6 +24,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import product
 from uuid import uuid4
 
 import psutil
@@ -37,7 +42,22 @@ PROFILES = {
     "s2-c2-q8": (2, 2, "q8_0", "none"),
     "s2-c2-ngram": (2, 2, "f16", "ngram-simple"),
 }
-SHORT = [
+SHORT_PAIRS = [
+    ("北門の見張りが交代しました。", "古い時計が真夜中に止まった。"),
+    ("包みを開けずに受付へ届けてください。", "忘れ物があれば係員に知らせてください。"),
+    ("石段の途中で小さな鈴を拾いました。", "倉庫の奥には空の樽が並んでいました。"),
+    ("橋が直るまで向こう岸へは渡れません。", "日が暮れると中庭には入れなくなります。"),
+    ("宿へ戻ったら主人に何と伝えますか？", "薬草を使う前にどこで水を汲みますか？"),
+    ("看板の裏に書かれた文字を読んでみよう。", "机の引き出しに古い手紙をしまっておこう。"),
+    ("銀の指輪をなくした場所が思い出せない。", "市場への近道をまだ誰にも教えていない。"),
+    ("書類に名前を書き終えてから部屋を出た。", "焚き火のそばで料理が冷めるのを待った。"),
+    ("割れやすい皿は箱の一番上に載せてください。", "重い荷車を動かすときは二人で押してください。"),
+    ("店主は昨日の夕方に村を出発しました。", "祭りは雨のため来週に延期されました。"),
+    ("風が弱まるまで木陰で休みましょう。", "暗くなる前に街道の分かれ道を目指そう。"),
+    ("合図が聞こえたら全員で広場へ集まってください。", "扉を開けるには奥の台座に紋章を置いてください。"),
+]
+# Keep the numbered templates for the existing short/long interference control.
+MIXED_CONTROL = [
     "北門で荷物を受け取ってください。", "赤い鍵を開けずに受付に届けてください。", "青い箱の隣に水筒を置きました。",
     "橋を渡る前に地図を確認してください。", "宿屋が閉まる前に戻ってきてください。", "階段を上がった先の扉は開けないでください。",
     "なくした銀の指輪を探しています。", "書類に名前を書いてから部屋を出ました。", "古い道具を壊さないように運んでください。",
@@ -463,14 +483,44 @@ def slot_usage(log_path, offset):
     return sorted(used), peak
 
 
-def fixture(offset, count, long=False):
-    items = [f"受付番号{offset + index}番。{text}" for index, text in enumerate(SHORT[:count])]
-    if long:
-        items[0] += LONG
-    return items
+def text_phases(order, count, include_mixed):
+    pairs = SHORT_PAIRS[:count]
+    cohorts = {"a": [a for a, _ in pairs], "b": [b for _, b in pairs]}
+    cold, warm = order
+    phases = [("cold", cold, cohorts[cold]), ("warm-new", warm, cohorts[warm]),
+              ("warm-repeat", warm, cohorts[warm])]
+    if include_mixed:
+        control = [f"受付番号{50 + i}番。{text}" for i, text in enumerate(MIXED_CONTROL[:count])]
+        mixed = [f"受付番号{70 + i}番。{text}" for i, text in enumerate(MIXED_CONTROL[:count])]
+        mixed[0] += LONG
+        phases.extend([("short-control", "numbered-template", control), ("long-mixed", "numbered-template", mixed)])
+    return phases
 
 
-def queue_phase(args, desk, scope, meter, folder, phase, samples, lanes):
+def prompt_cache_stats(counters):
+    evaluated = counters.get("prompt_tokens_total")
+    cached = counters.get("prompt_tokens_cached_total")
+    total = evaluated + cached if evaluated is not None and cached is not None else None
+    return total, round(100 * cached / total, 2) if total else None
+
+
+def phase_comparisons(phases):
+    metrics = ("sourceChars", "promptTokens", "queueSeconds", "passedPerSec", "generatedTokensPerSec", "p95Ms")
+    comparisons = []
+    for start, end in (("cold", "warm-new"), ("warm-new", "warm-repeat")):
+        if start not in phases or end not in phases:
+            continue
+        before, after = phases[start], phases[end]
+        change = {metric: round(100 * (after[metric] - before[metric]) / before[metric], 2)
+                  for metric in metrics if before[metric] and after[metric] is not None}
+        before_cache, after_cache = before["cachedPromptSharePct"], after["cachedPromptSharePct"]
+        comparisons.append({"from": start, "to": end, "relativeChangePct": change,
+                            "cachedPromptShareDeltaPp": round(after_cache - before_cache, 2)
+                            if before_cache is not None and after_cache is not None else None})
+    return comparisons
+
+
+def queue_phase(args, desk, scope, meter, folder, phase, sample_set, samples, lanes):
     label = f"{folder.name} / {phase}"
     plan = {"kind": "llmchat-text-test-plan", "version": 1, "samples": samples,
         "tasks": [{"name": label, "model": MODEL_ID, "lanes": lanes, "rounds": 1, "ollama": False}]}
@@ -515,8 +565,12 @@ def queue_phase(args, desk, scope, meter, folder, phase, samples, lanes):
     run, = archive["runs"]
     sec = run["performance"]["elapsedMs"] / 1000
     after = llama_metrics(args.port + 2)
+    counters = {key: value - before[key] for key, value in after.items() if key in before}
+    prompt_tokens, cache_share = prompt_cache_stats(counters)
     results = {
         "validation": validation, "receipt": receipt, "accepted": accepted, "queueJob": job, "archive": archive,
+        "sampleSet": sample_set, "sourceChars": sum(map(len, samples)), "promptTokens": prompt_tokens,
+        "cachedPromptSharePct": cache_share,
         "expected": run["selected"], "passed": run["translated"], "failed": run["failed"], "queueSeconds": round(sec, 3),
         "passedPerSec": round(run["translated"] / sec, 3) if sec else None,
         "generatedTokens": sum(call.get("usage", {}).get("completion_tokens", 0) for call in calls),
@@ -528,7 +582,7 @@ def queue_phase(args, desk, scope, meter, folder, phase, samples, lanes):
         "observedSlots": sorted({s["slots"] for s in observations if s["slots"] is not None}),
         "usedSlotIds": used_slots, "maxActiveSlotsFromLog": peak_slots,
         "maxActiveSlots": max((s["busy"] for s in observations if s["busy"] is not None), default=None),
-        "serviceCounters": {key: value - before.get(key, 0) for key, value in after.items()},
+        "serviceCounters": counters,
         "contention": contention, "requests": calls, "deviceSamples": observations, "hostSamples": host,
     }
     results["generatedTokensPerSec"] = round(results["generatedTokens"] / sec, 3) if sec else None
@@ -554,6 +608,8 @@ def run(args):
     report = {"weight": str(args.model), "weightBytes": args.model.stat().st_size,
               "server": str(args.server), "backendPort": args.port, "proxyPort": args.port + 1,
               "llamaPort": args.port + 2, "contextPerSlot": 8192, "profiles": {}, "release": {},
+              "shortFixture": "independent-paired-bodies", "sampleOrder": args.sample_order,
+              "repeats": args.repeats, "shortOnly": args.short_only,
               "runStarted": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:
         report["baselineVramMiB"] = gpu_memory()
@@ -579,19 +635,21 @@ def run(args):
             time.sleep(.7)
         else:
             raise TimeoutError("The isolated desktop queue did not select its synthetic text project")
-        for name in args.profiles:
+        for name, repetition in product(args.profiles, range(1, args.repeats + 1)):
             slots, lanes, kv, spec = PROFILES[name]
-            folder = args.out / name
+            run_name = f"{name}-r{repetition:02}" if args.repeats > 1 else name
+            folder = args.out / run_name
             folder.mkdir()
             command = [str(args.server), "-m", str(args.model), "--host", "127.0.0.1", "--port", str(args.port + 2),
                        "--alias", MODEL_ID, "--ctx-size", str(slots * 8192), "--parallel", str(slots), "--no-kv-unified",
                        "--fit", "off", "--n-gpu-layers", "all", "--flash-attn", "on", "-ctk", kv, "-ctv", kv,
                        "--spec-type", spec, "--slots", "--metrics"]
             server = launch(command, args.server.parent, folder / "llama.log")
-            info = {"pid": server.pid, "command": command, "configuredSlots": slots, "clientLanes": lanes,
+            info = {"profile": name, "repetition": repetition, "pid": server.pid, "command": command,
+                    "configuredSlots": slots, "clientLanes": lanes,
                     "phases": {}}
-            report["profiles"][name] = info
-            print(f"{name}: starting isolated llama.cpp PID {server.pid}", flush=True)
+            report["profiles"][run_name] = info
+            print(f"{run_name}: starting isolated llama.cpp PID {server.pid}", flush=True)
             try:
                 await_ready(args.port + 2, "/health", server)
                 code, _, data = request(args.port + 2, "GET", "/slots")
@@ -600,13 +658,10 @@ def run(args):
                 if code != 200 or len(slot_rows) != slots or any(row["n_ctx"] != 8192 for row in slot_rows):
                     raise RuntimeError(f"Requested {slots} × 8192 but llama.cpp reported {info['reportedSlots']}")
                 info["loadedIdleVramMiB"] = gpu_memory()
-                fresh = fixture(30, args.samples)
-                phases = [("cold", fixture(10, args.samples)), ("warm-new", fresh), ("warm-repeat", fresh)]
-                if name in {"s1-c2-f16", "s2-c2-f16"}:
-                    phases.extend([("short-control", fixture(50, args.samples)),
-                                   ("long-mixed", fixture(70, args.samples, long=True))])
-                for phase, samples in phases:
-                    info["phases"][phase] = queue_phase(args, desk, scope, meter, folder, phase, samples, lanes)
+                include_mixed = not args.short_only and name in {"s1-c2-f16", "s2-c2-f16"}
+                for phase, sample_set, samples in text_phases(args.sample_order, args.samples, include_mixed):
+                    info["phases"][phase] = queue_phase(args, desk, scope, meter, folder, phase, sample_set, samples, lanes)
+                    info["phaseComparisons"] = phase_comparisons(info["phases"])
                     write_json(args.out / "summary.json", report)
                 _, _, metrics = request(args.port + 2, "GET", "/metrics")
                 (folder / "llama-metrics.txt").write_bytes(metrics)
@@ -648,13 +703,19 @@ def main():
     parser.add_argument("--port", type=int, default=18630, help="First of three consecutive unused IPv4 loopback ports")
     parser.add_argument("--debug-port", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--profiles", nargs="+", choices=PROFILES, default=list(PROFILES))
-    parser.add_argument("--samples", type=int, choices=range(2, 13), default=12, metavar="2–12")
+    parser.add_argument("--samples", type=int, choices=range(2, len(SHORT_PAIRS) + 1), default=len(SHORT_PAIRS), metavar="2–12")
+    parser.add_argument("--sample-order", choices=("ab", "ba"), default="ab",
+                        help="Assign A/B or B/A to cold and warm-new; warm-repeat uses the warm-new cohort verbatim")
+    parser.add_argument("--short-only", action="store_true", help="Skip the short/long interference control")
+    parser.add_argument("--repeats", type=int, default=1, help="Independent fresh-server runs of one selected profile")
     args = parser.parse_args()
     if args.survey_only:
         print(json.dumps(host_survey(HostMeter(), args.preflight_seconds), ensure_ascii=False, indent=2))
         return
     if args.out is None:
         parser.error("--out is required for a benchmark run")
+    if args.repeats < 1 or (args.repeats > 1 and len(args.profiles) != 1):
+        parser.error("--repeats must be positive and requires one --profiles value when repeating")
     for key in ("out", "model", "server", "desktop_source", "frontend"):
         setattr(args, key, getattr(args, key).resolve())
     run(args)
