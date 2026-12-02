@@ -28,6 +28,9 @@ frontend/src-tauri/resources/ffmpeg/
 frontend/src-tauri/resources/unity/
 frontend/src-tauri/resources/wolf/
 frontend/src-tauri/resources/web-assets/
+/frontend/src-tauri/resources/training/region_classifier.py
+/frontend/src-tauri/resources/training/train-mosaic-region-classifier.py
+/frontend/src-tauri/resources/training/training-results.py
 tools/UnityOffline/bin/
 tools/UnityOffline/obj/
 frontend/src-tauri/tauri.conf.build.json

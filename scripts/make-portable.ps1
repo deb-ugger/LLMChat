@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$BackendOnly, [switch]$Distribution)
 
 $ErrorActionPreference = "Stop"
@@ -101,6 +101,13 @@ foreach ($group in @('ocr', 'ort', 'manga-ort', 'wtp', 'mosaic-detector')) {
 }
 
 $training = Join-Path $root 'frontend/src-tauri/resources/training'
+$trainingScripts = @('region_classifier.py', 'train-mosaic-region-classifier.py', 'training-results.py')
+$missingTrainingScript = $trainingScripts | Where-Object {
+    !(Test-Path -LiteralPath (Join-Path $training $_) -PathType Leaf)
+} | Select-Object -First 1
+if ($missingTrainingScript) {
+    & (Join-Path $PSScriptRoot 'prepare-training.ps1') -Destination $training
+}
 if (!(Test-Path -LiteralPath (Join-Path $training 'requirements.txt') -PathType Leaf)) { throw 'Training requirements.txt is missing; run scripts/prepare-training.ps1.' }
 
 & node (Join-Path $root 'frontend/build/bundledAssets.mjs')
