@@ -375,9 +375,6 @@
 
 .unity-step-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .unity-step-panel { --unity-step-inline-padding: 10px; flex: 0 0 auto; overflow: visible; padding: 10px var(--unity-step-inline-padding); min-width: 0; min-height: 0; }
-.unity-offline .unity-btn-warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, var(--bg-panel)); border-color: color-mix(in srgb, var(--warning) 42%, var(--border)); font-weight: 600; }
-.unity-offline .unity-btn-warning:hover:not(:disabled) { background: color-mix(in srgb, var(--warning) 14%, var(--bg-hover)); border-color: var(--warning); }
-.unity-offline .unity-btn-warning:focus-visible { outline: 2px solid var(--warning); outline-offset: 2px; }
 .unity-step-panel .unity-offline-fields { margin-top: 0; }
 .unity-step-panel .hint { margin: 8px 0 0; }
 .game-step-progress { --step-progress-fill: var(--accent,#1b1a16); display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-2); min-width:0; }

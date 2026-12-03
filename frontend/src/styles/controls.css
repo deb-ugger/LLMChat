@@ -1,52 +1,81 @@
-/* Standard actions. Keep hit areas for navigation, drag targets and sliders in their components. */
+/* Standard actions share state colors. Components retain their own control sizes. */
 button:is(
   .chat-send, .send-btn, .save-btn, .chat-icon-button, .new-chat-btn,
-  .unity-btn, .dpl-btn, .stats-btn, .settings-test-btn, .settings-card-mini-test,
-  .settings-goto-page, .text-tool-btn, .pdf-tool-btn, .tr-copy-btn, .ocr-copy-btn,
+  .unity-btn, .dpl-btn, .dpl-run-trigger, .stats-btn, .settings-test-btn, .settings-card-mini-test,
+  .settings-goto-page, .text-tool-btn, .pdf-tool-btn, .tr-copy-btn, .ocr-copy-btn, .ocr-paste-btn,
   .text-open-project-btn, .settings-save-current, .settings-discard-current,
-  .settings-panel-save, .settings-panel-cancel, .pricing-btn, .game-confirm-cancel,
-  .game-confirm-primary, .game-confirm-accept, .style-redraw-primary,
-  .speech-primary, .speech-layout-button, .unity-header-icon, .unity-help-trigger,
-  .pdf-toolbar-glyph-btn, .pdf-tool-round-btn
+  .settings-panel-save, .settings-panel-cancel, .settings-panel-delete, .settings-model-action,
+  .pricing-btn, .game-confirm-cancel, .game-confirm-primary, .game-confirm-accept, .style-redraw-primary,
+  .speech-primary, .speech-layout-button, .unity-header-icon, .unity-help-trigger, .unity-important-action,
+  .pdf-toolbar-glyph-btn, .pdf-tool-round-btn, .storage-button, .ocr-mode-uninstall, .settings-rule-del
 ),
-.speech-actions > button,
-.speech-queue-heading > button,
+:is(.speech-actions, .speech-queue-heading, .speech-model-actions, .confirm-dialog-actions, .ocr-confirm-actions, .app-download-actions) > button,
 .speech-view :where(button:not(.speech-file-picker, .speech-range-handle, .speech-tab-close, .speech-workspace-switch button, .speech-queue-tabs button, .speech-result-tabs button)),
-.game-action-confirm footer button {
+.speech-range-dialog-footer :where(button),
+.settings-rule-block :where(button:not(.settings-rule-del)),
+.ocr-mode-settings :where([role="alert"] > button),
+.game-action-confirm footer button,
+.style-redraw :where(button:not(.searchable-select-caret, .searchable-select-option, .style-redraw-thumbnail)),
+.style-redraw-dialog footer button,
+.style-redraw-image-dialog header > button {
   block-size: var(--button-size, var(--control-size));
   min-block-size: var(--button-size, var(--control-size));
   padding: 0 var(--button-inset, 14px);
-  border: 1px solid var(--button-border, var(--border-strong));
-  border-radius: var(--radius-sm);
-  background: var(--button-bg, var(--bg-panel));
-  color: var(--button-fg, var(--text));
+  border: 1px solid var(--button-state-border, var(--button-border, var(--action-neutral-border)));
+  border-radius: var(--button-radius, var(--radius-md));
+  background: var(--button-state-bg, var(--button-bg, var(--action-neutral-bg)));
+  color: var(--button-state-fg, var(--button-fg, var(--text)));
   font: 600 var(--button-font, var(--fs-body))/1.25 var(--font);
-  cursor: pointer;
+  opacity: 1;
+  cursor: var(--button-state-cursor, pointer);
+}
+
+button:where(:hover:not(:disabled, [aria-disabled="true"])) {
+  --button-state-bg: var(--button-hover-bg, var(--bg-hover));
+  --button-state-border: var(--button-hover-border, var(--button-border, var(--action-neutral-border)));
+}
+
+button:where(:active:not(:disabled, [aria-disabled="true"])) {
+  --button-state-bg: color-mix(in srgb, var(--button-hover-bg, var(--bg-hover)) 94%, var(--text));
+}
+
+button:focus-visible {
+  outline: 2px solid var(--action-primary-bg);
+  outline-offset: 2px;
+}
+
+button:where(:disabled, [aria-disabled="true"]) {
+  --button-state-bg: var(--button-disabled-bg, var(--bg-muted));
+  --button-state-fg: var(--action-disabled-fg);
+  --button-state-border: var(--button-disabled-border, var(--border-strong));
+  --button-state-cursor: not-allowed;
+  opacity: .45;
+  cursor: not-allowed;
 }
 
 button:is(
-  .chat-send, .send-btn, .save-btn, .unity-btn-primary, .dpl-btn-primary,
-  .text-tool-btn-primary, .speech-primary, .settings-save-current,
-  .settings-panel-save, .pricing-btn-accent, .game-confirm-primary,
-  .style-redraw-primary
+  .chat-send, .send-btn, .save-btn, .unity-btn-primary, .unity-btn.is-primary,
+  .dpl-btn-primary, .dpl-run-trigger, .text-tool-btn-primary, .speech-primary,
+  .settings-save-current, .settings-panel-save, .lit-prompt-primary, .pricing-btn-accent,
+  .game-confirm-primary, .style-redraw-primary, .storage-button.is-primary
+),
+button.unity-project-save:enabled {
+  --button-bg: var(--action-primary-bg);
+  --button-fg: var(--action-primary-fg);
+  --button-border: var(--action-primary-bg);
+  --button-hover-bg: var(--action-primary-hover);
+  --button-hover-border: var(--action-primary-hover);
+}
+
+button:where(
+  .chat-icon-button, .unity-header-icon, .unity-help-trigger, .dpl-btn-quiet,
+  .pdf-toolbar-glyph-btn, .unity-btn.is-ghost, .storage-button.is-quiet, .game-flow-clear, .settings-rule-del
 ) {
-  --button-bg: var(--accent);
-  --button-fg: var(--bg-panel);
-  --button-border: var(--accent);
-  --button-hover-bg: var(--accent-hover);
-}
-
-button:is(.ocr-paste-btn, .text-open-project-btn) {
-  --button-bg: var(--bg-panel);
-  --button-fg: var(--text);
-  --button-border: var(--border-strong);
-  --button-hover-bg: var(--bg-hover);
-}
-
-button:is(.chat-icon-button, .unity-header-icon, .unity-back, .unity-help-trigger, .dpl-btn-quiet, .pdf-toolbar-glyph-btn) {
   --button-bg: transparent;
   --button-border: transparent;
   --button-fg: var(--text-muted);
+  --button-disabled-bg: transparent;
+  --button-disabled-border: transparent;
   --button-inset: var(--space-2);
 }
 
@@ -55,64 +84,64 @@ button:is(.chat-icon-button, .unity-header-icon, .pdf-toolbar-glyph-btn, .pdf-to
   --button-inset: 0;
 }
 
-button.unity-project-save:enabled {
-  --button-bg: var(--accent);
-  --button-border: var(--accent);
-  --button-fg: var(--bg-panel);
-  --button-hover-bg: var(--accent-hover);
-}
-
 button:is(.pdf-tool-btn, .text-tool-btn):is(.active, .is-active) {
   --button-bg: var(--accent-soft);
-  --button-border: var(--accent);
+  --button-border: var(--action-primary-bg);
   --button-fg: var(--accent-ink);
   --button-hover-bg: var(--accent-soft);
 }
 
 button:is(.pdf-tool-btn, .pdf-tool-round-btn, .tr-copy-btn, .ocr-copy-btn, .speech-layout-button, .pricing-btn-sm),
-.stats-pagination .stats-btn {
+.stats-pagination .stats-btn,
+.app-download-actions > button {
   --button-size: var(--control-size-small);
   --button-inset: var(--space-2);
   --button-font: var(--fs-caption);
 }
 
 .boot .save-btn,
-.game-action-confirm footer button {
+.confirm-dialog-actions > button,
+.ocr-confirm-actions > button,
+.game-action-confirm footer button,
+.style-redraw-dialog footer button {
   --button-size: var(--control-size-large);
 }
 
-button:is(.unity-btn-danger, .dpl-btn-danger, .pricing-btn-danger, .game-confirm-accept) {
-  --button-fg: var(--danger);
-  --button-border: var(--danger);
+button:is(
+  .unity-btn-danger, .dpl-btn-danger, .pricing-btn-danger, .game-confirm-accept,
+  .settings-panel-delete, .settings-model-action.is-danger, .storage-button.is-danger,
+  .speech-stop, .speech-model-actions > .danger, .ocr-mode-uninstall
+) {
+  --button-bg: var(--action-danger-bg);
+  --button-fg: var(--action-danger-fg);
+  --button-border: var(--action-danger-fg);
   --button-hover-bg: var(--danger-soft);
 }
 
-button.settings-discard-current {
+button:is(.game-flow-clear, .unity-btn.is-ghost.is-danger, .settings-rule-del) {
+  --button-fg: var(--action-danger-fg);
+  --button-hover-bg: var(--action-danger-bg);
+}
+
+button:is(.settings-discard-current, .dpl-run-trigger.is-stop) {
   --button-bg: var(--danger);
   --button-fg: var(--bg-panel);
   --button-border: var(--danger);
   --button-hover-bg: color-mix(in srgb, var(--danger) 88%, var(--text));
+  --button-hover-border: var(--button-hover-bg);
 }
 
-button:is(
-  .chat-send, .send-btn, .save-btn, .chat-icon-button, .new-chat-btn,
-  .unity-btn, .dpl-btn, .stats-btn, .settings-test-btn, .settings-card-mini-test,
-  .settings-goto-page, .text-tool-btn, .pdf-tool-btn, .tr-copy-btn, .ocr-copy-btn,
-  .text-open-project-btn, .settings-save-current, .settings-discard-current,
-  .settings-panel-save, .settings-panel-cancel, .pricing-btn, .game-confirm-cancel,
-  .game-confirm-primary, .game-confirm-accept, .style-redraw-primary,
-  .speech-primary, .speech-layout-button, .unity-header-icon, .unity-help-trigger,
-  .pdf-toolbar-glyph-btn, .pdf-tool-round-btn
-):hover:not(:disabled),
-.speech-actions > button:hover:not(:disabled),
-.speech-queue-heading > button:hover:not(:disabled),
-.game-action-confirm footer button:hover:not(:disabled) {
-  background: var(--button-hover-bg, var(--bg-hover));
+button.unity-btn-warning {
+  --button-bg: var(--action-warning-bg);
+  --button-fg: var(--warning);
+  --button-border: var(--warning);
+  --button-hover-bg: color-mix(in srgb, var(--warning) 12%, var(--bg-panel));
 }
 
-button:disabled {
-  opacity: .45;
-  cursor: not-allowed;
+@media (prefers-reduced-motion: reduce) {
+  button:is(.unity-btn, .dpl-btn, .storage-button, .settings-save-current, .settings-discard-current, .pricing-btn) {
+    transition: none;
+  }
 }
 
 /* Page navigation and tabs inside a panel share separate visual treatments. */

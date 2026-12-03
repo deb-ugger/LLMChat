@@ -267,21 +267,13 @@
 }
 
 .settings-rule-del {
+  --button-size: 30px;
+  --button-inset: 0;
+  --button-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-  color: var(--danger);
-}
-
-.settings-rule-del:hover {
-  background: var(--danger-soft);
+  inline-size: var(--button-size);
 }
 
 .settings-rule-del svg {
@@ -1925,20 +1917,12 @@
 }
 
 .ocr-mode-uninstall {
+  --button-inset: 11px;
   align-self: flex-end;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border: 1px solid color-mix(in srgb, var(--danger) 34%, var(--border));
-  border-radius: var(--radius-lg);
-  padding: 7px 11px;
-  background: color-mix(in srgb, var(--danger) 6%, var(--bg-panel));
-  color: var(--danger);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--fs-body);
-  font-weight: 700;
 }
 
 .ocr-mode-uninstall svg {
@@ -1952,16 +1936,6 @@
   margin-top: 22px !important;
   padding-top: 18px;
   border-top: 1px solid var(--border);
-}
-
-.ocr-mode-uninstall:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 8%, var(--bg-panel));
-  color: var(--danger);
-}
-
-.ocr-mode-uninstall:disabled {
-  cursor: not-allowed;
-  opacity: .45;
 }
 
 .ocr-confirm-backdrop {
@@ -2006,15 +1980,6 @@
   justify-content: flex-end;
   gap: 9px;
   margin-top: 20px;
-}
-
-.ocr-confirm-actions button {
-  border-radius: var(--radius-lg);
-  padding: 7px 13px;
-  font: inherit;
-  font-size: var(--fs-body);
-  font-weight: 650;
-  cursor: pointer;
 }
 
 .ocr-download-progress {

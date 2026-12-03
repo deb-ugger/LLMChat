@@ -912,24 +912,7 @@ body.row-resizing .unity-row-resizer::before {
   white-space: nowrap;
 }
 
-.unity-btn {
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
-}
-
-.unity-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-.unity-btn:disabled,
-.unity-btn[aria-disabled="true"] {
-  opacity: .42;
-  cursor: not-allowed;
-  box-shadow: none;
-  filter: grayscale(.4);
-}
-.unity-btn:disabled:hover,
-.unity-btn[aria-disabled="true"]:hover {
-  transform: none;
-}
+.unity-btn { transition: background var(--transition), border-color var(--transition), color var(--transition); }
 
 .unity-btn-wide {
   width: 100%;
@@ -2310,48 +2293,7 @@ body.ocr-image-resizing * {
 }
 .game-flow-actions { position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; justify-self: end; max-width: 100%; gap: 6px; align-items: center; }
 .game-flow-actions .game-flow-start { min-width: 76px; min-height: 36px; padding: 6px var(--space-3); }
-.game-flow-actions .game-flow-clear { min-width: 48px; min-height: 34px; padding: 5px var(--space-2); color: var(--danger); background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--border)); }
-.game-flow-actions .game-flow-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, var(--danger-soft)); border-color: var(--danger); }
-
-/* ── 去码页按钮分级：主（实心）/ 次（描边）/ 弱（无边框）/ 破坏性（红字） ── */
-:is(.game-mosaic-workbench, .game-mosaic-controls) .unity-btn.is-secondary {
-  background: var(--bg-panel);
-  border-color: var(--border);
-  color: var(--text);
-}
-
-.game-mosaic-workbench .unity-btn.is-ghost {
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-muted);
-}
-
-.game-mosaic-workbench .unity-btn.is-ghost:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: transparent;
-  color: var(--text);
-}
-
-.game-mosaic-workbench .unity-btn.is-ghost.is-danger {
-  color: var(--danger);
-}
-
-.game-mosaic-workbench .unity-btn.is-ghost.is-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
-}
-
-/* 卡片头的「清理」降级成弱化红字，不再是一整块红底按钮 */
-.game-mosaic-controls .game-flow-actions .game-flow-clear {
-  color: var(--danger);
-  background: transparent;
-  border-color: transparent;
-}
-
-.game-mosaic-controls .game-flow-actions .game-flow-clear:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: transparent;
-}
+.game-flow-actions .game-flow-clear { min-width: 48px; min-height: 34px; padding: 5px var(--space-2); }
 
 /* 工具条与结果条：按钮之间留出呼吸，并让弱操作和主操作分开 */
 .game-mosaic-workbench .unity-image-actions {
@@ -3499,19 +3441,6 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-benchmark-round-warning { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); }
 .game-benchmark-show-decision footer { justify-content: flex-end; }
 
-/* 主操作按钮：可执行时实心，不可执行时回到普通描边，不整排发灰。 */
-.unity-btn.is-primary {
-  border-color: var(--text);
-  background: var(--text);
-  color: var(--bg-panel);
-  font-weight: 600;
-}
-.unity-btn.is-primary:hover:not(:disabled) {
-  border-color: var(--text);
-  background: color-mix(in srgb, var(--text) 86%, transparent);
-  color: var(--bg-panel);
-}
-
 /* 运行记录页顶部的模块切换：与蒙版标签同一套分段控件。 */
 .game-benchmark-tabs {
   display: inline-flex;
@@ -4026,13 +3955,13 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   --game-flow-disabled-text:color-mix(in srgb,var(--text-muted) 90%,var(--text))
 }
 .game-flow-parameter-fields{min-inline-size:0;margin:0;padding:0;border:0}
-.game-flow-editable .game-flow-parameter-fields:disabled :is(input,select,textarea,button):disabled{
+.game-flow-editable .game-flow-parameter-fields:disabled :is(input,select,textarea,button:not(.unity-btn)):disabled{
   opacity:1;cursor:not-allowed;filter:none
 }
-.game-flow-editable .game-flow-parameter-fields:disabled :is(input:not([type=checkbox],[type=radio]),select,textarea,.unity-btn):disabled{
+.game-flow-editable .game-flow-parameter-fields:disabled :is(input:not([type=checkbox],[type=radio]),select,textarea):disabled{
   background:var(--bg-muted);border-color:var(--border-strong)
 }
-.game-flow-editable .game-flow-parameter-fields:disabled :is(input:not(:has(+ .searchable-select-caption)),select,textarea,button):disabled,
+.game-flow-editable .game-flow-parameter-fields:disabled :is(input:not(:has(+ .searchable-select-caption)),select,textarea,button:not(.unity-btn)):disabled,
 .game-flow-editable .game-flow-parameter-fields:disabled .searchable-select-input:disabled + .searchable-select-caption{color:var(--game-flow-disabled-text)}
 .game-flow-editable .game-flow-parameter-fields:disabled .searchable-select-input:disabled + .searchable-select-caption{opacity:1}
 .game-flow-editable .game-flow-parameter-fields:disabled input:is([type=checkbox],[type=radio]):disabled{opacity:.65}
@@ -4365,19 +4294,8 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   min-block-size: 26px;
   block-size: auto;
   padding: 3px 10px;
-  border: 1px solid var(--flow-parameter-border);
-  border-radius: 6px;
-  background: var(--flow-parameter-bg);
-  color: var(--text);
   font-size: 11px;
-  font-weight: 500;
 }
-.game-flow-header-operations .unity-btn.game-flow-clear {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-muted);
-}
-.game-flow-header-operations .unity-btn:hover:not(:disabled) { background: var(--bg-hover); }
 .has-grouped-parameters .game-flow-collapsed-summary { margin-block-start: 8px; }
 .has-grouped-parameters .game-flow-head + div[id]:not([hidden]) > :first-child:not(.game-flow-editable) { margin-block-start: 10px; }
 

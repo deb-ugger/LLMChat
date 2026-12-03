@@ -3,20 +3,20 @@
 .storage-panel :where(h2, h3, p) { margin: 0; }
 .storage-panel .storage-icon { width: 20px; height: 20px; display: block; flex: none; }
 .storage-toolbar { display: flex; justify-content: flex-end; }
-.storage-panel .storage-button { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 35px; padding: 7px 13px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); color: var(--text); font: inherit; font-size: var(--fs-caption); font-weight: 600; line-height: 1.4; white-space: nowrap; cursor: pointer; transition: background 140ms, border-color 140ms, box-shadow 140ms; }
-.storage-panel .storage-button:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
-.storage-panel .storage-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.storage-panel .storage-button:disabled { opacity: .45; cursor: not-allowed; }
+.storage-panel .storage-button {
+  --button-size: 35px;
+  --button-inset: 13px;
+  --button-font: var(--fs-caption);
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
 .storage-panel .storage-button .storage-icon { width: 16px; height: 16px; }
-.storage-panel .storage-button.is-primary { background: var(--accent); border-color: var(--accent); color: var(--bg-panel); box-shadow: var(--shadow-sm); }
-.storage-panel .storage-button.is-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-.storage-panel .storage-button.is-small { min-height: 32px; padding: 6px 11px; }
-.storage-panel .storage-button.is-icon { width: 33px; padding: 7px; }
-.storage-panel .storage-button.is-quiet { border-color: transparent; background: transparent; color: var(--text-muted); box-shadow: none; }
-.storage-panel .storage-button.is-cleanup { border-color: var(--border); color: var(--accent-ink); background: var(--bg-muted); }
-.storage-panel .storage-button.is-cleanup:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
-.storage-panel .storage-button.is-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); background: var(--bg-panel); }
-.storage-panel .storage-button.is-danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
+.storage-panel .storage-button.is-small { --button-size: 32px; --button-inset: 11px; }
+.storage-panel .storage-button.is-icon { inline-size: 33px; --button-inset: 0; }
 .storage-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-panel); padding: 20px 0; box-shadow: var(--shadow-sm); }
 .storage-overview > div { display: flex; flex-direction: column; gap: 7px; padding: 0 var(--space-5); min-width: 0; border-right: 1px solid var(--border); }
 .storage-overview > div:last-child { border-right: 0; }

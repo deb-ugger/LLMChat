@@ -2289,27 +2289,7 @@ body.row-resizing .textLayer {
   appearance: none;
 }
 
-.settings-panel-save:hover:not(:disabled) {
-  filter: brightness(1.05);
-}
-
-.settings-panel-delete {
-  appearance: none;
-  font: inherit;
-  font-size: var(--fs-body);
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  margin-left: auto;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
-  background: color-mix(in srgb, var(--danger) 12%, var(--bg-panel));
-  color: var(--danger);
-}
-
-.settings-panel-delete:hover {
-  background: color-mix(in srgb, var(--danger) 22%, var(--bg-panel));
-}
-
+.settings-panel-delete { appearance: none; margin-inline-start: auto; }
 .settings-engine-card-hint {
   font-size: var(--fs-caption);
   color: var(--text-muted);
@@ -2467,13 +2447,14 @@ body.row-resizing .textLayer {
 .settings-vendor-models-list .settings-local-model > .settings-vendor-model-meta,
 .settings-vendor-models-list .settings-local-model > .settings-model-actions { grid-column: 1 / -1; }
 .settings-model-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
-.settings-model-action { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 32px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: var(--fs-caption); line-height: 1.4; white-space: nowrap; cursor: pointer; }
-.settings-model-action.is-test { background: var(--accent-soft); color: var(--success); border-color: color-mix(in srgb, var(--success) 38%, var(--border)); }
-.settings-model-action.is-danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); }
-.settings-model-action:disabled { opacity: .45; cursor: not-allowed; }
-.settings-vendor-models-list .settings-vendor-model-add { grid-template-columns: minmax(0, 1fr); }
-.settings-vendor-model-add .settings-vendor-add-row { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; width: 100%; }
-.settings-vendor-model-add .settings-vendor-add-row input { box-sizing: border-box; width: 100%; }
+.settings-model-action {
+  --button-inset: 10px;
+  --button-font: var(--fs-caption);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
 .settings-vendor-model-add .settings-panel-save { justify-self: end; }
 .settings-engine-panel.settings-ollama-panel { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 20px; }
 .settings-ollama-card-top { align-items:stretch;flex-wrap:wrap;gap:var(--space-2) var(--space-3);padding:var(--space-2) 10px var(--space-2) 14px;cursor:pointer; }

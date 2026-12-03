@@ -370,10 +370,6 @@
   pointer-events: none;
 }
 
-.pricing-table tbody tr.is-locked .pricing-btn:disabled {
-  filter: grayscale(0.2);
-}
-
 .pricing-date-input {
   width: 100%;
   max-width: 128px;

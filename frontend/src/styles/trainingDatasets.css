@@ -136,14 +136,6 @@
   background: var(--bg-hover);
   color: var(--text);
 }
-:root[data-theme=ink] .training-dataset-commands .unity-btn-primary {
-  color: #271a0c;
-  border-color: var(--dataset-selection);
-  background: var(--dataset-selection);
-}
-:root[data-theme=ink] .training-dataset-commands .unity-btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--dataset-selection) 85%, white);
-}
 .training-dataset-filter-bar {
   display: flex;
   flex-wrap: wrap;

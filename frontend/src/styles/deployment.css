@@ -89,15 +89,10 @@
   background: color-mix(in srgb, var(--flow-ink) 10%, var(--flow-card));
 }
 .dpl .dpl-run-trigger {
-  min-height: 32px;
-  border: 0;
-  border-radius: 8px;
-  padding: 4px 12px;
+  --button-radius: 8px;
+  --button-inset: 12px;
   font-weight: 700;
-  color: var(--flow-bg);
-  background: var(--flow-ink);
 }
-.dpl .dpl-run-trigger.is-stop { color: var(--bg-app); background: var(--danger); }
 .dpl-board {
   position: absolute;
   left: 50%;
@@ -339,7 +334,6 @@
   flex: none;
   transition: background var(--transition), border-color var(--transition), color var(--transition);
 }
-.dpl-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 
 .dpl-link {
   justify-self: start;
