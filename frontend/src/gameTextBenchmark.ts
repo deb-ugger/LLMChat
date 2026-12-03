@@ -318,7 +318,8 @@ export async function runGameTextScreenSample(config: BenchmarkConfig, selected:
     onProgress: (completed, total) => progress({ completed, total, detail: "正在筛选文本 " + completed + " / " + total }),
     onSample,
   });
-  return { translated: rows.length, failed: 0 };
+  const failed = rows.filter(row => row.error);
+  return { translated: rows.length - failed.length, failed: failed.length, summary: failed[0]?.error };
 }
 
 export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], rounds: number, workload: Workload, scope: string, queueId: string, signal: AbortSignal,

@@ -6,16 +6,16 @@ const storage = new Map();
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: `export { screenGameText } from './gameTextScreening'; export * as prompts from './gamePrompts';`,
+  stdin: { contents: `export { screenGameText } from './gameTextScreening'; export * as prompts from './gamePrompts'; export { runGameTextScreenSample } from './gameTextBenchmark';`,
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
   plugins: [{ name: "screening-model-fixture", setup(build) {
     build.onResolve({ filter: /gameModelRequest$/ }, () => ({ path: "model", namespace: "fixture" }));
-    build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: `export const requestGameModelJson = (...args) => globalThis.screeningRequest(...args);`, loader: "js" }));
+    build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: `export const requestGameModelJson = (...args) => globalThis.screeningRequest(...args); export const prepareMosaicReviewModel = async () => {};`, loader: "js" }));
   } }],
 });
-const { screenGameText, prompts } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screenGameText, prompts, runGameTextScreenSample } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const base = { settings: {}, model: "fixture-model", prompts: {}, source: "ja", target: "zh-CN", onlySource: true, skipTarget: true };
 const row = (id, source, extra = {}) => ({ id, source, selected: true, translation: "", error: "", ...extra });
 const makeRows = () => [
@@ -152,3 +152,16 @@ const failed = [row("failed", "こんにちは")];
 await assert.rejects(screenGameText(failed, { ...base, signal: new AbortController().signal }), /HTTP 503/);
 assert.equal(failed[0].selected, true);
 console.log("PASS service errors remain visible and retain selection");
+
+const requestConfig = { ...base, models: { text: { id: base.model, lanes: 1 } } };
+const testRows = Array.from({ length: 34 }, (_, index) => row(String(index), `説明${index}`));
+globalThis.screeningRequest = async (_settings, _model, prompt) => {
+  const items = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  return items[0].text === "説明0" ? [] : items.map(item => ({ id: item.id, keep: false }));
+};
+const result = await runGameTextScreenSample(requestConfig, testRows, base.settings, "fixture", new AbortController().signal, () => {}, () => {});
+assert.equal(result.failed, 32);
+assert.equal(result.translated, 2, "valid keep=false decisions count as completed screening");
+assert.match(result.summary, /缺少编号/);
+assert.ok(testRows.every(entry => !entry.error), "benchmark failures remain isolated from the project samples");
+console.log("PASS queue archives failed screening decisions and includes the first failure reason");
