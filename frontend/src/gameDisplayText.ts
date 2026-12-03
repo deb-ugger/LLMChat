@@ -310,6 +310,17 @@ export async function translateGameDisplayText(source: string, translate: (text:
     const token = tokens[markerIndex(marker)];
     return token && token.match(formats())?.[0] === token && !new RegExp(`^${speaker}$`, "i").test(token) ? token : undefined;
   };
+  const retryLiterals = (input: string) => {
+    const markers = input.match(markerPattern) || [];
+    const plain = input.replace(markerPattern, "");
+    const literals = new Map<string, string>();
+    for (const marker of markers) {
+      const term = termMarkers.get(marker)?.to;
+      if (term && term.length >= 2 && !plain.includes(term) &&
+          !markers.some(other => other !== marker && tokens[markerIndex(other)]?.includes(term))) literals.set(marker, term);
+    }
+    return literals;
+  };
   const restoreProtectedFormatting = (input: string, output: string) => {
     let value = restoreModelFormatting(input, output);
     const emitted = new Set(value.match(markerPattern));
@@ -323,6 +334,15 @@ export async function translateGameDisplayText(source: string, translate: (text:
       literalMarkers.set(token, remaining);
     }
     if (literalMarkers.size) value = value.replace(formats(), token => literalMarkers.get(token)?.shift() ?? token);
+    for (const [marker, term] of retryLiterals(input)) {
+      const at = value.indexOf(term);
+      if (!emitted.has(marker) && at >= 0 && value.lastIndexOf(term) === at)
+        value = value.slice(0, at) + marker + value.slice(at + term.length);
+    }
+    const lineMarkers = (input.match(markerPattern) || []).filter(marker => /^[\t \u3000]*(?:\r\n|\r|\n)[\t \u3000]*$/.test(tokens[markerIndex(marker)] || ""));
+    if (lineMarkers.length && !/[\r\n]/.test(input) && lineMarkers.every(marker => !emitted.has(marker)) &&
+        value.match(/\r\n|\r|\n/g)?.length === lineMarkers.length)
+      value = value.replace(/[\t \u3000]*(?:\r\n|\r|\n)[\t \u3000]*/g, () => lineMarkers.shift()!);
     for (const [marker, { from, to }] of termMarkers) {
       if (to.length < 2 || [from + from, to + to, from + to, to + from].some(text => source.includes(text))) continue;
       // The retained term is already represented by this exact protected marker.
@@ -385,8 +405,10 @@ export async function translateGameDisplayText(source: string, translate: (text:
       const input = piece.trim();
       let translated = retriedSpans.get(input);
       if (translated === undefined) {
-        const engineInput = input.replace(markerPattern, marker => literalControl(marker) ?? marker);
-        const instruction = engineInput !== input ? "按原样保留文中的游戏参数和控制符。" : undefined;
+        const literalTerms = retryLiterals(input);
+        const engineInput = input.replace(markerPattern, marker => literalControl(marker) ?? literalTerms.get(marker) ?? marker);
+        const instruction = "只返回译文。原样保留给定的游戏参数、格式标记及固定译名，保留原有括号、引号和换行，不新增姓名框或括号。" +
+          (target.startsWith("zh") && retryReason.includes("日文") ? "将其余可译的日文正文和姓名转为中文，不保留日文假名。" : "");
         translated = restoreProtectedFormatting(input, await translateVisible(engineInput, referenceText.trim() !== input ? referenceText : undefined, retryReason, instruction)).trim();
       }
       if (!markersMatch(input, translated)) {
@@ -419,7 +441,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
           ? "引用边界已用格式标记保护，按原顺序保留每个标记，并完整翻译标记内外的正文"
           : "按原文保留括号和引用结构，去掉新增的引号或括号，完整保留全部格式标记";
         const repaired = restoreProtectedFormatting(marked, await translateVisible(marked, referenceText,
-          bracketProblem + "。" + correction)).trim();
+          bracketProblem, correction + "。不得自行加〖〗、方括号或姓名框，只返回译文。")).trim();
         if (!markersMatch(marked, repaired)) throw new Error(bracketProblem);
         translated = repaired.replace(markerPattern, marker => quotes.get(marker) ?? marker);
         const remainingProblem = gameBracketProblem(input, translated);

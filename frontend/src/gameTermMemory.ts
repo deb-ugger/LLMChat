@@ -33,8 +33,10 @@ async function translateGameTerm(name: string, context: string, target: string,
     issue = message;
   }
   signal.throwIfAborted();
-  const value = (await translate(name, context + `\n上次译名未通过校验（${issue}）。`,
-    "把可翻译的词语完整译为目标语言，保留原有括号及必要的英文标识。只输出一行译名。")).trim();
+  const instruction = "把可翻译的词语完整译为目标语言，保留原有括号及必要的英文标识。" +
+    (target.startsWith("zh") ? "日语专名没有通行译名时，用中文意译或音译正文，不保留日语假名。" : "") +
+    "只输出一行译名。";
+  const value = (await translate(name, context + `\n上次译名未通过校验（${issue}）。`, instruction)).trim();
   const problem = termTranslationProblem(name, value, target);
   if (problem) throw new Error("模型返回的译名无效：" + problem);
   return value;

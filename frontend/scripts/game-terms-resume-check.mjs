@@ -146,7 +146,7 @@ const labels = ["MP", "TP", "MP★★★★★", "Cストリング"].map((source
 const requests = [];
 const retried = await terms.prepareGameTerms(labels, labels, "zh-CN", [], async (name, context, instruction) => {
   assert.equal(name, "Cストリング");
-  if (requests.length === 1) assert.match(instruction, /只输出一行译名/);
+  if (requests.length === 1) assert.match(instruction, /没有通行译名时，用中文意译或音译.*只输出一行译名/u);
   requests.push(context);
   return requests.length === 1 ? "C-string" : "C字裤";
 }, new AbortController().signal);

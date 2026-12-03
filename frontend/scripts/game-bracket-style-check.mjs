@@ -177,3 +177,38 @@ for (const [source, tail, expected] of [
 await assert.rejects(display.translateGameDisplayText("%1を追いかけた。", async () => "追赶了。", "zh-CN", "ja"), /未保留原文参数/);
 await assert.rejects(display.translateGameDisplayText("%1は扉を開けた。", async () => "他打开了门。", "zh-CN", "ja"), /未保留原文参数/);
 console.log("PASS verbatim parameters, whole quote retry, safe Japanese subject and possessive recovery, and refusal to guess ambiguous roles");
+
+const glossarySource = "青風城に戻った。";
+let termCalls = 0;
+assert.equal(await display.translateGameDisplayText(glossarySource, async (input, _context, _reason, instruction) => {
+  if (++termCalls === 1) return "回去了。";
+  assert.match(input, /^青风城/u);
+  assert.match(instruction, /固定译名/u);
+  return "回到了青风城。";
+}, "zh-CN", "ja", new Map([["青風城", "青风城"]])), "回到了青风城。");
+assert.equal(termCalls, 2);
+
+let lineCalls = 0;
+assert.equal(await display.translateGameDisplayText("最初の行\r\n　次の行", async () => {
+  lineCalls++;
+  return "第一行\n第二行";
+}, "zh-CN", "ja", new Map(), true, true), "第一行\r\n　第二行");
+assert.equal(lineCalls, 1, "restore a line break emitted literally while preserving source indentation");
+
+let decorationCalls = 0;
+assert.equal(await display.translateGameDisplayText("『説明』を選んだ。", async (input, _context, reason, instruction) => {
+  if (++decorationCalls < 3) return "〖店员〗选择了『说明』。";
+  assert.match(reason, /括号或引用/u);
+  assert.match(instruction, /不得自行加〖〗/u);
+  const [left, right] = input.match(/\{LLMCHAT_FORMAT_\d+\}/g);
+  return `选择了${left}说明${right}。`;
+}, "zh-CN", "ja"), "选择了『说明』。");
+assert.equal(decorationCalls, 3);
+let residueCalls = 0;
+assert.equal(await display.translateGameDisplayText("扉が開いた。", async (_input, _context, _reason, instruction) => {
+  if (++residueCalls === 1) return "門が開いた。";
+  assert.match(instruction, /可译的日文正文和姓名转为中文/u);
+  return "门开了。";
+}, "zh-CN", "ja"), "门开了。");
+assert.equal(residueCalls, 2);
+console.log("PASS literal glossary recovery, preserved dialogue layout and explicit added-bracket repair instruction");
