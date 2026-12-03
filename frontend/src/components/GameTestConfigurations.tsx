@@ -13,7 +13,7 @@ import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
-import { modelProviderLabel } from "../gameLlamaReview";
+import { gameLlamaReviewer, modelProviderLabel } from "../gameLlamaReview";
 import { labelForModelId, loadLocalModelProfiles } from "../modelPresets";
 import { SearchableSelect } from "./SearchableSelect";
 
@@ -267,7 +267,11 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             {imageTranslation.kind === "engine" && <Engines value={imageTranslation.engines} change={engines => updateImages({ translation: { ...imageTranslation, engines } })} />}</>}
           {(imageTranslation?.kind ?? textOptions.kind) !== "engine" && roleFields("images", "image", "图片初译模型")}
         </Group>
-        {(imageTranslation || textOptions.kind !== "engine") && <Group title="复核与重译">{roleFields("images", "review", "校验失败重译模型", "关闭")}</Group>}
+        {(imageTranslation || textOptions.kind !== "engine") && <Group title="复核与重译">
+          {roleFields("images", "review", "校验失败重译模型", "关闭")}
+          {builtIn && !setup.boundedImageReview && localProfiles[gameLlamaReviewer.model] &&
+            <small className="hint">llama.cpp 的内置复核档位未就绪，当前使用上方模型。</small>}
+        </Group>}
         {imageOptions.redrawProfile && <Group title="AI 风格重绘"><Select label="模型工作流" value={imageOptions.redrawProfile}
           choices={[{value:"turbo",label:"Qwen Image 2.1 Turbo"},{value:"2511",label:"Qwen Image Edit 2511"},{value:"custom",label:"自定义工作流"}]} change={redrawProfile => updateImages({redrawProfile})}/></Group>}
         <Group title="生成译图">{toggleModel("images", "layout", "排版方式", "本地原位排版")}</Group>

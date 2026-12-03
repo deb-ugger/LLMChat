@@ -101,7 +101,7 @@ export function GameAuxiliaryHost() {
         if (changed.length) throw new Error("任务状态已变化，请重新检查配置：" + changed.map(item => gameTestPartLabels[item.part] + "：" + item.reason).join("；"));
         await latest.apply(effective, request.part, parts);
         showAppNotice("已应用「" + request.row.name + "」的" + parts.map(part => gameTestPartLabels[part]).join("、") + "配置" +
-          (fallback ? "。托管 llama.cpp 当前不可用，图片复核使用 " + labelForModelId(fallback) : ""));
+          (fallback ? "。llama.cpp 复核配置当前不可用，图片复核使用 " + labelForModelId(fallback) : ""));
       } finally { applying = false; }
     };
     channel.onmessage = async event => {

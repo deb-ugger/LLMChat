@@ -333,7 +333,7 @@ try {
   assert.equal(loadLlamaCppUrl(), llamaUrl);
   assert.deepEqual(loadLocalModelProfiles(), { "qwen3.5:latest": ollamaProfile, [reviewer]: llamaProfile, "local-gguf": llamaProfile });
   globalThis.isTauri = true;
-  let serviceStatus = { managed: true, running: true };
+  let serviceStatus = { managed: true, running: true, gameImageReviewerReady: true };
   window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
     assert.equal(command, "llama_cpp_status");
     assert.equal(args.port, 17814);
@@ -341,12 +341,11 @@ try {
   } };
   try {
     assert.equal(await hasBoundedGameImageReviewer(), true);
-    serviceStatus = { managed: false, running: true };
+    serviceStatus = { managed: false, running: true, gameImageReviewerReady: true };
+    assert.equal(await hasBoundedGameImageReviewer(), true, "a verified external router supports the same bounded reviewer");
+    serviceStatus = { managed: true, running: false, gameImageReviewerReady: true };
     assert.equal(await hasBoundedGameImageReviewer(), false);
-    serviceStatus = { managed: true, running: false };
-    assert.equal(await hasBoundedGameImageReviewer(), false);
-    serviceStatus = { managed: true, running: true };
-    globalThis.fetch = async () => Response.json(["local-gguf"]);
+    serviceStatus = { managed: true, running: true, gameImageReviewerReady: false };
     assert.equal(await hasBoundedGameImageReviewer(), false);
   } finally {
     delete globalThis.isTauri;

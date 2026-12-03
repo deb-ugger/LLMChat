@@ -42,6 +42,7 @@ pub struct ServiceStatus {
     managed: bool,
     config: Option<ServiceConfig>,
     runtime: Option<WorkerStatus>,
+    game_image_reviewer_ready: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -106,13 +107,12 @@ fn router_worker_port(args: &Value, router_port: u16) -> Option<u16> {
     (port != router_port && address(port).is_ok()).then_some(port)
 }
 
-fn read_worker_status(port: u16, router: &Value, managed: bool) -> Option<WorkerStatus> {
+fn read_worker_status(port: u16, router: &Value, models: Option<&Value>, managed: bool) -> Option<WorkerStatus> {
     if router["role"] != "router" {
         let state = if router["is_sleeping"] == true { "sleeping" } else { "loaded" };
         return Some(WorkerStatus::new(router["model_alias"].as_str(), state, router));
     }
-    let models = service_json(port, "/models").ok()??;
-    let entries = models["data"].as_array()?;
+    let entries = models?["data"].as_array()?;
     let active = entries.iter().find(|entry| entry["status"]["value"] == "loaded")
         .or_else(|| entries.iter().find(|entry|
             matches!(entry["status"]["value"].as_str(), Some("sleeping" | "loading" | "unloading"))));
@@ -239,8 +239,11 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
             }
         };
         let managed = config.is_some();
-        let runtime = props.as_ref().and_then(|props| read_worker_status(port, props, managed));
-        Ok(ServiceStatus { running, managed, config, runtime })
+        let models = props.as_ref().filter(|props| props["role"] == "router")
+            .and_then(|_| service_json(port, "/models").ok().flatten());
+        let game_image_reviewer_ready = models.as_ref().is_some_and(llama_catalog::game_reviewer_has_current_budget);
+        let runtime = props.as_ref().and_then(|props| read_worker_status(port, props, models.as_ref(), managed));
+        Ok(ServiceStatus { running, managed, config, runtime, game_image_reviewer_ready })
     }).await.map_err(|e| e.to_string())?
 }
 

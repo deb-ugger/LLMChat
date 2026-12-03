@@ -2,6 +2,9 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{fs, io::Read, path::{Path, PathBuf}};
 
+const GAME_REVIEW_MODEL: &str = "qwen3.5-llama-review";
+const GAME_REVIEW_BUDGET: u32 = 128;
+
 #[derive(Debug, Serialize)]
 pub struct LlamaModel {
     pub id: String,
@@ -43,7 +46,7 @@ fn router_id(source: &str) -> String {
     // Router presets interpret colons and slashes as registry/tag syntax. Encode separators
     // so qwen3-vl:2b-instruct, :4b-instruct, and :8b-instruct stay distinct.
     if source == "qwen3.5:latest" {
-        "qwen3.5-llama-review".into()
+        GAME_REVIEW_MODEL.into()
     } else {
         let mut name = String::from("llama-local-");
         for byte in source.bytes() {
@@ -127,9 +130,21 @@ pub fn router_preset(catalog: &LlamaCatalog) -> Result<String, String> {
             let path = projector.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("视觉投影路径无效")?;
             preset.push_str(&format!("mmproj = {path}\n"));
         }
-        if model.id == "qwen3.5-llama-review" { preset.push_str("reasoning = on\nreasoning-budget = 128\n"); }
+        if model.id == GAME_REVIEW_MODEL {
+            preset.push_str(&format!("reasoning = on\nreasoning-budget = {GAME_REVIEW_BUDGET}\n"));
+        }
     }
     Ok(preset)
+}
+
+pub fn game_reviewer_has_current_budget(models: &Value) -> bool {
+    let Some(args) = models["data"].as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["id"].as_str() == Some(GAME_REVIEW_MODEL)))
+        .and_then(|entry| entry["status"]["args"].as_array()) else { return false; };
+    let value = |flag| args.windows(2).rfind(|pair| pair[0].as_str() == Some(flag))
+        .and_then(|pair| pair[1].as_str());
+    value("--reasoning") == Some("on") &&
+        value("--reasoning-budget").and_then(|arg| arg.parse().ok()) == Some(GAME_REVIEW_BUDGET)
 }
 
 #[cfg(test)]
@@ -204,8 +219,24 @@ mod tests {
         fixture.manifest("manifests/registry.ollama.ai/library/qwen3.5/4b", &value);
         let preset = router_preset(&scan(&fixture.0).unwrap()).unwrap();
         let review = preset.split("\n\n").find(|section| section.starts_with("[qwen3.5-llama-review]")).unwrap();
-        assert!(review.ends_with("reasoning = on\nreasoning-budget = 128\n"));
+        assert!(review.ends_with(&format!("reasoning = on\nreasoning-budget = {GAME_REVIEW_BUDGET}\n")));
         assert_eq!(preset.matches("reasoning-budget = ").count(), 1);
+    }
+
+    #[test]
+    fn recognizes_the_current_budget_even_when_a_reviewer_is_unloaded() {
+        let response = |model, args| serde_json::json!({"data":[
+            {"id":model,"status":{"value":"unloaded","args":args}}
+        ]});
+        let budget = GAME_REVIEW_BUDGET.to_string();
+        let current = vec!["llama-server", "--reasoning", "on", "--reasoning-budget", budget.as_str()];
+        assert!(game_reviewer_has_current_budget(&response(GAME_REVIEW_MODEL, current.clone())));
+        assert!(!game_reviewer_has_current_budget(&response("qwen3.5:latest", current.clone())));
+        assert!(!game_reviewer_has_current_budget(&response(GAME_REVIEW_MODEL, vec!["llama-server","--reasoning","on","--reasoning-budget","-1"])));
+        assert!(!game_reviewer_has_current_budget(&response(GAME_REVIEW_MODEL, vec!["llama-server","--reasoning","off","--reasoning-budget",budget.as_str()])));
+        let mut stale = current;
+        stale.extend(["--reasoning-budget", "32768"]);
+        assert!(!game_reviewer_has_current_budget(&response(GAME_REVIEW_MODEL, stale)));
     }
 
     #[test]

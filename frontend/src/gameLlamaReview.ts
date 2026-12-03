@@ -53,10 +53,10 @@ export async function hasBoundedGameImageReviewer() {
   if (!isTauri() || !profile?.apiUrl || !isLlamaCppProfile(gameLlamaReviewer.model, profile)) return false;
   try {
     const apiUrl = localLlamaCppUrl(profile.apiUrl);
-    const { running, managed } = await invoke<{ running: boolean; managed: boolean }>("llama_cpp_status", {
+    const { running, gameImageReviewerReady } = await invoke<{ running: boolean; gameImageReviewerReady: boolean }>("llama_cpp_status", {
       port: Number(new URL(apiUrl).port),
     });
-    return running && managed && (await api.listOllamaModels("", apiUrl)).includes(gameLlamaReviewer.model);
+    return running && gameImageReviewerReady === true;
   } catch {
     return false;
   }
