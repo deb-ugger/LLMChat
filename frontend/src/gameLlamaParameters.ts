@@ -95,6 +95,13 @@ export function saveGameLlamaParameters(scope: string, role: string, model: stri
   else localStorage.setItem(key, JSON.stringify(normalizeGameLlamaParameters(params)));
 }
 
+export function gameLlamaInputKey(role: string, model: string, params?: GameLlamaParameters): [GameLlamaParameters] | [] {
+  if (!params) return [];
+  const effective = normalizeGameLlamaParameters(params);
+  const defaults = normalizeGameLlamaParameters(defaultGameLlamaParameters(role, model));
+  return JSON.stringify(effective) === JSON.stringify(defaults) ? [] : [effective];
+}
+
 export function gameLlamaExecution(scope: string | undefined, role: string, model: string) {
   if (!isLlamaCppProfile(model, loadLocalModelProfiles()[model])) return {};
   return { llamaCpp: true as const, llamaParameters: scope ? loadGameLlamaParameters(scope, role, model) : defaultGameLlamaParameters(role, model) };

@@ -12,6 +12,7 @@ import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
   type refineUnityImagesLocally, type recognizeUnityReviewCrops, type UnityImageScreeningOptions } from "../../unityImageFiltering";
 import type { measureGameAsync, modelConcurrency } from "../../gameModelPerformance";
+import { gameLlamaInputKey } from "../../gameLlamaParameters";
 import { gameTaskPrompt } from "../../gamePrompts";
 import { gameImageRenderInputs, gameImageTranslationInputs, imageRenderFileExists } from "../../gameImageArtifacts";
 import type { loadLocalModelProfiles, resolveFeatureLlm } from "../../modelPresets";
@@ -91,7 +92,8 @@ export const unityImagePhases = Object.keys(unityImagePhaseNames) as UnityImageP
 
 export function unityImageTranslationInputs(options: ImageTranslationOptions, names: ImageNameMemory) {
   return gameImageTranslationInputs(
-    [options.provider, options.engineIds, options.source, options.model, options.apiUrl, options.prompt], options.target || "zh-CN", names);
+    [options.provider, options.engineIds, options.source, options.model, options.apiUrl, options.prompt,
+      ...gameLlamaInputKey("image", options.model ?? "", options.llamaParameters)], options.target || "zh-CN", names);
 }
 
 export async function runImageRegionTranslation(options: ImageTranslationOptions, provider: string, text: string,

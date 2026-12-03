@@ -6,7 +6,8 @@ import type { MosaicOutput } from "./game-mosaic/mosaicWorkbenchTypes";
 import { matchImagePatchConflicts, resetImageGroupHistory } from "../gameImageGroupChanges";
 import { showAppNotice } from "./AppNotice";
 import type { BenchmarkImageSource } from "./GameTextBenchmarkDialog";
-import { beginGameStep, finishGameStep, modelConcurrency, clearGamePerformance, measureGameAsync, reportGameStepItems } from "../gameModelPerformance";
+import { beginGameStep, finishGameStep, modelConcurrency, clearGamePerformance, measureGameAsync, reportGameStepItems, gameModelExecution } from "../gameModelPerformance";
+import { gameLlamaInputKey } from "../gameLlamaParameters";
 import { UnityProjectLoading } from "./UnityProjectLoading";
 import { translateGameWithOllama, prepareGameOllamaModels, prepareGameOllamaParallel, reportRefinementGpu } from "../gameOllama";
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
@@ -421,8 +422,10 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const pageTranslationInputs = (names?: ImageNameMemory) => {
     const enginesReady = engines.filter(row => row.enabled && engineReady(parseEngineKeys(settings.translateEngineKeys), row.id)).map(row => row.id);
     const connection = translationKind !== "engine" ? resolveFeatureLlm(settings, translationModel) : undefined;
+    const parameters = connection ? gameLlamaInputKey("image", connection.model,
+      gameModelExecution(promptState.selection, "image", connection.model).llamaParameters) : [];
     return gameImageTranslationInputs([source, translationKind, connection?.model, connection?.apiUrl,
-      connection ? gameTaskPrompt("image", promptState.selection, { source, target }) : enginesReady], target, names);
+      connection ? gameTaskPrompt("image", promptState.selection, { source, target }) : enginesReady, ...parameters], target, names);
   };
   const pageRenderInputs = (project: UnityProject, signal: AbortSignal) => gameImageRenderInputs(
     settings, stageModels.render || "", promptState.selection, { source, target },

@@ -48,6 +48,9 @@ applyGameTestRoles({ review: { model, prompt: "review", concurrency: 1, llamaPar
 const restored = captureGameTestRoles({ review: model, layout: model }, { scope, selection });
 assert.deepEqual(restored.review.llamaParameters, values);
 assert.deepEqual(restored.layout.llamaParameters, { reasoning_effort: "none" }, "other roles keep their own parameters");
+assert.deepEqual(params.gameLlamaInputKey("layout", model, restored.layout.llamaParameters), [], "unchanged built-in settings reuse old results");
+assert.deepEqual(params.gameLlamaInputKey("layout", model, { reasoning_effort: "none", seed: 50 }), [{ reasoning_effort: "none", seed: 50 }]);
+assert.deepEqual(params.gameLlamaInputKey("image", model, values), [values]);
 assert.deepEqual(gameOutputBudget("textReview", 0, { reasoning_budget_tokens: 128 }), { limit: 1152, retry: 4224 });
 assert.deepEqual(gameOutputBudget("recognize", 0, undefined, { grouped: true }), { limit: 256, retry: 1024 });
 assert.deepEqual(gameOutputBudget("layout", 0, undefined, { items: 14 }), { limit: 560, retry: 2240 });

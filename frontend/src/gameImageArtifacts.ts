@@ -7,6 +7,8 @@ import { fileStat } from "./localDocFile";
 import { resolveFeatureLlm } from "./modelPresets";
 import type { UnityImage, UnityImageRegion, UnityProject } from "./unityOffline";
 import { unityImageWorkDone } from "./unityWorkflow";
+import { gameModelExecution } from "./gameModelPerformance";
+import { gameLlamaInputKey } from "./gameLlamaParameters";
 
 const digest = (values: unknown) => sha256Hex(new TextEncoder().encode(JSON.stringify(values)).buffer);
 
@@ -31,11 +33,12 @@ export function gameImageRenderInputs(settings: Settings, model: string, selecti
   cleanBase: (image: UnityImage) => (() => Promise<Blob>) | undefined) {
   const connection = model ? resolveFeatureLlm(settings, model) : undefined;
   const prompt = model ? gameTaskPrompt("layout", selection, languages) : undefined;
+  const parameters = model ? gameLlamaInputKey("layout", model, gameModelExecution(selection, "layout", model).llamaParameters) : [];
   return async (image: UnityImage, regions: readonly UnityImageRegion[]) => {
     const readBase = cleanBase(image);
     const base = readBase && await blobSha256Hex(await readBase());
     return digest(["image-render-v1", image.sourceHash, image.width, image.height, image.name, base,
-      connection?.model, connection?.apiUrl, prompt, languages.target, imageRegionRenderInputs(regions)]);
+      connection?.model, connection?.apiUrl, prompt, languages.target, imageRegionRenderInputs(regions), ...parameters]);
   };
 }
 
