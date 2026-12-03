@@ -139,12 +139,18 @@ export async function runTextTranslation(p: UnityProject, controller: AbortContr
   const helperCache = new Map<string, string>();
   const segmenter = new UnitySegmentation();
   const sentenceCache = new Map<string, number[]>();
-  const helperOptions = options.wrapMode!=="natural" && mergeLines && breakMode === "model" && selectedEntries.some(e => /[\r\n]/.test(e.source) && (layoutOnly || e.error || !e.translation || unityTranslationError(e.source, e.translation)))
-    ? { ...(options.localModel
-        ? options
-        : buildUnityTranslateOptions(await getSettings(), "llm", "auto", options.target || "zh-CN", helperModel)),
-        ...gameModelExecution(promptState.selection, "line", helperModel),
-        prompt: gameTaskPrompt("line",promptState.selection)+"\n"+UNITY_LINE_MODEL_PROMPT, autoChunk: false } : null;
+  const needsModelLayout = options.wrapMode !== "natural" && mergeLines && breakMode === "model" &&
+    selectedEntries.some(entry => /[\r\n]/.test(entry.source) && (layoutOnly || entry.error || !entry.translation || unityTranslationError(entry.source, entry.translation)));
+  let helperOptions: ReturnType<typeof buildUnityTranslateOptions> | undefined;
+  if (needsModelLayout) {
+    const currentSettings = await getSettings();
+    const model = helperModel || currentSettings.model;
+    helperOptions = {
+      ...buildUnityTranslateOptions(currentSettings, "llm", "auto", options.target || "zh-CN", model, true, Boolean(localProfilesForRetry[model]?.apiUrl)),
+      ...gameModelExecution(promptState.selection, "line", model),
+      prompt: gameTaskPrompt("line", promptState.selection) + "\n" + UNITY_LINE_MODEL_PROMPT,
+    };
+  }
   setDirty(true);
   const formatUnbounded = async (original: string, translated: string) => {
     if(gameTextHasSpeaker(original))return translated;

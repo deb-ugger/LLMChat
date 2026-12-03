@@ -73,3 +73,30 @@ assert.equal(nativeRequests[0].config.model, "dialogue-fixture");
 assert.equal(nativeResult.entries[0].translation, translated);
 assert.equal(nativeResult.entries[0].error, "");
 console.log("PASS Unity translation also preserves the source layout and uses one selected dialogue-model request without an extra formatting call");
+
+const localLayout = { apiUrl: "http://127.0.0.1:17814/v1/chat/completions", apiKey: "" };
+storage.set("llmchat-model-profiles", JSON.stringify({ "layout-local": localLayout }));
+const layoutSource = "北門で待機。\n二鐘で鍵を手渡す。";
+const layoutDraft = "请等北门打开，钟响两次以后再把钥匙交给旅人。";
+const layoutProject = { entries: [{ ...nativeProject.entries[0], source: layoutSource, layoutDraft, dialoguePosition: undefined }] };
+for (const helper of ["layout-local", ""]) {
+  const requests = [];
+  const result = await runTextTranslation(layoutProject, new AbortController(),
+    { ...options, model: "body-local", localModel: true, wrapMode: "join" }, () => {},
+    "ja", true, "model", helper, true, undefined, {
+      settings, promptState: { scope: "fixture", selection: {} }, textLog() {}, getSettings: async () => settings,
+      loadLocalModelProfiles: () => ({ "layout-local": localLayout }), measureGameWork: (_scope, _metric, work) => work(),
+      translateGameWithOllama: async (input, _init, config) => {
+        requests.push(config);
+        return { ok: true, translation: JSON.stringify({ breaks: JSON.parse(input).suggestedBreaks }) };
+      },
+      prepareGameOllamaModels: async () => {}, canDisableOllamaNameThinking: () => false, gameModelExecution: () => ({}), readEngineStats: () => [],
+      saveTranslation: async () => {}, persist: async () => {}, setQueue() {}, setDirty() {}, setMessage() {},
+    });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].model, helper || settings.model);
+  assert.equal(requests[0].apiUrl, helper ? localLayout.apiUrl : settings.apiUrl);
+  assert.equal(Boolean(requests[0].localModel), Boolean(helper));
+  assert.equal(result.entries[0].translation.replaceAll("\n", ""), layoutDraft);
+}
+console.log("PASS Unity's model-assisted line breaks use the selected local profile or the displayed default independently of the body model");
