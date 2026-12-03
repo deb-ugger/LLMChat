@@ -38,6 +38,7 @@ for (const preset of all) {
   assert.equal(preset.value.images.roles.layout.model, "qwen3.5:latest");
   assert.equal(preset.value.images.roles.layout.concurrency, 1);
   assert.equal(preset.value.images.options.strategy,"full");
+  assert.equal(preset.value.images.options.imageOcrBudget,"adaptive");
   assert.equal(preset.value.images.options.concurrency, 2);
   assert.equal(preset.value.images.options.confidence, 50);
   assert.deepEqual(preset.value.images.options.refine, { method: "local", mode: "precise", concurrency: 2, confidence: 50 });
@@ -50,6 +51,9 @@ for (const preset of all) {
   assert.equal(preset.value.images.roles.review.model,"qwen3.5:latest");
   assert.equal(preset.value.text.roles.textReview.model,"qwen3.5:latest");
 }
+const localImages = { ...current, images: { ...current.images, options: { ...current.images.options, strategy: undefined } } };
+assert.ok(presets.builtinGameTestConfigurations(localImages).every(preset =>
+  preset.value.images.options.imageOcrBudget === "original" && !preset.value.images.roles.recognize.model));
 const q8 = "hf.co/tencent/Hy-MT2-7B-GGUF:Q8_0";
 const ocr8b = "qwen3-vl:8b-instruct";
 const fallback = presets.builtinGameTestConfigurations(current, [q8, ocr8b])[0].value;

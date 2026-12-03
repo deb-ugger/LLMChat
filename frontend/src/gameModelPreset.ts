@@ -198,7 +198,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";
-  images.options.imageOcrBudget = "original";
+  images.options.imageOcrBudget = hasScreeningStep ? "adaptive" : "original";
   images.options.concurrency = hasScreeningStep ? 2 : GAME_IMAGE_SCREENING_LANES;
   if (hasScreeningStep) {
     images.options.strategy = "full";
