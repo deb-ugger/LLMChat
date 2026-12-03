@@ -63,12 +63,13 @@ type StepCardsProps = {
     skipRemaining: () => void;
   };
   batch?: ReactNode;
+  imageFailurePanelRef: Ref<HTMLDivElement>;
   deployment?: ReactNode;
   errorPanel?: ReactNode;
 };
 
 export function StepCards({ panelRef, workflowRef, panelStyle, generationState, activeStep, imagePart, mosaicPage, track,
-  toolbar, mosaic, scan, translation, batch, deployment, errorPanel }: StepCardsProps) {
+  toolbar, mosaic, scan, translation, batch, imageFailurePanelRef, deployment, errorPanel }: StepCardsProps) {
   return <>
     {toolbar && createPortal(<>
       <UnityIconButton className="unity-project-save" aria-label="保存工程" title={toolbar.saveTitle} disabled={toolbar.saveDisabled} onClick={toolbar.save}><UnityActionIcon kind="save" /></UnityIconButton>
@@ -99,6 +100,7 @@ export function StepCards({ panelRef, workflowRef, panelStyle, generationState, 
                     onClick={translation.skipRemaining}>跳过剩余内容</button>} />
               </GamePromptContext.Provider>}
               {batch && <div className="unity-step-batch">{batch}</div>}
+              {translation && imagePart && <div ref={imageFailurePanelRef} />}
               {deployment}
             </>}
           </div>

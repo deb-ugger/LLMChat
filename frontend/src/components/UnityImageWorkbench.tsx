@@ -450,9 +450,10 @@ function ImageErrorGroup({ title, issues, names, selected, onSelect, onMenu }: {
   </GameFailureGroup>{detail && <BatchFailureDetails name={names.get(detail.issue.id) ?? detail.issue.id} message={detail.message}
     locateLabel="查看图片" onClose={() => setDetail(undefined)} onLocate={() => onSelect(detail.issue)} />}</>;
 }
-export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
+export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, failurePanelTarget, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
   project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;
   patchIssues?: readonly ImageIndexIssue[];
+  failurePanelTarget: HTMLElement | null;
   confirmationNotice?: (image: UnityImage) => ReactNode;
   initialScreeningComplete: boolean; redrawingId?: string; automaticRedraw?: boolean;
   onChange: (image: UnityImage) => void; onChangeMany?: (images: UnityImage[]) => void; onRender: (image: UnityImage) => void;
@@ -643,7 +644,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     const paging = event.key === "PageUp" || event.key === "PageDown";
     if (!paging && !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
     const target = event.target as Element;
-    if (target.closest(".unity-image-error-index, [data-output-index]")) return;
+    if (target.closest("[data-output-index]")) return;
 
     const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
     const direction = ["ArrowUp", "ArrowLeft", "PageUp"].includes(event.key) ? -1 : 1;
@@ -835,6 +836,11 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   });
   const showDetails = (id: string) => requestView(()=>{ setViewer(null); selectImage(id); setReturnToGallery(true); setGallery(false); });
   const toggleGallery=()=>requestView(()=>{if(gallery){setGallery(false);setReturnToGallery(false);}else{setGalleryVisited(true);setGallery(true);}});
+  const locateFailure = (issue: ImageIndexIssue) => {
+    const select = () => { setSelectedId(issue.id); setSelectedFailure(issue); };
+    if (!gallery) { select(); return; }
+    requestView(() => { setGallery(false); setReturnToGallery(true); select(); });
+  };
 
   const canSaveImageEdits = !disabled && !archiveBusy && !!project && dirty && !saving;
   return <section data-game-drop-zone="images" {...fileDrop.handlers} ref={workbench} onClick={() => setPreviewMenu(null)} className="unity-offline-workbench unity-image-workbench" aria-label="图片翻译结果">{confirmation.dialog}
@@ -896,11 +902,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         </details>;
       })}<RenderedImageGroup key={project.folder+":rendered"} images={filtered} selectedId={image?.id}
         onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={filtered} runningId={redrawingId} selectedId={image?.id}
-        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} />{errorIndex.count > 0 && <GameFailurePanel key={project.folder} className="unity-image-error-index" count={errorIndex.count}>
-        {errorIndex.sections.map(({ title, rows }) => rows.length > 0 && <ImageErrorGroup key={title} title={title} issues={rows} names={errorIndex.names}
-          selected={selectedFailure} onSelect={issue => { setSelectedId(issue.id); setSelectedFailure(issue); }}
-          onMenu={(event, id) => openRowMenu(event, id, undefined, true)} />)}
-      </GameFailurePanel>}</>}>
+        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /></>}>
       {!focusedDetail && !filtered.length && <div className="unity-offline-empty">没有符合筛选条件的图片。</div>}
       {image && <div className="unity-image-detail" tabIndex={0} data-game-image-preview-pane="" onPointerDown={focusGameImagePreview} aria-label="当前图片详情" onKeyDown={event => { if (event.key === "Escape") setRegionMenu(null); }} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setRegionMenu({...getFixedMenuPoint(event.clientX, event.clientY, 190, 90)});}}>
         <div className="unity-image-actions">{focusedDetail && <button className="unity-btn unity-image-back" aria-label="返回缩略图位置" data-tooltip="返回原来的缩略图位置" onClick={() => requestView(()=>setGallery(true))}>←</button>}<strong data-tooltip={image.file}><SearchHighlight text={image.name} query={deferredSearch} />{deferredSearch && image.file.toLowerCase().includes(deferredSearch) && <small className="search-matched-field"><SearchHighlight text={image.file} query={deferredSearch} /></small>}</strong><div className="unity-image-button-group">
@@ -1004,6 +1006,12 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         </div>
       </div>}
     </GameImageSplit>}</>}
+    {failurePanelTarget && errorIndex.count > 0 && createPortal(<div className="unity-step-batch">
+      <GameFailurePanel key={project?.folder} count={errorIndex.count}>
+        {errorIndex.sections.map(({ title, rows }) => rows.length > 0 && <ImageErrorGroup key={title} title={title} issues={rows} names={errorIndex.names}
+          selected={selectedFailure} onSelect={locateFailure} onMenu={(event, id) => openRowMenu(event, id, undefined, true)} />)}
+      </GameFailurePanel>
+    </div>, failurePanelTarget)}
 
     {regionMenu&&createPortal(<ContextMenu className="unity-gallery-menu" aria-label="当前图片区域操作" style={{left:regionMenu.x,top:regionMenu.y}}><button type="button" role="menuitem" disabled={disabled||!image?.regions.length} onClick={()=>checkAllRegions(true)}>全部勾选</button><button type="button" role="menuitem" disabled={disabled||!image?.regions.length} onClick={()=>checkAllRegions(false)}>全部取消勾选</button></ContextMenu>,document.body)}
     {fileDrop.overlay}

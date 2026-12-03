@@ -204,6 +204,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [mosaicBusy, setMosaicBusy] = useState(false);
   const [mosaicWorkbenchState, setMosaicWorkbenchState] = useState<{ root: string; complete: boolean }>();
   const [mosaicControls, setMosaicControls] = useState<HTMLDivElement | null>(null);
+  const [failurePanelTarget, setFailurePanelTarget] = useState<HTMLDivElement | null>(null);
   const [mosaicStatus, setMosaicStatus] = useState<{ root: string; candidates: MosaicCandidateIndex; savedDrafts?: ReadonlySet<string>; error?: string }>();
   const setActiveStep = useCallback((step: number) => { setMosaicPage(false); setWorkflowStep(Math.min(step, 3)); }, []);
   const followProgress = useRef(true);
@@ -2535,6 +2536,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         flow: translationFlow,
         skipDisabled: !!busy || restoring || saving || !scanReady, skipRemaining: () => void skipTranslationPart(imagePart) } : undefined}
       batch={activeStep === 2 && !imagePart && (textBatch || textTransfer) ? <>{textBatch}{textTransfer}</> : undefined}
+      imageFailurePanelRef={setFailurePanelTarget}
       deployment={deploymentPage && <DeploySlot model={deployment.model} actions={deployment.actions} onFocusStep={focusDeploymentStep}
         mosaicDisabled={!root || !!busy || mosaicBusy || restoring || saving} />}
       errorPanel={errorPanel && (generation?.state !== "error" || Math.min(generation.step, 3) === activeStep) && errorPanel} />
@@ -2546,7 +2548,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           : undefined,
       } : undefined}
       image={{ visible: activeStep === 2 && imagePart && !mosaicPage, revision: imageResetRevision, workbench: {
-        automaticRedraw: imageRedrawProfile === "auto", redrawingId, initialScreeningComplete: !imagesNeedScreen,
+        failurePanelTarget, automaticRedraw: imageRedrawProfile === "auto", redrawingId, initialScreeningComplete: !imagesNeedScreen,
         onRedrawFailure: async (image, reason) => {
       const current = latest.current;
       const row = current?.images?.find(item => item.id === image.id);

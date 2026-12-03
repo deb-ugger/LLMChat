@@ -84,6 +84,7 @@ function TranslationConfirmationNotice({ gamePath, image, active }: { gamePath: 
 
 export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mosaicDeployment, mosaicActive, mosaicDisabled, onMosaicBusy, onMosaicOutput, packageOnly, onPackageMosaicSelection, backupScopes, workflowStage,onTaskStateChange,patchConflictPaths,onMatchedPatchConflicts,leaveGuard,workspaceTargets,scanRequest=0,skipped,onSkip,onResetSkipped,active, disabled, onBusy, onMessage, testConfigurations, testConfigurationDisabled }: { handle?: {current: GameImageHandle | null}; workspaceTargets:{controls:HTMLElement|null;results:HTMLElement|null};scanRequest?:number;skipped:boolean;onSkip:()=>void;onResetSkipped:()=>void;leaveGuard?:{current:((change:()=>void)=>void)|null};onTaskStateChange?:(value:GameImageInfo)=>void;patchConflictPaths:readonly string[];onMatchedPatchConflicts?:(paths:ReadonlySet<string>)=>void;backupScopes:string[];workflowStage?:"images"|"apply";gamePath:string;settings:Settings;backupMode:string;mosaicDeployment?:{current:GameMosaicDeploymentHandle|null};mosaicActive?:boolean;mosaicDisabled?:boolean;packageOnly?:boolean;onPackageMosaicSelection?:(ids:string[])=>void;onMosaicBusy?:(value:boolean)=>void;onMosaicOutput?:MosaicOutput;active:boolean;disabled:boolean;onBusy:(value:boolean)=>void;onMessage:(value:string,level?:"info"|"warning"|"error"|"success")=>void;testConfigurations?:GameTestConfigurationAccess;testConfigurationDisabled?:boolean }) {
   const promptState=useGamePromptSelection(gamePath + ":images");
+  const [failurePanelTarget, setFailurePanelTarget] = useState<HTMLDivElement | null>(null);
   const {phase:closingPhase,show:showClosing,clear:clearClosing}=useClosingProgress();
   const operationWork=useRef<Promise<boolean>|null>(null),reading=useRef(false);
   const task=useGameImageTask(gamePath);
@@ -1127,10 +1128,12 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       progress: { current: redrawSummary ? undefined : progressCount, total: redrawSummary ? undefined : stepProgress?.total || undefined,
         count: redrawSummary?.count, percent: redrawSummary?.percent ?? (stepProgress?.total ? Math.floor(progressCount / stepProgress.total * 100) : undefined),
         remainingMs: stepProgress?.etaMs, details: progressState === "running" ? progressDetails : undefined },
-      details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} renderConfiguration={renderConfiguration} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)} /></GamePromptContext.Provider></div>
+      details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} renderConfiguration={renderConfiguration} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)} /></GamePromptContext.Provider>
+      <div ref={setFailurePanelTarget} />
+    </div>
     </>;
   const readMosaicSource=useCallback((image:UnityImage,signal:AbortSignal)=>readImage(image,false,false,signal),[readImage]);
-  const resultContent=<>    {project?.images?.length ? <ImagePreviewReaderContext.Provider value={readImage}><UnityImageWorkbench automaticRedraw={redrawProfile === "auto"} redrawingId={redrawingId} confidenceThreshold={confidence} initialScreeningComplete={complete.filter} onRedrawFailure={async (image, reason) => {
+  const resultContent=<>    {project?.images?.length ? <ImagePreviewReaderContext.Provider value={readImage}><UnityImageWorkbench failurePanelTarget={failurePanelTarget} automaticRedraw={redrawProfile === "auto"} redrawingId={redrawingId} confidenceThreshold={confidence} initialScreeningComplete={complete.filter} onRedrawFailure={async (image, reason) => {
       const row = current.current?.images?.find(item => item.id === image.id);
       if (row) await persist({ ...row, error: reason });
       onMessage(reason, "error");
