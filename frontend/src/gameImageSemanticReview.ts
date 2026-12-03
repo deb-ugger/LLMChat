@@ -32,7 +32,8 @@ export function imageSemanticReviewPrompt(image: UnityImage, region: UnityImageR
   return [
     "核对游戏图片的一处既有译文。检查动作主体与对象、数值、否定、增减方向、遗漏和占位符。保留原文语气，避免遗漏或添加信息。",
     "文件名和相邻原文只用于理解语境。只输出一个 JSON 对象，字段为 verdict、translation、reason。",
-    "正确时 verdict 为 accept，明确有误时用 correct 并给出完整修正译文，证据不足时用 uncertain。非 correct 时 translation 留空，reason 只写一句。",
+    "语义正确或等价时 verdict 为 accept；措辞、文风或同义词差异不作为语义错误。明确有误时用 correct，证据不足时用 uncertain。",
+    "correct 的 translation 必须填写完整修正译文，不能留空或只在 reason 中提出修改建议。accept 和 uncertain 的 translation 留空，reason 只写一句。",
     guidance && "补充翻译规则只用于判断语义和生成修正译文，输出格式始终遵循上述 JSON 约定：\n" + guidance,
     JSON.stringify({ target, file: image.file, source: region.text, translation: region.translation, nearbyText }),
   ].filter(Boolean).join("\n");

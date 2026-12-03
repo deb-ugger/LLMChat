@@ -145,9 +145,14 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                 const int reviewTokens = llamaReview ? 1024 : 512;
                 request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, reviewTokens) : reviewTokens;
                 setReviewFormat("game_image_review", json::parse(R"schema({
-                    "type":"object","required":["verdict","translation","reason"],"additionalProperties":false,
-                    "properties":{"verdict":{"enum":["accept","correct","uncertain"]},
-                    "translation":{"type":"string"},"reason":{"type":"string"}}
+                    "oneOf":[
+                        {"type":"object","required":["verdict","translation","reason"],"additionalProperties":false,
+                         "properties":{"verdict":{"enum":["accept","uncertain"]},
+                         "translation":{"type":"string","enum":[""]},"reason":{"type":"string"}}},
+                        {"type":"object","required":["verdict","translation","reason"],"additionalProperties":false,
+                         "properties":{"verdict":{"enum":["correct"]},
+                         "translation":{"type":"string","minLength":1},"reason":{"type":"string"}}}
+                    ]
                 })schema"));
             }
             if (imageClassification) {
