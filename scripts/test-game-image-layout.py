@@ -43,6 +43,25 @@ class LayoutTests(unittest.TestCase):
         plan = worker.game_layout_plan("攻击力提高\n持续三回合", (160, 70), FONT, source_size=25)
         self.assertGreaterEqual(plan["line_step"], plan["size"] * 1.15)
 
+    def test_compact_layout_uses_native_small_text_and_tight_line_spacing(self):
+        with self.assertRaises(worker.GameLayoutFitError):
+            worker.game_layout_plan("填充", (21, 7), FONT, source_size=8)
+        native = worker.game_layout_stamp("填充", (21, 7), FONT, (240, 240, 240), source_size=8, compact=True)
+        self.assertIsNotNone(native.getchannel("A").getbbox())
+        plan = worker.game_layout_plan("自己的房间", (101, 41), FONT, source_size=41, compact=True)
+        self.assertEqual("".join(plan["lines"]), "自己的房间")
+        self.assertGreaterEqual(plan["size"], 20)
+        self.assertLessEqual(plan["height"], 41)
+
+    def test_blank_expansion_stops_at_neighbor_and_graphic(self):
+        source = np.full((45, 100, 4), (50, 60, 70, 255), dtype=np.uint8)
+        source[9:36, 52:55, :3] = 230
+        box = (14, 12, 34, 20)
+        neighbor = (42, 10, 50, 22)
+        bounds = (0, 0, 100, 45)
+        self.assertEqual(worker.expand_game_layout_box(source, box, box, [box, neighbor], bounds)[2], 42)
+        self.assertEqual(worker.expand_game_layout_box(source, box, box, [box], bounds)[2], 52)
+
     def test_exact_clean_background(self):
         y, x = np.indices((70, 210))
         clean = np.dstack((80 + x // 4, 80 + y, 90 + x // 6, np.full_like(x, 255))).astype(np.uint8)

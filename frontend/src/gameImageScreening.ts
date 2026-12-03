@@ -74,6 +74,20 @@ export function coarseImageReason(image:UnityImage):string|null {
   const group=file.match(/(?:^|\/)img\/(animations|characters|sv_actors|sv_enemies|tilesets)\//)?.[1];
   return group?`粗筛跳过 ${group} 素材，可手动改选或使用完整筛选`:null;
 }
+
+export const rpgIconAtlasReason = "RPG Maker 系统图标图集，无需翻译";
+
+export function skipRpgIconAtlas(image: UnityImage) {
+  if (image.kind !== "RPG PNG" || !image.sourceFile || image.renderedFile ||
+      image.selectionManual && image.selected || image.screening?.manualGroup || image.screening?.redrawSelected ||
+      !/(?:^|[\/\\])img[\/\\]system[\/\\]iconset\.(?:png_?|rpgmvp)$/i.test(image.file)) return image;
+  if (image.screening?.reason === rpgIconAtlasReason) return image;
+  const { recognition: _recognition, refineFailed: _refineFailed, redrawError: _redrawError, ...screening } = image.screening ?? {};
+  return { ...image, selected: false, error: "",
+    regions: image.regions.map(region => region.selected ? { ...region, selected: false } : region),
+    screening: { version: 1 as const, sourceHash: image.sourceHash, source: "", target: "", boxes: 0,
+      ...screening, state: "not-needed" as const, reason: rpgIconAtlasReason, reviewSelected: false } };
+}
 export function needsGameImageRefinement(image: UnityImage, key: string) {
   const screening = image.screening;
   const state = screening?.beforeRefine?.state ?? screening?.state;
@@ -236,6 +250,13 @@ export async function screenGameImages(project:UnityProject,signal:AbortSignal,o
   const report=(detail:string)=>progress({completed,total:images.length,detail,etaMs:eta()});
   // Cheap resource-type pass before any image decoding or model initialization.
   for(const image of images){signal.throwIfAborted();const old=image.screening;
+    const atlas = skipRpgIconAtlas(image);
+    if (atlas.screening?.reason === rpgIconAtlasReason) {
+      if (atlas !== image) pending.push(atlas);
+      counts["not-needed"]++; completed++;
+      if (pending.length >= 128) await flush();
+      continue;
+    }
     if (old?.state === "failed" && imageManuallyExcluded(image)) { counts["not-needed"]++; completed++; continue; }
     if (old?.manualGroup && old.sourceHash === image.sourceHash) { counts[old.state]++; completed++; continue; }
     if (old?.version === 1 && old.rules === IMAGE_TEXT_RULE_VERSION && old.sourceHash === image.sourceHash &&

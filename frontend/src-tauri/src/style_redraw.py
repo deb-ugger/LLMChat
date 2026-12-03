@@ -1774,35 +1774,48 @@ def game_wrap_lines(translation, font, width):
     return lines
 
 
-def game_layout_plan(translation, size, font_path, logo=False, heading=False, source_size=None):
+class GameLayoutFitError(ValueError):
+    pass
+
+
+def game_layout_plan(translation, size, font_path, logo=False, heading=False, source_size=None, compact=False):
     from PIL import ImageFont
 
     w, h = size
     initial = max(8, min(140, round(source_size if source_size is not None else h - 3)))
+    native_small = source_size is not None and source_size <= 10
     minimum = 6 if logo else max(8, round(initial * .75))
+    if compact and not logo:
+        # Already compact source labels may use their native pixel height. Larger lettering
+        # has more room to shrink while remaining readable in the original image.
+        minimum = max(6 if native_small else 8, round(initial * (.5 if initial >= 28 else .6)))
+    inset = 1 if compact else 2
+    vertical_space = h if compact else h - 2
     for fsize in range(initial, minimum - 1, -1):
         font = ImageFont.truetype(font_path, fsize)
         stroke = max(1, round(fsize * (.08 if logo else .04))) if logo or heading else 0
-        lines = game_wrap_lines(translation, font, w - 2 * stroke - 4)
-        line_step = round(fsize * 1.2)
+        lines = game_wrap_lines(translation, font, w - 2 * stroke - 2 * inset)
         boxes = [font.getbbox(line or " ", stroke_width=stroke) for line in lines]
+        line_step = round(fsize * (1 if compact else 1.2))
+        if compact:
+            line_step = max(line_step, max((first[3] - second[1] for first, second in zip(boxes, boxes[1:])), default=0))
         top = min(box[1] for box in boxes)
         bottom = max(index * line_step + box[3] for index, box in enumerate(boxes))
         widths = [font.getlength(line) + 2 * stroke for line in lines]
-        if max(widths) <= w - 4 and bottom - top <= h - 2:
+        if max(widths) <= w - 2 * inset and bottom - top <= vertical_space:
             return {"font": font, "size": fsize, "stroke": stroke, "lines": lines,
-                    "line_step": line_step, "top": top, "height": bottom - top}
-    raise ValueError("译文无法以可读字号放入区域，请调整文字区域或译文断行")
+                    "line_step": line_step, "top": top, "height": bottom - top, "inset": inset}
+    raise GameLayoutFitError(f"译文无法以可读字号放入区域（{w} × {h} 像素），请扩大选区或使用较短的译文")
 
 
-def game_layout_stamp(translation, size, font_path, color, logo=False, heading=False, centered=False, source_size=None):
+def game_layout_stamp(translation, size, font_path, color, logo=False, heading=False, centered=False, source_size=None, compact=False):
     from PIL import ImageDraw, ImageFont, ImageFilter
 
     w,h=size
     stamp=Image.new("RGBA",size)
     draw=ImageDraw.Draw(stamp)
     font_path = font_for_lettering(font_path, translation if logo else translation.replace("♡", ""))
-    plan = game_layout_plan(translation, size, font_path, logo, heading, source_size)
+    plan = game_layout_plan(translation, size, font_path, logo, heading, source_size, compact)
     font, fsize, stroke, lines = (plan[key] for key in ("font", "size", "stroke", "lines"))
     text = "\n".join(lines)
     bounds=draw.multiline_textbbox((0,0),text,font=font,stroke_width=stroke,spacing=0)
@@ -1822,7 +1835,7 @@ def game_layout_stamp(translation, size, font_path, color, logo=False, heading=F
         outline="#fffaff" if max(color)-min(color)>55 or max(color)<130 else "#292130"
         y = (h - plan["height"]) / 2 - plan["top"]
         for row,line in enumerate(lines):
-            x = (w - font.getlength(line)) / 2 if heading or centered else stroke + 2
+            x = (w - font.getlength(line)) / 2 if heading or centered else stroke + plan["inset"]
             edge=x
             parts=line.split("♡")
             for part_i,part in enumerate(parts):
@@ -2248,6 +2261,40 @@ def restore_game_frame(result, reference, box, frame):
         result[bottom:,x:r]=reference[bottom:,x:r]
 
 
+def expand_game_layout_box(pixels, box, original_box, occupied, bounds):
+    x, y, right, bottom = box
+    neighbors = [other for other in occupied if tuple(other) != original_box]
+
+    def empty(strip, reference, axis):
+        left, top, end, low = strip
+        if left < bounds[0] or top < bounds[1] or end > bounds[2] or low > bounds[3]:
+            return False
+        if any(left < other[2] and end > other[0] and top < other[3] and low > other[1] for other in neighbors):
+            return False
+        background = np.median(reference, axis=axis, keepdims=True)
+        delta = np.abs(pixels[top:low, left:end].astype(np.int16) - background)
+        return bool(delta.size and np.max(delta[:, :, 3]) <= 12 and np.max(delta[:, :, :3]) <= 22)
+
+    width, height = right - x, bottom - y
+    for _ in range(min(64, width)):
+        if not empty((right, y, right + 1, bottom), pixels[y:bottom, max(x, right-3):right], 1):
+            break
+        right += 1
+    for _ in range(min(12, width // 4)):
+        if not empty((x - 1, y, x, bottom), pixels[y:bottom, x:min(right, x+3)], 1):
+            break
+        x -= 1
+    for _ in range(min(12, max(3, height // 3))):
+        if not empty((x, y - 1, right, y), pixels[y:min(bottom, y+3), x:right], 0):
+            break
+        y -= 1
+    for _ in range(min(8, max(3, height // 3))):
+        if not empty((x, bottom, right, bottom + 1), pixels[max(y, bottom-3):bottom, x:right], 0):
+            break
+        bottom += 1
+    return x, y, right, bottom
+
+
 def render_game_layout(original, regions, extra, font_path):
     start=time.monotonic()
     kind=game_image_kind(original, extra.get("assetName",""))
@@ -2270,7 +2317,8 @@ def render_game_layout(original, regions, extra, font_path):
             erase_logo[max(0,y-margin):bottom+margin,max(0,x-margin):right+margin]=True
         separated=separate_logo_outline(source,result,erase_logo,extra.get("protectBoxes",[]),extra.get("protectSymbols",[]))
     overlays=[]
-    occupied=extra.get("occupiedBoxes",[region["box"] for region in regions])
+    occupied=list(extra.get("occupiedBoxes",[region["box"] for region in regions]))
+    failures=[]
     from_base=0
     patched=0
     for index,region in enumerate(regions,1):
@@ -2330,11 +2378,31 @@ def render_game_layout(original, regions, extra, font_path):
                 if r<=x or b<=y:
                     raise ValueError("文字区域内没有足够的排版空间，请调整选区")
                 lettering_font=str(Path(font_path).with_name("msyhbd.ttc")) if heading else font_path
-                overlay=game_layout_stamp(region["translation"],(r-x,b-y),lettering_font,color,
-                                          heading=heading,centered=heading or label is not None,source_size=source_size)
+                translation = region["translation"]
+                centered = heading or label is not None
+                try:
+                    overlay = game_layout_stamp(translation, (r-x, b-y), lettering_font, color,
+                                                heading=heading, centered=centered, source_size=source_size)
+                except GameLayoutFitError:
+                    try:
+                        overlay = game_layout_stamp(translation, (r-x, b-y), lettering_font, color,
+                                                    heading=heading, centered=centered, source_size=source_size, compact=True)
+                    except GameLayoutFitError:
+                        bounds = safe if frame else (0, 0, original.width, original.height)
+                        if first_body is not None:
+                            bounds = bounds[:3] + (min(bounds[3], first_body-gap),)
+                        expanded = expand_game_layout_box(result, (x,y,r,b), box, occupied, bounds)
+                        if expanded == (x,y,r,b):
+                            raise
+                        x,y,r,b = expanded
+                        overlay = game_layout_stamp(translation, (r-x, b-y), lettering_font, color,
+                                                    heading=heading, centered=centered, source_size=source_size, compact=True)
+                        occupied.append(expanded)
             overlays.append((x,y,overlay))
         except ValueError as exc:
-            raise ValueError(f"区域 {index}：{exc}") from exc
+            failures.append(f"区域 {index}：{exc}")
+    if failures:
+        raise ValueError("\n".join(failures))
     protected=separated[0] if separated is not None else feather_game_logo(source,result,erase_logo,extra.get("protectBoxes",[])) if erase_logo is not None else None
     final=Image.fromarray(result)
     for x,y,overlay in overlays:

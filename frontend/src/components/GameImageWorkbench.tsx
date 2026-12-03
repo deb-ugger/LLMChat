@@ -42,7 +42,7 @@ import { buildUnityTranslateOptions, UNITY_LANGUAGES } from "../unityTranslation
 import { createUnityEnginePool, normalizeUnityEngines } from "../unityEnginePool";
 import { UnityEngineList } from "./UnityEngineList";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
-import { normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
+import { isImageRenderIssue, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
 import type { UnityImage, UnityImageRegion, UnityProgress, UnityProject } from "../unityOffline";
 import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender } from "../gameImageArtifacts";
 import { unityImageReadyForTarget, unityImageWorkDone, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, measureDeploymentStage } from "../unityWorkflow";
@@ -837,11 +837,11 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     .filter(region => region.selected && includesRegion(region.text));
   const requiresInitial = (image: UnityImage) => image.renderedKind !== "imported" &&
     (groupByLanguage(mergeRecognizedRegions(image)).selected !== image.selected ||
-      translationRegions(image).some(region => !region.error && (!region.translation.trim() || region.translationTarget && region.translationTarget !== target ||
+      translationRegions(image).some(region => (!region.error || isImageRenderIssue(region.error)) && (!region.translation.trim() || region.translationTarget && region.translationTarget !== target ||
         validateImageTranslation(region.text, region.translation))));
   const translated = (image: UnityImage) => image.ocrCompleted && (image.renderedKind === "imported" ||
     (groupByLanguage(mergeRecognizedRegions(image)).selected === image.selected &&
-      translationRegions(image).every(region => !!region.translation.trim() && !region.error && (!region.translationTarget || region.translationTarget === target) &&
+      translationRegions(image).every(region => !!region.translation.trim() && (!region.error || isImageRenderIssue(region.error)) && (!region.translationTarget || region.translationTarget === target) &&
         !validateImageTranslation(region.text, region.translation) && !needsImageSemanticReview(region, reviewModel, target, gameTaskPrompt("review", promptState.selection, { target })))));
   const recognitionReady = complete.filter && complete.refine && complete.recognize;
   const { textDone, reviewReady } = gameImageTranslationReadiness(recognitionReady,

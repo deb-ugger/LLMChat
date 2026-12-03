@@ -11,6 +11,7 @@ import { unityImageWorkDone } from "./unityWorkflow";
 import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
+import { rpgIconAtlasReason, skipRpgIconAtlas } from "./gameImageScreening";
 
 type ImageSemanticReview = { reviewModel?: string; reviewPrompt?: string; review?: (image: UnityImage, region: UnityImageRegion) => Promise<string> };
 async function reviewImageRegion(image: UnityImage, region: UnityImageRegion, signal: AbortSignal, target: string | undefined,
@@ -141,6 +142,14 @@ export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"
     },
     async dispose() { await Promise.all([paddle.dispose(), manga?.dispose()]); },
   };
+}
+
+const noVisibleImageInk = "选区没有足够的可见笔画";
+const imageInkReview = "选区没有可替换的笔画，请核对识别结果";
+
+export function isImageRenderIssue(reason: string | undefined) {
+  return !!reason && (reason.startsWith(noVisibleImageInk) ||
+    /^(?:译文无法(?:以可读字号)?放入(?:原文字)?区域|文字区域(?:位于边框外|内没有足够的排版空间|超出图片或尺寸无效))/.test(reason));
 }
 
 export class UnityImageLayoutError extends Error {
@@ -288,6 +297,8 @@ export function canSelectUnityImage(image: UnityImage, group = unityImageResultG
       !unityImageTranslationRegions(image.regions, 50, image).some(region => region.selected));
 }
 export function normalizeUnityImageSelection(image: UnityImage): UnityImage {
+  const atlas = skipRpgIconAtlas(image);
+  if (atlas.screening?.reason === rpgIconAtlasReason) return atlas;
   const regions = image.ocrCompleted && !image.renderedFile && usesUnityImageTextEvidence(image)
     ? unityImageTranslationRegions(image.regions, 50, image) : image.regions;
   const evaluated = regions.some((region, index) => region.selected !== image.regions[index].selected ||
@@ -433,7 +444,10 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       let regionCursor=0;
       const regionWorker=async()=>{while(regionCursor<selectedRegions.length){const region=selectedRegions[regionCursor++];
         signal.throwIfAborted(); regionNumber++;
-        if (mode === "render" && region.error) continue;
+        if (mode === "render" && region.error) {
+          if (!isImageRenderIssue(region.error)) continue;
+          region.error = "";
+        }
         const input = mode !== "render" && !region.translationManual && services.translationInput
           ? await services.translationInput(region.text) : undefined;
         const stale = !!input && !!region.translationInput && input !== region.translationInput;
@@ -494,7 +508,26 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     } catch (error) {
       if (signal.aborted) { await publish(); throw error; }
       image.error = error instanceof Error ? error.message : String(error);
-      if (error instanceof UnityImageLayoutError) for (const failure of error.failures) image.regions[failure.index].error = failure.message;
+      if (error instanceof UnityImageLayoutError) {
+        const failed = new Map(error.failures.map(failure => [failure.index, failure.message]));
+        const screening = image.screening;
+        if (failed.size && screening && !image.renderedFile && !image.selectionManual && !screening.manualGroup &&
+            image.regions.every((region, index) => !selectedForTranslation(region) ||
+              failed.get(index)?.startsWith(noVisibleImageInk) && !region.manualSelected && !region.ocrConfirmed && !region.translationManual)) {
+          image.screening = { ...screening, state: "review", reason: imageInkReview, reviewSelected: false };
+          image.selected = false;
+          image.error = "";
+          for (const [index] of failed) {
+            image.regions[index].error = "";
+            image.regions[index].reviewReason = imageInkReview;
+          }
+          completed++;
+          await publish();
+          report(`已保留原图并转人工复核：${image.name} · ${imageInkReview}`);
+          return;
+        }
+        for (const [index, message] of failed) image.regions[index].error = message;
+      }
       await publish();
       completed++;
       report(`图片处理失败，已记录并继续：${image.name}`);
@@ -527,7 +560,8 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     if (rejected) throw rejected.reason;
   }
   signal.throwIfAborted();
-  const failed = images.filter(image => mode === "translate-only" && isAdoptedImageRender(image) ? false : mode === "recognize" ? !image.ocrCompleted : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
+  const failed = images.filter(image => !image.selected && image.screening?.reason === imageInkReview ? false :
+    mode === "translate-only" && isAdoptedImageRender(image) ? false : mode === "recognize" ? !image.ocrCompleted : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
   if (failed.length) {
     report(`已处理 ${images.length} 张图片，${failed.length} 张未完成，失败详情已保存`);
     const details = failed.map(image => {

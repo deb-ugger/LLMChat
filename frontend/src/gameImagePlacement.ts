@@ -4,7 +4,7 @@ import type { OllamaOutput } from "./gameOllama";
 import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerformance";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import type { GameOcrLine } from "./imageTextRules";
-import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
+import { isImageRenderIssue, renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
 import { resolveAutomaticRedraw, type AutomaticRedrawWorkflow, type RedrawClassification } from "./gameImageRedrawRouting";
@@ -382,9 +382,12 @@ export async function renderPlacedGameImage(blob: Blob, regions: UnityImageRegio
       selected, signal, report);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    const failed = /区域 (\d+)：(.*可读字号.*)/.exec(detail);
-    const region = failed && selected[Number(failed[1]) - 1];
-    if (region) throw new UnityImageLayoutError([{ index: region.index, message: failed[2] }]);
+    const failed = [...detail.matchAll(/区域 (\d+)：([^\r\n；]+)/g)];
+    const failures = failed.flatMap(([, position, message]) => {
+      const region = selected[Number(position) - 1];
+      return region && isImageRenderIssue(message) ? [{ index: region.index, message }] : [];
+    });
+    if (failures.length && failures.length === failed.length) throw new UnityImageLayoutError(failures);
     throw error;
   }
   if (!result) return undefined;

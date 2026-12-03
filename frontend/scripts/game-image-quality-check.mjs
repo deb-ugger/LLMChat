@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
-  bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
+  bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], loader: { ".css": "empty" },
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -79,6 +79,50 @@ async function translate(images, extra = {}, mode = "translate-only") {
     persist: async (_, value) => outcomes.push(structuredClone(value)), validate: () => "", ...extra,
   }, () => {}, 50, mode);
   return { result: await result.catch(error => error), calls, outcomes };
+}
+{
+  const translatedImage = { ...image("layout-retry", "layout-hash", "打开"), completed: false,
+    screening: { ...screened.screening, state: "candidate" } };
+  const layoutError = "译文无法以可读字号放入区域，请调整文字区域或译文断行";
+  const failed = { ...translatedImage, error: "区域 1：" + layoutError,
+    regions: [{ ...translatedImage.regions[0], error: layoutError }] };
+  const retry = await translate([failed], {
+    render: async (_, regions) => {
+      assert.equal(regions[0].translation, "打开");
+      assert.equal(regions[0].error, "");
+      return new Blob();
+    },
+    write: async () => ({ path: "rendered/retry.png", hash: "rendered" }),
+  }, "render");
+  assert.equal(retry.calls, 0);
+  assert.equal(retry.result.images[0].renderedFile, "rendered/retry.png");
+
+  const noInk = "选区没有足够的可见笔画，请调整范围";
+  const service = { render: async () => { throw new UnityImageLayoutError([{ index: 0, message: noInk }]); } };
+  const automatic = { ...translatedImage, regions: [{ ...translatedImage.regions[0], ocrConfirmed: false }] };
+  const needsReview = await translate([automatic], service, "render");
+  assert.equal(needsReview.result.images[0].selected, false);
+  assert.equal(needsReview.result.images[0].screening.state, "review");
+  assert.equal(needsReview.result.images[0].regions[0].translation, "打开");
+  const confirmed = await translate([translatedImage], service, "render");
+  assert.ok(confirmed.result instanceof Error);
+  assert.equal(confirmed.outcomes.at(-1).regions[0].error, noInk);
+
+  const atlas = { ...failed, kind: "RPG PNG", file: "img/system/IconSet.png_" };
+  const skipped = normalizeUnityImageSelection(atlas);
+  assert.equal(skipped.screening.state, "not-needed");
+  assert.equal(skipped.regions[0].translation, "打开");
+  assert.deepEqual(gameImageBatchErrors([skipped], true), []);
+  assert.equal(normalizeUnityImageSelection({ ...atlas, selectionManual: true }).selected, true);
+  assert.equal(normalizeUnityImageSelection({ ...atlas, file: "img/pictures/IconSet.png_" }).selected, true);
+  let savedAtlas;
+  await screening.screenGameImages({ images: [{ ...atlas, ocrCompleted: false, screening: undefined }] }, signal,
+    { source: "ja", target: "zh-CN", strategy: "full" }, {
+      read: async () => { assert.fail("a system atlas must not enter OCR"); },
+      recognize: async () => { assert.fail("a system atlas must not enter OCR"); },
+      persist: async rows => { [savedAtlas] = rows; },
+    }, () => {});
+  assert.equal(savedAtlas.screening.state, "not-needed");
 }
 // Identical OCR can come from a mistranscribed Japanese original or a genuine Chinese original.
 const languageFilter = screening.gameImageRegionLanguageFilter("ja","zh-CN",true,false);
