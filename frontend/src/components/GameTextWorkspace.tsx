@@ -140,8 +140,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const selected = value.entries.filter(entry => entry.selected), sources = new Map(selected.map(entry => [entry.source, entry]));
     const scenes = options.sceneAware === false ? [] : (value.sceneTranslations || []).filter(scene => scene.target === options.target && sources.has(scene.source));
     const scoped = new Set(scenes.map(scene => scene.source));
-    return selected.filter(entry => !scoped.has(entry.source) && !gameTextManuallyConfirmed(entry, options.target) && (options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 && entry.translation || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
-      scenes.filter(scene => !scene.contextKnown || options.semanticReview !== false && outstandingGameSemanticIssues({ ...sources.get(scene.source)!, translation: scene.translation, error: scene.error, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, options.target, value.glossary).length).length;
+    return selected.filter(entry => !entry.error && entry.translation.trim() && !scoped.has(entry.source) && !gameTextManuallyConfirmed(entry, options.target) &&
+      (options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
+      scenes.filter(scene => !scene.error && scene.translation.trim() && (!scene.contextKnown || options.semanticReview !== false &&
+        outstandingGameSemanticIssues({ ...sources.get(scene.source)!, translation: scene.translation, error: scene.error, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, options.target, value.glossary).length)).length;
   };
   const latestOptions = useRef(options);
   latestOptions.current = options;
@@ -526,7 +528,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     if (busy || !current.current || !await confirmation.ask(forTranslation ? "重新翻译" : "清理译文缓存", "将清除所选条目的译文、草稿、翻译统计及当前工程的目标语言术语缓存。重译时重新确认术语。")) return;
     setConfigurationChanges(previous => previous.translate === undefined ? previous : { ...previous, translate: false });
     const clearedSources = new Set(current.current.entries.filter(entry => entry.selected).map(entry => entry.source));
-    const next = { ...current.current, sceneTranslations: current.current.sceneTranslations?.filter(scene => !clearedSources.has(scene.source) || scene.target !== options.target), workflow: { ...current.current.workflow, screened: !!current.current.workflow?.screened, freshTerms: true }, entries: current.current.entries.map(entry => entry.selected ? { ...entry, translation: "", error: "", semanticReview: undefined, layoutDraft: undefined, screeningDraft: undefined, importPartial: undefined, translationResult: undefined } : entry) };
+    const next = { ...current.current, sceneTranslations: current.current.sceneTranslations?.filter(scene => !clearedSources.has(scene.source) || scene.target !== options.target), workflow: { ...current.current.workflow, screened: !!current.current.workflow?.screened, freshTerms: true }, entries: current.current.entries.map(entry => entry.selected ? { ...entry, translation: "", error: "", semanticReview: undefined, layoutDraft: undefined, screeningDraft: undefined, importPartial: undefined, translationResult: undefined, rejectedTranslation: undefined } : entry) };
     if (screened && options.screeningModel === undefined) preserveTargetGameText(next.entries.filter(entry=>entry.selected),options.target,sourceFilter,options.skipTargetLanguage!==false);
     const cleared = current.current.entries.filter(entry => entry.selected);
     const counts = { text: cleared.filter(entry => !!entry.translation).length, drafts: cleared.filter(entry => !!entry.layoutDraft).length, errors: cleared.filter(entry => !!entry.error).length };
@@ -593,7 +595,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         source: entry.source, selected: entry.selected, translation: entry.translation, error: entry.error,
         layoutDraft: entry.layoutDraft, screeningDraft: entry.screeningDraft,
         translationTarget: entry.translationTarget, layoutDraftTarget: entry.layoutDraftTarget, importPartial: gameTextImportPartial(entry), translationResult: (entry as GameTextEntry).translationResult,
-        semanticReview: (entry as GameSemanticEntry).semanticReview,
+        semanticReview: (entry as GameSemanticEntry).semanticReview, rejectedTranslation: entry.rejectedTranslation,
       }));
       const job = writes.current.then(async () => {
         await measureGameAsync(promptState.scope + ":text", "saveMs", () => gameTextRequest("checkpoint", {
@@ -738,7 +740,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             if (gameTextManuallyConfirmed(entry, options.target)) continue;
             const translation = exactTerms.get(entry.source.trim());
             if (translation === undefined) continue;
-            entry.translation = translation; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined;
+            entry.translation = translation; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined; delete entry.rejectedTranslation;
           }
           const partialValues = new Map(next.entries.filter(entry => gameTextImportPartial(entry)).map(entry => [entry.source, entry.translation]));
           await translateUnitySession(taskEntries, new Map(), { onQueue: value => { queue.current = value; }, signal: abort.signal, concurrency: options.kind === "engine" ? Math.max(1, pool!.concurrency) : options.kind === "local" || [options.model || general.model, options.nameModel, options.dialogueModel].some(model => model && loadLocalModelProfiles()[model]) ? 8 : 16, references: taskEntries,
@@ -752,6 +754,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             timingScope: promptState.scope + ":text", requestGroup,
             key: gameDialogueReuseKey, targetLanguage: options.target, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues),
             retainDraft: wrapMode === "natural",
+            retainRejectedTranslation: true,
             canReuseTranslation: entry => !gameTextImportPartial(entry),
             canReuseDraft: (source, translation) => partialValues.get(source) !== translation,
             onValidated: entry => Object.assign(entry, acceptGameTextTranslation(entry as GameTextEntry, options.target, messageCore)),
@@ -833,7 +836,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       const value = importGameText(importing.entries, contents, /\.csv$/i.test(typeof file === "string" ? file : file.name), mode, messageCore, options.source === "auto" ? detectedSource : options.source);
       setImportIssues(value.issues); setImportReport(value.audit);
       const previous = new Map(importing.entries.map(entry => [entry.id, entry]));
-      const entries = value.entries.map(entry => entry !== previous.get(entry.id) ? { ...entry, semanticReview: undefined, translationTarget: entry.translation ? options.target : undefined } : entry);
+      const entries = value.entries.map(entry => entry !== previous.get(entry.id) ? { ...entry, semanticReview: undefined, rejectedTranslation: undefined, translationTarget: entry.translation ? options.target : undefined } : entry);
       const changedSources = new Set(entries.filter(entry => entry !== previous.get(entry.id)).map(entry => entry.source));
       membership.current = null;
       publish(resetGameTextScreening({ ...importing, entries, sceneTranslations: importing.sceneTranslations?.filter(scene => !changedSources.has(scene.source) || scene.target !== options.target) }));
@@ -861,14 +864,22 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const drop = useGameFileDrop({ root, active: active && visible && !busy, busy: importingFile, match: (_target, names) => names.length === 1 && /\.(json|csv)$/i.test(names[0]) ? root.current : null, label: () => "松开以导入翻译文件", drop: async file => { if (await leave()) await importFile(file); }, error: text => report(text, "error") });
   const pickImport = async (mode: "fill"|"replace") => { try { if (!await leave()) return; setImportMode(mode); const path = await open({ defaultPath: gamePath, multiple: false, filters: [{ name: "翻译文件", extensions: ["json", "csv"] }] }); if (typeof path === "string") await importFile(path,mode); } catch (error) { report(String(error), "error"); } };
   const download = async (range:"all"|"filtered"|"scenes") => { try {
-    if (range === "scenes") { const path = await saveOutputFile("text-scenes.json", new TextEncoder().encode(JSON.stringify({ version: 1, target: options.target, entries: project?.sceneTranslations?.filter(scene => scene.target === options.target) || [] }, null, 2)), ["json"], "场景译文", "text", gamePath); if (path) report("场景译文已导出", "success"); return; }
+    if (range === "scenes") {
+      const scenes = project?.sceneTranslations?.filter(scene => scene.target === options.target)
+        .map(({ rejectedTranslation: _rejected, ...scene }) => scene) ?? [];
+      const path = await saveOutputFile("text-scenes.json", new TextEncoder().encode(JSON.stringify({ version: 1, target: options.target, entries: scenes }, null, 2)), ["json"], "场景译文", "text", gamePath);
+      if (path) report("场景译文已导出", "success");
+      return;
+    }
     const path = await saveOutputFile("游戏译文.json", new TextEncoder().encode(JSON.stringify(gameTextDictionary(range==="all"?entries:filtered, true, options.target), null, 2)), ["json"], "MTool JSON", "text", gamePath); if (path) report(project?.sceneTranslations?.length ? "通用译文已导出；不同场景的译文请另行下载场景译文。软件生成补丁时会自动使用场景译文。" : "译文已导出", "success"); } catch (error) { report(String(error), "error"); } };
   const qualityCache = useMemo(() => new WeakMap<UnityEntry, { translation: string; warnings: string[] }>(), [options.target]);
   const qualityIssues = useMemo(() => {
     const ids = new Set<string>();
     if (!textFilters.quality && filter !== "quality") return ids;
-    const pendingScenes = new Set(project?.sceneTranslations?.filter(scene => scene.target === options.target && (!scene.contextKnown || scene.semanticReview?.state === "uncertain" || scene.semanticReview?.state === "failed")).map(scene => scene.source));
+    const pendingScenes = new Set(project?.sceneTranslations?.filter(scene => scene.target === options.target && !scene.error && scene.translation.trim() &&
+      (!scene.contextKnown || scene.semanticReview?.state === "uncertain" || scene.semanticReview?.state === "failed")).map(scene => scene.source));
     for (const entry of entries) {
+      if (failureReasons.has(entry.id) || !entry.translation.trim()) continue;
       let cached = qualityCache.get(entry);
       if (!cached || cached.translation !== entry.translation) {
         const warnings = unityTranslationQuality(entry.source, entry.translation, options.target);
@@ -884,7 +895,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       if (cached.warnings.length || outstandingGameSemanticIssues(entry, options.target, project?.glossary).length || pendingScenes.has(entry.source)) ids.add(entry.id);
     }
     return ids;
-  }, [entries, options.target, qualityCache, textFilters.quality, filter, project?.glossary, project?.sceneTranslations]);
+  }, [entries, failureReasons, options.target, qualityCache, textFilters.quality, filter, project?.glossary, project?.sceneTranslations]);
   const membership = useRef<{ key: string; ids: Set<string> } | null>(null);
   const supplementalIds = useMemo(() => gameTextSupplementIds(project ?? {}), [project?.workflow]);
   const matched = useMemo(() => {
@@ -940,7 +951,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     handle.current.retryFailures = () => { if (!busy && screened) void runAndReview(false, true); };
   }
   const textCleanupAvailable = !!stepPerformance(promptState.scope + ":text", "translate").taskId ||
-    selected.some(entry => entry.layoutDraft || entry.error || (entry.translation && entry.translation !== entry.source));
+    selected.some(entry => entry.layoutDraft || entry.rejectedTranslation || entry.error || (entry.translation && entry.translation !== entry.source));
   const clearScreen = async () => {
     setConfigurationChanges(previous => Object.fromEntries(Object.entries(previous).filter(([,value]) => value !== undefined).map(([key]) => [key, false])));
     if (busy || !current.current || !await confirmation.ask("清理筛选及后续结果", "清除筛选状态、译文、排版草稿及当前工程的目标语言术语缓存，保留原文。")) return;
@@ -948,11 +959,11 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     setProgress({ completed: 0, total: current.current.entries.length, detail: "正在清理全部文本的筛选状态、译文和草稿…" });
     try {
       await writes.current;
-      const next = resetGameTextScreening({ ...current.current, sceneTranslations: [], workflow: { ...current.current.workflow, screened: false, freshTerms: true }, entries: current.current.entries.map(entry => ({ ...entry, translation: "", error: "", semanticReview: undefined, layoutDraft: undefined, screeningDraft: undefined, importPartial: undefined, translationResult: undefined })) });
+      const next = resetGameTextScreening({ ...current.current, sceneTranslations: [], workflow: { ...current.current.workflow, screened: false, freshTerms: true }, entries: current.current.entries.map(entry => ({ ...entry, translation: "", error: "", semanticReview: undefined, layoutDraft: undefined, screeningDraft: undefined, importPartial: undefined, translationResult: undefined, rejectedTranslation: undefined })) });
       clearGameTermMemory(gamePath, options.target);
       await persist(next,true);
       const saved = await gameTextRequest<GameTextProject>("load", { gamePath, sourcePath: next.sourcePath });
-      if (saved.entries.some(entry => entry.translation || entry.layoutDraft || entry.screeningDraft || entry.error)) throw new Error("清理后仍存在文本结果，工程未恢复为空，请重试");
+      if (saved.entries.some(entry => entry.translation || entry.layoutDraft || entry.screeningDraft || entry.error || entry.rejectedTranslation)) throw new Error("清理后仍存在文本结果，工程未恢复为空，请重试");
       publish(saved); baseline.current = saved; setDirty(false); setProgressFailure("");
       setScreened(false); setScreenStarted(false); setProgress(null); setState("idle");
       setImportIssues([]); setImportReport(undefined);

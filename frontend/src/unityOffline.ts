@@ -2,6 +2,7 @@ import type { ImageScreening } from "./gameImageScreening";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { unityTranslationProblem } from "./unityTokens";
 import { join, resourceDir } from "@tauri-apps/api/path";
+import type { RejectedTranslation } from "./translationCandidate";
 
 export const UNITY_OUTPUT_KEY = "llmchat-unity-output-directory";
 export type UnityEntry = {
@@ -17,6 +18,7 @@ export type UnityEntry = {
   translationTarget?: string;
   layoutDraftTarget?: string;
   screeningDraft?: string;
+  rejectedTranslation?: RejectedTranslation;
   parentId?: string; parentLocator?: string; sourceStart?: number;
 };
 export type UnityImageRegion = { text: string; translation: string; translationTarget?: string; translationInput?: string; translationManual?: boolean; confidence: number | null; x0: number; y0: number; x1: number; y1: number; selected: boolean; manualSelected?: boolean; ocrConfirmed?: boolean; reviewReason?: string; error: string;

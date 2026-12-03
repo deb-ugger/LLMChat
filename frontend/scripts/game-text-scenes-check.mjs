@@ -28,6 +28,20 @@ const wrong={...project,dialoguePages:[{...project.dialoguePages[0],lines:["受�
 scenes.createGameScenePlan(project,[row],"zh-CN",false);assert.equal(project.sceneTranslations.length,0);
 console.log("PASS scene scopes, independent context/reuse keys, pending-safe checkpoint initialization, partial resume and per-position translations");
 
+const rejectedProject = structuredClone(project);
+rejectedProject.sceneTranslations = [];
+const rejectedPlan = scenes.createGameScenePlan(rejectedProject, rejectedProject.entries, "zh-CN");
+const rejectedResult = { text: "遗漏参数的译文", target: "zh-CN" };
+rejectedPlan.merge([{ ...rejectedPlan.entries[1], error: "参数缺失", rejectedTranslation: rejectedResult }]);
+const storedScenes = JSON.parse(JSON.stringify(rejectedProject.sceneTranslations));
+assert.equal(storedScenes.filter(value => value.rejectedTranslation).length, 1);
+assert.deepEqual(storedScenes.find(value => value.file === "CommonEvents.json").rejectedTranslation, rejectedResult);
+assert.equal(rejectedProject.entries[0].rejectedTranslation, undefined, "an individual scene candidate is not attached to the shared parent");
+const reopened = scenes.createGameScenePlan({ ...rejectedProject, sceneTranslations: storedScenes }, rejectedProject.entries, "zh-CN");
+assert.deepEqual(reopened.entries[1].rejectedTranslation, rejectedResult);
+assert.equal(reopened.entries[0].rejectedTranslation, undefined);
+console.log("PASS rejected scene candidates survive checkpoint serialization and stay attached to their own scene");
+
 const moduleCode=await readFile(new URL('../src/gameTextBenchmark.ts',import.meta.url),'utf8');
 const code=(await transform(moduleCode.slice(moduleCode.indexOf('async function runSample('),moduleCode.indexOf('export type BenchmarkStepRunner')),{loader:'ts',target:'es2022'})).code;
 let primary=0,reviewed=0;

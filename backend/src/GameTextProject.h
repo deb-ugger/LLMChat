@@ -113,7 +113,7 @@ inline void resetForScan(const fs::path& game) {
     const auto batches = checkpoints(base);
     if (fs::is_regular_file(file) || !batches.empty()) {
         auto value = fs::is_regular_file(file) ? read(file) : Json{{"entries", Json::array()}};
-        for (auto& entry : value["entries"]) { entry["translation"] = ""; entry["error"] = ""; entry.erase("layoutDraft"); entry.erase("screeningDraft"); entry.erase("importPartial"); entry.erase("translationResult"); }
+        for (auto& entry : value["entries"]) { entry["translation"] = ""; entry["error"] = ""; entry.erase("layoutDraft"); entry.erase("screeningDraft"); entry.erase("importPartial"); entry.erase("translationResult"); entry.erase("rejectedTranslation"); }
         if (!batches.empty()) value["checkpointSequence"] = batches.rbegin()->first;
         value.erase("sceneTranslations");
         for (auto& entry : value["entries"]) entry.erase("semanticReview");
@@ -355,7 +355,7 @@ inline Json load(const Json& request) {
         }
         if (previous.contains(it.key())) for (const auto& key : {"translation", "selected", "error"}) row[key] = previous[it.key()].at(key);
         if (literalTerms.contains(it.key())) row["rpgTerm"] = true;
-        if (previous.contains(it.key())) for (const auto* key : {"screeningDraft", "layoutDraft", "translationTarget", "layoutDraftTarget", "importPartial", "translationResult", "semanticReview"}) if (previous[it.key()].contains(key)) row[key] = previous[it.key()][key];
+        if (previous.contains(it.key())) for (const auto* key : {"screeningDraft", "layoutDraft", "translationTarget", "layoutDraftTarget", "importPartial", "translationResult", "semanticReview", "rejectedTranslation"}) if (previous[it.key()].contains(key)) row[key] = previous[it.key()][key];
         flagPromptLeak(row, it.key());
         if (messageCore) {
             Json repairs = Json::array();
@@ -441,7 +441,11 @@ inline Json save(const Json& request) {
     for (const auto& scene : scenes) {
         const auto sourceText = scene.at("source").get<std::string>();
         if (!originals.contains(sourceText)) throw std::runtime_error("场景译文包含不属于当前扫描的原文");
-        if (scene["target"] == target && enabledSources.contains(sourceText)) patchScenes.push_back(scene);
+        if (scene["target"] == target && enabledSources.contains(sourceText)) {
+            auto output = scene;
+            output.erase("rejectedTranslation");
+            patchScenes.push_back(std::move(output));
+        }
     }
     write(base / "text-project.json", {{"sourcePath", utf8path::pathUtf8(path)}, {"entries", rows}, {"options", request.value("options", Json::object())},
           {"glossary", glossary}, {"sceneTranslations", scenes}, {"workflow", request.value("workflow", Json())}, {"checkpointSequence", sequence}});

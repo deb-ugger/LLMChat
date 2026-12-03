@@ -118,6 +118,21 @@ output.writeOutput(["test"], "查看后新增警告", "warning");
 assert.deepEqual(outputUnread(), { error: 0, warning: 1 });
 console.log("PASS quote validation, whole-quote retry, failure categories, supplemental filter, persistent provenance, structure prompts and warning/error badges");
 
+const rejectedEntry = { ...entry, source: "%1は本を開いた。", translation: "", error: "" };
+let lastSavedRejected;
+const candidateSession = { signal: new AbortController().signal, targetLanguage: "zh-CN", retainRejectedTranslation: true, validate: project.gameTextProblem,
+  persist: async rows => { lastSavedRejected = JSON.parse(JSON.stringify(rows)); } };
+await session.translateUnitySession([rejectedEntry], new Map(), { ...candidateSession, translate: text =>
+  display.translateGameDisplayText(text, async () => "他打开了书。", "zh-CN", "ja") });
+assert.equal(lastSavedRejected[0].translation, "");
+assert.deepEqual(lastSavedRejected[0].rejectedTranslation, { text: "他打开了书。", target: "zh-CN" });
+assert.deepEqual(project.gameTextDictionary(lastSavedRejected, false, "zh-CN"), {});
+assert.equal(project.gameTextDictionary(lastSavedRejected, true, "zh-CN")[rejectedEntry.source], "");
+await session.translateUnitySession([rejectedEntry], new Map(), { ...candidateSession, translate: async () => "%1打开了书。" });
+assert.equal(lastSavedRejected[0].translation, "%1打开了书。");
+assert.equal(lastSavedRejected[0].rejectedTranslation, undefined);
+console.log("PASS rejected model reply is saved as a candidate only, excluded from export, and cleared by a successful retry");
+
 const workspaceCode = await (await import("node:fs/promises")).readFile(fileURLToPath(new URL("../src/components/GameTextWorkspace.tsx", import.meta.url)), "utf8");
 const rowIssueClick = workspaceCode.match(/className="unity-row-error"[^\n]*?onClick=\{([\s\S]*?)\}>!<\/button>/u)?.[1];
 assert.ok(rowIssueClick);

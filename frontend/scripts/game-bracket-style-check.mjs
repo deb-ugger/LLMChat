@@ -234,3 +234,10 @@ assert.equal(recovered, String.raw`小猫从\P[1]跑向\P[2]。`);
 assert.equal(project.gameTextProblem(parameters, recovered), "");
 await assert.rejects(display.translateGameDisplayText(parameters, async () => "小猫从〔队伍成员2〕跑向〔队伍成员1〕。", "zh-CN", "ja"), /未保留原文参数/u);
 console.log("PASS hallucinated marker correction and reversible aliases with exact parameter count and order");
+
+await assert.rejects(display.translateGameDisplayText("%1は本を開いた。", async () => "他打开了书。", "zh-CN", "ja"), error => {
+  assert.match(error.message, /未保留原文参数/u);
+  assert.equal(error.candidate, "他打开了书。", "the most recent rejected whole reply remains available without inventing the missing parameter");
+  return true;
+});
+console.log("PASS failed validation carries the rejected model reply separately from the accepted translation");

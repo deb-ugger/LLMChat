@@ -2,6 +2,7 @@ import { unityTranslationTokens, unityTranslationProblem } from "./unityTokens";
 import type { UnityEntry } from "./unityOffline";
 import { gameBracketIssue, gameBracketProblem, protectGameQuoteBoundaries, removeAddedGameQuotes, restoreGameBracketStyle, splitGameTranslationSpans } from "./gameTextStructure";
 import { gameParameterContext, knownGameSystemTranslation, semanticGameParameter } from "./gameTextParameters";
+import { RejectedTranslationError } from "./translationCandidate";
 
 const controls = String.raw`\\(?:[A-Za-z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[.!|^><{}$\\])`;
 const speaker = String.raw`\\(?:n[1-5]?|nc|nr|name|speaker)<([^>\r\n]*)>`;
@@ -153,7 +154,7 @@ export function preserveTargetGameText(entries: UnityEntry[], target: string, so
     const outsideSource = !gameTextMatchesSource(entry.source, sourceLanguage, entry.locale);
     const alreadyTarget = skipTarget && gameTextNeedsNoTranslation(entry.source, target);
     if ((alreadyTarget || outsideSource && (!entry.translation || !!entry.error)) && (entry.translation !== entry.source || entry.error || entry.layoutDraft)) {
-      entry.translation = entry.source; entry.error = ""; delete entry.layoutDraft; delete entry.screeningDraft; count++;
+      entry.translation = entry.source; entry.error = ""; delete entry.layoutDraft; delete entry.screeningDraft; delete entry.rejectedTranslation; count++;
     } else {
       const result = gameTextScreeningResult(entry.source, target, sourceLanguage, skipTarget, entry.locale);
       if (!result.unchanged && result.structured && (!entry.translation.trim() || entry.translation === result.template)) {
@@ -299,13 +300,21 @@ export function gameDisplayTermInputs(source: string, target: string, terms: Rea
 
 /** Keep the whole body and speaker together instead of translating tag-separated fragments. */
 export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string, repairInstruction?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true) {
-  const translateVisible = (text: string, context?: string, reason?: string, instruction?: string) =>
-    translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")), context, reason, instruction);
   const prepared = prepareGameDisplayText(source, target, sourceLanguage, terms, skipTarget, preserveDialogueLines, preserveSemanticParameters);
   if (prepared.immediate !== undefined) return prepared.immediate;
   const { tokens, semantic, appliedTerms, termMarkers, protectedText } = prepared;
   const markerPattern = /\{LLMCHAT_FORMAT_\d+\}/g;
   const markerIndex = (marker: string) => Number(marker.match(/\d+/)![0]);
+  let lastCandidate = "";
+  const rejected = (reason: string, output = lastCandidate, cause?: unknown) =>
+    new RejectedTranslationError(reason, output.replace(markerPattern, marker => tokens[markerIndex(marker)] ?? marker), { cause });
+  const translateVisible = async (text: string, context?: string, reason?: string, instruction?: string) => {
+    try { return await translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")), context, reason, instruction); }
+    catch (error) {
+      if (lastCandidate && error instanceof Error && error.name !== "AbortError") throw rejected(error.message, lastCandidate, error);
+      throw error;
+    }
+  };
   const literalControl = (marker: string) => {
     const token = tokens[markerIndex(marker)];
     return token && token.match(formats())?.[0] === token && !new RegExp(`^${speaker}$`, "i").test(token) ? token : undefined;
@@ -365,13 +374,18 @@ export async function translateGameDisplayText(source: string, translate: (text:
   let result = protectedText;
   let retryReason = "";
   if (/\p{L}/u.test(visibleText)) {
-    try { result = prefix + await translateVisible(body, referenceText.trim() !== body.trim() ? referenceText : undefined) + suffix; }
+    try {
+      const translated = await translateVisible(body, referenceText.trim() !== body.trim() ? referenceText : undefined);
+      result = prefix + translated + suffix;
+      if (translated.trim()) lastCandidate = result;
+    }
     catch (error) {
       if (!/token repeat limit reached|模型重复生成/.test(error instanceof Error ? error.message : String(error))) throw error;
       retryReason = "模型输出发生重复";
     }
   }
   result = restoreProtectedFormatting(protectedText, result);
+  if (lastCandidate) lastCandidate = result;
   // Specialized translation models can drop opaque markers. Retry visible spans
   // without asking the model to recreate controls, names or retained target text.
   const markersMatch = (input: string, output: string) =>
@@ -414,6 +428,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
           (target.startsWith("zh") && retryReason.includes("日文") ? "将其余可译的日文正文和姓名转为中文，不保留日文假名。" : "");
         translated = restoreProtectedFormatting(input, await translateVisible(engineInput, referenceText.trim() !== input ? referenceText : undefined, retryReason, instruction)).trim();
       }
+      if (pieces.length === 1 && translated) lastCandidate = prefix + leading + translated + trailing + suffix;
       if (!markersMatch(input, translated)) {
         const leadingParameter = /^(\{LLMCHAT_FORMAT_\d+\})[ \t]*([はがの])([\s\S]+)$/u.exec(input);
         if (leadingParameter && target.startsWith("zh") && input.match(markerPattern)?.length === 1 &&
@@ -450,10 +465,10 @@ export async function translateGameDisplayText(source: string, translate: (text:
           }
         }
         if (!markersMatch(input, translated))
-          throw new Error(input.match(markerPattern) ? "正文重译未保留原文参数或控制符，此条译文未保存，请核对后重试"
-            : "正文重译添加了原文没有的格式标记或占位符，此条译文未保存，请核对后重试");
+          throw rejected(input.match(markerPattern) ? "正文重译未保留原文参数或控制符，未作为译文保存"
+            : "正文重译添加了原文没有的格式标记或占位符，未作为译文保存");
       }
-      if (!translated) throw new Error("正文重译未返回有效内容，请检查模型与提示词；此条译文未保存");
+      if (!translated) throw rejected("正文重译未返回有效内容");
       const bracketProblem = gameBracketProblem(input, translated);
       if (bracketProblem) {
         const quotes = new Map<string, string>();
@@ -467,10 +482,10 @@ export async function translateGameDisplayText(source: string, translate: (text:
           : "按原文保留括号和引用结构，去掉新增的引号或括号，完整保留全部格式标记";
         const repaired = restoreProtectedFormatting(marked, await translateVisible(marked, referenceText,
           bracketProblem, correction + "。不得自行加〖〗、方括号或姓名框，只返回译文。")).trim();
-        if (!markersMatch(marked, repaired)) throw new Error(bracketProblem);
+        if (!markersMatch(marked, repaired)) throw rejected(bracketProblem);
         translated = repaired.replace(markerPattern, marker => quotes.get(marker) ?? marker);
         const remainingProblem = gameBracketProblem(input, translated);
-        if (remainingProblem) throw new Error(remainingProblem);
+        if (remainingProblem) throw rejected(remainingProblem, pieces.length === 1 ? prefix + translated + suffix : lastCandidate);
       }
       retriedSpans.set(input, translated);
       translatedPieces.push(leading + translated + trailing);
@@ -480,12 +495,12 @@ export async function translateGameDisplayText(source: string, translate: (text:
   for (let index = tokens.length - 1; index >= 0; index--) {
     const token = tokens[index];
     const marker = `{LLMCHAT_FORMAT_${index}}`;
-    if (result.split(marker).length !== 2) throw new Error(`翻译结果未保留格式控制符 ${token}（保护标记 ${marker} 缺失或重复）。此条译文未保存。请重试此条，或在译文中保留原控制符及参数后手动填写。`);
+    if (result.split(marker).length !== 2) throw rejected(`翻译结果未保留格式控制符 ${token}（保护标记 ${marker} 缺失或重复）`, lastCandidate ? result : "");
     result = result.replace(marker, () => token);
   }
   result = restoreGameBracketStyle(source, result);
   const problem = problemWith(result);
-  if (problem) throw new Error(problem);
+  if (problem) throw rejected(problem, result);
   return result;
 }
 

@@ -176,6 +176,7 @@ await review.reviewGameText([broken], {target:"zh-CN",terms:[],signal:new AbortC
   return [{id:0,verdict:"revise",reason:"修订",translation:"看见了。"}];
 },validate:project.gameTextProblem,persist:async()=>{}});
 assert.equal(broken.translation,String.raw`\P[1]她看见了。`); assert.equal(broken.semanticReview.state,"failed");
+assert.deepEqual(broken.rejectedTranslation, { text: "看见了。", target: "zh-CN" }, "an invalid review revision is visible without replacing the current translation");
 assert.equal(brokenAttempts,2);
 const manual = {...termRow, sceneContextPending:true, semanticReview:{translation:termRow.translation,target:"zh-CN",state:"checked",reason:"人工确认当前译文",issues:[]}};
 const preserve = row("preserve","魔力が五十増えた。","  魔力增加了50。");

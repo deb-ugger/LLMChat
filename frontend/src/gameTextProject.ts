@@ -24,7 +24,7 @@ export function acceptGameTextTranslation(entry: GameTextEntry, target: string, 
   if (!entry.translation.trim()) throw new Error("译文为空");
   const problem = createGameTextValidator(messageCore, target)(entry.source, entry.translation);
   if (problem) throw new Error(problem);
-  return { ...entry, translationTarget: target, error: "", importPartial: undefined,
+  return { ...entry, translationTarget: target, error: "", importPartial: undefined, rejectedTranslation: undefined,
     translationResult: { translation: entry.translation, target } };
 }
 export type GameTextProject = { dialoguePages?: import("./gameTranslationContext").GameDialoguePage[]; glossary?: GameProjectTerm[]; sceneTranslations?: GameSceneTranslation[]; entries: GameTextEntry[]; sourcePath: string; translationPath: string; options: Partial<GameTextOptions>; workflow?: { screened: boolean; screenedIds?: string[]; skippedIds?: string[]; supplementalIds?: string[]; version?: number; freshTerms?: boolean; configurationChanges?: {screen?: boolean; translate?: boolean; review?: boolean} }; messageCore?: boolean; positionRepairs?: number };
@@ -75,6 +75,7 @@ export function sameTextEdit(current: GameSemanticEntry, saved: GameSemanticEntr
   return current.selected === saved.selected && current.translation === saved.translation &&
     current.translationTarget === saved.translationTarget && current.layoutDraftTarget === saved.layoutDraftTarget &&
     current.screeningDraft === saved.screeningDraft && current.layoutDraft === saved.layoutDraft && current.error === saved.error &&
+    current.rejectedTranslation?.text === saved.rejectedTranslation?.text && current.rejectedTranslation?.target === saved.rejectedTranslation?.target &&
     JSON.stringify(gameTextImportPartial(current)) === JSON.stringify(gameTextImportPartial(saved)) &&
     JSON.stringify(current.semanticReview) === JSON.stringify(saved.semanticReview);
 }

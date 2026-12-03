@@ -1,6 +1,7 @@
 import { measureGameAsync, measureGameWork, startGameTiming } from "./gameModelPerformance";
 import { gameTextHasSpeaker } from "./gameDisplayText";
 import type { UnityEntry, UnityProgress, UnityTranslationActivity } from "./unityOffline";
+import { RejectedTranslationError } from "./translationCandidate";
 export type UnityTranslationQueue = {
   status: (id: string) => "pending" | "active" | "failed" | "done" | "not-in-task";
   retry: (id: string) => boolean;
@@ -19,6 +20,7 @@ type Session = {
   translate: (source: string, entry?: UnityEntry) => Promise<string>;
   format?: (source: string, translated: string) => string | Promise<string>;
   retainDraft?: boolean;
+  retainRejectedTranslation?: boolean;
   preserveLayout?: (source: string, entry?: UnityEntry) => boolean;
   persistDraftBeforeFormat?: boolean;
   canReuseDraft?: (source: string, translation: string) => boolean;
@@ -159,6 +161,7 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
     const started = session.onGroupSettled ? performance.now() : 0;
     let formatting = false, persistenceFailure = false;
     let failed = false, cached: string | undefined;
+    let received: string | undefined;
     const phase = (value: UnityTranslationActivity["phase"]) => {
       active.set(key, { id: entry.id, references: group.length, phase: value });
       const detail = value === "reusing" ? "正在复用已有译文" : value === "saving" ? "正在保存处理结果" : value === "formatting" ? "正在还原并校验控制指令、换行及正文格式" : gameTextHasSpeaker(entry.source) ? "正在处理插件文本：保护控制参数，复用统一姓名，翻译剩余正文" : "正在请求正文翻译";
@@ -171,6 +174,7 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
       if (!cached) requests++;
       phase(cached ? "reusing" : "translating");
       const translated = cached || await session.translate(entry.source, entry);
+      received = translated;
       const translationProblem = validate(entry.source, translated);
       if (translationProblem) throw new Error(translationProblem);
       if (session.retainDraft && session.format && group.some(item => /[\r\n]/.test(item.source))) {
@@ -200,17 +204,21 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
           layouts.set(source, body);
         }
         const value = leading + body + trailing;
-        const problem = validate(item.source, value); if (problem) throw new Error(problem);
+        const problem = validate(item.source, value); if (problem) throw new RejectedTranslationError(problem, value);
         formatted.push(value);
       }
       if (session.signal.aborted) throw session.signal.reason || new Error("任务已中止");
-      group.forEach((item, index) => { item.translation = formatted[index]; item.translationTarget = session.targetLanguage ?? item.translationTarget; item.error = ""; delete item.layoutDraft; delete item.layoutDraftTarget; delete item.screeningDraft; session.onValidated?.(item); });
+      group.forEach((item, index) => { item.translation = formatted[index]; item.translationTarget = session.targetLanguage ?? item.translationTarget; item.error = ""; delete item.layoutDraft; delete item.layoutDraftTarget; delete item.screeningDraft; delete item.rejectedTranslation; session.onValidated?.(item); });
       reused.set(key, translated); cache.set(key, translated); completed++; covered += group.length;
       if (cached) reusedGroups++;
     } catch (error) {
       if (session.signal.aborted || persistenceFailure) throw error;
       const message = (formatting ? "译文排版失败：" : "") + (error instanceof Error ? error.message : String(error));
-      for (const item of group) item.error = message;
+      const candidate = error instanceof RejectedTranslationError && error.candidate.trim() ? error.candidate : received;
+      for (const item of group) {
+        item.error = message;
+        if (session.retainRejectedTranslation && candidate?.trim()) item.rejectedTranslation = { text: candidate, target: session.targetLanguage };
+      }
       failures++; failedEntries += group.length; failed = true;
     } finally {
       session.onGroupSettled?.(group, performance.now() - started, !!cached, session.signal.aborted);

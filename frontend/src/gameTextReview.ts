@@ -2,6 +2,7 @@ import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossar
 import { currentGameSemanticReview, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
+import { RejectedTranslationError } from "./translationCandidate";
 
 export type GameTextReviewItem = { id: number; entry: GameSemanticEntry; issues: GameSemanticIssue[]; candidates?: readonly string[] };
 type Reference = { source: string; translation: string };
@@ -79,6 +80,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
       entry.translationTarget = target;
       entry.error = "";
       entry.sceneContextPending = false;
+      delete entry.rejectedTranslation;
       if (state === "changed") changed++;
     }
     entry.semanticReview = { translation: value, target, state, reason, issues, ...(state === "changed" ? { previous } : {}) };
@@ -179,11 +181,14 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
             } else if (reply.verdict === "revise" && typeof reply.translation === "string" && reply.translation.trim()) {
               let candidate = restoreGameBracketStyle(entry.source, reply.translation.trim());
               const problem = constraintProblem(entry, candidate);
-              if (problem) throw new Error("候选未通过校验：" + problem);
-              if (options.format) candidate = await options.format(entry.source, candidate);
+              if (problem) throw new RejectedTranslationError("候选未通过校验：" + problem, candidate);
+              if (options.format) {
+                try { candidate = await options.format(entry.source, candidate); }
+                catch (error) { throw new RejectedTranslationError(errorMessage(error), candidate, { cause: error }); }
+              }
               signal.throwIfAborted();
               const formattedProblem = constraintProblem(entry, candidate);
-              if (formattedProblem) throw new Error("排版后候选未通过校验：" + formattedProblem);
+              if (formattedProblem) throw new RejectedTranslationError("排版后候选未通过校验：" + formattedProblem, candidate);
               if (candidate !== entry.translation) {
                 comparisons.push({ item, candidate, originalProblem });
                 continue;
@@ -195,6 +200,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
           settled.push(item);
         } catch (error) {
           signal.throwIfAborted();
+          if (error instanceof RejectedTranslationError && error.candidate.trim()) entry.rejectedTranslation = { text: error.candidate, target };
           failed.push({ item, reason: errorMessage(error) });
         }
       }
