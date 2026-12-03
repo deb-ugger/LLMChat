@@ -63,6 +63,18 @@ await screening.refineGameImages([screened], signal, { refineKey: "audit", local
 }, () => {});
 assert.equal(saved.screening.state, "review", "low-confidence text remains available for review");
 assert.equal(screening.needsGameImageRefinement(saved, "audit"), false);
+{
+  const fresh = { ...screened, id: "new-image", screening: undefined };
+  const unchecked = { ...fresh, id: "explicitly-unchecked", selectionManual: true };
+  assert.equal(screening.needsGameImageScreening(fresh), true);
+  assert.equal(screening.needsGameImageScreening(unchecked), false);
+  const read = [];
+  await screening.screenGameImages({ images: [fresh, unchecked] }, signal, { source: "ja", target: "zh-CN" }, {
+    read: async image => { read.push(image.id); return new Blob(); },
+    recognize: async () => ({ lines: [], detectedBoxes: 0 }), persist: async () => {},
+  }, () => {});
+  assert.deepEqual(read, [fresh.id]);
+}
 
 const image = (id, hash, translation = "") => ({ id, sourceFile: "source", sourceHash: hash, file: `${id}.png`,
   selected: true, ocrCompleted: true, completed: !!translation, error: "", regions: [
@@ -105,7 +117,8 @@ async function translate(images, extra = {}, mode = "translate-only") {
   const queued = { ...failed, screening: { ...failed.screening, redrawSelected: true } };
   const ordinary = { ...translatedImage, id: "ordinary-output" };
   const normalWrites = [];
-  const splitOutput = await translate([queued, ordinary], {
+  const unchecked = { ...ordinary, id: "unchecked-output", selected: false, selectionManual: true };
+  const splitOutput = await translate([queued, ordinary, unchecked], {
     write: async (_, image) => {
       normalWrites.push(image.id);
       return { path: "rendered/ordinary.png", hash: "ordinary" };
@@ -114,6 +127,7 @@ async function translate(images, extra = {}, mode = "translate-only") {
   assert.deepEqual(normalWrites, ["ordinary-output"]);
   assert.equal(splitOutput.result.images[0].regions[0].error, layoutError);
   assert.equal(splitOutput.result.images[0].screening.redrawSelected, true);
+  assert.deepEqual(splitOutput.result.images[2], unchecked);
 
   const noInk = "选区没有足够的可见笔画，请调整范围";
   const service = { render: async () => { throw new UnityImageLayoutError([{ index: 0, message: noInk }]); } };
@@ -332,9 +346,10 @@ assert.match(sheet, /33\.33/);
   const calls = [], writes = [], persisted = [], text = [], activity = [];
   const layoutError = "译文无法以可读字号放入区域（21 × 4 像素）";
   const region = { text: "開始", translation: "开始", selected: true, x0: 1, y0: 1, x1: 81, y1: 33, error: layoutError };
-  const pictures = ["good", "failed"].map(id => ({ id, name: id, width: 100, height: 40, ocrCompleted: true, renderedFile: "old-" + id,
+  const pictures = ["good", "failed", "unpicked-rendered", "unselected-original"].map(id => ({ id, name: id, width: 100, height: 40,
+    selected: id === "failed", ocrCompleted: true, renderedFile: id === "unselected-original" ? "" : "old-" + id,
     renderedInput: "old-render-input", error: layoutError, noTranslationNeeded: false, regions: [region],
-    screening: { state: "candidate", redrawSelected: true } }));
+    screening: { state: "candidate", redrawSelected: id !== "unpicked-rendered" } }));
   const source = new Blob(["the same input"]);
   const canvasContext = {
     drawImage() {}, getImageData: () => ({ data: Uint8ClampedArray.from([24,26,30,255]) }),
@@ -378,6 +393,7 @@ assert.match(sheet, /33\.33/);
     assert.deepEqual(writes, [["good", "typeset"]]);
     assert.deepEqual(text, ["开始"]);
     assert.equal(persisted[0].renderedFile, "new-good");
+    assert.equal(persisted[0].selected, false);
     assert.equal(persisted[0].renderedInput, undefined);
     assert.equal(persisted[0].regions[0].error, "");
     assert.equal(persisted[0].regions[0].translation, "开始");

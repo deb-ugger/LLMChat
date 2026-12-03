@@ -60,8 +60,9 @@ export function isAdoptedImageRender(image: UnityImage) {
 }
 
 export function gameImageRedrawSelected(image: UnityImage) {
-  return image.ocrCompleted && image.screening?.state === "candidate" && !image.screening.sourceSkip &&
-    !image.noTranslationNeeded && !!image.screening.redrawSelected;
+  const screening = image.screening;
+  return image.ocrCompleted && !image.noTranslationNeeded && !!screening?.redrawSelected && !screening.sourceSkip &&
+    (!!image.renderedFile || image.selected && screening.state === "candidate");
 }
 
 export async function needsGameImageRender(project: UnityProject, target: string,

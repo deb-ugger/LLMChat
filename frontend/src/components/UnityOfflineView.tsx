@@ -962,6 +962,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     finally{pool?.dispose();imageEditorAbort.current=null;}
   });
   const recognizeImage = (image: UnityImage, mode: OcrMode) => imageOperation("重新识别图片", async () => {
+    if (!image.selected) throw new Error("请先勾选当前图片");
     if (image.regions.some(region => region.translation) && !await confirm("重新识别会替换这张图片的识别区域和译文，是否继续？", { title: "重新识别", okLabel: "重新识别", cancelLabel: "取消" })) return;
     const controller = new AbortController(); imageEditorAbort.current = controller;
     const ocr = createUnityImageOcr(mode);
@@ -984,6 +985,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   });
   const updateImagePreview = (image: UnityImage, imported = false,importSource?:GameImportSource, modelCandidate = false) => imageOperation(imported ? "替换译图" : "生成译图", async () => {
     const base=latest.current;if(!base)return;
+    if ((!imported || modelCandidate) && !image.selected) throw new Error("请先勾选当前图片");
+    if (!imported && gameImageRedrawSelected(image)) throw new Error("当前图片已加入 AI 风格重绘队列");
     let blob: Blob;
     let input: string | undefined;
     if (imported) { const selected = importSource||await open({ filters: [{ name: "静态图片", extensions: ["png","jpg","jpeg","webp","bmp"] }] }); if (!selected) return; blob = await imageImportPng(selected,image); }

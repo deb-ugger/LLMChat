@@ -226,6 +226,7 @@ export async function renderUnityImage(source: Blob, regions: UnityImageRegion[]
 
 /** Explicit single-image translation always replaces selected translations. */
 export async function translateCurrentUnityImage(image:UnityImage,signal:AbortSignal,translate:(text:string)=>Promise<string>,validate:(source:string,translation:string)=>string,threshold=50,concurrency=1,includeRegion?:(text:string)=>boolean,targetLanguage?:string,review:ImageSemanticReview={},regionIndex?: number):Promise<UnityImage>{
+  if (!image.selected) throw new Error("请先勾选当前图片");
   const next={...image,regions:unityImageTranslationRegions(image.regions,threshold,image).map(region=>({...region})),completed:false,renderedFile:"",renderedHash:"",error:""};
   const cache=new Map<string,Promise<string>>();let failures=0;
   const single = regionIndex === undefined ? undefined : next.regions[regionIndex];
@@ -327,6 +328,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   if (!Number.isFinite(confidenceThreshold) || confidenceThreshold < 0 || confidenceThreshold > 100) throw new Error("翻译置信度阈值必须在 0% 到 100% 之间");
   // This lane only changes images; retain the read-only text/resource collections.
   const next = { ...project, images: (project.images || []).map(original => {
+    if (!original.selected) return original;
     const image = normalizeUnityImageSelection(original);
     return image.selected && (mode !== "recognize" || !imageDone(image)) ? structuredClone(image) : image;
   }), imagesSkipped: false };

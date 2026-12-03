@@ -166,12 +166,15 @@ function setImageWorkChecked(image: UnityImage, checked: boolean): UnityImage {
 }
 
 function canQueueImageRedraw(image: UnityImage) {
-  return image.ocrCompleted && canSelectUnityImage(image) && unityImageResultGroup(image) === "text";
+  return !!image.sourceFile && image.ocrCompleted && !image.noTranslationNeeded && !image.screening?.sourceSkip &&
+    (!!image.renderedFile || image.selected && canSelectUnityImage(image) && unityImageResultGroup(image) === "text") &&
+    image.regions.some(region => region.selected && region.translation.trim());
 }
 
 function setImageRedrawQueued(image: UnityImage, checked: boolean): UnityImage {
+  const screening = gameImageRedrawScreening(image);
   return { ...image, error: image.error?.startsWith("AI 风格重绘失败：") ? "" : image.error,
-    screening: { ...gameImageRedrawScreening(image), state: "candidate", redrawSelected: checked, redrawError: undefined } };
+    screening: { ...screening, state: image.renderedFile ? screening.state : "candidate", redrawSelected: checked, redrawError: undefined } };
 }
 
 function ImageRedrawQueueAction({ images, disabled, onChange }: {
@@ -352,7 +355,19 @@ type ImageIndexProps = {
   onMenu: (event: React.MouseEvent, image: UnityImage) => void;
 };
 
-function RenderedImageGroup({ images, selectedId, onSelect, onMenu }: ImageIndexProps) {
+function ImageGroupCheckbox({ label, eligible, checked, disabled, onChange }: {
+  label: string; eligible: number; checked: number; disabled: boolean; onChange: (checked: boolean) => void;
+}) {
+  const allChecked = eligible > 0 && checked === eligible;
+  const action = `${allChecked ? "取消全选" : "全选"}：${label}`;
+  return <input className="unity-image-group-check" type="checkbox" aria-label={action} data-tooltip={action}
+    disabled={disabled || !eligible} checked={allChecked} ref={node => { if (node) node.indeterminate = checked > 0 && checked < eligible; }}
+    onClick={event => event.stopPropagation()} onChange={event => onChange(event.target.checked)} />;
+}
+
+function RenderedImageGroup({ images, selectedId, onSelect, onMenu, disabled, onQueueRedraw }: ImageIndexProps & {
+  disabled: boolean; onQueueRedraw: (images: UnityImage[], checked: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(0);
   const rendered = useMemo(() => images.filter(image => !!image.renderedFile), [images]);
@@ -360,14 +375,20 @@ function RenderedImageGroup({ images, selectedId, onSelect, onMenu }: ImageIndex
   const current = Math.min(page, pages - 1);
   const start = current * imageListPageSize;
   if (!rendered.length) return null;
+  const eligible = rendered.filter(canQueueImageRedraw);
   return <details className="unity-image-result-group" data-output-index open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><GameImageGroupTitle label="已生成译图" count={rendered.length} /></summary>
+    <summary><GameImageGroupTitle label="已生成译图" count={rendered.length} />
+      <ImageGroupCheckbox label="重绘已生成译图" eligible={eligible.length} checked={eligible.filter(gameImageRedrawSelected).length}
+        disabled={disabled} onChange={checked => onQueueRedraw(eligible, checked)} />
+    </summary>
     {open && <div className="game-image-list-children">
       {rendered.slice(start, start + imageListPageSize).map(item => {
         const source = item.renderedHash && item.renderedHash === item.screening?.redrawResultHash ? "AI 风格重绘"
           : item.renderedKind === "imported" ? "导入译图" : item.renderedKind === "generated" ? "排版生成" : "已有译图";
         return <div key={item.id} className={item.id === selectedId ? "unity-image-item is-selected" : "unity-image-item"}
           onContextMenu={event => onMenu(event, item)}>
+          <input type="checkbox" aria-label={`加入 AI 重绘 ${item.name}`} checked={gameImageRedrawSelected(item)}
+            disabled={disabled || !canQueueImageRedraw(item)} onChange={event => onQueueRedraw([item], event.target.checked)} />
           <button type="button" data-tooltip={item.file} onClick={() => onSelect(item.id)}>
             <GameImageListName name={item.name} />
             <small className="game-image-list-note">{source}</small>
@@ -394,10 +415,7 @@ function ImageRedrawGroup({ images, runningId, selectedId, onSelect, onMenu }: I
   const pages = Math.max(1,Math.ceil(total / imageListPageSize));
   const current = Math.min(page,pages-1);
   const start = current * imageListPageSize;
-  // Queuing images alone does not mean the redraw stage has started.
-  const started = !!runningId || images.some(image => image.screening?.redrawResultHash ||
-    image.screening?.redrawError || image.error?.startsWith("AI 风格重绘失败："));
-  if (!total || !started) return null;
+  if (!total) return null;
   let offset = 0;
   return <details className="unity-image-result-group" data-output-index open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary><GameImageGroupTitle label="AI 风格重绘" count={total} />
@@ -774,13 +792,17 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   };
   const queueRedraw = (items: UnityImage[], queued: boolean) => {
     setListMenu(null);
-    changeImages(items.filter(item => gameImageRedrawSelected(item) !== queued).map(item => setImageRedrawQueued(item, queued)));
+    changeImages(items.filter(item => canQueueImageRedraw(item) && gameImageRedrawSelected(item) !== queued)
+      .map(item => setImageRedrawQueued(item, queued)));
   };
   const edit = (index: number, patch: Partial<UnityImageRegion>) => image && onChange({ ...image,
     selected: image.selected || !!patch.manualSelected && !canSelectUnityImage(image),
     completed: image.renderedKind==="imported"?image.completed:false, error: "", regions: image.regions.map((region, i) => i === index ? { ...region, ...patch, error: "" } : region) });
   const renderRegions = effectiveRegions.filter(region => region.selected);
-  const renderHint=!image?.ocrCompleted?"请先识别图片":!renderRegions.length?"没有勾选区域，将保留原图生成译图":renderRegions.some(region=>!region.translation.trim())?"勾选区域还有空译文，请先翻译图片或填写译文":"使用当前勾选区域与现有译文重新嵌字，不重新识别或翻译";
+  const renderHint=!image?.selected?"请先勾选当前图片":gameImageRedrawSelected(image)?"当前图片已加入 AI 风格重绘队列":
+    !image.ocrCompleted?"请先识别图片":!renderRegions.length?"没有勾选区域，将保留原图生成译图":
+    renderRegions.some(region=>!region.translation.trim())?"勾选区域还有空译文，请先翻译图片或填写译文":"使用当前勾选区域与现有译文重新嵌字，不重新识别或翻译";
+  const redrawOffersLayoutFallback = !!failureMessage && effectiveRegions.some(region => region.selected && isImageRenderIssue(region.error));
   const focusedDetail = returnToGallery && !gallery;
   const viewerImage = viewer && images.find(item => item.id === viewer.id);
   const groupedViewerOrder = viewer && !viewer.order && !focusedDetail
@@ -891,9 +913,8 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
               {added.size > 0 && <span className="is-added" aria-label={`移入或新增 ${added.size} 张`}>+{added.size}</span>}
               {removed > 0 && <span className="is-removed" aria-label={`移出 ${removed} 张`}>−{removed}</span>}
             </span>}
-            <input className="unity-image-group-check" type="checkbox" aria-label={`${checked === eligible && eligible > 0 ? "取消全选" : "全选"}：${label}`}
-              disabled={disabled || !!archiveBusy || !eligible} checked={eligible > 0 && checked === eligible} ref={node => { if (node) node.indeterminate = checked > 0 && checked < eligible; }}
-              onClick={event => event.stopPropagation()} onChange={event => selectImages(items, event.target.checked)} />
+            <ImageGroupCheckbox label={label} eligible={eligible} checked={checked} disabled={disabled || !!archiveBusy}
+              onChange={checked => selectImages(items, checked)} />
           </summary>
           {!collapsed[group] && <div className="game-image-list-children">
             {visible.map(item => {
@@ -916,7 +937,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
           </div>}
         </details>;
       })}<RenderedImageGroup key={project.folder+":rendered"} images={filtered} selectedId={image?.id}
-        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={filtered} runningId={redrawingId} selectedId={image?.id}
+        disabled={disabled || !!archiveBusy} onQueueRedraw={queueRedraw} onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={filtered} runningId={redrawingId} selectedId={image?.id}
         onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /></>}>
       {!focusedDetail && !filtered.length && <div className="unity-offline-empty">没有符合筛选条件的图片。</div>}
       {image && <div className="unity-image-detail" tabIndex={0} data-game-image-preview-pane="" onPointerDown={focusGameImagePreview} aria-label="当前图片详情" onKeyDown={event => { if (event.key === "Escape") setRegionMenu(null); }} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setRegionMenu({...getFixedMenuPoint(event.clientX, event.clientY, 190, 90)});}}>
@@ -931,23 +952,28 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
             <option value="no-text">未检测到文字</option>
             <option value="not-needed">无需翻译</option>
           </select>}
-          <GameStyleRedrawButton key={image.id} disabled={disabled || dirty || !!archiveBusy || !image.sourceFile || !renderRegions.length}
+          <GameStyleRedrawButton key={image.id} disabled={disabled || dirty || !!archiveBusy || !image.selected || !image.sourceFile || !renderRegions.length}
             input={{ name: image.name, regions: renderRegions.map(r => ({
               box: [Math.round(r.x0), Math.round(r.y0), Math.round(r.x1), Math.round(r.y1)], translation: r.translation,
             })), load: () => reader ? reader(image, false, false, new AbortController().signal) : readUnitySourceImage(project, image),
             apply: (file, modelCandidate) => onImport(image, file, modelCandidate), failure: reason => onRedrawFailure(image, reason) }} />
-          <select aria-label="当前图片识别模型" data-tooltip="选择重新识别当前图片时使用的本地模型，不影响其他图片" value={detailMode} disabled={disabled||!!archiveBusy} onChange={event => setDetailMode(event.target.value as OcrMode)}>{GAME_OCR_MODE_OPTIONS.map(mode => <option key={mode.id} value={mode.id}>{mode.title}</option>)}</select><button className="unity-btn unity-image-text-action" aria-label={reuseRecognition ? "识字与定位" : "重新识别"} data-tooltip={reuseRecognition && image.ocrCompleted ? "已有识字结果" : "使用所选模型识别当前图片"} disabled={testing || disabled || !!archiveBusy || !onRecognize || !image.sourceFile || reuseRecognition && image.ocrCompleted} title={testTitle} onClick={() => onRecognize?.(image, detailMode)}>识别</button><button className="unity-btn unity-image-text-action" aria-label="翻译当前图片" data-tooltip="仅翻译当前图片的勾选区域，覆盖这些区域的已有译文；未勾选区域保留" disabled={testing||disabled||!onTranslate||!image.ocrCompleted||!renderRegions.length} title={testTitle} onClick={()=>onTranslate?.(image)}>翻译</button><button className="unity-btn unity-image-text-action" aria-label="重新生成译图" disabled={testing || disabled || !!archiveBusy || !image.sourceFile || !image.ocrCompleted} title={testTitle} data-tooltip={testTitle || renderHint} onClick={() => onRender(image)}>重绘</button><button className="unity-btn unity-image-text-action" aria-label="替换译图" disabled={disabled || !!archiveBusy || !image.sourceFile} data-tooltip="选择同尺寸静态图片替换当前译图，导入时转为 PNG；也可直接拖入详情" onClick={() => onImport(image)}>替换</button>{focusedDetail&&<button className="unity-btn unity-image-discard" disabled={disabled||!!archiveBusy||!dirty||saving} onClick={()=>void discardCurrent()}>取消修改</button>}{focusedDetail && <button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片与译文编辑内容" aria-label="保存图片与译文编辑内容" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存图片与译文修改"}</button>}{focusedDetail && saveNotice === "保存失败" && <span role="status">{saveNotice}</span>}</div></div>
+          <select aria-label="当前图片识别模型" data-tooltip="选择重新识别当前图片时使用的本地模型，不影响其他图片" value={detailMode} disabled={disabled||!!archiveBusy} onChange={event => setDetailMode(event.target.value as OcrMode)}>{GAME_OCR_MODE_OPTIONS.map(mode => <option key={mode.id} value={mode.id}>{mode.title}</option>)}</select><button className="unity-btn unity-image-text-action" aria-label={reuseRecognition ? "识字与定位" : "重新识别"} data-tooltip={reuseRecognition && image.ocrCompleted ? "已有识字结果" : "使用所选模型识别当前图片"} disabled={testing || disabled || !!archiveBusy || !image.selected || !onRecognize || !image.sourceFile || reuseRecognition && image.ocrCompleted} title={testTitle} onClick={() => onRecognize?.(image, detailMode)}>识别</button><button className="unity-btn unity-image-text-action" aria-label="翻译当前图片" data-tooltip="仅翻译当前图片的勾选区域，覆盖这些区域的已有译文；未勾选区域保留" disabled={testing||disabled||!image.selected||!onTranslate||!image.ocrCompleted||!renderRegions.length} title={testTitle} onClick={()=>onTranslate?.(image)}>翻译</button><button className="unity-btn unity-image-text-action" aria-label="重新生成译图" disabled={testing || disabled || !!archiveBusy || !image.selected || gameImageRedrawSelected(image) || !image.sourceFile || !image.ocrCompleted} title={testTitle} data-tooltip={testTitle || renderHint} onClick={() => onRender(image)}>重绘</button><button className="unity-btn unity-image-text-action" aria-label="替换译图" disabled={disabled || !!archiveBusy || !image.sourceFile} data-tooltip="选择同尺寸静态图片替换当前译图，导入时转为 PNG；也可直接拖入详情" onClick={() => onImport(image)}>替换</button>{focusedDetail&&<button className="unity-btn unity-image-discard" disabled={disabled||!!archiveBusy||!dirty||saving} onClick={()=>void discardCurrent()}>取消修改</button>}{focusedDetail && <button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片与译文编辑内容" aria-label="保存图片与译文编辑内容" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存图片与译文修改"}</button>}{focusedDetail && saveNotice === "保存失败" && <span role="status">{saveNotice}</span>}</div></div>
         {image.ocrCompleted && canSelectUnityImage(image) && unityImageResultGroup(image) === "text" && <button className="unity-btn"
           data-tooltip="调整这张图是否参加批量操作和译图写回，保留已有识别、译文和译图"
           disabled={disabled || !!archiveBusy} onClick={() => onChange({ ...image, selected: !image.selected, selectionManual: true })}>
           {image.selected ? "排除这张译图" : "写入这张译图"}
         </button>}
+        {canQueueImageRedraw(image) && !image.renderedFile && !redrawOffersLayoutFallback && <label className="unity-image-redraw-check">
+          <input type="checkbox" checked={gameImageRedrawSelected(image)} disabled={disabled || !!archiveBusy || testing}
+            onChange={event => queueRedraw([image], event.target.checked)} />
+          加入 AI 风格重绘队列
+        </label>}
         {confirmationNotice?.(image)}
         {failureMessage && <details key={image.id} className="unity-image-failure-details" open>
           <summary className="unity-image-failure-summary"><strong>失败原因</strong><small>{batchFailureSummary(failureMessage)}</small></summary>
           <div className="unity-image-failure-body">
             <BatchFailureContent message={failureMessage} />
-            {canQueueImageRedraw(image) && effectiveRegions.some(region => region.selected && isImageRenderIssue(region.error)) &&
+            {canQueueImageRedraw(image) && redrawOffersLayoutFallback &&
               <button type="button" className="game-failure-action" disabled={disabled || !!archiveBusy || testing}
                 onClick={() => queueRedraw([image], !gameImageRedrawSelected(image))}>
                 {gameImageRedrawSelected(image) ? "移出重绘队列" : "改用 AI 风格重绘"}
@@ -1021,7 +1047,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                             disabled={disabled || !!archiveBusy} onChange={event => edit(index, { [key]: Number(event.target.value) })} />
                         </label>)}
                       </div>
-                      {onTranslate && <button type="button" className="unity-btn" disabled={testing || disabled || !!archiveBusy || !checked || !region.text.trim()}
+                      {onTranslate && <button type="button" className="unity-btn" disabled={testing || disabled || !!archiveBusy || !image.selected || !checked || !region.text.trim()}
                         onClick={() => onTranslate(image,index)}>{filtered ? "确认原文并仅翻译此区域" : "仅翻译此区域"}</button>}
                       {needsReview && <p className="unity-image-region-notes">
                         {[reviewMessage, filtered && "语言筛除，待核对原图", region.reviewReason && `待复核：${region.reviewReason}`, region.confidence !== null && region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}

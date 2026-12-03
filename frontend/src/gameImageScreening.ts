@@ -140,8 +140,8 @@ export function gameImageTranslationReadiness(recognitionReady: boolean, initial
 }
 
 export const imageManuallyExcluded = (image: UnityImage) => image.selectionManual === true && !image.selected;
-export const needsGameImageScreening = (image: UnityImage) => !!image.sourceFile && !image.completed &&
-  (!image.screening || image.screening.state === "failed" && !imageManuallyExcluded(image));
+export const needsGameImageScreening = (image: UnityImage) => !!image.sourceFile && !image.completed && !imageManuallyExcluded(image) &&
+  (!image.screening || image.screening.state === "failed");
 const selectedScreeningState = (state: ImageScreening["state"] | undefined) => state === "candidate" || state === "review";
 const inactiveScreeningState = (state: ImageScreening["state"]) => state === "no-text" || state === "not-needed";
 
@@ -240,7 +240,7 @@ export async function screenGameImages(project:UnityProject,signal:AbortSignal,o
   recognize:(image:Blob,stage:(value:string)=>void,worker?:number)=>Promise<Recognition>;
   persist:(images:UnityImage[])=>Promise<void>;
 },progress:(value:{completed:number;total:number;detail:string;etaMs?:number})=>void) {
-  const images=(project.images||[]).filter(image=>image.sourceFile&&!image.completed),strategy=options.strategy||"full";
+  const images=(project.images||[]).filter(image=>image.sourceFile&&!image.completed&&!imageManuallyExcluded(image)),strategy=options.strategy||"full";
   const pending:UnityImage[]=[];let completed=0,writeQueue=Promise.resolve(),next=0,deepDone=0,lastWrite=performance.now();
   const counts={candidate:0,"no-text":0,review:0,"not-needed":0,failed:0},work:UnityImage[]=[];
   const flush=()=>{if(pending.length){const rows=pending.splice(0);lastWrite=performance.now();writeQueue=writeQueue.then(()=>services.persist(rows));}return writeQueue;};
@@ -257,7 +257,6 @@ export async function screenGameImages(project:UnityProject,signal:AbortSignal,o
       if (pending.length >= 128) await flush();
       continue;
     }
-    if (old?.state === "failed" && imageManuallyExcluded(image)) { counts["not-needed"]++; completed++; continue; }
     if (old?.manualGroup && old.sourceHash === image.sourceHash) { counts[old.state]++; completed++; continue; }
     if (old?.version === 1 && old.rules === IMAGE_TEXT_RULE_VERSION && old.sourceHash === image.sourceHash &&
         old.source === options.source && old.target === options.target && old.state !== "failed" &&
