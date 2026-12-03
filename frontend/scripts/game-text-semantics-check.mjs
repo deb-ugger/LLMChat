@@ -57,7 +57,7 @@ assert.equal(await display.translateGameDisplayText(String.raw`\F[ｷﾞﾙﾄ�
   return input.replace("はガードした。", "进行了防御。");
 }, "zh-CN", "ja"), String.raw`\F[ｷﾞﾙﾄﾞ]\P[1]进行了防御。`);
 await assert.rejects(display.translateGameDisplayText("魔力が★%1☆☆", async input => {
-    assert.match(input, /LLMCHAT_FORMAT_0|%1/, "dynamic parameters stay in the model's semantic input");
+  assert.match(input, /LLMCHAT_FORMAT_0|%1|〔游戏参数1〕/u, "dynamic parameters stay in the model's semantic input");
   return "魔力增加";
 }, "zh-CN", "ja"), /标记|控制符/);
 await assert.rejects(display.translateGameDisplayText(String.raw`理性蒸発★\tx[c_gray]☆☆`, async () => "[理性蒸发]",

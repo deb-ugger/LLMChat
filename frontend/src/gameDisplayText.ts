@@ -407,7 +407,10 @@ export async function translateGameDisplayText(source: string, translate: (text:
       if (translated === undefined) {
         const literalTerms = retryLiterals(input);
         const engineInput = input.replace(markerPattern, marker => literalControl(marker) ?? literalTerms.get(marker) ?? marker);
-        const instruction = "只返回译文。原样保留给定的游戏参数、格式标记及固定译名，保留原有括号、引号和换行，不新增姓名框或括号。" +
+        const protection = input.match(markerPattern)
+          ? "原样保留给定的游戏参数、格式标记及固定译名。"
+          : "本段没有受保护的游戏参数或格式标记，译文中不得添加 LLMCHAT_FORMAT、游戏参数或占位符。";
+        const instruction = "只返回译文。" + protection + "保留原有括号、引号和换行，不新增姓名框或括号。" +
           (target.startsWith("zh") && retryReason.includes("日文") ? "将其余可译的日文正文和姓名转为中文，不保留日文假名。" : "");
         translated = restoreProtectedFormatting(input, await translateVisible(engineInput, referenceText.trim() !== input ? referenceText : undefined, retryReason, instruction)).trim();
       }
@@ -425,8 +428,30 @@ export async function translateGameDisplayText(source: string, translate: (text:
             if (!problemWith(restoreMarkers(prefix + candidate + suffix))) translated = candidate;
           }
         }
+        if (!markersMatch(input, translated) && target.startsWith("zh")) {
+          const aliases = new Map<string, string>();
+          const aliasInput = input.replace(markerPattern, marker => {
+            const control = literalControl(marker);
+            if (!control || !/^(?:%\d+|\\[PNV]\[\d+\])$/i.test(control)) return marker;
+            const kind = /^\\P/i.test(control) ? "队伍成员" : /^\\N/i.test(control) ? "角色姓名" : "游戏参数";
+            const alias = `〔${kind}${aliases.size + 1}〕`;
+            if (source.includes(alias)) return marker;
+            aliases.set(alias, marker);
+            return alias;
+          });
+          if (aliases.size) {
+            let repaired = await translateVisible(aliasInput, referenceText, retryReason,
+              "把〔队伍成员1〕、〔角色姓名1〕等标记当作正文中的人物或参数。输入中实际出现的每个〔…〕标记原样保留一次，不新增标记或姓名框。只返回译文。");
+            if ([...aliases.keys()].every(alias => repaired.split(alias).length === 2)) {
+              for (const [alias, marker] of aliases) repaired = repaired.replace(alias, marker);
+              repaired = restoreProtectedFormatting(input, repaired).trim();
+              if (markersMatch(input, repaired)) translated = repaired;
+            }
+          }
+        }
         if (!markersMatch(input, translated))
-          throw new Error("正文重译未保留原文参数或控制符，此条译文未保存，请核对后重试");
+          throw new Error(input.match(markerPattern) ? "正文重译未保留原文参数或控制符，此条译文未保存，请核对后重试"
+            : "正文重译添加了原文没有的格式标记或占位符，此条译文未保存，请核对后重试");
       }
       if (!translated) throw new Error("正文重译未返回有效内容，请检查模型与提示词；此条译文未保存");
       const bracketProblem = gameBracketProblem(input, translated);

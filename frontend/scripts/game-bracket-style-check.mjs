@@ -212,3 +212,25 @@ assert.equal(await display.translateGameDisplayText("扉が開いた。", async 
 }, "zh-CN", "ja"), "门开了。");
 assert.equal(residueCalls, 2);
 console.log("PASS literal glossary recovery, preserved dialogue layout and explicit added-bracket repair instruction");
+
+let inventedCalls = 0;
+assert.equal(await display.translateGameDisplayText("扉を閉じた。", async (_input, _context, _reason, instruction) => {
+  if (++inventedCalls === 1) return "{LLMCHAT_FORMAT_29}关上了门。";
+  assert.match(instruction, /没有受保护.*不得添加/u);
+  return "关上了门。";
+}, "zh-CN", "ja"), "关上了门。");
+assert.equal(inventedCalls, 2);
+await assert.rejects(display.translateGameDisplayText("扉を閉じた。", async () => "{LLMCHAT_FORMAT_29}关上了门。", "zh-CN", "ja"), /添加了原文没有的格式标记/);
+
+const parameters = String.raw`ネコが\P[1]から\P[2]へ走った。`;
+let aliasCalls = 0;
+const recovered = await display.translateGameDisplayText(parameters, async (input, _context, _reason, instruction) => {
+  if (++aliasCalls < 3) return "小猫跑过去了。";
+  assert.match(input, /〔队伍成员1〕.*〔队伍成员2〕/u);
+  assert.match(instruction, /原样保留一次/u);
+  return "小猫从〔队伍成员1〕跑向〔队伍成员2〕。";
+}, "zh-CN", "ja");
+assert.equal(recovered, String.raw`小猫从\P[1]跑向\P[2]。`);
+assert.equal(project.gameTextProblem(parameters, recovered), "");
+await assert.rejects(display.translateGameDisplayText(parameters, async () => "小猫从〔队伍成员2〕跑向〔队伍成员1〕。", "zh-CN", "ja"), /未保留原文参数/u);
+console.log("PASS hallucinated marker correction and reversible aliases with exact parameter count and order");
