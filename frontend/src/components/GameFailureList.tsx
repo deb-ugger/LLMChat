@@ -44,10 +44,6 @@ export function GameFailureTable({ title, itemLabel, columns, rows }: {
   title: string; itemLabel: string; columns: readonly string[]; rows: readonly GameFailureRow[];
 }) {
   return <table className="game-failure-table" aria-label={title} role="table">
-    <colgroup><col className="game-failure-item-col" />
-      {columns.map(column => <col key={column} />)}
-      <col className="game-failure-action-col" />
-    </colgroup>
     <thead role="rowgroup"><tr role="row">
       <th scope="col" role="columnheader">{itemLabel}</th>
       {columns.map(column => <th key={column} scope="col" role="columnheader">{column}</th>)}
