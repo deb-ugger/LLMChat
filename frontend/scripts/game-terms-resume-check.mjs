@@ -156,6 +156,16 @@ assert.equal(retried.terms.get("Cストリング"), "C字裤");
 assert.equal(retried.issues.size, 0);
 for (const { source } of labels.slice(0, 3))
   assert.equal(await translateGameDisplayText(source, async () => assert.fail("stat label should remain literal"), "zh-CN", "auto", new Map(), false), source);
+const breeze = { id: "state-breeze", source: "そよ風", translation: "微風", translationTarget: "zh-CN", error: "", selected: true, rpgTextKind: "skill" };
+const breezeLine = { id: "line-breeze", source: "そよ風が花粉を防いでいる！\nなんとか花粉の影響を受けずに抜けられそうだ", translation: "", error: "", selected: true };
+const reusedBreeze = await terms.prepareGameTerms([breezeLine], [breeze], "zh-CN", [], async () => assert.fail("reuse the existing term"), new AbortController().signal);
+assert.equal(reusedBreeze.terms.get("そよ風"), "微风");
+let breezeCalls = 0;
+assert.equal(await translateGameDisplayText(breezeLine.source, async () => {
+  breezeCalls++;
+  return "微風正在阻擋花粉！\n看樣子可以避開花粉的影響。";
+}, "zh-CN", "ja", reusedBreeze.terms, false), "微风正在阻挡花粉！\n看样子可以避开花粉的影响。");
+assert.equal(breezeCalls, 1, "a glyph variant in a reused term cannot trigger a false control-character retry");
 assert.equal(await translateGameDisplayText("MP", async () => assert.fail(), "zh-CN", "auto", new Map([["MP", "魔力值"]])), "魔力值", "a confirmed glossary entry wins");
 
 const failure = "模型返回的译名无效、括号引用不匹配或未完整译为目标语言";

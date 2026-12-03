@@ -18,4 +18,5 @@
 .game-text-scene-editor label { display: block; margin: 10px 0; }
 .game-text-scene-editor textarea, .game-text-scene-editor select { width: 100%; }
 .game-text-scene-editor pre, .game-scene-context p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; font: inherit; }
+.game-text-scene-editor .game-text-error-mark { background: var(--danger-soft); color: var(--danger); border-bottom: 1px solid var(--danger); }
 .game-scene-context { border-inline-start: 3px solid var(--line); padding-left: 10px; opacity: .8; }

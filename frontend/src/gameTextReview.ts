@@ -3,6 +3,7 @@ import { currentGameSemanticReview, gameTextManuallyConfirmed, gameTextSemanticI
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
+import { gameChineseConverter } from "./gameDisplayText";
 
 export type GameTextReviewItem = { id: number; entry: GameSemanticEntry; issues: GameSemanticIssue[]; candidates?: readonly string[] };
 type Reference = { source: string; translation: string };
@@ -67,6 +68,9 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     if (entry.error && options.includeFailures && reviewableFailure.test(entry.error)) issues.unshift({ code: "invalid", detail: entry.error });
     return issues.length && (entry.translation.trim() || entry.error && options.includeFailures) ? [{ entry, issues }] : [];
   });
+  if (!pending.length) return { total: 0, changed: 0, unresolved: 0 };
+  const convert = await gameChineseConverter(target);
+  const exactTerms = terms.filter(term => term.target === target).map(term => term.dst);
   let changed = 0, unresolved = 0, completed = 0, consecutiveTimeouts = 0, nextOriginalFirst = true;
   const status = () => "已校验通过 " + (completed - unresolved) + " 条，已保存 " + completed + "/" + pending.length + " 条，待确认 " + unresolved + " 条";
   const constraintProblem = (entry: GameSemanticEntry, translation: string) => !translation.trim() ? "译文为空" :
@@ -179,7 +183,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
               if (originalProblem) throw new Error("原译未通过校验：" + originalProblem);
               record(item, "checked", "保留原译：" + reply.reason);
             } else if (reply.verdict === "revise" && typeof reply.translation === "string" && reply.translation.trim()) {
-              let candidate = restoreGameBracketStyle(entry.source, reply.translation.trim());
+              let candidate = restoreGameBracketStyle(entry.source, convert(reply.translation.trim(), exactTerms));
               const problem = constraintProblem(entry, candidate);
               if (problem) throw new RejectedTranslationError("候选未通过校验：" + problem, candidate);
               if (options.format) {

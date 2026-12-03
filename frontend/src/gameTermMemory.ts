@@ -1,6 +1,6 @@
 import type { UnityEntry } from "./unityOffline";
 type TermEntry = UnityEntry & { rpgTerm?: boolean };
-import { gameTextNeedsNoTranslation, gameSpeakerNames, gameControlSignature, withoutGameSpeakerNames, gameFormatTokens, hasGameJapaneseText } from "./gameDisplayText";
+import { gameTextNeedsNoTranslation, gameSpeakerNames, gameControlSignature, withoutGameSpeakerNames, gameChineseConverter, gameFormatTokens, hasGameJapaneseText } from "./gameDisplayText";
 import { unityTranslationProblem } from "./unityTokens";
 import { GAME_RESOURCE_LABELS, isGameDialogue } from "./gameTranslationContext";
 import { gameBracketProblem } from "./gameTextStructure";
@@ -106,6 +106,7 @@ export async function prepareGameTerms(selected: TermEntry[], references: TermEn
     progress?.("术语已就绪", 0, 0);
     return { terms, issues };
   }
+  const convert = await gameChineseConverter(target);
   const memory = openTermMemory(memoryScope, target);
   progress?.(`已收集 ${requested.size} 个不同术语，正在匹配工程已有译名`, 0, requested.size);
   const votes = new Map<string, Map<string, { count: number; positions: string[] }>>();
@@ -118,8 +119,9 @@ export async function prepareGameTerms(selected: TermEntry[], references: TermEn
     const translated = term ? [entry.translation.trim()] : gameSpeakerNames(entry.translation);
     if (original.length !== translated.length) continue;
     original.forEach((name, index) => {
-      const value = translated[index];
-      if (!requested.has(name) || !validTranslation(name, value, target)) return;
+      const originalValue = translated[index];
+      if (!requested.has(name) || !validTranslation(name, originalValue, target)) return;
+      const value = convert(originalValue);
       const choices = votes.get(name) || new Map<string, { count: number; positions: string[] }>();
       const choice = choices.get(value) || { count: 0, positions: [] };
       choice.count++;
@@ -140,7 +142,7 @@ export async function prepareGameTerms(selected: TermEntry[], references: TermEn
     if (issues.has(name)) continue;
     if (!terms.has(name)) {
       const remembered = memory.get(name);
-      if (remembered) terms.set(name, remembered);
+      if (remembered) terms.set(name, convert(remembered));
     }
     const translation = terms.get(name);
     if (translation) memory.save(name, translation);
@@ -156,7 +158,7 @@ export async function prepareGameTerms(selected: TermEntry[], references: TermEn
       progress?.(`正在确定术语：${name}`, completedNames, totalNames);
       let value: string;
       try {
-        value = await translateGameTerm(name, context, target, translate, signal);
+        value = convert(await translateGameTerm(name, context, target, translate, signal));
       } catch (error) {
         signal.throwIfAborted();
         issues.set(name, `确定译名「${name}」失败：${error instanceof Error ? error.message : String(error)}`);

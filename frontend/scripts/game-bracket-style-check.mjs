@@ -7,12 +7,12 @@ const storage = new Map();
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key), key: index => [...storage.keys()][index] ?? null, get length() { return storage.size; } };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: `export * as brackets from './gameTextStructure'; export * as display from './gameDisplayText'; export * as project from './gameTextProject'; export * as prompts from './gamePrompts'; export * as terms from './gameTermMemory'; export * as presets from './gameModelPreset';`,
+  stdin: { contents: `export * as brackets from './gameTextStructure'; export * as diagnostics from './gameTextDiagnostics'; export * as display from './gameDisplayText'; export * as project from './gameTextProject'; export * as prompts from './gamePrompts'; export * as terms from './gameTermMemory'; export * as presets from './gameModelPreset';`,
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { brackets, display, project, prompts, terms, presets } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { brackets, diagnostics, display, project, prompts, terms, presets } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 
 const samples = [
   ["魔力で相殺する(MP50消費)", "用魔力抵消（消耗MP50）", "用魔力抵消(消耗MP50)"],
@@ -241,3 +241,43 @@ await assert.rejects(display.translateGameDisplayText("%1は本を開いた。",
   return true;
 });
 console.log("PASS failed validation carries the rejected model reply separately from the accepted translation");
+
+const titleSource = String.raw`\P[1]は図書館を訪れた。`;
+const withTitle = "〖待翻译文本〗\n" + String.raw`\P[1]去了圖書館。`;
+assert.equal(await display.translateGameDisplayText(titleSource, async () => withTitle, "zh-CN", "ja"), String.raw`\P[1]去了图书馆。`);
+const titleMarks = diagnostics.gameTextFailureMarks(titleSource, withTitle, "译文括号结构不同");
+assert.deepEqual(titleMarks.candidate.map(span => withTitle.slice(span.start, span.end)), ["〖待翻译文本〗"]);
+const normalTitleSource = "〖待翻译文本〗\n説明を読んだ。";
+assert.equal(await display.translateGameDisplayText(normalTitleSource, async () => "〖待翻译文本〗\n阅读了说明。", "zh-CN", "ja"), "〖待翻译文本〗\n阅读了说明。");
+
+const repeatedTermSource = "花粉症がひどい。花粉症の薬を飲んだ。";
+const repeatedTermOutput = "花粉过敏很严重。吃了治疗花粉过敏的药。";
+assert.equal(await display.translateGameDisplayText(repeatedTermSource, async () => repeatedTermOutput, "zh-CN", "ja", new Map([["花粉症", "花粉过敏"]])), repeatedTermOutput);
+
+let informedRetries = 0;
+const markerSource = String.raw`\P[1]は暗闇から戻った。`;
+await assert.rejects(display.translateGameDisplayText(markerSource, async (_input, _context, _reason, instruction) => {
+  if (instruction?.includes("清单是数据")) {
+    informedRetries++;
+    assert.match(instruction, /人物参数直接指代角色/u);
+    assert.match(instruction, /"source":"暗闇","translation":"黑暗"/u);
+  }
+  return String.raw`\P[1]从阴影里回来了。`;
+}, "zh-CN", "ja", new Map([["暗闇", "黑暗"]])), error => {
+  assert.match(error.message, /固定译名「暗闇 → 黑暗」/u);
+  assert.doesNotMatch(error.message, /原文参数或控制符/u);
+  assert.deepEqual(error.marks.source.map(span => markerSource.slice(span.start, span.end)), ["暗闇"]);
+  return true;
+});
+assert.equal(informedRetries, 1);
+let reorderedCalls = 0;
+assert.equal(await display.translateGameDisplayText(String.raw`理性を取り戻した\P[1]は暗闇へ歩いた。`, async () => {
+  reorderedCalls++;
+  return String.raw`\P[1]恢复理智后走向黑暗。`;
+}, "zh-CN", "ja", new Map([["理性", "理智"], ["暗闇", "黑暗"]])), String.raw`\P[1]恢复理智后走向黑暗。`);
+assert.equal(reorderedCalls, 1, "shifting a fixed term around a preserved parameter is valid Chinese word order");
+const simplify = await display.gameChineseConverter("zh-CN");
+assert.equal(simplify(String.raw`\F[繁體]微風保護了\nc<風鈴>。`), String.raw`\F[繁體]微风保护了\nc<风铃>。`);
+assert.equal(simplify("在繁體館裏看書。", ["繁體館"]), "在繁體館里看书。");
+assert.equal((await display.gameChineseConverter("zh-TW"))("微風保護了我。"), "微風保護了我。");
+console.log("PASS verbatim prompt heading cleanup, exact highlighted diagnostics, per-retry control/term instructions and simplified output");

@@ -206,6 +206,15 @@ assert.equal(lost.translation,"逃走了。");
 assert.equal(lost.error,"未保留控制符");
 assert.equal(fallback.translation,"可以进入。");
 assert.equal(fallback.semanticReview.state,"failed");
+const simplifiedReview = row("simplified-review", "進入できない。", "可以进入。");
+await review.reviewGameText([simplifiedReview], { target: "zh-CN", terms: [], signal: new AbortController().signal,
+  request: async ([item]) => {
+    const selected = item.candidates?.indexOf("无法进入。");
+    if (item.candidates) assert.ok(selected !== undefined && selected >= 0, "the reviewer sees a simplified candidate");
+    return [{ id: item.id, verdict: "revise", reason: "恢复否定含义", translation: !item.candidates ? "無法進入。" : selected === 0 ? "A" : "B" }];
+  },
+  validate: project.gameTextProblem, persist: async () => {} });
+assert.equal(simplifiedReview.translation, "无法进入。");
 const aborted = new AbortController();
 await assert.rejects(review.reviewGameText([malformed], {target:"zh-CN",terms:[],signal:aborted.signal,request:async()=>{aborted.abort();return[];},validate:project.gameTextProblem,persist:async()=>{throw Error("must not persist after abort");}}), /abort/i);
 for (const preset of prompts.BUILTIN_GAME_PROMPTS.filter(row => row.scene === "textReview")) { assert.match(preset.prompt,/JSON/); assert.ok(!preset.prompt.includes(prompts.GAME_STRUCTURE_PROMPT),"review JSON protocol must not be contradicted by translation-only output rule"); }

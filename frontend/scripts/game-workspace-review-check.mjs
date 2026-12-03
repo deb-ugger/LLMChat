@@ -125,7 +125,7 @@ const candidateSession = { signal: new AbortController().signal, targetLanguage:
 await session.translateUnitySession([rejectedEntry], new Map(), { ...candidateSession, translate: text =>
   display.translateGameDisplayText(text, async () => "他打开了书。", "zh-CN", "ja") });
 assert.equal(lastSavedRejected[0].translation, "");
-assert.deepEqual(lastSavedRejected[0].rejectedTranslation, { text: "他打开了书。", target: "zh-CN" });
+assert.deepEqual(lastSavedRejected[0].rejectedTranslation, { text: "他打开了书。", target: "zh-CN", marks: { source: [{ start: 0, end: 2 }] } });
 assert.deepEqual(project.gameTextDictionary(lastSavedRejected, false, "zh-CN"), {});
 assert.equal(project.gameTextDictionary(lastSavedRejected, true, "zh-CN")[rejectedEntry.source], "");
 await session.translateUnitySession([rejectedEntry], new Map(), { ...candidateSession, translate: async () => "%1打开了书。" });

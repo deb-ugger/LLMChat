@@ -217,7 +217,8 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
       const candidate = error instanceof RejectedTranslationError && error.candidate.trim() ? error.candidate : received;
       for (const item of group) {
         item.error = message;
-        if (session.retainRejectedTranslation && candidate?.trim()) item.rejectedTranslation = { text: candidate, target: session.targetLanguage };
+        if (session.retainRejectedTranslation && candidate?.trim()) item.rejectedTranslation = { text: candidate, target: session.targetLanguage,
+          ...(error instanceof RejectedTranslationError && error.marks ? { marks: error.marks } : {}) };
       }
       failures++; failedEntries += group.length; failed = true;
     } finally {

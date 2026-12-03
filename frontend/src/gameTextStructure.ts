@@ -1,3 +1,5 @@
+import type { TranslationMarks } from "./translationCandidate";
+
 export const gameBracketPairs = new Map(["()", "[]", "{}", "（）", "［］", "｛｝", "【】", "〔〕", "〈〉", "《》", "「」", "『』", "〖〗", "〘〙", "〚〛", "“”", "‘’"].map(pair => [pair[0], pair[1]]));
 export const gameBracketEnds = new Set(gameBracketPairs.values());
 
@@ -8,7 +10,7 @@ const structureOf = (marks: BracketMark[]) => marks.map(mark => quoteSymbols.has
   ? mark.opening ? "“" : "”" : bracketWidth.get(mark.symbol) || mark.symbol).join("");
 
 function readBrackets(text: string, compatibleStyles = false, sourceMarks?: BracketMark[]) {
-  const stack: { close: string; open: string; position: number }[] = [];
+  const stack: { close: string; open: string; position: number; index: number }[] = [];
   const marks: BracketMark[] = [];
   let position = 0, index = 0;
   for (const char of text) {
@@ -29,27 +31,27 @@ function readBrackets(text: string, compatibleStyles = false, sourceMarks?: Brac
       if (char === '"' && !closesQuote && /[0-9]/.test(previous) && (!next || /[\s.,;:!?]/.test(next))) continue;
       if (char === '"' || char === "'") {
         marks.push({ symbol: char, index: at, opening: !closesQuote });
-        if (closesQuote) stack.pop(); else stack.push({ close: char, open: char, position });
+        if (closesQuote) stack.pop(); else stack.push({ close: char, open: char, position, index: at });
         continue;
       }
     }
     const close = gameBracketPairs.get(char);
     if (close) {
       marks.push({ symbol: char, index: at, opening: true });
-      stack.push({ close, open: char, position });
+      stack.push({ close, open: char, position, index: at });
     }
     else if (gameBracketEnds.has(char)) {
       const expected = stack.pop();
-      if (!expected) return { marks, issue: `第 ${position} 字多出右括号「${char}」` };
+      if (!expected) return { marks, issueIndex: at, issue: `第 ${position} 字多出右括号「${char}」` };
       const sameStyleFamily = quoteSymbols.has(expected.close) && quoteSymbols.has(char) ||
         (bracketWidth.get(expected.close) || expected.close) === (bracketWidth.get(char) || char);
       if (expected.close !== char && !(compatibleStyles && sameStyleFamily))
-        return { marks, issue: `第 ${position} 字括号错配，应为「${expected.close}」，实际为「${char}」` };
+        return { marks, issueIndex: at, issue: `第 ${position} 字括号错配，应为「${expected.close}」，实际为「${char}」` };
       marks.push({ symbol: char, index: at, opening: false });
     }
   }
   const unclosed = stack.at(-1);
-  return { marks, issue: unclosed ? `第 ${unclosed.position} 字「${unclosed.open}」缺少配对的「${unclosed.close}」` : "" };
+  return { marks, issueIndex: unclosed?.index, issue: unclosed ? `第 ${unclosed.position} 字「${unclosed.open}」缺少配对的「${unclosed.close}」` : "" };
 }
 
 function readTranslatedBrackets(translation: string, sourceMarks: BracketMark[]) {
@@ -72,6 +74,22 @@ export function gameBracketProblem(source: string, translation: string) {
   if (structureOf(original.marks) === structureOf(translated.marks)) return "";
   const expected = original.marks.map(mark => mark.symbol).join(""), actual = translated.marks.map(mark => mark.symbol).join("");
   return `译文括号或引用类型、数量或嵌套与原文不一致：应为「${expected || "无"}」，当前为「${actual || "无"}」`;
+}
+
+export function gameBracketDifferenceSpans(source: string, translation: string): TranslationMarks {
+  const original = readBrackets(source);
+  if (original.issue) return {};
+  const translated = readTranslatedBrackets(translation, original.marks);
+  if (translated.issueIndex !== undefined) return { candidate: [{ start: translated.issueIndex, end: translated.issueIndex + 1 }] };
+  const expected = structureOf(original.marks), actual = structureOf(translated.marks);
+  if (expected === actual) return {};
+  let start = 0, sourceEnd = expected.length, candidateEnd = actual.length;
+  while (start < sourceEnd && start < candidateEnd && expected[start] === actual[start]) start++;
+  while (sourceEnd > start && candidateEnd > start && expected[sourceEnd - 1] === actual[candidateEnd - 1]) {
+    sourceEnd--; candidateEnd--;
+  }
+  const span = ({ index, symbol }: BracketMark) => ({ start: index, end: index + symbol.length });
+  return { source: original.marks.slice(start, sourceEnd).map(span), candidate: translated.marks.slice(start, candidateEnd).map(span) };
 }
 
 /** Restore source glyphs only when pairing, nesting and bracket families agree. */

@@ -1,9 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { GameDialog } from "./GameActionConfirm";
 import { currentGameSemanticReview, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
 import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, type GameSceneTranslation } from "../gameTextScenes";
 import { createGameTextValidator, gameTextImportPartial, type GameTextEntry, type GameTextProject } from "../gameTextProject";
+import { gameLegacyTermVariantMarks, gameTextFailureMarks } from "../gameTextDiagnostics";
+import { gameTranslationHeading, type TranslationMarks, type TranslationSpan } from "../translationCandidate";
 import "./GameTextEntryEditor.css";
+
+function highlighted(text: string, spans: readonly TranslationSpan[] = []): ReactNode {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const { start, end } of [...spans].sort((a, b) => a.start - b.start || b.end - a.end)) {
+    if (start < cursor || end <= start || end > text.length) continue;
+    parts.push(text.slice(cursor, start), <mark key={start} className="game-text-error-mark">{text.slice(start, end)}</mark>);
+    cursor = end;
+  }
+  return <>{parts}{text.slice(cursor)}</>;
+}
 
 export function GameTextEntryEditor({ project, entry, target, disabled, onChange, onSceneChange }: {
   project: GameTextProject; entry: GameTextEntry; target: string; disabled: boolean;
@@ -12,12 +25,12 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
 }) {
   const [opened, setOpened] = useState(false), [position, setPosition] = useState(0);
   const [correction, setCorrection] = useState<string>();
+  const [legacyTerms, setLegacyTerms] = useState<{ candidate: string; marks: TranslationMarks }>();
   const locations = gameEntrySceneLocations(project, entry), scenes = gameEntrySceneTranslations(project, entry, target);
   const failed = !!entry.error;
   const issues = !failed && entry.translation.trim() ? outstandingGameSemanticIssues(entry, target, project.glossary) : [];
   const review = !failed && entry.translation.trim() ? currentGameSemanticReview(entry, target) : undefined;
   const partial = gameTextImportPartial(entry);
-  if (!opened && locations.length <= 1 && !failed && !entry.rejectedTranslation && !issues.length && !review && !partial) return null;
   const openEditor = () => {
     const failedScenes = new Set(scenes.filter(value => value.error).map(gameSceneKey));
     setPosition(Math.max(0, locations.findIndex(({ location }) => failedScenes.has(gameSceneKey(location)))));
@@ -35,6 +48,22 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const text = correction ?? shown.translation;
   const validation = opened && text.trim() ? createGameTextValidator(!!project.messageCore, target)(entry.source, text) : "";
   const error = editingRejected ? validation : shown.error || validation;
+  const heading = opened && !editingRejected && candidate ? gameTranslationHeading(entry.source, candidate) : "";
+  const oldMarks = opened && candidate && !storedCandidate?.marks ? gameTextFailureMarks(entry.source, candidate, error) : {};
+  const unresolvedMarker = !storedCandidate?.marks && /未保留原文参数或控制符/u.test(error) && !oldMarks.source?.length && !oldMarks.candidate?.length;
+  useEffect(() => {
+    if (!opened || editingRejected || !candidate || !unresolvedMarker) return;
+    let active = true;
+    void gameLegacyTermVariantMarks(entry.source, candidate, target, project.entries).then(marks => {
+      if (active) setLegacyTerms({ candidate, marks });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [opened, editingRejected, candidate, unresolvedMarker, entry.source, target, project.entries]);
+  const legacy = unresolvedMarker && target === "zh-CN" && candidate && legacyTerms?.candidate === candidate && legacyTerms.marks.source?.length ? legacyTerms.marks : undefined;
+  const marks = editingRejected ? {} : storedCandidate?.marks ?? legacy ?? oldMarks;
+  const errorDescription = heading ? `译文多出了首行标题「${heading.trim()}」`
+    : legacy && unresolvedMarker ? "候选译文与已用术语存在简繁字形差异"
+      : unresolvedMarker && candidate ? "旧记录报告保护标记不一致，当前候选里未发现原文参数缺失" : error;
   const hasValidTranslation = !!text.trim() && !error;
   const activeReview = hasValidTranslation && !editingRejected ? currentGameSemanticReview(shown, target) : undefined;
   const reviewReason = activeReview?.reason.replace(/^(?:需人工确认|候选待确认|待确认)[：:]\s*/u, "");
@@ -50,6 +79,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
     patch({ translation: text, semanticReview: { translation: text, target, state: "checked", reason: "人工确认当前译文", issues: [] } });
     setCorrection(undefined);
   };
+  if (!opened && locations.length <= 1 && !failed && !entry.rejectedTranslation && !issues.length && !review && !partial) return null;
   return <div className="game-text-entry-quality"><button type="button" className="unity-btn" aria-haspopup="dialog" disabled={disabled} onClick={openEditor}>{locations.length > 1 ? `${locations.length} 处场景` : failed || entry.rejectedTranslation ? "失败详情" : review?.state === "uncertain" ? "待确认" : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button>
     {opened && <GameDialog className="game-text-scene-editor" title={`第 ${entry.id} 条 · ${error ? "翻译失败" : "场景与复核"}`} description={editingRejected || shown.error ? "修正译文后先确认，再到文本页保存。" : "修改后使用文本页的保存按钮保存到文件。"} onCancel={() => setOpened(false)} details={<>
       {locations.length > 1 && <label>场景<select value={position} onChange={e => { setPosition(Number(e.target.value)); setCorrection(undefined); }}>{locations.map(({ location }, index) => <option key={gameSceneKey(location)} value={index}>{gameSceneLabel(location)}</option>)}</select></label>}
@@ -58,10 +88,10 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
         const line = project.dialoguePages![locations[position].position.page].lines[locations[position].position.line + offset];
         return line && <p key={offset}>{offset < 0 ? "上文：" : "下文："}{line}</p>;
       })}</div>}
-      <label>原文<pre>{entry.source}</pre></label>
-      {error && <p className="unity-offline-error" role="alert">{error}</p>}
+      <label>原文<pre>{highlighted(entry.source, marks.source)}</pre></label>
+      {errorDescription && <p className="unity-offline-error" role="alert">{errorDescription}</p>}
       {!editingRejected && (candidate && candidate !== shown.translation ? <div aria-label="失败译文">
-        <strong>失败译文</strong><pre>{candidate}</pre>
+        <strong>失败译文</strong><pre>{highlighted(candidate, marks.candidate)}</pre>
         <button type="button" className="unity-btn" disabled={disabled} onClick={() => setCorrection(candidate)}>载入修改</button>
       </div> : error && !shown.translation.trim() && <p className="hint">本次记录没有可显示的候选译文。</p>)}
       <label>{editingRejected ? "修正译文" : "当前译文"}<textarea aria-label="场景译文" rows={4} value={text} disabled={disabled} onChange={e => {
