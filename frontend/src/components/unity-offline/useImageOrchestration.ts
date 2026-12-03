@@ -73,6 +73,7 @@ type ImageBatchPorts<T extends ImageRun> = ImageRequestPorts & {
 };
 type ImagePassPorts = {
   hasRedrawTargets: () => boolean;
+  hasRenderTargets: () => boolean;
   beginPhase: (phase: UnityImagePhase) => void;
   commitConfiguration: (phase: UnityImagePhase) => boolean | Promise<boolean> | undefined;
   executePhase: () => Promise<UnityProject>;
@@ -312,13 +313,22 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
 }
 
 export async function runImagePasses(phases: readonly UnityImagePhase[], signal: AbortSignal, ports: ImagePassPorts) {
+  const outputFailures: string[] = [];
   for (const phase of phases) {
     signal.throwIfAborted();
     if (phase === "redraw" && !ports.hasRedrawTargets()) continue;
+    if (phase === "render" && !ports.hasRenderTargets()) continue;
     ports.beginPhase(phase);
-    if (await ports.commitConfiguration(phase) === false) throw new Error(unityImagePhaseNames[phase] + "配置保存失败");
-    signal.throwIfAborted();
-    await ports.executePhase();
-    ports.completePhase(phase);
+    try {
+      if (await ports.commitConfiguration(phase) === false) throw new Error("配置保存失败");
+      signal.throwIfAborted();
+      await ports.executePhase();
+      ports.completePhase(phase);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (phase !== "render" && phase !== "redraw") throw error;
+      outputFailures.push(unityImagePhaseNames[phase] + "：" + (error instanceof Error ? error.message : String(error)));
+    }
   }
+  if (outputFailures.length) throw new Error(outputFailures.join("\n"));
 }

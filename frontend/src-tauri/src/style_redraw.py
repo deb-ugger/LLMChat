@@ -2530,7 +2530,7 @@ async def run(data):
                 except InsufficientInk:
                     corrected = None
             if corrected is None:
-                if automatic:
+                if automatic or profile.get("requireAllRegions"):
                     raise InsufficientInk(f"区域 {index} / {len(regions)} · {exc}")
                 emit("status", f"区域 {index} / {len(regions)} · {exc}，已保留原图")
                 continue

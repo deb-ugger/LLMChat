@@ -8,7 +8,7 @@ import { LocalMangaOcr } from "./ocr/mangaOcr";
 import { NativeGameOcr } from "./ocr/nativeGameOcr";
 import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
-import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
+import { gameImageRedrawSelected, imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
 import { rpgIconAtlasReason, skipRpgIconAtlas } from "./gameImageScreening";
@@ -330,7 +330,8 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     const image = normalizeUnityImageSelection(original);
     return image.selected && (mode !== "recognize" || !imageDone(image)) ? structuredClone(image) : image;
   }), imagesSkipped: false };
-  const images = (next.images || []).filter(image => image.selected && canSelectUnityImage(image) && unityImageParticipates(image) && (mode !== "translate" || image.ocrCompleted));
+  const images = (next.images || []).filter(image => image.selected && canSelectUnityImage(image) && unityImageParticipates(image) &&
+    (mode !== "translate" || image.ocrCompleted) && (mode !== "render" || !gameImageRedrawSelected(image)));
   let recognitionGroups = [images];
   if (mode === "recognize" && services.recognitionGroup) {
     const groups = new Map<string, UnityImage[]>();

@@ -258,9 +258,12 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
               if (part === "images") {
                 run.imageTask = resume && run.imageTask ? run.imageTask : imageTask.current;
                 if (run.automatic || run.imageChain) {
-                  const firstPhase = resume ? Math.max(0,unityImagePhases.indexOf(run.imageTask)) : 0;
+                  const resumePhase = run.imageTask === "redraw" ? "render" : run.imageTask;
+                  const firstPhase = resume ? Math.max(0, unityImagePhases.indexOf(resumePhase)) : 0;
                   await runImagePasses(unityImagePhases.slice(firstPhase), job.signal, {
                     hasRedrawTargets: () => !!(latest.current || current).images?.some(gameImageRedrawSelected),
+                    hasRenderTargets: () => !!(latest.current || current).images?.some(image =>
+                      image.selected && !image.noTranslationNeeded && !gameImageRedrawSelected(image)),
                     beginPhase: phase => { run.imageTask = phase; imageTask.current = phase; remember(run); },
                     commitConfiguration: phase => imageConfigurationCommit.current?.(phase),
                     executePhase: () => {

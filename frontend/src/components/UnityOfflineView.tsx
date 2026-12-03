@@ -1105,6 +1105,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   }, [scanReady]);
   const textReady = scanReady && readiness.textReady;
   const imageRedrawCount = (project?.images || []).filter(gameImageRedrawSelected).length;
+  const ordinaryRenderPending = (project?.images || []).some(image =>
+    image.selected && !gameImageRedrawSelected(image) && !unityImageWorkDone(image, picture.target));
   const imageRenderReady = scanReady && readiness.imagesReady && (project?.imagesSkipped || !(project?.images || []).some(image =>
     needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions) || unityImageRefinementPending(image, imageScreeningOptions.refine)));
   const imagesReady = imageRenderReady && (!!project?.imagesSkipped || imageRedrawCount === 0);
@@ -2275,16 +2277,16 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               clear: canClearImageStep && imageReviewAttempted ? () => void restartStage(2, true, "review") : undefined },
             { id: "render", title: "生成译图", models: [{role:"layout",id:imageLayoutModel}],
               summary: imageLayoutModel !== undefined ? "大模型断行排版" : "保留底图排版",
-              state: !imageTextDone ? "waiting" : imageRenderReady ? "done" : "current",
-              run: imageTextDone && !imageRenderReady ? () => startTranslationPart("images", "render") : undefined,
+              state: !imageTextDone ? "waiting" : ordinaryRenderPending ? "current" : "done",
+              run: imageTextDone && ordinaryRenderPending ? () => startTranslationPart("images", "render") : undefined,
               stop: partRunning && imageTask.current === "render" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping,
               runDisabled: restoring || saving || !scanReady || !!busy,
               clear: canClearImageStep && imageRenderAttempted ? () => void restartStage(2, true, "render") : undefined },
             { id: "redraw", title: "AI 风格重绘", summary: gameImageRedrawLabels[imageRedrawProfile],
-              state: !imageRenderReady ? "waiting" : imageRedrawCount && !project?.imagesSkipped ? "current" : "done",
-              stateLabel: project?.imagesSkipped ? "已跳过" : imageRenderReady && !imageRedrawCount && !stepPerformance(promptState.scope + ":images", "redraw")?.elapsedMs ? "未勾选图片" : undefined,
-              run: imageRenderReady && imageRedrawCount && !project?.imagesSkipped ? () => startTranslationPart("images", "redraw") : undefined,
+              state: !imageTextDone ? "waiting" : imageRedrawCount && !project?.imagesSkipped ? "current" : "done",
+              stateLabel: project?.imagesSkipped ? "已跳过" : imageTextDone && !imageRedrawCount && !stepPerformance(promptState.scope + ":images", "redraw")?.elapsedMs ? "未勾选图片" : undefined,
+              run: imageTextDone && imageRedrawCount && !project?.imagesSkipped ? () => startTranslationPart("images", "redraw") : undefined,
               stop: partRunning && imageTask.current === "redraw" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping, runDisabled: restoring || saving || !scanReady || !!busy },
           ] : [

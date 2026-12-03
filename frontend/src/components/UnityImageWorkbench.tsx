@@ -32,7 +32,7 @@ import { BatchFailureDetails, BatchPagination, batchFailureMessage, batchFailure
 import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { rememberRecentGameFailures } from "../unityLastGame";
 import { type UnityImage, type UnityImageRegion, type UnityProject } from "../unityOffline";
-import { canSelectUnityImage, unityImageParticipates, unityImageUsesRegionMask, unityImageHasText, unityImageResultGroup, unityImageTranslationRegions, maskUnityImageRegions } from "../unityImages";
+import { canSelectUnityImage, isImageRenderIssue, unityImageParticipates, unityImageUsesRegionMask, unityImageHasText, unityImageResultGroup, unityImageTranslationRegions, maskUnityImageRegions } from "../unityImages";
 import { isUnityImageReviewable, unityImageReviewChecked } from "../unityImageFiltering";
 
 export const ImagePreviewReaderContext = createContext<ImagePreviewReader | undefined>(undefined);
@@ -942,6 +942,11 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         {confirmationNotice?.(image)}
         {failureMessage && <div className="unity-image-failure-summary">
           <span>{batchFailureSummary(failureMessage)}</span>
+          {canQueueImageRedraw(image) && effectiveRegions.some(region => region.selected && isImageRenderIssue(region.error)) &&
+            <button type="button" className="game-failure-action" disabled={disabled || !!archiveBusy || testing}
+              onClick={() => queueRedraw([image], !gameImageRedrawSelected(image))}>
+              {gameImageRedrawSelected(image) ? "移出重绘队列" : "改用 AI 风格重绘"}
+            </button>}
           <button type="button" className="game-failure-action" onClick={() => setPreviewFailureId(image.id)}>查看详情</button>
           {active && previewFailureId === image.id && <BatchFailureDetails name={image.name} message={failureMessage}
             onClose={() => setPreviewFailureId(undefined)} />}

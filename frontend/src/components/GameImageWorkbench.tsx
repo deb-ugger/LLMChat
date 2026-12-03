@@ -610,6 +610,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const refineNeedsResume = !!refineKey && task.task?.kind === "refine";
   const refineUpdateRequired = !!refineKey && images.some(image => needsRefinement(image) && !!image.screening?.refineKey && !imageRefinementKeyMatches(image.screening.refineKey, refineKey));
   const redrawCount = images.filter(gameImageRedrawSelected).length;
+  const ordinaryRenderPending = selected.some(image => !gameImageRedrawSelected(image) && !unityImageWorkDone(image, target));
   const complete=useMemo(()=>({restore:false,filter:images.length>0&&!images.some(needsGameImageScreening),refine:!refineNeedsResume&&!images.some(needsRefinement),recognize:selected.every(image=>image.ocrCompleted),translate:selected.every(image=>unityImageWorkDone(image,target))}),[images,selected,refineKey,refineNeedsResume,target]);
   const manualReviewPending = images.some(image => unityImageResultGroup(image) === "manual-review");
   const collectExportCandidates = (rows: UnityImage[]) => rows.filter(supportsGameImageConfirmation).map(image => ({
@@ -786,8 +787,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         };
         const refreshTranslations = current.current.images.some(image => image.selected && image.regions.some(region => !!region.translationInput)) &&
           await automaticSteps.current.staleTranslations(current.current, signal);
-        const pendingRender = await automaticSteps.current.needsRender(current.current, signal);
-        if (refreshTranslations || pendingInitial() || pendingRender || current.current.images.some(image => image.selected && !automaticSteps.current.translated(image))) {
+        if (refreshTranslations || pendingInitial() || current.current.images.some(image => image.selected && !automaticSteps.current.translated(image))) {
           setStep("translate");
           if ((refreshTranslations || pendingInitial()) && !await advance("translate", () => automaticSteps.current.translate())) return false;
           const { reviewReady } = gameImageTranslationReadiness(true, !!pendingInitial(),
@@ -796,16 +796,20 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
           if (current.current.images.some(image => image.selected && !automaticSteps.current.translated(image))) {
             onMessage("图片文字尚未全部通过校验，请检查失败区域", "error"); return false;
           }
-          if ((pendingRender || current.current.images.some(image => image.selected && !unityImageWorkDone(image,target))) &&
-              !await advance("render", () => automaticSteps.current.render())) return false;
         }
+        let outputComplete = true;
+        if (await automaticSteps.current.needsRender(current.current, signal)) {
+          setStep("translate");
+          if (!await advance("render", () => automaticSteps.current.render())) outputComplete = false;
+        }
+        if (signal.aborted) return false;
         if (current.current.images.some(gameImageRedrawSelected) &&
-            !await advance("redraw", () => automaticSteps.current.redraw())) return false;
+            !await advance("redraw", () => automaticSteps.current.redraw())) outputComplete = false;
         if (current.current.images.some(image => unityImageResultGroup(image) === "manual-review")) {
           onMessage("还有图片待人工确认，请处理后继续或跳过剩余内容", "warning");
           return false;
         }
-        return current.current.images.filter(image => image.selected).every(image => unityImageWorkDone(image,target));
+        return outputComplete && current.current.images.filter(image => image.selected).every(image => unityImageWorkDone(image,target));
       } finally { signal.removeEventListener("abort",stop); }
     },
     outputIds: imageOutputIds,
@@ -815,12 +819,15 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       signal.throwIfAborted();
       const render = automaticSteps.current;
       const project = current.current;
-      if (project && await render.needsRender(project, signal)) {
+      const redrawPending = project?.images?.some(gameImageRedrawSelected);
+      if (project && (redrawPending || await render.needsRender(project, signal))) {
         if (!render.textDone) throw new Error("请先完成图片文字翻译与复核");
         const stop = () => abort.current?.abort();
         signal.addEventListener("abort", stop, { once: true });
         try {
-          if (!await render.render(signal)) throw new Error("译图生成未完成");
+          if (redrawPending && !await render.redraw(signal)) throw new Error("AI 风格重绘未完成");
+          signal.throwIfAborted();
+          if (await render.needsRender(current.current || project, signal) && !await render.render(signal)) throw new Error("译图生成未完成");
         } finally {
           signal.removeEventListener("abort", stop);
         }
@@ -849,8 +856,9 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const hasReviewResults = images.some(image => image.regions.some((region: ReviewedRegion) => !!region.beforeReview));
   const hasRendered = images.some(image => !!image.renderedFile);
   const flowBusy = disabled || !!busy || clearing;
-  const redraw = () => execute("AI 风格重绘", async () => {
+  const redraw = (signal?: AbortSignal) => execute("AI 风格重绘", async () => {
     await save(true);
+    signal?.throwIfAborted();
     const controller = new AbortController();
     abort.current = controller;
     const result = await redrawGameImages(current.current?.images || [], redrawProfile, target, controller.signal, {
@@ -860,7 +868,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       regions: translationRegions,
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob) => measureGameAsync(promptState.scope + ":images", "saveMs", () => write(image, blob,
-        renderedConfirmation(image, translationRegions(image).filter(region => !region.error &&
+        renderedConfirmation(image, translationRegions(image).filter(region => (!region.error || isImageRenderIssue(region.error)) &&
           (!region.translationTarget || region.translationTarget === target)), target, true))),
       persist,
     }, publishProgress, onMessage).finally(() => setRedrawingId(undefined));
@@ -915,13 +923,13 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       stateLabel: textDone && !hasReviewResults ? "无需复核" : undefined,
       run: !flowBusy && reviewReady ? () => void process("translate", undefined, mode, "review") : undefined,
       clear: !flowBusy && (hasReviewResults || pendingKind === "review") ? () => void resetImages("review") : undefined },
-    { id: "render", title: "生成译图", models: [{role:"layout",id:stageModels.render}], summary: stageModels.render!==undefined ? "大模型断行排版" : "保留底图排版", state: !textDone ? "waiting" : complete.translate ? "done" : "current",
-      run: !flowBusy && textDone && !complete.translate ? () => void runStage("render") : undefined,
+    { id: "render", title: "生成译图", models: [{role:"layout",id:stageModels.render}], summary: stageModels.render!==undefined ? "大模型断行排版" : "保留底图排版", state: !textDone ? "waiting" : ordinaryRenderPending ? "current" : "done",
+      run: !flowBusy && textDone && ordinaryRenderPending ? () => void runStage("render") : undefined,
       clear: !flowBusy && (hasRendered || pendingKind === "render") ? () => void clearRendered() : undefined },
     { id: "redraw", title: "AI 风格重绘", summary: gameImageRedrawLabels[redrawProfile],
-      state: !textDone || !complete.translate ? "waiting" : redrawCount ? "current" : "done",
-      stateLabel: textDone && complete.translate && !redrawCount && operationStep.current !== "redraw" ? "未勾选图片" : undefined,
-      run: !flowBusy && textDone && complete.translate && redrawCount ? () => void redraw() : undefined },
+      state: !textDone ? "waiting" : redrawCount ? "current" : "done",
+      stateLabel: textDone && !redrawCount && operationStep.current !== "redraw" ? "未勾选图片" : undefined,
+      run: !flowBusy && textDone && redrawCount ? () => void redraw() : undefined },
   ] satisfies GameFlowStep[]).map(flow => ({
     ...flow,
     groupedParameters: true,
