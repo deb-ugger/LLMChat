@@ -2374,7 +2374,6 @@ body.ocr-image-resizing * {
   margin-inline-start: -2px;
 }
 
-.game-flow-progress { margin-top:10px; }
 .game-flow-config { --flow-config-padding: 14px; min-width: 0; padding: var(--flow-config-padding); border-radius: 0 0 var(--radius-md) var(--radius-md); background: color-mix(in srgb, var(--accent, #1b1a16) 5%, var(--panel, var(--bg-panel))); }
 .game-flow-config-content { display: flow-root; }
 .game-flow-config .unity-translation-settings { padding: 0; }
@@ -2728,6 +2727,21 @@ body.ocr-image-resizing * {
 .game-text-progress-stages { display: flex; flex-wrap: wrap; gap: 5px var(--space-2); margin: 7px 0; padding: 0; list-style: none; }
 .game-text-progress-stages > :is(span, li) { max-width: 100%; padding: 3px 7px; border-radius: var(--radius-sm); color: var(--text-muted); background: var(--bg-muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
 .game-text-progress-stages > [data-active="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.game-text-progress-stages.is-inline { gap: 4px 7px; margin: 5px 0 0; }
+.game-text-progress-stages.is-inline > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.game-text-progress-stages.is-inline > li[data-active="true"] {
+  color: var(--flow-color);
+  background: color-mix(in srgb, var(--flow-color) 11%, transparent);
+}
+.game-text-progress-stages.is-inline b { min-inline-size: 1.15em; text-align: center; font-variant-numeric: tabular-nums; }
 .game-text-latest {
   display: grid;
   grid-template-columns: max-content minmax(0, max-content) 1fr max-content;
@@ -3894,62 +3908,58 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-flow-rules>summary::before{content:"▸ ";font-size:10px}
 .game-flow-rules[open]>summary::before{content:"▾ "}
 .game-flow-rules ul{margin:4px 0 0;padding-inline-start:16px;font-size:11px;line-height:1.65;color:var(--text-muted)}
-.game-flow-performance.is-step-card :is(.game-flow-performance-wide,.game-flow-performance-compact){
-  font-size:var(--fs-caption);line-height:1.25;font-variant-numeric:tabular-nums
-}
-.game-flow-performance.is-step-card .game-flow-performance-wide :is(th,td){padding-block:3px}
-.game-flow-performance.is-step-card .game-flow-performance-wide :is(thead th:not(:first-child),td){text-align:end}
-.game-flow-performance.is-step-card .game-flow-performance-compact > li{padding-block:3px}
-.game-flow-performance.is-step-card .game-flow-model-speed{margin-block-start:2px}
-.is-text-translation .game-flow-performance.is-step-card {
+.game-flow-performance.is-step-card {
   margin-block-start: 10px;
   padding-block-start: 0;
   border-block-start: 0;
-  font-size: var(--flow-parameter-font-size);
+  font-size: var(--flow-parameter-font-size, 11px);
   line-height: 1.4;
+  font-variant-numeric: tabular-nums;
 }
-.is-text-translation .game-flow-performance > .game-step-metrics-label {
+.game-flow-performance.is-step-card > .game-step-metrics-label {
   margin-block-end: 5px;
   font-size: inherit;
 }
-.is-text-translation .game-flow-performance.is-step-card :is(.game-flow-performance-wide, .game-flow-performance-compact) {
+.game-flow-performance.is-step-card :is(.game-flow-performance-wide, .game-flow-performance-compact) {
   font-size: inherit;
   line-height: inherit;
 }
-.is-text-translation .game-flow-performance.is-step-card .game-flow-performance-wide :is(th, td) {
+.game-flow-performance.is-step-card .game-flow-performance-wide :is(th, td) {
   padding: 5px 8px;
   vertical-align: middle;
 }
-.is-text-translation .game-flow-performance-wide thead th {
+.game-flow-performance.is-step-card .game-flow-performance-wide :is(thead th:not(:first-child), td) { text-align: end; }
+.game-flow-performance.is-step-card .game-flow-performance-wide thead th {
   background: color-mix(in srgb, var(--bg-muted) 76%, transparent);
   color: var(--text-muted);
   font-weight: 600;
 }
-.is-text-translation .game-flow-performance-wide thead th:first-child { border-start-start-radius: var(--radius-sm); }
-.is-text-translation .game-flow-performance-wide thead th:last-child { border-start-end-radius: var(--radius-sm); }
-.is-text-translation .game-flow-performance-wide td { white-space: nowrap; }
-.is-text-translation .game-flow-performance-wide tbody th {
+.game-flow-performance.is-step-card .game-flow-performance-wide thead th:first-child { border-start-start-radius: var(--radius-sm); }
+.game-flow-performance.is-step-card .game-flow-performance-wide thead th:last-child { border-start-end-radius: var(--radius-sm); }
+.game-flow-performance.is-step-card .game-flow-performance-wide td { white-space: nowrap; }
+.game-flow-performance.is-step-card .game-flow-performance-wide tbody th {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.is-text-translation .game-flow-performance .game-step-metric-model { font-weight: 500; }
-.is-text-translation .game-flow-performance-wide .game-flow-live-heading,
+.game-flow-performance.is-step-card .game-flow-performance-compact > li { padding-block: 3px; }
+.game-flow-performance.is-step-card .game-flow-model-speed { flex-wrap: wrap; margin-block-start: 2px; }
+.game-flow-performance.is-step-card .game-step-metric-model { font-weight: 500; }
+.game-flow-performance.is-step-card .game-flow-performance-wide .game-flow-live-heading,
 .game-flow-live-rate[data-active="true"] { color: var(--success); font-weight: 600; }
 .game-flow-live-rate[data-active="false"] { color: var(--text-muted); }
-.is-text-translation .game-flow-timing-summary { gap: 7px 0; font-size: inherit; line-height: inherit; }
-.is-text-translation .game-flow-timing-summary > div { padding-inline: 8px; }
-.is-text-translation .game-flow-timing-summary > div + div { border-inline-start: 1px solid var(--border); }
-.is-text-translation .game-flow-timing-summary dd { margin-block-start: 2px; font-size: inherit; font-weight: 500; }
+.game-flow-performance.is-step-card .game-flow-timing-summary { gap: 7px 0; font-size: inherit; line-height: inherit; }
+.game-flow-performance.is-step-card .game-flow-timing-summary > div { padding-inline: 8px; }
+.game-flow-performance.is-step-card .game-flow-timing-summary > div + div { border-inline-start: 1px solid var(--border); }
+.game-flow-performance.is-step-card .game-flow-timing-summary dd { margin-block-start: 2px; font-size: inherit; font-weight: 500; }
 .is-text-translation .unity-translation-progress:empty { display: none; }
-.is-text-translation .game-flow-performance + .game-flow-editable:not([hidden]) {
+.game-flow-performance.is-step-card + .game-flow-editable:not([hidden]) {
   margin-block-start: 10px;
   padding-block-start: 10px;
-  border-block-start: 1px solid var(--flow-parameter-divider);
+  border-block-start: 1px solid var(--flow-parameter-divider, var(--border));
 }
 @container game-flow-performance (max-width: 520px) {
-  .is-text-translation .game-flow-performance-wide { display: none; }
-  .is-text-translation .game-flow-performance-compact { display: block; }
-  .is-text-translation .game-flow-model-speed { flex-wrap: wrap; }
+  .game-flow-performance.is-step-card:has(.game-flow-live-heading) .game-flow-performance-wide { display: none; }
+  .game-flow-performance.is-step-card:has(.game-flow-live-heading) .game-flow-performance-compact { display: block; }
 }
 .game-flow-timing-summary{
   margin:10px 0 0;color:var(--text-muted);font-size:var(--fs-caption);line-height:1.45;
@@ -3975,17 +3985,12 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 }
 .game-flow-progress{margin:0 0 9px;padding:9px 11px;border:1px solid var(--border);border-radius:9px;
   background:var(--bg-panel);display:flex;flex-direction:column;gap:6px}
-.game-flow-progress-row{display:flex;align-items:center;gap:9px;min-inline-size:0}
-.game-flow-progress-row > .unity-progress-track{flex:1 1 auto;block-size:8px;margin:0}
-:is(.game-flow-progress, .game-flow-fold-bar, .game-flow-text-progress) .game-flow-progress-bar{flex:1 1 auto;min-inline-size:60px;block-size:8px;border-radius:4px;overflow:hidden;
+:is(.game-flow-fold-bar, .game-flow-inline-progress) .game-flow-progress-bar{flex:1 1 auto;min-inline-size:60px;block-size:8px;border-radius:4px;overflow:hidden;
   background:color-mix(in srgb,var(--border-strong) 55%,transparent)}
-:is(.game-flow-progress, .game-flow-fold-bar, .game-flow-text-progress) .game-flow-progress-bar>i{display:block;block-size:100%;border-radius:4px;
+:is(.game-flow-fold-bar, .game-flow-inline-progress) .game-flow-progress-bar>i{display:block;block-size:100%;border-radius:4px;
   background:linear-gradient(90deg,color-mix(in srgb,var(--flow-color,#8f7cf0) 65%,#8f7cf0),var(--flow-color,#8f7cf0));transition:width .4s}
 .game-flow-progress-pct{flex:none;font:600 12.5px var(--mono);color:var(--text);font-variant-numeric:tabular-nums;min-inline-size:34px;text-align:right}
-.game-flow-text-progress {
-  display: flex;
-  align-items: center;
-  gap: 4px 12px;
+.game-flow-inline-progress {
   margin-block-start: 6px;
   padding-block: 3px;
   color: var(--text-muted);
@@ -3993,14 +3998,15 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
-.game-flow-text-progress-track { display: flex; flex: 1 1 4rem; min-inline-size: 2rem; }
-.game-flow-text-progress-track > :is(.game-flow-progress-bar, .unity-progress-track) {
+.game-flow-inline-progress-row { display: flex; align-items: center; gap: 4px 12px; }
+.game-flow-inline-progress-track { display: flex; flex: 1 1 4rem; min-inline-size: 2rem; }
+.game-flow-inline-progress-track > :is(.game-flow-progress-bar, .unity-progress-track) {
   flex: 1 1 auto;
   min-inline-size: 0;
   block-size: 5px;
   border-radius: 3px;
 }
-.game-flow-text-progress-stats {
+.game-flow-inline-progress-stats {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -4008,18 +4014,21 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   gap: 2px 11px;
   min-inline-size: 0;
 }
-.game-flow-text-progress-stats > span { white-space: nowrap; }
-.game-flow-text-progress-stats b { font-weight: 500; }
-.game-flow-text-progress-stats .game-flow-progress-pct { min-inline-size: 0; font: inherit; font-weight: 600; }
-.game-flow-text-progress-failed,
+.game-flow-inline-progress-stats > span { white-space: nowrap; }
+.game-flow-inline-progress-stats b { font-weight: 500; }
+.game-flow-inline-progress-stats .game-flow-progress-pct { min-inline-size: 0; font: inherit; font-weight: 600; }
+.game-flow-inline-progress-sample {
+  margin-block-start: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-caption);
+}
+.game-flow-inline-progress-failed,
 .is-text-translation .game-flow-folded-failure .game-flow-folded-value { color: var(--danger); }
 .game-flow-progress-count{flex:none;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .game-flow-progress-count small{font-size:10.5px;color:var(--text-muted);font-weight:400}
-.game-flow-progress-meta{display:flex;align-items:center;gap:4px 9px;min-inline-size:0;font-size:10.5px;color:var(--text-muted)}
 .game-flow-progress-chip{flex:none;padding:0 6px;border:1px solid var(--border);border-radius:4px;background:var(--bg-panel);white-space:nowrap}
-.game-flow-sample{flex:1 1 auto;min-inline-size:0;font-size:11px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.game-flow-progress-remaining{flex:none;margin-inline-start:auto;white-space:nowrap}
-.game-flow-progress-meta b{color:var(--text);font-variant-numeric:tabular-nums;font-weight:600}
 .game-flow-performance .game-flow-progress-bar{block-size:6px;border-radius:3px;overflow:hidden;margin:7px 0 6px;
   background:color-mix(in srgb,var(--border-strong) 55%,transparent)}
 .game-flow-performance .game-flow-progress-bar>i{display:block;block-size:100%}
@@ -4797,27 +4806,6 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   .game-flow-group-fields { grid-template-columns: minmax(0, 1fr); }
   .has-grouped-parameters .game-flow-head.is-folded { flex-wrap: wrap; }
 }
-
-.game-image-configuration .game-flow-performance-wide table { table-layout: fixed; }
-.game-image-configuration .game-flow-performance-wide thead th:first-child { inline-size: 44% !important; }
-.game-image-configuration .game-flow-performance-wide :is(thead th:not(:first-child), td),
-.game-image-configuration .game-flow-performance-compact dd {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 进度块三段式：上数据 / 进度条 / 下数据 */
-.game-flow-progress-top{display:flex;align-items:baseline;gap:10px;min-width:0;margin-bottom:6px}
-.game-flow-progress-top .game-flow-sample{font-size:11.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.game-flow-progress-track{display:flex;align-items:center;gap:10px}
-.game-flow-progress-track .game-flow-progress-bar{flex:1;inline-size:auto}
-.game-flow-progress .game-flow-progress-bottom{display:flex;align-items:center;gap:8px;margin-top:7px;min-width:0}
-.game-flow-progress .game-flow-progress-tail{margin-inline-start:auto;display:flex;align-items:baseline;gap:10px}
-.game-flow-progress .game-flow-progress-pct{font:700 14px/1 var(--mono,monospace);color:var(--text);font-variant-numeric:tabular-nums}
-.game-flow-progress .game-flow-progress-count{font:600 12px/1 var(--mono,monospace);color:var(--text-muted);font-variant-numeric:tabular-nums}
-.game-flow-progress .game-flow-progress-count small{color:var(--text-muted);opacity:.75;font-weight:400}
-
-.game-flow-progress-track > .unity-progress-track{flex:1 1 auto;min-inline-size:0}
 
 /* Text filtering/translation forms only; the controls keep their existing state bindings. */
 .game-flow-grouped-fields .game-text-parameters { display:grid;gap:10px;min-inline-size:0; }

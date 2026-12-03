@@ -7,19 +7,21 @@ const activityLabels = { translating: "翻译正文", reusing: "复用译文", f
 
 type LatestTranslation = NonNullable<UnityProgress["translation"]>["last"];
 
-function translationStages(progress: UnityProgress) {
-  const active = progress.translation?.active ?? [];
-  if (progress.textStage) return <div className="game-text-progress-stages">
+function translationStages(progress: UnityProgress, compact: boolean) {
+  if (!compact && progress.textStage) return <div className="game-text-progress-stages">
     <span>{gameTextStageLabels[progress.textStage]}{progress.total ? ` · ${progress.completed} / ${progress.total}` : ""}</span>
     {progress.model && <span data-tooltip={progress.model}>{progress.model}</span>}
   </div>;
   if (!progress.translation) return null;
-  return <ol className="game-text-progress-stages" aria-label="正文处理步骤">
+  const active = progress.translation.active;
+  const Stages = compact ? "ul" : "ol";
+  return <Stages className={compact ? "game-text-progress-stages is-inline" : "game-text-progress-stages"} aria-label="正文处理步骤">
     {Object.entries(activityLabels).map(([phase, label]) => {
       const count = active.filter(item => item.phase === phase).length;
-      return <li key={phase} data-active={count > 0}>{label}{count > 0 ? ` · ${count} 项` : ""}</li>;
+      return <li key={phase} data-active={count > 0}>{label}{count > 0 && (compact
+        ? <b aria-label={`${count} 项`}>{count}</b> : ` · ${count} 项`)}</li>;
     })}
-  </ol>;
+  </Stages>;
 }
 
 function latestTranslation(last: LatestTranslation, onLocate: (id: string) => void) {
@@ -34,12 +36,13 @@ function latestTranslation(last: LatestTranslation, onLocate: (id: string) => vo
   </div>;
 }
 
-export function UnityTranslationProgress({ progress, running, failure, onLocate, showOverview = true }: {
-  progress: UnityProgress; running: boolean; failure?: string; onLocate: (id: string) => void; showOverview?: boolean;
+export function UnityTranslationProgress({ progress, running, failure, onLocate, overview = "full" }: {
+  progress: UnityProgress; running: boolean; failure?: string; onLocate: (id: string) => void;
+  overview?: "full" | "stages" | "none";
 }) {
   const characters = progress.engineStats?.reduce((sum, engine) => sum + engine.characters, 0) || 0;
   return <div className="unity-translation-progress" aria-label="文本翻译详细进度">
-    {showOverview && translationStages(progress)}
+    {overview !== "none" && translationStages(progress, overview === "stages")}
     {!!progress.engineStats?.length && <section className="unity-engine-meters" aria-label="各翻译引擎累计处理字符占比">
       <div className="unity-engine-stack" role="img" aria-label={`各引擎累计处理 ${characters.toLocaleString("zh-CN")} 字符`} style={{ height: 10 }}>
         {progress.engineStats.map(engine => <span key={engine.id} className="unity-engine-segment" data-tooltip={`${getEngineInfo(engine.id)?.label || engine.id}：${engine.characters.toLocaleString("zh-CN")} 字符`} style={{ width: `${characters ? engine.characters / characters * 100 : 0}%`, backgroundColor: engineColors[engine.id] || "var(--accent,#326df0)" }} />)}
@@ -66,9 +69,9 @@ export function UnityTranslationProgress({ progress, running, failure, onLocate,
         })}
       </div>
     </section>}
-    {showOverview && latestTranslation(progress.translation?.last, onLocate)}
+    {overview === "full" && latestTranslation(progress.translation?.last, onLocate)}
     {failure
       ? <p className="game-text-progress-failure" role="alert">{failure}</p>
-      : showOverview && (running || progress.textStage) && progress.detail && <p className="unity-task-detail">{progress.detail.replace(/\s*·\s*失败\s*\d+\s*条\s*$/, "")}</p>}
+      : overview === "full" && (running || progress.textStage) && progress.detail && <p className="unity-task-detail">{progress.detail.replace(/\s*·\s*失败\s*\d+\s*条\s*$/, "")}</p>}
   </div>;
 }

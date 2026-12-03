@@ -1054,7 +1054,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     : state === "error" ? "error" : activeComplete ? "done" : "pending";
   const progressDetails = <>
     {state === "clearing" && <p className="unity-task-detail">{progress?.detail}</p>}
-    {progress && (!screeningProgress || progress.textStage === "screening") && <UnityTranslationProgress progress={progress} running={running || state === "screening"} showOverview={currentPhase !== "translate"} failure={state === "error" ? progressFailure : undefined} onLocate={locateEntry} />}
+    {progress && (!screeningProgress || progress.textStage === "screening") && <UnityTranslationProgress progress={progress} running={running || state === "screening"}
+      overview={currentPhase !== "translate" ? "full" : running ? "stages" : "none"}
+      failure={state === "error" ? progressFailure : undefined} onLocate={locateEntry} />}
     {!progress && state === "error" && progressFailure && <p className="game-text-progress-failure" role="alert">{progressFailure}</p>}
   </>;
   return <>{active && visible && loading && openedGame.current !== gamePath && <UnityProjectLoading project={gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "游戏工程"} path={gamePath} detail="正在读取文本、译文和处理进度…"/>}{confirmation.dialog}{closingPhase&&<ClosingProgress phase={closingPhase}/>}{drop.overlay}{controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[

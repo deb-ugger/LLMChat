@@ -162,7 +162,6 @@ function GameModelServiceTiming({ timing, requests }: {
 }
 
 const emptyPerformance: StepPerformance = { elapsedMs: 0, models: {} };
-const emptyLiveRates: ReadonlyMap<string, number> = new Map();
 const textBenchmarkTargets = ["screen", "translate"] as const;
 const imageBenchmarkTargets: readonly BenchmarkTarget[] = ["filter", "refine", "recognize", "imageTranslate", "review", "render"];
 
@@ -178,17 +177,20 @@ function MetricsValues({ values }: { values: readonly { label: string; value: Re
   )}</div>;
 }
 
-export function GameFlowPerformance({ measured = emptyPerformance, models = [], queue = false, liveRates }: {
+export function GameFlowPerformance({ measured = emptyPerformance, models = [], queue = false, liveRates, inference = false }: {
   measured?: StepPerformance;
   models?: ConfiguredModel[];
   queue?: boolean;
-  liveRates?: ReadonlyMap<string, number>;
+  liveRates?: ReadonlyMap<string, number> | null;
+  inference?: boolean;
 }) {
+  const showLiveRates = liveRates !== undefined && !inference;
+  const countLabel = inference ? "处理次数" : "请求";
   const liveRateLabel = "实时 tok/s";
-  const rateColumns = [
+  const rateColumns = inference ? [] : ([
     { key: "generationRate", label: "纯生成" },
     { key: "requestRate", label: "请求平均" },
-  ] as const;
+  ] as const);
   const liveRateHint = "有在途请求时显示该模型最近一次成功回包的输出 token 数除以请求耗时。首次回包前或没有在途请求时显示 -。";
   const rows = groupModels(measured, models).map(row => {
     const generationMs = Object.values(measured.models).filter(model => model.model === row.model)
@@ -217,18 +219,18 @@ export function GameFlowPerformance({ measured = emptyPerformance, models = [], 
   if (!rows.length && !segments.length) return null;
   return <section className={"game-step-metrics-group is-performance game-flow-performance" +
     (queue ? "" : " is-step-card")} aria-label="性能">
-    <h4 className="game-step-metrics-label">{rows.length ? "模型性能" : "性能"}</h4>
+    <h4 className="game-step-metrics-label">{rows.length ? inference ? "处理性能" : "模型性能" : "性能"}</h4>
     {rows.length > 0 && <>
       <div className="game-benchmark-compare-table game-flow-performance-wide">
         <table style={{ tableLayout: "fixed" }}>
           <thead><tr><th scope="col" style={{ width: "40%" }}>模型</th>
-            {liveRates && <th scope="col" className="game-flow-live-heading" data-tooltip={liveRateHint}>{liveRateLabel}</th>}
-            <th scope="col">请求</th>
+            {showLiveRates && <th scope="col" className="game-flow-live-heading" data-tooltip={liveRateHint}>{liveRateLabel}</th>}
+            <th scope="col">{countLabel}</th>
             {rateColumns.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}
           </tr></thead>
           <tbody>{rows.map(row => <tr key={row.model} data-model-row={row.model}>
             <th scope="row"><span className="game-step-metric-model" data-tooltip={row.model}>{row.name}</span></th>
-            {liveRates && <td className="game-flow-live-rate" data-active={row.liveRate !== "-"} data-tooltip={liveRateHint}>{row.liveRate}</td>}
+            {showLiveRates && <td className="game-flow-live-rate" data-active={row.liveRate !== "-"} data-tooltip={liveRateHint}>{row.liveRate}</td>}
             <td>{row.requests} 次</td>
             {row.rates.map(({ key, value }) => <td key={key} data-tooltip={metricDetails[key]}>{value}</td>)}
           </tr>)}</tbody>
@@ -238,16 +240,16 @@ export function GameFlowPerformance({ measured = emptyPerformance, models = [], 
         {rows.map(row => <li key={row.model} data-model-row={row.model}>
           <div className="game-flow-model-identity">
             <strong className="game-step-metric-model" data-tooltip={row.model}>{row.name}</strong>
-            <span>请求 <b>{row.requests} 次</b></span>
+            <span>{countLabel} <b>{row.requests} 次</b></span>
           </div>
-          <dl className="game-flow-model-speed">
-            {liveRates && <div data-tooltip={liveRateHint}>
+          {!inference && <dl className="game-flow-model-speed">
+            {showLiveRates && <div data-tooltip={liveRateHint}>
               <dt>{liveRateLabel}</dt><dd className="game-flow-live-rate" data-active={row.liveRate !== "-"}>{row.liveRate}</dd>
             </div>}
             {row.rates.map(({ key, label, value }) => <div key={key} data-tooltip={metricDetails[key]}>
               <dt>{label}</dt><dd>{value}</dd>
             </div>)}
-          </dl>
+          </dl>}
         </li>)}
       </ul>
     </>}
@@ -666,7 +668,8 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         const stepDetails = !testMetrics && (liveActivity?.details ?? (!step.groupedParameters && !Object.keys(measured.models).length && !configuredModels.length && step.summary &&
           <small className="game-flow-model-rates">{step.summary}</small>));
         const textTranslation = !imageFlow && step.id === "translate";
-        const liveRates = textTranslation ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? emptyLiveRates : undefined;
+        const liveRates = configuredModels.length || modelRows.length
+          ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? null : undefined;
         return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
           textTranslation={textTranslation}
           groupedParameters={step.groupedParameters} headerSummary={step.summary} stepMeasurement={measured}

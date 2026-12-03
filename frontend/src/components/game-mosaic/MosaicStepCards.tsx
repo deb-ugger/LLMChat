@@ -4,7 +4,7 @@ import { MosaicScreeningFields } from "./MosaicScreeningFields";
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import type { BenchmarkState } from "../../benchmark/benchmarkRunner";
 import { mosaicDefaultSteps, mosaicEdgeRefineSteps, mosaicModelChoices, mosaicModelLabels, mosaicRefineConcurrencyChoices, mosaicUsesFixedSteps, type MosaicModel, type MosaicSettings } from "../../gameMosaic";
-import { gameDuration, type StepPerformance } from "../../gameModelPerformance";
+import { gameDuration, liveGameModelRates, type StepPerformance } from "../../gameModelPerformance";
 import { GameFlowCard, GameFlowNumberChip, GameFlowParameterGroup, GameFlowParameterValue, useGameFlowExpansion } from "../GameFlowCard";
 import { GameFlowPerformance } from "../GameFlowSequence";
 import { gameProgressLabels } from "../GameStepProgress";
@@ -141,6 +141,7 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
       .map(parameter => parameter.value);
     const recordedLanes = status?.parameters?.find(parameter => parameter.label.endsWith("并发"))?.value;
     const benchmark = !running && benchmarkProgress?.step === benchmarkSteps[id] ? benchmarkProgress : undefined;
+    const reviewRates = !benchmark && running && id === "refine" ? liveGameModelRates(configurationKey + ":mosaic:" + id, id) : undefined;
     const statusLine = !benchmark && statusLineStep === id ? progress : undefined;
     const sample = running && id === "refine" ? statusLine?.match(/^.+? · (.+) · (?:候选区域 \d+\/\d+|整图) · 等待模型返回$/)?.[1] : undefined;
     const preparing = id === "refine" && running && status?.prepared != null && status.prepared < status.total;
@@ -184,7 +185,8 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
       }}
       runningParameters={status?.parameters} parametersLocked={parametersLocked}
       performance={expanded &&
-        <GameFlowPerformance measured={benchmark ? benchmark.performance : measured} />}
+        <GameFlowPerformance measured={benchmark ? benchmark.performance : measured} inference={id !== "refine"}
+          liveRates={id === "refine" ? reviewRates ?? null : undefined} />}
       details={!benchmark && (screeningMethodChanged || refineSummary || id !== "refine" && failed > 0) && <small className="game-flow-model-rates">
         {screeningMethodChanged && <span>其他筛选方式已有 {screen.otherDetectorCount} 张</span>}
         {refineSummary && <span className="game-flow-refine-summary">{refineSummary}</span>}

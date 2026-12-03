@@ -51,20 +51,29 @@ check(active(render({ stepMeasurement: { ...measured, models: { first: meter(fir
 for (const state of ["done", "stopped", "error"]) for (const expanded of [false, true]) {
   check(render({ state, disclosure: { expanded, toggle() {} } }).includes("game-flow-elapsed"), `${state} retains elapsed time when expanded=${expanded}`);
 }
+const stageDetails = createElement(UnityTranslationProgress, {
+  progress: { detail: "内部步骤样本", translation: { last: { id: "4528@809:0", failed: true },
+    active: [{ id: "1", phase: "translating" }, { id: "2", phase: "translating" }, { id: "3", phase: "saving" }] } },
+  running: true, overview: "stages", onLocate() {},
+});
 const bodyCard = (expanded, patch = {}) => render({ title: "翻译正文", textTranslation: true,
-  progress: { current: 10, total: 22, unit: "条", sample: "内部步骤样本" }, statusLine: "内部步骤样本",
+  progress: { current: 10, total: 22, unit: "条", sample: "内部步骤样本", details: stageDetails }, statusLine: "内部步骤样本",
   foldedSummary: { completed: 8, failed: 2, models: [first, second], concurrency: 2 },
   configuration: "正文配置样本", performance: "模型性能样本", disclosure: { expanded, toggle() {} }, ...patch });
 for (const expanded of [false, true]) {
   const body = bodyCard(expanded);
-  const start = body.indexOf('class="game-flow-text-progress"');
+  const start = body.indexOf('class="game-flow-inline-progress"');
   const detail = body.indexOf("<div id=", body.indexOf("</header>"));
-  check(start >= 0 && body.lastIndexOf('class="game-flow-text-progress"') === start &&
+  const stages = body.indexOf('<ul class="game-text-progress-stages is-inline"');
+  check(start >= 0 && body.lastIndexOf('class="game-flow-inline-progress"') === start &&
     body.includes('role="progressbar"') && body.includes("45.5%") && body.includes("10 / 22") && body.includes("失败 2 条"),
     `translation renders one progress bar with processed and failed counts when expanded=${expanded}`);
   check(!body.includes("内部步骤样本") && !body.includes("game-flow-fold-model-row") && !body.includes('class="game-flow-progress"'),
-    `translation keeps internal steps and generic progress layouts out when expanded=${expanded}`);
-  if (expanded) check(detail < start && start < body.indexOf("模型性能样本") &&
+    `translation hides raw status and avoids duplicate progress layouts when expanded=${expanded}`);
+  check(stages > detail && (body.match(/<li data-active="/g)?.length === 4) &&
+    body.includes('aria-label="2 项">2</b>') && body.includes('aria-label="1 项">1</b>') && !body.includes("最近已处理"),
+    "the details contain four live stages with counts for the active stages only");
+  if (expanded) check(detail < start && start < stages && stages < body.indexOf("模型性能样本") &&
     body.indexOf("模型性能样本") < body.indexOf("正文配置样本") && body.indexOf("正文配置样本") < body.indexOf("</article>"),
     "expanded progress, performance and configuration stay together in that order");
   else check(start < detail && /<div id="[^"]+" hidden="">/.test(body) && !body.includes("正文配置样本"),
@@ -74,17 +83,23 @@ for (const state of ["error", "stopped", "done"]) {
   const body = bodyCard(false, { state, progress: { current: 19, total: 22, unit: "条" },
     foldedSummary: { completed: 2, failed: 17, models: [first, second], concurrency: 2 } });
   check(body.includes("已处理 19 / 22 条") && body.includes("失败 17 条") && !body.includes("并发") &&
-    !body.includes("game-flow-text-progress") && !body.includes(first) && !body.includes(second),
+    !body.includes("game-flow-inline-progress") && !body.includes(first) && !body.includes(second),
     `${state} translation keeps only the processed and failed counts in the folded summary`);
 }
 const engineDetail = renderToStaticMarkup(createElement(UnityTranslationProgress, {
   progress: { detail: "内部步骤样本", translation: { last: { id: "4528@809:0", failed: true } },
     engineStats: [{ id: "bing", characters: 27 }] },
-  running: true, failure: "正文翻译错误样本", showOverview: false, onLocate() {},
+  running: true, failure: "正文翻译错误样本", overview: "none", onLocate() {},
 }));
 check(engineDetail.includes("27 字符") && engineDetail.includes("正文翻译错误样本") &&
   !/最近已处理|正文处理步骤|内部步骤样本/.test(engineDetail),
   "body progress still exposes engine statistics and errors");
+const scan = render({ title: "扫描资源", groupedParameters: false, state: "running",
+  progress: { current: 45, total: 80, unit: "个", remainingMs: 40000, sample: "assets.bundle" },
+  disclosure: { expanded: true, toggle() {} } });
+check(scan.includes('class="game-flow-inline-progress"') && scan.includes("45 / 80") && scan.includes("assets.bundle") &&
+  scan.includes("预计剩余") && !scan.includes('class="game-flow-progress"'),
+  "non-translation cards reuse the compact bar and retain the sample and remaining time");
 
 const meterBundle = await build({
   stdin: { contents: 'export * from "./gameModelPerformance";', resolveDir: src, loader: "ts" },
@@ -262,9 +277,9 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     check(await page.locator(".game-flow-fold-lane.is-active").evaluate(element => getComputedStyle(element).transitionDuration) === "0s", "reduced motion disables model transitions");
     await page.getByRole("button", { name: "展开复筛打码图片详情", exact: true }).click();
-    check(await page.locator(".game-flow-progress").isVisible(), "expanded progress remains visible");
+    check(await page.locator(".game-flow-inline-progress").isVisible(), "expanded progress remains visible");
     check(await page.getByRole("table", { name: "模型性能" }).isVisible(), "expanded performance remains visible");
-    check(await page.locator(".game-flow-progress-remaining").count() === 0, "remaining time is not duplicated in expanded progress");
+    check(!(await page.locator(".game-flow-inline-progress-stats").textContent()).includes("预计剩余"), "remaining time is not duplicated in expanded progress");
     await page.evaluate(() => window.setCard({ expanded: false, unknown: true }));
     await page.locator(".game-flow-fold-bar .is-indeterminate").waitFor({ state: "visible" });
     check(await page.locator(".game-flow-fold-bar .is-indeterminate").count() === 1, "unknown totals retain indeterminate progress");

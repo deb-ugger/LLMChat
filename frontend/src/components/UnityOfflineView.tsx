@@ -1766,6 +1766,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     scanResource={scanResource} taskDetail={(activeStep !== 2 || imagePart) && taskDetail} scanThroughput={scanThroughput} scanTiming={scanTiming}
     translation={activeStep === 2 && !imagePart && !progressIsImage && generation?.step === 2 ? {
       progress: generation, running: progressRunning, failure: generation.state === "error" ? generation.failure || generation.detail : undefined,
+      overview: runningFlowStep !== "translate" ? "full" : progressRunning ? "stages" : "none",
       onLocate: locateTranslationFailure,
     } : undefined}
     />;

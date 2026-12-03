@@ -446,16 +446,21 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
   const progressPercentLabel = percent !== undefined &&
     <b className="game-flow-progress-pct" aria-hidden="true">
       {percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}%</b>;
-  const textProgress = textTranslation && active && activeProgress && <div className="game-flow-text-progress" role="group" aria-label={title + "进度"}>
-    <div className="game-flow-text-progress-track">{progressBar}</div>
-    <div className="game-flow-text-progress-stats">
-      {progressPercentLabel}
-      {hasCounts
-        ? <span>{!expanded && "已处理 "}<b>{progressCurrent!.toLocaleString()} / {progressTotal!.toLocaleString()}</b> {unit}</span>
-        : activeProgress.count && <span>{activeProgress.count}</span>}
-      {failureCount && <span className="game-flow-text-progress-failed">{failureCount}</span>}
-      {positionChip}
+  const inlineProgress = activeProgress && (textTranslation ? active : expanded) && <div className="game-flow-inline-progress" role="group" aria-label={title + "进度"}>
+    <div className="game-flow-inline-progress-row">
+      <div className="game-flow-inline-progress-track">{progressBar}</div>
+      <div className="game-flow-inline-progress-stats">
+        {preparePhase && <span>准备</span>}
+        {progressPercentLabel}
+        {hasCounts
+          ? <span>{!expanded && "已处理 "}<b>{progressCurrent!.toLocaleString()} / {progressTotal!.toLocaleString()}</b> {unit}</span>
+          : activeProgress.count && <span>{activeProgress.count}</span>}
+        {textTranslation && failureCount && <span className="game-flow-inline-progress-failed">{failureCount}</span>}
+        {positionChip}
+        {remaining && !showHeaderTiming && <span>预计剩余 <b>{remaining}</b></span>}
+      </div>
     </div>
+    {!textTranslation && progressSample && <div className="game-flow-inline-progress-sample" data-tooltip={progressSample}>{progressSample}</div>}
   </div>;
   const foldedProgress = showFoldedCompact && !textTranslation && <div className="game-flow-folded-compact" role="group" aria-label={title + "进度"}>
     {foldedLanes.length > 0 && <div className="game-flow-fold-model-row" aria-label="当前模型与生成速度">
@@ -485,20 +490,6 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
       </>}
     </div>}
   </div>;
-  const expandedProgress = !textTranslation && activeProgress && <div className="game-flow-progress">
-    <div className="game-flow-progress-top">
-      {progressSample && <span className="game-flow-sample" data-tooltip={progressSample}>{progressSample}</span>}
-    </div>
-    <div className="game-flow-progress-track">{progressBar}</div>
-    <div className="game-flow-progress-bottom">
-      {progressPosition && <span className="game-flow-progress-chip">{progressPosition}</span>}
-      {remaining && !showHeaderTiming && <span className="game-flow-progress-remaining">预计剩余 <b>{remaining}</b></span>}
-      <span className="game-flow-progress-tail">
-        {progressPercentLabel}
-        {progressCounts}
-      </span>
-    </div>
-  </div>;
   return <article className={`game-flow-item is-${state}${benchmark ? " is-benchmark" : ""}${benchmark?.state === "running" ? " is-benchmark-running" : ""}${current ? " is-current-step" : ""}${configured ? " is-configured" : ""}${groupedParameters ? " has-grouped-parameters" : ""}${showFoldedCompact ? " has-folded-progress" : ""}${textTranslation ? " is-text-translation" : ""}`} data-benchmark={benchmark?.state}>
     <div className={"game-flow-step" + (showFoldedCompact ? " is-folded-compact" : "")}>
       <header className={"game-flow-head" + (disclosure ? " is-collapsible" : "") + (expanded ? "" : " is-folded")}>
@@ -526,7 +517,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
         </span>
       </div>}
       {foldedProgress}
-      {!expanded && textProgress}
+      {!expanded && inlineProgress}
       {!expanded && !showFoldedCompact && summaryRows.length > 0 && <div className="game-flow-collapsed-summary">
         {summaryRows.map(({ key, text }, index) => <span key={key} className={"game-flow-folded-" + key}>
           {index > 0 && <span aria-hidden="true"> · </span>}
@@ -537,8 +528,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
         {infoRows.length > 0 && <dl className="game-flow-card-info" aria-label="步骤信息">
           {infoRows.map(({ label, value }, index) => <div key={label + index}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>}
-        {expanded && textProgress}
-        {expandedProgress}
+        {expanded && inlineProgress}
         {activeProgress?.details}
         {details}
         {performance}
