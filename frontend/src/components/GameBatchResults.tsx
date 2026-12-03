@@ -143,20 +143,40 @@ export function batchFailureSummary(message: FailureMessage) {
   return message.title;
 }
 
+function FailureProse({ text }: { text: string }) {
+  const paragraphs = text.split(/\r?\n+/u).flatMap(line => line.length > 88 ? line.split(/(?<=[。！？；])/u) : [line])
+    .map(line => line.trim()).filter(Boolean);
+  return <div className="game-failure-prose">{paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div>;
+}
+
+function FailureReason({ message }: { message: FailureMessage }) {
+  const fields = message.fields;
+  const values = fields && (fields.compare ? comparisonValues(fields) : fields.values);
+  return <>
+    {(!fields || fields.columns[0] === "原文") && <FailureProse text={message.detail} />}
+    {fields && values && <dl className="game-failure-comparison-details">{fields.columns.map((column, index) => <div key={column}>
+      <dt>{column}</dt><dd>{values[index]}</dd>
+    </div>)}</dl>}
+    {message.note && message.note !== message.detail && <section className="game-failure-guidance" aria-label="处理建议">
+      <strong>处理建议</strong><FailureProse text={message.note} />
+    </section>}
+  </>;
+}
+
+export function BatchFailureContent({ message }: { message: FailureMessage }) {
+  return <div className="game-failure-detail-content">
+    {message.regions ? <dl className="game-failure-region-details" aria-label="失败区域">{message.regions.map(({ numbers, title, reason }, index) => <div key={index}>
+      <dt>区域 {numbers.join("、")}{title !== message.title && <small>{title}</small>}</dt>
+      {reason && <dd><FailureReason message={batchFailureMessage(reason)} /></dd>}
+    </div>)}</dl> : <FailureReason message={message} />}
+  </div>;
+}
+
 export function BatchFailureDetails({ name, message, onClose, onLocate, locateLabel = "定位条目" }: {
   name: string; message: FailureMessage; onClose: () => void; onLocate?: () => void; locateLabel?: string;
 }) {
-  const fields = message.fields;
-  const values = fields && (fields.compare ? comparisonValues(fields) : fields.values);
   return <GameDialog title={`${name} · 失败详情`} description={message.regions ? batchFailureSummary(message) : message.title} className="game-batch-failure-details" onCancel={onClose}
-    details={<>
-      {message.regions ? <dl className="game-failure-region-details" aria-label="失败区域">{message.regions.map(({ numbers, title, reason }, index) => <div key={index}>
-        <dt>区域 {numbers.join("、")}{title !== message.title && <small>{title}</small>}</dt>
-        {reason && <dd>{reason}</dd>}
-      </div>)}</dl> : (!fields || fields.columns[0] === "原文") && <p className="game-failure-note">{message.detail}</p>}
-      {fields && values && <dl>{fields.columns.map((column, index) => <div key={column}><dt>{column}</dt><dd>{values[index]}</dd></div>)}</dl>}
-      {message.note && message.note !== message.detail && <p className="game-failure-note">{message.note}</p>}
-    </>}>
+    details={<BatchFailureContent message={message} />}>
     {onLocate && <button type="button" className="unity-btn" onClick={() => { onClose(); onLocate(); }}>{locateLabel}</button>}
     <button type="button" className="game-confirm-cancel" onClick={onClose}>关闭</button>
   </GameDialog>;

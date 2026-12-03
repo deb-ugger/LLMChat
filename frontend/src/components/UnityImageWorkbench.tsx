@@ -28,7 +28,7 @@ import { showAppNotice } from "./AppNotice";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { moveScreenedImageToGroup, type ManualImageGroup } from "../gameImageScreening";
 import { imageGroupHistory, type ImageIndexIssue, type ImageResultGroup } from "../gameImageGroupChanges";
-import { BatchFailureDetails, BatchPagination, batchFailureMessage, batchFailureSummary, gameImageBatchErrors } from "./GameBatchResults";
+import { BatchFailureContent, BatchPagination, batchFailureMessage, batchFailureSummary, gameImageBatchErrors } from "./GameBatchResults";
 import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { rememberRecentGameFailures } from "../unityLastGame";
 import { type UnityImage, type UnityImageRegion, type UnityProject } from "../unityOffline";
@@ -429,7 +429,6 @@ function ImageErrorGroup({ title, issues, names, flat, selected, onSelect, onMen
   selected?: ImageIndexIssue; onSelect: (issue: ImageIndexIssue) => void; onMenu: (event: React.MouseEvent, id: string) => void;
 }) {
   const [open, setOpen] = useState(false), [page, setPage] = useState(0);
-  const [detail, setDetail] = useState<{ issue: ImageIndexIssue; message: ReturnType<typeof batchFailureMessage> }>();
   const pages = Math.ceil(issues.length / imageListPageSize);
   const current = Math.min(page, pages - 1);
   const visible = issues.slice(current * imageListPageSize, (current + 1) * imageListPageSize)
@@ -440,18 +439,14 @@ function ImageErrorGroup({ title, issues, names, flat, selected, onSelect, onMen
         key: issue.id + ":" + index,
         name: names.get(issue.id) ?? issue.id,
         cells: [title === "导入校验" ? "导入内容需核对" : batchFailureSummary(message)],
-        action: "详情",
-        current: selected === issue,
-        onLocate: () => setDetail({ issue, message }),
+        action: "定位到图片",
+        current: selected?.id === issue.id && selected.detail === issue.detail,
+        onLocate: () => onSelect(issue),
         onContextMenu: event => onMenu(event, issue.id),
       }))} />
     {pages > 1 && <BatchPagination title={title} page={current} pages={pages} onPage={setPage} />}
   </>;
-  return <>
-    {flat ? table : <GameFailureGroup title={title} count={issues.length} onToggle={event => setOpen(event.currentTarget.open)}>{table}</GameFailureGroup>}
-    {detail && <BatchFailureDetails name={names.get(detail.issue.id) ?? detail.issue.id} message={detail.message}
-      locateLabel="查看图片" onClose={() => setDetail(undefined)} onLocate={() => onSelect(detail.issue)} />}
-  </>;
+  return flat ? table : <GameFailureGroup title={title} count={issues.length} onToggle={event => setOpen(event.currentTarget.open)}>{table}</GameFailureGroup>;
 }
 export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, failurePanelTarget, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
   project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;
@@ -470,13 +465,12 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const confirmation = useGameActionConfirm(text => onArchiveMessage(text)); const confirm = confirmation.confirm;
   const imageListId = useId();
   const [viewer, setViewer] = useState<{ id: string; translated: boolean; allowDetails: boolean; order?: readonly string[] } | null>(null);
-  const [previewFailureId, setPreviewFailureId] = useState<string>();
   const [previewMenu, setPreviewMenu] = useState<{ id: string; translated: boolean; src: string; x: number; y: number } | null>(null);
   const openViewer = (id: string, translated: boolean, allowDetails: boolean, order?: readonly UnityImage[]) => {
     setPreviewMenu(null);
     setViewer({ id, translated, allowDetails, order: order?.map(item => item.id) });
   };
-  useEffect(() => { if (!active) { setViewer(null); setPreviewMenu(null); setListMenu(null); setPreviewFailureId(undefined); } }, [active]);
+  useEffect(() => { if (!active) { setViewer(null); setPreviewMenu(null); setListMenu(null); } }, [active]);
   const [detailMode, setDetailMode] = useState<OcrMode>(ocrMode);
   const [selectedId, setSelectedId] = useState(""), [search, setSearch] = useState("");
   const [selectedFailure, setSelectedFailure] = useState<ImageIndexIssue>();
@@ -616,7 +610,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const failureReason = failureDetail || (image && failuresByImage.get(image.id));
   const failureMessage = useMemo(() => failureReason ? batchFailureMessage(failureReason) : undefined, [failureReason]);
   const listRef = useRef<HTMLDivElement>(null);
-  const [keyboardTarget, setKeyboardTarget] = useState<{ id: string }>();
+  const [keyboardTarget, setKeyboardTarget] = useState<{ id: string; focus?: boolean }>();
   const [listTarget, setListTarget] = useState<string>();
   const selectListRow = (group: string, index: number, focus: boolean) => {
     const item = groups[group].items[index];
@@ -701,7 +695,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   useLayoutEffect(() => {
     if (!keyboardTarget) return;
     const node = listRef.current?.querySelector<HTMLButtonElement>(`button[data-image-row="${CSS.escape(keyboardTarget.id)}"]`);
-    node?.focus({ preventScroll: true });
+    if (keyboardTarget.focus !== false) node?.focus({ preventScroll: true });
     node?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [keyboardTarget]);
   const openRowMenu = (event: React.MouseEvent, id: string, file?: string, locate = false, origin?: ImageResultGroup) => {
@@ -849,7 +843,16 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const showDetails = (id: string) => requestView(()=>{ setViewer(null); selectImage(id); setReturnToGallery(true); setGallery(false); });
   const toggleGallery=()=>requestView(()=>{if(gallery){setGallery(false);setReturnToGallery(false);}else{setGalleryVisited(true);setGallery(true);}});
   const locateFailure = (issue: ImageIndexIssue) => {
-    const select = () => { setSelectedId(issue.id); setSelectedFailure(issue); };
+    const select = () => {
+      const group = Object.keys(groups).find(key => groups[key].items.some(item => item.id === issue.id));
+      if (group) {
+        setCollapsed(previous => previous[group] ? { ...previous, [group]: false } : previous);
+        selectListRow(group, groups[group].items.findIndex(item => item.id === issue.id), false);
+        setKeyboardTarget({ id: issue.id, focus: false });
+      } else setSelectedId(issue.id);
+      setSelectedFailure(issue);
+      workbench.current?.querySelector<HTMLElement>(".unity-image-detail")?.scrollTo({ top: 0 });
+    };
     if (!gallery) { select(); return; }
     requestView(() => { setGallery(false); setReturnToGallery(true); select(); });
   };
@@ -940,17 +943,17 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
           {image.selected ? "排除这张译图" : "写入这张译图"}
         </button>}
         {confirmationNotice?.(image)}
-        {failureMessage && <div className="unity-image-failure-summary">
-          <span>{batchFailureSummary(failureMessage)}</span>
-          {canQueueImageRedraw(image) && effectiveRegions.some(region => region.selected && isImageRenderIssue(region.error)) &&
-            <button type="button" className="game-failure-action" disabled={disabled || !!archiveBusy || testing}
-              onClick={() => queueRedraw([image], !gameImageRedrawSelected(image))}>
-              {gameImageRedrawSelected(image) ? "移出重绘队列" : "改用 AI 风格重绘"}
-            </button>}
-          <button type="button" className="game-failure-action" onClick={() => setPreviewFailureId(image.id)}>查看详情</button>
-          {active && previewFailureId === image.id && <BatchFailureDetails name={image.name} message={failureMessage}
-            onClose={() => setPreviewFailureId(undefined)} />}
-        </div>}
+        {failureMessage && <details key={image.id} className="unity-image-failure-details" open>
+          <summary className="unity-image-failure-summary"><strong>失败原因</strong><small>{batchFailureSummary(failureMessage)}</small></summary>
+          <div className="unity-image-failure-body">
+            <BatchFailureContent message={failureMessage} />
+            {canQueueImageRedraw(image) && effectiveRegions.some(region => region.selected && isImageRenderIssue(region.error)) &&
+              <button type="button" className="game-failure-action" disabled={disabled || !!archiveBusy || testing}
+                onClick={() => queueRedraw([image], !gameImageRedrawSelected(image))}>
+                {gameImageRedrawSelected(image) ? "移出重绘队列" : "改用 AI 风格重绘"}
+              </button>}
+          </div>
+        </details>}
         <div className="unity-image-previews" key={project.folder + ":" + image.id}><ImagePreview keyboardPane project={project} image={image} translated={false} enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={() => openViewer(image.id, false, false)} onMenu={(x, y, src) => setPreviewMenu({ id: image.id, translated: false, src, ...getFixedMenuPoint(x, y, 170, 70) })} /><ImagePreview keyboardPane project={project} image={image} translated enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={image.renderedFile ? () => openViewer(image.id, true, false) : undefined} onMenu={image.renderedFile ? (x, y, src) => setPreviewMenu({ id: image.id, translated: true, src, ...getFixedMenuPoint(x, y, 170, 70) }) : undefined} /></div>
         <div className="unity-image-regions" aria-label="识别区域" onKeyDown={navigateRegions}>
           <div className="unity-image-region-table-head">
