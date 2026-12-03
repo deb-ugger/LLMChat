@@ -864,7 +864,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       ? deploymentProgress.state : installState === "已应用" ? "done" : "pending";
   const packageProgress = deploymentProgress?.running ? deploymentProgress : undefined;
   const deploymentPanel = <div className="embed-deployment">
-    <div><StandaloneGameFlowCard stepId="apply" title="生成与应用" state={productState}
+    <div><StandaloneGameFlowCard stepId="apply" title="生成与应用" groupedParameters state={productState}
       label={productState === "pending" || productState === "done" ? installState : gameProgressLabels[productState]}
       elapsed={deploymentProgress?.elapsed} progress={{
         current: packageProgress?.completed, total: packageProgress?.total,
@@ -1176,7 +1176,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       <UnityGameWorkspace active={active} deployment={deploymentPage} mosaic={part === "mosaic"} steps={workflowSteps} controls={<div ref={setControlsTarget} id="embed-step-panel" role="tabpanel" aria-labelledby={`embed-step-${activeWorkflowId}`} className="engine-workspace-slot"/>} results={<div ref={setResultsTarget} hidden={deploymentPage} className="engine-workspace-slot engine-result-slot"/>}/>
       {controlsTarget&&createPortal(<div hidden={part!=="text"||textStep===2} className="engine-workflow-content"><div className="unity-step-panel">
 
-        {textStep === 1 && scanProgress && <><div><StandaloneGameFlowCard stepId="scan" title="扫描资源" state={scanProgress.state}
+        {textStep === 1 && scanProgress && <><div><StandaloneGameFlowCard stepId="scan" title="扫描资源" groupedParameters state={scanProgress.state}
           label={gameProgressLabels[scanProgress.state]} elapsed={scanProgress.elapsed}
           progress={{ current: scanProgress.completed, total: scanProgress.total, percent: scanProgress.percent, sample: scanProgress.detail }}
           details={scanProgress.details} performance={<GameFlowPerformance measured={scanProgress.measurement} />}
@@ -1185,13 +1185,12 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
             : needsLooseLocres ? <><button className="unity-btn unity-btn-primary" disabled={testing || busy} title={testTitle} onClick={() => void start("extract")}>{imageWorkflow.exists ? "重新扫描图片" : "扫描图片"}</button><button className="unity-btn" disabled={busy} onClick={() => void recheckLooseLocres()}>{checkingTextSource ? "正在检测…" : "重新检测散装 .locres"}</button></>
             : canUseTextResources && <button className="unity-btn unity-btn-primary" disabled={testing || busy} title={testTitle} onClick={() => void start("extract")}>{hasTextScan ? "重新扫描资源" : "开始扫描"}</button>}
         </>}
+          body={textSource === "locres" && <div className="game-scan-guidance">
+            {needsLooseLocres && <p className="hint">未找到散装 .locres。请用外部工具导出本地化字符串，放入 Content/Localization 后重新检测。</p>}
+            {!needsLooseLocres && !hasTextScan && <p className="hint">扫描 Content/Localization 下的散装 .locres。</p>}
+            <p className="hint">图片扫描范围为 Content 目录中的散装 PNG。</p>
+          </div>}
         /></div>
-            {textSource === "locres" && <p className="hint">图片翻译支持游戏 Content 目录中的散装 PNG。封包中的纹理暂不支持。</p>}
-            {textSource === "locres" && (needsLooseLocres || !hasTextScan) && <p className="hint">
-              {needsLooseLocres
-                ? "当前目录没有散装 .locres。请先用外部工具将本地化字符串导出为散装 .locres，放到游戏对应的 Content/Localization 目录，再重新检测。"
-                : "扫描 Content/Localization 下的散装 .locres。按游戏实际使用的原文语言筛选后再翻译。"}
-            </p>}
             {scanResources}
         </>}
         {textStep===3&&<>

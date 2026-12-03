@@ -37,7 +37,7 @@ import type { GameStepConfigurationCommit } from "./GameFlowSequence";
 import { formatFlowThroughput } from "../gameFlowMetrics";
 import { GameProgressBar, gameProgressLabels } from "./GameStepProgress";
 import { GameFlowNumberChip, GameFlowParameterGroup, type GameFlowActivity } from "./GameFlowCard";
-import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessingMethod, GameProcessingTabs, GameTranslationMethod } from "./GameTranslationTabs";
+import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessingMethod, GameRefineMethod, GameTranslationMethod } from "./GameTranslationTabs";
 import { normalizeGameOcrInputBudget, type GameOcrInputBudget } from "../gameImageRecognitionInput";
 import { prepareUnityImageSources, readUnitySourceImage } from "../unityImagePreview";
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
@@ -2176,26 +2176,46 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       pause: scanning ? stop : undefined }];
   });
   const scanConfiguration = !mosaicPage && activeStep === 1 ? (
-          <div className="unity-scan-settings-body">
-          <div className="unity-offline-fields unity-scan-fields">
-            <div className="unity-language-setting"><div className="unity-language-heading"><span>原文语言</span><label className="unity-inline-check" data-tooltip="仅翻译含原语言的内容；自动时使用检测到的主语言。"><input type="checkbox" checked={onlySourceLanguage} disabled={!!busy || restoring} onChange={event => { setOnlySourceLanguage(event.target.checked); setPage(0); }} />仅翻译原语言</label></div><select value={source} aria-label="原文语言" disabled={scanParametersLocked} onChange={e => { setSource(e.target.value); setPage(0); }}><option value="auto">自动（主语言）</option>{sourceLanguages.map(language => <option key={language} value={language}>{unityLanguageLabel(language)}</option>)}<option value="all">全部语言</option></select></div>
-            <label>文本分段<UnityDescriptionSelect label="文本分段" value={textMode} choices={UNITY_SEGMENT_CHOICES} disabled={parametersLocked} onChange={value => setTextMode(value as "lines" | "paragraphs" | "smart")} /></label>
-            <label className="unity-offline-check unity-scan-code-option" data-tooltip="扫描游戏代码中的硬编码文本，补充资源中未提取到的对白或界面文字。结果可能包含程序标识，请在扫描后取消不应翻译的条目；错误修改可能使游戏无法运行。"><input type="checkbox" disabled={parametersLocked} checked={includeCode} onChange={e => setIncludeCode(e.target.checked)} />扫描代码字面量</label>
-
-          </div>
-          <div className="unity-scan-types"><label><span>类型定义</span><input value={typeDirectory} readOnly placeholder="自动读取游戏 Managed" data-tooltip={typeDirectory || "IL2CPP 可选择匹配的 DummyDll 目录，仅用于读取字段定义"} /></label><div className="unity-type-actions"><button className="unity-btn" disabled={parametersLocked} onClick={() => void operation("选择类型定义", async () => { const path = await open({ directory: true }); if (typeof path === "string") setTypeDirectory(path); })}>选择目录</button>
-            {inspection?.runtime === "IL2CPP" && <button className="unity-btn" disabled={parametersLocked} data-tooltip="使用 Il2CppDumper 读取当前游戏并生成 DummyDll" onClick={() => void operation("生成类型定义", async () => {
-              const result = await unityRun<{ directory: string; count: number }>("generate-il2cpp-types", { root }, progress => setMessage(progress.detail));
-              setTypeDirectory(result.directory);
-              setMessage(`已生成 ${result.count} 个类型定义，可用于扫描缺少类型树的对象。`);
-            })}>生成类型定义</button>}
-            {typeDirectory && <button className="unity-btn" disabled={parametersLocked} onClick={() => setTypeDirectory("")}>自动</button>}</div></div>
-          {includeCode && <details className="unity-assembly-options"><summary>代码范围 · {codeAssemblies?.length ?? inspection?.assemblies?.filter(assembly => assembly.writable).length ?? 0} 个程序集</summary>{(inspection?.assemblies || []).map(assembly => <label key={assembly.path}><input type="checkbox" disabled={parametersLocked || !assembly.writable} checked={assembly.writable && (codeAssemblies?.includes(assembly.path) ?? true)} onChange={event => setCodeAssemblies(current => { const selected = current ?? inspection!.assemblies.filter(item => item.writable).map(item => item.path); return event.target.checked ? [...selected, assembly.path].sort() : selected.filter(path => path !== assembly.path); })} /><span>{assembly.path}{assembly.reason ? ` · ${assembly.reason}` : ""}</span></label>)}{!inspection?.assemblies?.length && <p className="hint">未找到可选的游戏 Managed 程序集；标准 global-metadata.dat 字面量仍按代码扫描选项处理。</p>}</details>}
-          {inspectionError && <p className="unity-offline-error">程序集预检失败：{inspectionError}</p>}
-          {!!inspection?.catalogs?.length && <p className="hint">检测到 {inspection.catalogs.length} 个 Addressables Catalog；修改相关 Bundle 后需验证 CRC、依赖和缓存，当前不会自动改写 Catalog。</p>}
-
-
-          {pausedScan && !preparingRescan && scanOptionsChanged && <p className="hint">扫描参数已变化，继续时需从头重新扫描；确认后保留可匹配复用的旧结果。</p>}
+          <div className="game-step-parameters">
+            <GameFlowParameterGroup kind="scope" title="文本提取">
+              <div className="game-step-field-pair">
+                <label>原文语言<select value={source} aria-label="原文语言" disabled={scanParametersLocked} onChange={e => { setSource(e.target.value); setPage(0); }}>
+                  <option value="auto">自动（主语言）</option>{sourceLanguages.map(language => <option key={language} value={language}>{unityLanguageLabel(language)}</option>)}<option value="all">全部语言</option>
+                </select></label>
+                <label>文本分段<UnityDescriptionSelect label="文本分段" value={textMode} choices={UNITY_SEGMENT_CHOICES} disabled={parametersLocked}
+                  onChange={value => setTextMode(value as "lines" | "paragraphs" | "smart")} /></label>
+              </div>
+              <div className="game-flow-chip-row">
+                <label data-tooltip="仅翻译含原语言的内容；自动时使用检测到的主语言。">
+                  <input type="checkbox" role="switch" checked={onlySourceLanguage} disabled={!!busy || restoring}
+                    onChange={event => { setOnlySourceLanguage(event.target.checked); setPage(0); }} />仅翻译原语言
+                </label>
+              </div>
+            </GameFlowParameterGroup>
+            <GameFlowParameterGroup kind="runtime" title="程序集与类型">
+              <div className="unity-scan-types">
+                <label>类型定义<input value={typeDirectory} readOnly placeholder="自动读取游戏 Managed"
+                  data-tooltip={typeDirectory || "IL2CPP 可选择匹配的 DummyDll 目录，仅用于读取字段定义"} /></label>
+                <div className="unity-type-actions">
+                  <button className="unity-btn" disabled={parametersLocked} onClick={() => void operation("选择类型定义", async () => { const path = await open({ directory: true }); if (typeof path === "string") setTypeDirectory(path); })}>选择目录</button>
+                  {inspection?.runtime === "IL2CPP" && <button className="unity-btn" disabled={parametersLocked} data-tooltip="使用 Il2CppDumper 读取当前游戏并生成 DummyDll" onClick={() => void operation("生成类型定义", async () => {
+                    const result = await unityRun<{ directory: string; count: number }>("generate-il2cpp-types", { root }, progress => setMessage(progress.detail));
+                    setTypeDirectory(result.directory);
+                    setMessage(`已生成 ${result.count} 个类型定义，可用于扫描缺少类型树的对象。`);
+                  })}>生成类型定义</button>}
+                  {typeDirectory && <button className="unity-btn" disabled={parametersLocked} onClick={() => setTypeDirectory("")}>自动</button>}
+                </div>
+              </div>
+              <div className="game-flow-chip-row">
+                <label data-tooltip="扫描游戏代码中的硬编码文本，补充资源中未提取到的对白或界面文字。结果可能包含程序标识，请在扫描后取消不应翻译的条目；错误修改可能使游戏无法运行。">
+                  <input type="checkbox" role="switch" disabled={parametersLocked} checked={includeCode} onChange={event => setIncludeCode(event.target.checked)} />扫描代码字面量
+                </label>
+              </div>
+              {includeCode && <details className="unity-assembly-options"><summary>代码范围 · {codeAssemblies?.length ?? inspection?.assemblies?.filter(assembly => assembly.writable).length ?? 0} 个程序集</summary>{(inspection?.assemblies || []).map(assembly => <label key={assembly.path}><input type="checkbox" disabled={parametersLocked || !assembly.writable} checked={assembly.writable && (codeAssemblies?.includes(assembly.path) ?? true)} onChange={event => setCodeAssemblies(current => { const selected = current ?? inspection!.assemblies.filter(item => item.writable).map(item => item.path); return event.target.checked ? [...selected, assembly.path].sort() : selected.filter(path => path !== assembly.path); })} /><span>{assembly.path}{assembly.reason ? ` · ${assembly.reason}` : ""}</span></label>)}{!inspection?.assemblies?.length && <p className="hint">未找到可选的游戏 Managed 程序集；标准 global-metadata.dat 字面量仍按代码扫描选项处理。</p>}</details>}
+            </GameFlowParameterGroup>
+            {inspectionError && <p className="unity-offline-error">程序集预检失败：{inspectionError}</p>}
+            {!!inspection?.catalogs?.length && <p className="hint">检测到 {inspection.catalogs.length} 个 Addressables Catalog；修改相关 Bundle 后需验证 CRC、依赖和缓存，当前不会自动改写 Catalog。</p>}
+            {pausedScan && !preparingRescan && scanOptionsChanged && <p className="hint">扫描参数已变化，继续时需从头重新扫描；确认后保留可匹配复用的旧结果。</p>}
           </div>
   ) : undefined;
   const translationFlow: TranslationCardFlow | undefined = !mosaicPage && activeStep === 2 ? {
@@ -2283,36 +2303,36 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     value: imageVisionModel !== undefined ? "llm" as const : "local" as const,
     onChange: (value: "local" | "llm") => setImageVisionModel(value === "llm" ? "" : undefined),
   };
-  const imageRecognitionModel = imageVisionModel !== undefined && <GameModelSelect label="视觉模型（需支持图片输入）" promptKey="recognize"
+  const imageRecognitionModel = imageVisionModel !== undefined && <GameModelSelect label="视觉模型（需支持图片输入）" compactLabel="视觉模型" promptKey="recognize"
     models={gameModels} value={imageVisionModel} disabled={recognitionConfigLocked} onChange={setImageVisionModel} />;
   const imageOcrModeField = <label>{flowConfig === "translate" ? "识别模式" : "图片识别"}<select value={imageOcrMode} disabled={recognitionConfigLocked} onChange={event => setImageOcrMode(event.target.value as OcrMode)}>
       {GAME_OCR_MODE_OPTIONS.map(mode => <option key={mode.id} value={mode.id}>{mode.title}</option>)}
     </select></label>;
   const imageRecognitionRuntime = imageVisionModel === undefined && <>
     {imageOcrModeField}
-    <label>识别并发<select aria-label="Unity 图片识别并发" value={imageConcurrency} disabled={recognitionConfigLocked}
-      onChange={event => setImageConcurrency(Number(event.currentTarget.value))}>
-      {[1, 2, 3, 4, 6, 8].map(value => <option key={value}>{value}</option>)}
-    </select></label>
-    <label data-tooltip="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。">翻译置信度阈值（%）
-      <input aria-label="图片翻译置信度阈值" type="number" min={0} max={100} step={1}
-        value={imageConfidenceThreshold} disabled={recognitionConfigLocked}
-        onBlur={event => { event.currentTarget.value = String(imageConfidenceThreshold); }}
-        onChange={event => {
-          const value = Number(event.currentTarget.value);
-          const next = Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
-          event.currentTarget.value = String(next);
-          if (next !== imageConfidenceThreshold) setImageConfidenceThreshold(next);
-        }} />
-    </label>
+    <div className="game-flow-chip-row">
+      <GameFlowNumberChip label="识别并发" ariaLabel="Unity 图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
+        value={imageConcurrency} disabled={recognitionConfigLocked} onChange={setImageConcurrency} />
+      <label className="game-flow-chip" data-tooltip="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。">翻译置信度阈值
+        <input className="game-flow-chip-value" aria-label="图片翻译置信度阈值" type="number" min={0} max={100} step={1}
+          value={imageConfidenceThreshold} disabled={recognitionConfigLocked}
+          onBlur={event => { event.currentTarget.value = String(imageConfidenceThreshold); }}
+          onChange={event => {
+            const value = Number(event.currentTarget.value);
+            const next = Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+            event.currentTarget.value = String(next);
+            if (next !== imageConfidenceThreshold) setImageConfidenceThreshold(next);
+          }} />
+        <span className="game-flow-chip-unit">%</span>
+      </label>
+    </div>
   </>;
-  const imageRecognitionBehavior = imageVisionModel !== undefined && <>
-    <GameOcrBudgetSelect value={imageOcrBudget} disabled={recognitionConfigLocked} onChange={setImageOcrBudget} />
-    <label className="unity-inline-check">
-      <input type="checkbox" role={flowConfig === "translate" ? "switch" : undefined} checked={imageOcrMode === "manga"} disabled={recognitionConfigLocked}
-        onChange={event => setImageOcrMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
-    </label>
-  </>;
+  const imageRecognitionBudget = imageVisionModel !== undefined && <GameOcrBudgetSelect value={imageOcrBudget}
+    disabled={recognitionConfigLocked} onChange={setImageOcrBudget} />;
+  const imageRecognitionBehavior = imageVisionModel !== undefined && <div className="game-flow-chip-row">
+    <label><input type="checkbox" role="switch" checked={imageOcrMode === "manga"} disabled={recognitionConfigLocked}
+      onChange={event => setImageOcrMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排</label>
+  </div>;
   const imageRecognitionHelp = imageVisionModel === undefined && <p className="hint">可用底图优先按原像素恢复</p>;
   const imageLayoutMethod = {
     label: "译图排版", localLabel: "保留底图排版", disabled: flowConfigLocked,
@@ -2340,7 +2360,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                 {sourceLanguages.map(language => <option key={language} value={language}>{unityLanguageLabel(language)}</option>)}
                 <option value="all">全部语言</option>
               </select></label>;
-  const textTranslationMethod = <GameTranslationMethod segmented={!imagePart} kind={flowTranslationKind} disabled={flowConfigLocked} onChange={kind => {
+  const textTranslationMethod = <GameTranslationMethod segmented kind={flowTranslationKind} disabled={flowConfigLocked} onChange={kind => {
                 if (imagePart) { changePicture({ kind }); return; }
                 setTranslationKind(kind);
                 if (kind === "engine" && wrapMode === "natural") { setWrapMode("join"); setJoinLines(true); }
@@ -2389,90 +2409,108 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                     onChange={event => { setOnlySourceLanguage(event.target.checked); setPage(0); }} />仅翻译原语言
                 </label>{skipTargetSwitch}{flowTranslationKind !== "engine" && translationContextSwitch}</>}
             help={translationConfigurationHelp} />}
-          {imagePart && flowConfig === "translate" && <>
-            <GameFlowParameterGroup kind="scope" title="范围与方式">
+          {imagePart && <div className="game-step-parameters" data-image-step={flowConfig}>
+            {flowConfig === "translate" && <>
               {textTranslationMethod}
-              <label>原文语言<select aria-label="原文语言" value={picture.source} disabled={flowConfigLocked}
-                onChange={event => changePicture({ source: event.currentTarget.value })}>
-                <option value="auto">自动检测</option>
-                {UNITY_LANGUAGES.map(language => <option key={language.value} value={language.value}>{language.label}</option>)}
-                <option value="all">全部语言</option>
-              </select></label>
-              {targetLanguageField}
-              <GameProcessingMethod {...imageRecognitionMethod} />
-              {imageVisionModel === undefined && imageOcrModeField}
-              <GameProcessingMethod {...imageLayoutMethod} />
-            </GameFlowParameterGroup>
-            <GameFlowParameterGroup kind="models" title="模型">
-              {flowTranslationKind === "engine" ? translationEngineList : <GameModelSelect label="图片文字翻译模型" promptKey="image" models={gameModels} value={imageModel}
+              <GameFlowParameterGroup kind="models" title={flowTranslationKind === "engine" ? "翻译引擎与辅助模型" : "每类模型"}>
+                {flowTranslationKind === "engine" ? translationEngineList : <GameModelSelect label="图片文字翻译模型" compactLabel="翻译模型" promptKey="image" models={gameModels} value={imageModel}
                   disabled={flowConfigLocked} onChange={setImageModel} />}
-              {imageRecognitionModel}{imageLayoutModelField}
-            </GameFlowParameterGroup>
-            <GameFlowParameterGroup kind="runtime" title="运行">
-              {imagePart && imageVisionModel === undefined && <div className="game-flow-chip-row">
-                <GameFlowNumberChip label="识别并发" ariaLabel="Unity 图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
-                  value={imageConcurrency} disabled={flowConfigLocked} onChange={setImageConcurrency} />
-                <GameFlowNumberChip label="翻译置信度阈值（%）" ariaLabel="图片翻译置信度阈值"
-                  hint="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。"
-                  min={0} max={100} value={imageConfidenceThreshold} disabled={flowConfigLocked} onChange={setImageConfidenceThreshold} />
-              </div>}
-              <div className="game-flow-chip-row">
-                <label><input type="checkbox" role="switch" checked={picture.onlySourceLanguage} disabled={sharedLanguageLocked}
-                  onChange={event => changePicture({ onlySourceLanguage: event.currentTarget.checked })} />仅翻原语言</label>
-                {skipTargetSwitch}
-                {flowTranslationKind !== "engine" && translationContextSwitch}
-                {imageRecognitionBehavior}
-              </div>
-              {imageRecognitionHelp}
-            </GameFlowParameterGroup>
-            <GameFlowParameterGroup kind="help">{translationConfigurationHelp}</GameFlowParameterGroup>
-          </>}
-          {imagePart && flowConfig === "review" && <div className="unity-offline-fields">
-            <GameModelSelect optional label="译文复核模型" promptKey="review" models={gameModels} value={imageReviewModel}
-              disabled={flowConfigLocked} onChange={setImageReviewModel} />
-          </div>}
-          {imagePart && flowConfig === "filter" && <GameProcessingTabs label="筛选方式" localLabel="本地筛选"
-            disabled={flowConfigLocked} value={imageScreeningOptions.filterModel === undefined ? "local" : "llm"}
-            onChange={mode => setImageScreeningOptions(previous => ({ ...previous, filterModel: mode === "llm" ? "" : undefined }))}>
-            <div className="unity-offline-fields">
-              {imageScreeningOptions.filterModel !== undefined
-                ? <GameModelSelect label="筛选视觉模型" promptKey="screen" value={imageScreeningOptions.filterModel} models={gameModels}
-                  disabled={flowConfigLocked} onChange={model => setImageScreeningOptions(previous => ({ ...previous, filterModel: model }))} />
-                : <><label>筛选策略<select value={imageScreeningOptions.strategy} disabled={flowConfigLocked}
-                    onChange={event => setImageScreeningOptions({ ...imageScreeningOptions, strategy: event.currentTarget.value as UnityImageScreeningOptions["strategy"] })}>
-                    <option value="staged">分级快速筛选</option><option value="full">完整范围筛选</option></select></label>
-                  <label>本地并发<select value={localGameImageScreeningLanes(imageConcurrency)} disabled={flowConfigLocked}
-                    onChange={event => setImageConcurrency(Number(event.currentTarget.value))}>{[1,2,3,4].map(value => <option key={value}>{value}</option>)}</select></label></>}
-            </div>
-          </GameProcessingTabs>}
-          {imagePart && flowConfig === "refine" && <div className="unity-offline-fields">
-            <label>复筛方式<select value={imageRefine.method} disabled={flowConfigLocked}
-              onChange={event => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, method: event.currentTarget.value as typeof imageRefine.method } })}>
-              <option value="off">关闭</option><option value="local">本地筛选</option><option value="llm">大模型</option></select></label>
-            {imageRefine.method === "local" && <>
-              <label>本地模型<UnityDescriptionSelect label="复筛本地模型" value={imageRefine.mode} disabled={flowConfigLocked}
-                choices={LOCAL_REFINE_MODELS.map(({id,title,description}) => ({value:id,label:title,description}))}
-                onChange={value => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, mode: value as typeof imageRefine.mode } })} /></label>
-              <label>本地并发<select value={imageRefine.concurrency} disabled={flowConfigLocked}
-                onChange={event => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, concurrency: Number(event.currentTarget.value) } })}>
-                {[1,2,3,4].map(value => <option key={value}>{value}</option>)}</select></label>
+                {imageRecognitionModel}{imageLayoutModelField}
+              </GameFlowParameterGroup>
+              <GameFlowParameterGroup kind="scope" title="翻译范围">
+                <div className="game-step-field-pair">
+                  <label>原文语言<select aria-label="原文语言" value={picture.source} disabled={flowConfigLocked}
+                    onChange={event => changePicture({ source: event.currentTarget.value })}>
+                    <option value="auto">自动检测</option>
+                    {UNITY_LANGUAGES.map(language => <option key={language.value} value={language.value}>{language.label}</option>)}
+                    <option value="all">全部语言</option>
+                  </select></label>
+                  {targetLanguageField}
+                </div>
+                <div className="game-flow-chip-row">
+                  <label><input type="checkbox" role="switch" checked={picture.onlySourceLanguage} disabled={sharedLanguageLocked}
+                    onChange={event => changePicture({ onlySourceLanguage: event.currentTarget.checked })} />仅翻译原语言</label>
+                  {skipTargetSwitch}
+                  {flowTranslationKind !== "engine" && translationContextSwitch}
+                </div>
+              </GameFlowParameterGroup>
+              <GameFlowParameterGroup kind="runtime" title="识别与排版">
+                <div className="game-step-field-pair"><GameProcessingMethod {...imageRecognitionMethod} /><GameProcessingMethod {...imageLayoutMethod} /></div>
+                {imageVisionModel === undefined && <>
+                  {imageOcrModeField}
+                  <div className="game-flow-chip-row">
+                    <GameFlowNumberChip label="识别并发" ariaLabel="Unity 图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
+                      value={imageConcurrency} disabled={flowConfigLocked} onChange={setImageConcurrency} />
+                    <GameFlowNumberChip label="翻译置信度阈值" unit="%" ariaLabel="图片翻译置信度阈值"
+                      hint="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。"
+                      min={0} max={100} value={imageConfidenceThreshold} disabled={flowConfigLocked} onChange={setImageConfidenceThreshold} />
+                  </div>
+                </>}
+                {imageRecognitionBudget}{imageRecognitionBehavior}{imageRecognitionHelp}
+              </GameFlowParameterGroup>
+              {translationConfigurationHelp}
             </>}
-            {imageRefine.method === "llm" && <GameModelSelect label="复筛视觉模型" promptKey="refine" value={imageRefineModel || ""}
-              models={gameModels} disabled={flowConfigLocked} onChange={model => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, model } })} />}
-            {imageRefine.method !== "off" && <label>复筛置信度（%）<input type="number" min={0} max={100} value={imageRefine.confidence} disabled={flowConfigLocked}
-              onChange={event => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, confidence: Math.max(0,Math.min(100,Number(event.currentTarget.value))) } })} /></label>}
-          </div>}
-          {imagePart && flowConfig === "recognize" && <>
-            <GameFlowParameterGroup kind="models"><GameProcessingTabs {...imageRecognitionMethod}>{imageRecognitionModel}</GameProcessingTabs></GameFlowParameterGroup>
-            <GameFlowParameterGroup kind="runtime">{imageRecognitionRuntime}</GameFlowParameterGroup>
-            <GameFlowParameterGroup kind="behavior">{imageRecognitionBehavior}</GameFlowParameterGroup>
-            <GameFlowParameterGroup kind="help">{imageRecognitionHelp}</GameFlowParameterGroup>
-          </>}
-          {imagePart && flowConfig === "render" && <GameFlowParameterGroup kind="models"><GameProcessingTabs {...imageLayoutMethod}>{imageLayoutModelField}</GameProcessingTabs></GameFlowParameterGroup>}
-          {imagePart && flowConfig === "redraw" && <div className="unity-offline-fields">
-            <label>模型工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
-              {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select></label><span>{imageRedrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</span>
+            {flowConfig === "review" && <GameFlowParameterGroup kind="models">
+              <GameModelSelect optional label="译文复核模型" promptKey="review" models={gameModels} value={imageReviewModel}
+                disabled={flowConfigLocked} onChange={setImageReviewModel} />
+            </GameFlowParameterGroup>}
+            {flowConfig === "filter" && <>
+              <GameProcessingMethod segmented hideLabel label="筛选方式" localLabel="本地筛选"
+                disabled={flowConfigLocked} value={imageScreeningOptions.filterModel === undefined ? "local" : "llm"}
+                onChange={mode => setImageScreeningOptions(previous => ({ ...previous, filterModel: mode === "llm" ? "" : undefined }))} />
+              {imageScreeningOptions.filterModel !== undefined
+                ? <GameFlowParameterGroup kind="models">
+                    <GameModelSelect label="筛选视觉模型" promptKey="screen" value={imageScreeningOptions.filterModel} models={gameModels}
+                      disabled={flowConfigLocked} onChange={model => setImageScreeningOptions(previous => ({ ...previous, filterModel: model }))} />
+                  </GameFlowParameterGroup>
+                : <GameFlowParameterGroup kind="scope" title="检测范围">
+                    <label>筛选策略<select value={imageScreeningOptions.strategy} disabled={flowConfigLocked}
+                      onChange={event => setImageScreeningOptions({ ...imageScreeningOptions, strategy: event.currentTarget.value as UnityImageScreeningOptions["strategy"] })}>
+                      <option value="staged">分级快速筛选</option><option value="full">完整范围筛选</option></select></label>
+                    <div className="game-flow-chip-row"><GameFlowNumberChip label="本地并发" choices={[1, 2, 3, 4]}
+                      value={localGameImageScreeningLanes(imageConcurrency)} disabled={flowConfigLocked} onChange={setImageConcurrency} /></div>
+                  </GameFlowParameterGroup>}
+            </>}
+            {flowConfig === "refine" && <>
+              <GameRefineMethod value={imageRefine.method} disabled={flowConfigLocked}
+                onChange={method => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, method } })} />
+              {imageRefine.method !== "off" && <>
+                <GameFlowParameterGroup kind="models" title="复筛模型">
+                  {imageRefine.method === "local"
+                    ? <label>本地模型<UnityDescriptionSelect label="复筛本地模型" value={imageRefine.mode} disabled={flowConfigLocked}
+                        choices={LOCAL_REFINE_MODELS.map(({id,title,description}) => ({value:id,label:title,description}))}
+                        onChange={value => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, mode: value as typeof imageRefine.mode } })} /></label>
+                    : <GameModelSelect label="复筛视觉模型" promptKey="refine" value={imageRefineModel || ""} models={gameModels} disabled={flowConfigLocked}
+                        onChange={model => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, model } })} />}
+                </GameFlowParameterGroup>
+                <GameFlowParameterGroup kind="runtime" title="复筛参数">
+                  <div className="game-flow-chip-row">
+                    {imageRefine.method === "local" && <GameFlowNumberChip label="本地并发" choices={[1, 2, 3, 4]} value={imageRefine.concurrency} disabled={flowConfigLocked}
+                      onChange={concurrency => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, concurrency } })} />}
+                    <label className="game-flow-chip">复筛置信度<input className="game-flow-chip-value" type="number" min={0} max={100} value={imageRefine.confidence} disabled={flowConfigLocked}
+                      onChange={event => setImageScreeningOptions({ ...imageScreeningOptions, refine: { ...imageRefine, confidence: Math.max(0,Math.min(100,Number(event.currentTarget.value))) } })} />
+                      <span className="game-flow-chip-unit">%</span></label>
+                  </div>
+                </GameFlowParameterGroup>
+              </>}
+            </>}
+            {flowConfig === "recognize" && <>
+              <GameProcessingMethod {...imageRecognitionMethod} segmented hideLabel />
+              {imageRecognitionModel && <GameFlowParameterGroup kind="models">{imageRecognitionModel}</GameFlowParameterGroup>}
+              <GameFlowParameterGroup kind="runtime" title="识别参数">
+                {imageRecognitionRuntime}{imageRecognitionBudget}{imageRecognitionBehavior}{imageRecognitionHelp}
+              </GameFlowParameterGroup>
+            </>}
+            {flowConfig === "render" && <>
+              <GameProcessingMethod {...imageLayoutMethod} segmented hideLabel />
+              {imageLayoutModelField && <GameFlowParameterGroup kind="models">{imageLayoutModelField}</GameFlowParameterGroup>}
+            </>}
+            {flowConfig === "redraw" && <GameFlowParameterGroup kind="generation">
+              <label>重绘工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
+                {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select></label>
+              <p className="hint">{imageRedrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
+            </GameFlowParameterGroup>}
           </div>}
         </div>
   ) : undefined;

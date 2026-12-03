@@ -278,25 +278,30 @@
 
 .dpl-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
-  align-items: stretch;
-  margin-block: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  align-items: start;
+  margin-block: 10px 0;
 }
 
 .dpl-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 8px;
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-panel);
+  padding-block: 10px 2px;
+  border-block-start: 1px solid var(--border);
 }
 
+.dpl-grid > :is(.dpl-panel:first-child, .dpl-panel-apply) { grid-column: 1 / -1; }
+.dpl-grid > .dpl-panel:first-child {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 18px;
+}
+.dpl-grid > .dpl-panel:first-child > :not(.dpl-field) { grid-column: 1 / -1; }
 .dpl-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.dpl-panel-head h4 { margin: 0; color: var(--text); font-size: var(--fs-section); font-weight: 600; letter-spacing: .12em; }
+.dpl-panel-head h4 { margin: 0; color: var(--text); font-size: 12px; font-weight: 600; }
 
 .dpl-tag {
   flex: none;
@@ -310,7 +315,7 @@
 
 .dpl-tag.is-ok { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); color: var(--success); }
 
-.dpl-field { display: grid; gap: 6px; }
+.dpl-field { display: grid; align-content: start; gap: 5px; }
 .dpl-field label { color: var(--text-muted); font-size: var(--fs-caption); letter-spacing: .02em; }
 .dpl-input-row { display: flex; gap: 6px; min-width: 0; }
 
@@ -321,7 +326,7 @@
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-panel);
+  background: var(--bg-muted);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-caption);
@@ -361,6 +366,10 @@
 .dpl-stats-stack { grid-template-columns: 1fr; gap: var(--space-2); }
 .dpl-stats-stack div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .dpl-stats-stack dd { margin: 0; }
+.dpl-grid .dpl-stats { padding-block-start: 3px; border: 0; }
+.dpl-grid .dpl-stats-stack { grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); }
+.dpl-grid .dpl-stats-stack div { display: block; }
+.dpl-grid .dpl-stats dd { margin-block-start: 2px; font: 500 12px/1.4 var(--font); font-variant-numeric: tabular-nums; }
 
 .dpl-hint { margin: 0; color: var(--text-muted); font-size: var(--fs-caption); line-height: 1.6; }
 
@@ -400,11 +409,8 @@
 
 .dpl-mosaic { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--fs-caption); }
 
-@container (max-width: 920px) {
-  .dpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @container (max-width: 560px) {
-  .dpl-grid { grid-template-columns: 1fr; }
+  .dpl-grid, .dpl-grid > .dpl-panel:first-child { grid-template-columns: minmax(0, 1fr); }
   .dpl-head, .dpl-foot { flex-wrap: wrap; gap: var(--space-2); }
   .dpl-run-bar { flex-basis: 18%; }
 }
@@ -440,7 +446,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
   gap: var(--space-3);
-  align-items: stretch;
+  align-items: start;
 }
 @media (max-width: 1100px) {
   .embed-product-grid { grid-template-columns: minmax(0, 1fr); }
@@ -454,6 +460,16 @@
   border-radius: var(--radius-md);
   background: var(--bg-panel);
 }
+.embed-product-grid > .dpl-block {
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.embed-product-grid > .dpl-block > :is(.dpl-block-head, .dpl-block-body, .dpl-block-foot) { padding-inline: 0; }
+.embed-product-grid > .dpl-block .dpl-figs { background: var(--bg-muted); }
+.embed-product-grid > .dpl-block .dpl-figs b { font: 600 13px/1.4 var(--font); font-variant-numeric: tabular-nums; }
+.embed-product-grid .dpl-row { flex-wrap: wrap; }
 .dpl-block-head {
   display: flex;
   align-items: center;

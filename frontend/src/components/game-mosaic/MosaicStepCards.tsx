@@ -244,7 +244,7 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
         {refine.canClear && <button type="button" className="unity-btn game-flow-clear"
           aria-label="清理复筛" disabled={actionsDisabled} onClick={() => void refine.clear()}>清理</button>}
       </>,<>
-        <GameFlowParameterGroup kind="models" title="模型">
+        <GameFlowParameterGroup kind="models" title="复筛模型">
           <div className="game-mosaic-model-field">
             <span>候选区域</span>
             <ModelFilterSelect label="候选区域推理模型" value={preferences.refineModel || "qwen3.5:latest"}
@@ -260,13 +260,11 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
               onChange={model=>changePreferences({refineGuardModel:model})} />
           </div>
         </GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="runtime" title="运行">
+        <GameFlowParameterGroup kind="runtime" title="复筛范围与并发">
           <div className="game-flow-chip-row">
             <GameFlowNumberChip label="复筛并发" choices={mosaicRefineConcurrencyChoices} value={preferences.refineConcurrency ?? 1}
               disabled={parametersLocked} onChange={refineConcurrency => changePreferences({ refineConcurrency })} />
             <GameFlowParameterValue label="手动复筛范围" value={refineSelection} />
-          </div>
-          <div className="game-flow-chip-row">
             <label data-tooltip="自动流程复筛初筛后仍勾选的图片。关闭后可在工作台逐张确认。">
               <input type="checkbox" role="switch" checked={preferences.refine !== false} disabled={parametersLocked}
                 onChange={e => changePreferences({ refine: e.target.checked })} />执行视觉复筛</label>
@@ -292,8 +290,8 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
         {redraw.canClear && <button type="button" className="unity-btn game-flow-clear"
           aria-label="清理重绘" disabled={actionsDisabled} onClick={() => void redraw.clear()}>清理</button>}
       </>, <>
-        <GameFlowParameterGroup kind="generation" title="生成">
-          <label className="game-flow-field-wide">处理方案<select aria-label="去码处理方案" value={model} disabled={parametersLocked}
+        <GameFlowParameterGroup kind="generation" title="重绘方案">
+          <label className="game-flow-field-wide">工作流<select aria-label="去码处理方案" value={model} disabled={parametersLocked}
             data-tooltip={redraw.paused ? "继续重绘使用原任务的工作流，当前选项用于新任务" : undefined} onChange={event => {
             const next = event.target.value as MosaicModel; changePreferences({ model: next, steps: mosaicDefaultSteps[next] });
           }}>
@@ -305,6 +303,8 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
               : model !== "turbo" && model !== "2511-lightning" && <GameFlowNumberChip label="步数" min={1} max={100}
                 value={steps} disabled={parametersLocked || mosaicUsesFixedSteps(model)} onChange={steps => changePreferences({ steps })} />}
           </div>
+        </GameFlowParameterGroup>
+        <GameFlowParameterGroup kind="behavior" title="保护与定位">
           <div className="game-flow-chip-row"><label><input type="checkbox" role="switch" checked={protect} disabled={parametersLocked}
             onChange={event => changePreferences({ protect: event.target.checked })} />保护已识别文字</label>
             <label data-tooltip="同场景蒙版匹配时复用判断；其余优先使用已启用的小分类器，置信度不足时调用复筛模型。无法确认的图片留待处理。">

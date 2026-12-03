@@ -4,7 +4,7 @@ import { modelConcurrency } from "../gameModelPerformance";
 import { recommendedGameModels } from "../gameModelPreset";
 import { ModelFilterSelect, readModelFilter } from "./ModelFilterSelect";
 import { GamePromptContext, useGamePromptCatalog, type GamePromptScene } from "../gamePrompts";
-import { useContext, useEffect, useId, type ReactNode } from "react";
+import { useContext, useEffect, useId } from "react";
 import { currentEffectivePresets, loadLocalModelProfiles, loadVendorProfiles, resolveFeatureLlm } from "../modelPresets";
 import type { Settings } from "../api";
 import type { GameTranslationKind } from "../unityTranslation";
@@ -36,42 +36,34 @@ export function GameTranslationMethod({ kind, disabled, onChange, segmented = fa
 export function GameProcessingMethod({ label, localLabel, value, disabled, onChange, segmented = false, modelFirst = false, hideLabel = false }: {
   label: string; localLabel: string; value: "local" | "llm"; disabled: boolean; onChange: (value: "local" | "llm") => void; segmented?: boolean; modelFirst?: boolean; hideLabel?: boolean;
 }) {
-  if (segmented) return <div className={"game-processing-segment" + (hideLabel ? " is-unlabelled" : "")}>{!hideLabel && <span>{label}</span>}
-    <div className="game-processing-segment-options" role="group" aria-label={label}>
-      {(modelFirst ? ["llm", "local"] as const : ["local", "llm"] as const).map(option =>
-        <button type="button" key={option} aria-pressed={value === option} disabled={disabled}
-          onClick={() => { if (option !== value) onChange(option); }}>{option === "local" ? localLabel : "大模型"}</button>)}
-    </div>
-  </div>;
+  if (segmented) {
+    const order = modelFirst ? ["llm", "local"] as const : ["local", "llm"] as const;
+    return <GameMethodButtons label={label} value={value} disabled={disabled} onChange={onChange} hideLabel={hideLabel}
+      options={order.map(id => ({ id, label: id === "local" ? localLabel : "大模型" }))} />;
+  }
   return <label>{label}<select value={value} disabled={disabled} onChange={event => onChange(event.target.value === "llm" ? "llm" : "local")}>
     <option value="local">{localLabel}</option><option value="llm">大模型</option>
   </select></label>;
 }
 
-export function GameProcessingTabs({ label, localLabel, value, disabled, onChange, children }: {
-  label: string; localLabel: string; value: "local" | "llm"; disabled: boolean;
-  onChange: (value: "local" | "llm") => void; children: ReactNode;
+export function GameRefineMethod({ value, disabled, onChange }: {
+  value: "local" | "llm" | "off"; disabled: boolean; onChange: (value: "local" | "llm" | "off") => void;
 }) {
-  return <GameMethodTabs label={label} localLabel={localLabel} model={value === "llm"} disabled={disabled}
-    onChange={model => onChange(model ? "llm" : "local")}>{children}</GameMethodTabs>;
+  return <GameMethodButtons label="复筛方式" value={value} disabled={disabled} onChange={onChange} hideLabel options={[
+    { id: "local", label: "本地筛选" }, { id: "llm", label: "大模型" }, { id: "off", label: "关闭" },
+  ]} />;
 }
 
-function GameMethodTabs({ label, localLabel, model, disabled, onChange, children }: {
-  label: string; localLabel: string; model: boolean; disabled: boolean;
-  onChange: (model: boolean) => void; children: ReactNode;
+function GameMethodButtons<T extends string>({ label, value, disabled, onChange, options, hideLabel = false }: {
+  label: string; value: T; disabled: boolean; onChange: (value: T) => void;
+  options: readonly { id: T; label: string }[]; hideLabel?: boolean;
 }) {
-  const id = useId();
-  const selected = model ? "llm" : "local";
-  return <>
-    <div className="game-translation-tabs" role="tablist" aria-label={label}>
-      {(["local", "llm"] as const).map(value => <button key={value} type="button" role="tab"
-        id={id + value} aria-controls={id + "panel"} aria-selected={selected === value} disabled={disabled}
-        onClick={() => { if (value !== selected) onChange(value === "llm"); }}>
-        {value === "local" ? localLabel : "大模型"}
-      </button>)}
+  return <div className={"game-processing-segment" + (hideLabel ? " is-unlabelled" : "")}>{!hideLabel && <span>{label}</span>}
+    <div className="game-processing-segment-options" role="group" aria-label={label}>
+      {options.map(option => <button type="button" key={option.id} aria-pressed={value === option.id} disabled={disabled}
+        onClick={() => { if (option.id !== value) onChange(option.id); }}>{option.label}</button>)}
     </div>
-    <div className="game-translation-page" id={id + "panel"} role="tabpanel" aria-labelledby={id + selected}>{children}</div>
-  </>;
+  </div>;
 }
 
 export function gameAvailableModels(settings: Settings) {

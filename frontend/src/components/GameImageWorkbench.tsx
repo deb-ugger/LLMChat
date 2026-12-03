@@ -19,7 +19,7 @@ import { readRpgGameImageNames, translateNamedImageText, type ImageNameMemory } 
 import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameFlowNumberChip, GameFlowParameterGroup } from "./GameFlowCard";
 import { GameFlowSequence, type GameFlowStep, type GameStepConfigurationCommit } from "./GameFlowSequence";
-import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessingMethod, GameProcessingTabs, GameTranslationMethod } from "./GameTranslationTabs";
+import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessingMethod, GameRefineMethod, GameTranslationMethod } from "./GameTranslationTabs";
 import { logRuntimeError } from "../runtimeLog";
 import { useGameActionConfirm } from "./GameActionConfirm";
 import { registerAppCloseGuard } from "../appClose";
@@ -312,7 +312,9 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     }).then(stop=>{if(disposed)stop();else unlisten=stop;}).catch(error=>onMessage(String(error),"error"));
     return()=>{disposed=true;unlisten?.();};
   },[needsCloseGuard,showClosing,clearClosing]);
-  const refineMethod = stageModels.refineMethod || (stageModels.filterRefine ? "llm" : "off");
+  const savedRefineMethod = stageModels.refineMethod;
+  const refineMethod = savedRefineMethod === "local" || savedRefineMethod === "llm" || savedRefineMethod === "off"
+    ? savedRefineMethod : stageModels.filterRefine ? "llm" : "off";
   const refineModel = refineMethod === "llm" ? stageModels.filterRefine : undefined;
   const refineOcr = LOCAL_REFINE_MODELS.find(item => item.id === stageModels.refineOcr) || LOCAL_REFINE_MODELS[1];
   const refineConcurrency = Number(stageModels.refineConcurrency) || 2;
@@ -984,7 +986,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const configurationLockedFor = (step: string) => clearing || !project || !!busy && operationStep.current === step;
   const configLocked = configurationLockedFor(configured || "");
   const imageProcessingSettings = (step: "filter" | "recognize" | "render") => {
-    const configLocked = configurationLockedFor(step);
+    const locked = configurationLockedFor(step);
     const model = stageModels[step];
     const label = step === "render" ? "译图排版" : step === "recognize" ? "识别方式" : "筛选方式";
     const setModel = (value: string | undefined) => setStageModels(previous => {
@@ -995,60 +997,41 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     });
     const method = {
       label, localLabel: step === "render" ? "保留底图排版" : step === "filter" ? "本地筛选" : "本地 OCR",
-      disabled: configLocked, value: model !== undefined ? "llm" as const : "local" as const,
+      disabled: locked, value: model !== undefined ? "llm" as const : "local" as const,
       onChange: (value: "local" | "llm") => setModel(value === "llm" ? "" : undefined),
     };
     const modelField = model !== undefined && <GameModelSelect promptKey={step === "render" ? "layout" : step === "filter" ? "screen" : "recognize"}
-      label={step === "render" ? "断行排版模型" : "视觉模型"} value={model} models={models} disabled={configLocked} onChange={setModel} />;
-    const ocrMode = step === "recognize" && model === undefined && <label>{configured === "translate" ? "识别模式" : "图片识别"}<select value={mode} disabled={configLocked}
+      label={step === "render" ? "断行排版模型" : "视觉模型"} value={model} models={models} disabled={locked} onChange={setModel} />;
+    const ocrMode = step === "recognize" && model === undefined && <label>识别模式<select value={mode} disabled={locked}
       onChange={event => setMode(event.target.value as OcrMode)}>
       {GAME_OCR_MODE_OPTIONS.map(option => <option key={option.id} value={option.id}>{option.title}</option>)}
     </select></label>;
     const setConfidence = (value: number) => setStageModels(previous => ({ ...previous, confidence: String(value) }));
     return {
-      models: <div className="game-flow-parameter-group" role="group" aria-label={label}>
-        <GameProcessingTabs {...method} label={step === "recognize" ? "图片识别" : label}>{modelField}</GameProcessingTabs>
+      method, modelField, ocrMode,
+      runtime: step === "recognize" && <div className="game-flow-chip-row">
+        {configured === "translate"
+          ? <GameFlowNumberChip label="翻译置信度阈值" unit="%" min={0} max={100} value={confidence} disabled={locked}
+              hint="低于阈值的文字默认不参与翻译" onChange={setConfidence} />
+          : <label className="game-flow-chip" data-tooltip="低于阈值的文字默认不参与翻译。">翻译置信度阈值
+              <input className="game-flow-chip-value" type="number" min={0} max={100} disabled={locked} value={confidence}
+                onChange={event => setConfidence(Math.min(100, Math.max(0, Number(event.target.value))))} />
+              <span className="game-flow-chip-unit">%</span>
+            </label>}
+        {model === undefined && <GameFlowNumberChip label="识别并发" ariaLabel="图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
+          hint="分级快筛最多使用四个独立识别通道" value={concurrency} disabled={locked} onChange={setConcurrency} />}
       </div>,
-      method: <GameProcessingMethod {...method} />,
-      modelField,
-      ocrMode,
-      runtimeChips: step === "recognize" && <>
-        <div className="game-image-runtime-field">
-          <GameFlowNumberChip label="翻译置信度阈值" unit="%" min={0} max={100} value={confidence} disabled={configLocked} onChange={setConfidence} />
-          <small>参与翻译的文字置信度门槛</small>
-        </div>
-        {model === undefined && <div className="game-image-runtime-field">
-          <GameFlowNumberChip label="识别并发" ariaLabel="图片识别并发" unit="张" choices={[1, 2, 3, 4, 6, 8]}
-            hint="分级快筛最多使用四个独立识别通道。" value={concurrency} disabled={configLocked} onChange={setConcurrency} />
-          <small>图片识别的并发上限</small>
-        </div>}
-      </>,
-      runtime: <>
-        {step === "recognize" && <>
-          <label title="翻译置信度阈值（0-100）">置信度阈值<input type="number" min={0} max={100} disabled={configLocked} value={confidence}
-            onChange={event => setConfidence(Math.min(100, Math.max(0, Number(event.target.value))))} /></label>
-          {model === undefined && <>
-            {ocrMode}
-            <label>识别并发<select className="game-image-numeric-control" aria-label="图片识别并发" data-tooltip="分级快筛最多使用四个独立识别通道。"
-              value={concurrency} disabled={configLocked} onChange={event => setConcurrency(Number(event.target.value))}>
-              {[1, 2, 3, 4, 6, 8].map(value => <option key={value}>{value}</option>)}
-            </select></label>
-          </>}
-        </>}
-        {step === "filter" && model === undefined && <label>筛选策略<UnityDescriptionSelect label="筛选策略" value={strategy}
-          disabled={configLocked} onChange={value => setStrategy(value as typeof strategy)} choices={[
-{value:"staged",label:"分级快速筛选",description:"先按资源目录跳过常规动画、角色和瓦片素材，再用快速模型检测文字；疑似文字使用更高分辨率复核。",warning:"可能跳过含有文字的素材；可手动改选，或改用完整范围筛选。"},
-{value:"full",label:"完整范围筛选",description:"逐张检测全部未完成图片，包括动画、角色和瓦片素材，使用更高分辨率的快速模型。",warning:"检测范围更广，耗时通常更长。"}
-]} /></label>}
-      </>,
-      behavior: step === "recognize" && model !== undefined && <>
-        <GameOcrBudgetSelect value={imageOcrBudget} disabled={configLocked}
-          onChange={value => setStageModels(previous => ({ ...previous, imageOcrBudget: value }))} />
-        <label className="unity-inline-check">
-          <input type="checkbox" role={configured === "translate" ? "switch" : undefined} checked={mode === "manga"} disabled={configLocked}
-            onChange={event => setMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
-        </label>
-      </>,
+      strategy: step === "filter" && model === undefined && <label>筛选策略<UnityDescriptionSelect label="筛选策略" value={strategy}
+        disabled={locked} onChange={value => setStrategy(value as typeof strategy)} choices={[
+          { value: "staged", label: "分级快速筛选", description: "先按资源目录跳过常规动画、角色和瓦片素材，再用快速模型检测文字；疑似文字使用更高分辨率复核。", warning: "可能跳过含有文字的素材；可手动改选，或改用完整范围筛选。" },
+          { value: "full", label: "完整范围筛选", description: "逐张检测全部未完成图片，包括动画、角色和瓦片素材，使用更高分辨率的快速模型。", warning: "检测范围更广，耗时通常更长。" },
+        ]} /></label>,
+      budget: step === "recognize" && model !== undefined && <GameOcrBudgetSelect value={imageOcrBudget} disabled={locked}
+        onChange={value => setStageModels(previous => ({ ...previous, imageOcrBudget: value }))} />,
+      manga: step === "recognize" && model !== undefined && <label>
+        <input type="checkbox" role="switch" checked={mode === "manga"} disabled={locked}
+          onChange={event => setMode(event.target.checked ? "manga" : "precise")} />用 Manga OCR 复读日文竖排
+      </label>,
       help: step === "render" && <p className="hint">
         {model !== undefined ? "模型规划译文断行，程序绘制到原文字区域。" : "纯色覆盖原文字区域后嵌入译文。"}
       </p>,
@@ -1071,73 +1054,80 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       progress: { current: redrawSummary ? undefined : progressCount, total: redrawSummary ? undefined : stepProgress?.total || undefined,
         count: redrawSummary?.count, percent: redrawSummary?.percent ?? (stepProgress?.total ? Math.floor(progressCount / stepProgress.total * 100) : undefined),
         remainingMs: stepProgress?.etaMs, details: progressState === "running" ? progressDetails : undefined },
-      details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} configured={configured} onConfigure={setConfigured} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)}><div className="unity-translation-settings game-flow-parameter-layout game-image-parameters">
+      details: progressState !== "running" ? progressDetails : undefined }} steps={imageFlow} configured={configured} onConfigure={setConfigured} onRun={flowBusy || !project ? undefined : () => void handle?.current?.automatic(new AbortController().signal)}><div className="game-step-parameters" data-image-step={configured}>
       {configured === "translate" && <>
-        <GameFlowParameterGroup kind="scope">
-          <GameTranslationMethod segmented kind={translationKind} disabled={configLocked} onChange={kind => {
-            setTranslationKind(kind); setProvider(kind === "engine" ? "bing" : "llm");
-          }} />
-          <div className="game-image-field-pair">
-          <label>原文语言<select aria-label="原文语言" value={source} disabled={configLocked || !!busy} onChange={e=>setSource(e.target.value)}><option value="auto">自动检测</option>{UNITY_LANGUAGES.map(language=><option key={language.value} value={language.value}>{language.label}</option>)}</select></label>
-          <label>目标语言<select aria-label="目标语言" value={target} disabled={configLocked || !!busy} onChange={e=>setTarget(e.target.value)}>{UNITY_LANGUAGES.map(language=><option key={language.value} value={language.value}>{language.label}</option>)}</select></label>
-          </div>
-          <div className="game-image-field-pair">{recognizeSettings.method}{recognizeSettings.ocrMode}</div>
-          {renderSettings.method}
-          {renderSettings.help}
-        </GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="models" title="模型">
+        <GameTranslationMethod segmented kind={translationKind} disabled={configLocked} onChange={kind => {
+          setTranslationKind(kind); setProvider(kind === "engine" ? "bing" : "llm");
+        }} />
+        <GameFlowParameterGroup kind="models" title={translationKind === "engine" ? "翻译引擎与辅助模型" : "每类模型"}>
           {translationKind !== "engine" ? <GameModelSelect label="翻译模型" promptKey="image" value={translationModel}
             disabled={configLocked} models={models} onChange={setTranslationModel} />
           : <UnityEngineList choices={engines} keys={parseEngineKeys(settings.translateEngineKeys)} disabled={configLocked} expanded={engineExpanded} onExpandedChange={setEngineExpanded} onChange={setEngines} />}
           {recognizeSettings.modelField}{renderSettings.modelField}
         </GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="runtime" title="运行">
-          <div className="game-image-runtime-fields">{recognizeSettings.runtimeChips}</div>
+        <GameFlowParameterGroup kind="scope" title="翻译范围">
+          <div className="game-step-field-pair">
+            <label>原文语言<select aria-label="原文语言" value={source} disabled={configLocked || !!busy} onChange={e=>setSource(e.target.value)}><option value="auto">自动检测</option>{UNITY_LANGUAGES.map(language=><option key={language.value} value={language.value}>{language.label}</option>)}</select></label>
+            <label>目标语言<select aria-label="目标语言" value={target} disabled={configLocked || !!busy} onChange={e=>setTarget(e.target.value)}>{UNITY_LANGUAGES.map(language=><option key={language.value} value={language.value}>{language.label}</option>)}</select></label>
+          </div>
           <div className="game-flow-chip-row">
-            <label><input type="checkbox" role="switch" disabled={configLocked || !!busy} checked={onlySourceLanguage} onChange={e=>setOnlySourceLanguage(e.target.checked)}/>仅翻源语言</label>
+            <label><input type="checkbox" role="switch" disabled={configLocked || !!busy} checked={onlySourceLanguage} onChange={e=>setOnlySourceLanguage(e.target.checked)}/>仅翻译原语言</label>
             <label><input type="checkbox" role="switch" disabled={configLocked || !!busy} checked={skipTargetLanguage} onChange={e=>setSkipTargetLanguage(e.target.checked)}/>跳过目标语言</label>
-            {recognizeSettings.behavior}
           </div>
         </GameFlowParameterGroup>
+        <GameFlowParameterGroup kind="runtime" title="识别与排版">
+          <div className="game-step-field-pair"><GameProcessingMethod {...recognizeSettings.method} /><GameProcessingMethod {...renderSettings.method} /></div>
+          {recognizeSettings.ocrMode}{recognizeSettings.budget}{recognizeSettings.runtime}
+          {recognizeSettings.manga && <div className="game-flow-chip-row">{recognizeSettings.manga}</div>}
+          {renderSettings.help}
+        </GameFlowParameterGroup>
       </>}
-      {configured === "review" && <GameFlowParameterGroup kind="models"><GameModelSelect optional label="重译模型" promptKey="review" value={reviewModel} disabled={configLocked} models={models} onChange={setReviewModel}/></GameFlowParameterGroup>}
-      {configured === "refine" && <GameFlowParameterGroup kind="models">
-        <label>复筛方式<select value={refineMethod} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, refineMethod: event.target.value }))}>
-          <option value="off">关闭</option><option value="local">本地筛选</option><option value="llm">大模型</option>
-        </select></label>
-        {refineMethod === "local" && <>
-          <label>本地模型<UnityDescriptionSelect label="复筛本地模型" value={refineOcr.id}
-            disabled={configLocked} choices={LOCAL_REFINE_MODELS.map(item => ({ value: item.id, label: item.title, description: item.description }))}
-            onChange={value => setStageModels(previous => ({ ...previous, refineOcr: value }))} /></label>
-          <label>本地并发<select className="game-image-numeric-control" value={refineConcurrency} disabled={configLocked}
-            onChange={event => setStageModels(previous => ({ ...previous, refineConcurrency: event.target.value }))}>
-            {[1, 2, 3, 4].map(value => <option key={value} value={value}>{value}</option>)}
-          </select></label>
-        </>}
-        {refineMethod === "llm" && <div className="game-flow-parameter-group" title="视觉模型需支持图片输入">
-          <GameModelSelect label="视觉模型" promptKey="refine"
-            value={refineModel || ""} models={models} disabled={configLocked}
-            onChange={value => setStageModels(previous => ({ ...previous, filterRefine: value }))} />
-        </div>}
-        {refineMethod !== "off" && <label data-tooltip={refineMethod === "llm" ? refineThresholdHint : "仅用于本地复筛。低于阈值的识别文字留待复核。"}>复筛置信度（%）
-          <input type="number" min={0} max={100} step={1} value={stageModels.refineConfidence ?? "50"} disabled={configLocked}
-            onChange={event => {
-              const value = event.target.value;
-              setStageModels(previous => ({ ...previous, refineConfidence: value === "" ? "" : String(Math.min(100, Math.max(0, Math.round(Number(value))))) }));
-            }} />
-        </label>}
-        <p className="hint">复筛候选及待复核图片，同时补查初筛未发现文字和按素材目录跳过的图片。手动排除的图片保留选择。{refineMethod === "llm" && "先以 1024 尺寸判断文字是否存在，把握低时再以 1600 尺寸复查。"}</p>
+      {configured === "review" && <GameFlowParameterGroup kind="models">
+        <GameModelSelect optional label="重译模型" promptKey="review" value={reviewModel} disabled={configLocked} models={models} onChange={setReviewModel} />
       </GameFlowParameterGroup>}
-      {processingSettings && <>
-        <GameFlowParameterGroup kind="models">{processingSettings.models}</GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="runtime">{processingSettings.runtime}</GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="behavior">{processingSettings.behavior}</GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="help">{processingSettings.help}</GameFlowParameterGroup>
+      {configured === "refine" && <>
+        <GameRefineMethod value={refineMethod} disabled={configLocked}
+          onChange={value => setStageModels(previous => ({ ...previous, refineMethod: value }))} />
+        {refineMethod !== "off" && <>
+          <GameFlowParameterGroup kind="models" title="复筛模型">
+            {refineMethod === "local"
+              ? <label>本地模型<UnityDescriptionSelect label="复筛本地模型" value={refineOcr.id}
+                  disabled={configLocked} choices={LOCAL_REFINE_MODELS.map(item => ({ value: item.id, label: item.title, description: item.description }))}
+                  onChange={value => setStageModels(previous => ({ ...previous, refineOcr: value }))} /></label>
+              : <GameModelSelect label="视觉模型" promptKey="refine" value={refineModel || ""} models={models} disabled={configLocked}
+                  onChange={value => setStageModels(previous => ({ ...previous, filterRefine: value }))} />}
+          </GameFlowParameterGroup>
+          <GameFlowParameterGroup kind="runtime" title="复筛参数">
+            <div className="game-flow-chip-row">
+              {refineMethod === "local" && <GameFlowNumberChip label="本地并发" choices={[1, 2, 3, 4]} value={refineConcurrency} disabled={configLocked}
+                onChange={value => setStageModels(previous => ({ ...previous, refineConcurrency: String(value) }))} />}
+              <label className="game-flow-chip" data-tooltip={refineMethod === "llm" ? refineThresholdHint : "低于阈值的识别文字留待复核。"}>复筛置信度
+                <input className="game-flow-chip-value" type="number" min={0} max={100} step={1} value={stageModels.refineConfidence ?? "50"} disabled={configLocked}
+                  onChange={event => {
+                    const value = event.target.value;
+                    setStageModels(previous => ({ ...previous, refineConfidence: value === "" ? "" : String(Math.min(100, Math.max(0, Math.round(Number(value))))) }));
+                  }} /><span className="game-flow-chip-unit">%</span>
+              </label>
+            </div>
+            <p className="hint">补查候选、待复核和初筛漏检的图片。保留手动排除。{refineMethod === "llm" && "先以 1024 尺寸判断，低置信度时用 1600 尺寸复查。"}</p>
+          </GameFlowParameterGroup>
+        </>}
       </>}
-      {configured === "redraw" && <GameFlowParameterGroup kind="models">
-        <label>模型工作流<select value={redrawProfile} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, redraw: event.target.value }))}>
+      {processingSettings && <>
+        <GameProcessingMethod {...processingSettings.method} segmented hideLabel />
+        {processingSettings.modelField && <GameFlowParameterGroup kind="models">{processingSettings.modelField}</GameFlowParameterGroup>}
+        {processingSettings.strategy && <GameFlowParameterGroup kind="scope" title="检测范围">{processingSettings.strategy}</GameFlowParameterGroup>}
+        {processingSettings.runtime && <GameFlowParameterGroup kind="runtime" title="识别参数">
+          {processingSettings.ocrMode}{processingSettings.budget}{processingSettings.runtime}
+          {processingSettings.manga && <div className="game-flow-chip-row">{processingSettings.manga}</div>}
+        </GameFlowParameterGroup>}
+        {processingSettings.help}
+      </>}
+      {configured === "redraw" && <GameFlowParameterGroup kind="generation">
+        <label>重绘工作流<select value={redrawProfile} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, redraw: event.target.value }))}>
           {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label><p className="hint">{redrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
+        </select></label>
+        <p className="hint">{redrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
       </GameFlowParameterGroup>}
       </div></GameFlowSequence></GamePromptContext.Provider></div>
     </>;

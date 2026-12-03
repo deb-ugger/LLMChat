@@ -2152,16 +2152,6 @@ body.ocr-image-resizing * {
   .unity-workspace-list .unity-recent-games { grid-column:1; grid-row:2; }
   .unity-workspace-list .unity-games { grid-column:1; grid-row:3; }
 }
-.unity-step-panel:has(.game-translation-tabs) { --game-section-rule: var(--border, #dcd6c6); }
-.game-translation-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-inline: -10px;
-}
-.game-translation-tabs button {
-  text-align: center;
-}
-
 .game-flow { min-width: 0; }
 .game-flow-list ol { display: grid; gap: var(--space-5); padding: 0; margin: 0; list-style: none; }
 .game-flow-run { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; margin-bottom: 10px; }
@@ -2377,10 +2367,6 @@ body.ocr-image-resizing * {
 .game-flow-config { --flow-config-padding: 14px; min-width: 0; padding: var(--flow-config-padding); border-radius: 0 0 var(--radius-md) var(--radius-md); background: color-mix(in srgb, var(--accent, #1b1a16) 5%, var(--panel, var(--bg-panel))); }
 .game-flow-config-content { display: flow-root; }
 .game-flow-config .unity-translation-settings { padding: 0; }
-.game-flow-config .unity-translation-settings > .game-translation-tabs:first-child {
-  margin-block-start: calc(-1 * var(--flow-config-padding));
-  margin-inline: calc(-1 * var(--flow-config-padding));
-}
 .game-flow-config .unity-group-fields, .game-flow-config .unity-offline-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); }
 .game-flow-config .unity-group-fields > *, .game-flow-config .unity-offline-fields > * { min-width: 0; width: 100%; }
 .unity-step-panel:has(.game-flow) + .unity-task-actions { border-top: 0; }
@@ -2389,43 +2375,14 @@ body.ocr-image-resizing * {
   0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--flow-color) 20%, transparent), 0 0 6px color-mix(in srgb, var(--flow-color) 12%, transparent); }
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--flow-color) 45%, transparent), 0 0 18px color-mix(in srgb, var(--flow-color) 38%, transparent); }
 }
-.unity-translation-settings .game-translation-page .unity-translation-fields,
 .unity-translation-settings .unity-line-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
 }
-.unity-translation-settings .game-translation-page .unity-translation-fields > .unity-language-setting { grid-column: auto; min-width: 0; }
-.game-translation-page .unity-language-heading { flex-wrap: wrap; justify-content: space-between; gap: 6px var(--space-3); }
 .game-flow-config .unity-translation-settings .unity-control-group { width: 100%; min-width: 0; }
 .game-flow-config .unity-language-setting > select { width: 100%; }
-.game-flow-config .game-translation-page { min-width: 0; width: 100%; }
 .game-flow-config { container-type: inline-size; }
-.game-flow-config .game-translation-page .unity-translation-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .game-flow-config .unity-translation-fields > label { grid-column: 1 / -1; }
 .game-flow-config .unity-translation-fields:not(:has(select[aria-label="原文语言"])) > .unity-language-setting { grid-column: 1 / -1; }
-@container (max-width: 420px) {
-  .game-flow-config .game-translation-page .unity-translation-fields { grid-template-columns: minmax(0, 1fr); }
-}
-.unity-translation-settings:has(.game-translation-tabs) { gap: var(--space-2); }
-.game-translation-page + :is(.unity-offline-fields, .unity-control-group) {
-  border-top: 1px solid var(--game-section-rule, #d6dfec);
-  padding-top: var(--space-2);
-}
-.unity-translation-settings .game-translation-page + .unity-offline-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
-  align-items: end;
-}
-.unity-translation-settings .game-translation-page + .unity-offline-fields > label {
-  display: grid;
-  min-width: 0;
-  gap: 5px;
-}
-.unity-translation-settings .game-translation-page + .unity-offline-fields select {
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-}
-.unity-step-panel:has(.game-translation-tabs) + .unity-task-actions { border-top: 0; padding-block-start: var(--space-1); }
 @keyframes game-model-unavailable { 50% { box-shadow: 0 0 0 3px #d7404050; } }
 
 .game-model-prompt-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3); min-width:0; grid-column:1 / -1; }
@@ -4081,7 +4038,7 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-flow-editable .game-flow-parameter-fields:disabled input:is([type=checkbox],[type=radio]):disabled{opacity:.65}
 .game-flow-editable .game-flow-parameter-fields:disabled :is(input,textarea):disabled::placeholder{color:var(--game-flow-disabled-text);opacity:1}
 .game-flow-editable-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px 12px}
-.game-flow-editable-fields :is(.game-flow-field-wide,.game-translation-tabs,.unity-engine-pool){grid-column:1 / -1}
+.game-flow-editable-fields :is(.game-flow-field-wide,.unity-engine-pool){grid-column:1 / -1}
 .game-flow-editable-fields :is(.game-flow-config-content,.unity-run-options){display:contents}
 .game-flow-param-section{display:grid;grid-column:1 / -1;grid-template-columns:subgrid;align-items:start;gap:inherit}
 .game-flow-param-section:empty{display:none}
@@ -4101,10 +4058,10 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-flow-param-section[data-parameter-group="help"]{order:3;display:block}
 .game-flow-editable-fields .game-flow-param-section:empty{display:none}
 .game-flow-editable .game-flow-editable-fields :is(.unity-translation-settings,.unity-control-group,.unity-group-fields,.unity-offline-fields,
-  .game-flow-parameter-group,.game-translation-page,.game-model-prompt-row){
+  .game-flow-parameter-group,.game-model-prompt-row){
   display:grid;grid-template-columns:subgrid;grid-column:1 / -1;align-items:start;gap:inherit;min-inline-size:0
 }
-.game-flow-editable .game-flow-editable-fields :is(.unity-translation-settings,.game-translation-page,.unity-control-group,.unity-offline-fields){
+.game-flow-editable .game-flow-editable-fields :is(.unity-translation-settings,.unity-control-group,.unity-offline-fields){
   padding:0;margin:0;border:0
 }
 .game-flow-editable .game-flow-editable-fields .game-flow-parameter-layout{display:contents}
@@ -4112,7 +4069,7 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   grid-column:1 / -1;margin:4px 0 0;font-size:var(--fs-caption);font-weight:600;color:var(--text-muted)
 }
 .game-flow-editable .game-flow-editable-fields :where(.unity-group-fields,.unity-offline-fields,.unity-translation-settings,
-  .game-translation-page,.game-model-prompt-row,.game-flow-param-section:not([data-parameter-group="behavior"]))
+  .game-model-prompt-row,.game-flow-param-section:not([data-parameter-group="behavior"]))
   > label:has(> :is(input,select,textarea,.searchable-select,.unity-description-select)),
 .game-flow-editable-fields :is(.game-mosaic-model-field,.unity-language-setting){
   display:grid;grid-template-columns:minmax(var(--game-flow-label-width),max-content) minmax(0,1fr);align-items:center;
@@ -4136,9 +4093,9 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   grid-column:2;grid-row:2;padding:0;text-align:start;white-space:normal
 }
 .game-flow-editable-fields :is(.unity-group-fields,.unity-offline-fields,.unity-translation-settings,
-  .game-translation-page,.game-flow-param-section) > label:has(> input[type=file]){grid-column:1 / -1}
+  .game-flow-param-section) > label:has(> input[type=file]){grid-column:1 / -1}
 .game-flow-editable .game-flow-editable-fields :is(.unity-group-fields,.unity-offline-fields,
-  .unity-translation-settings,.game-translation-page,.unity-run-options) > label:has(> input:is([type=checkbox],[type=radio])){
+  .unity-translation-settings,.unity-run-options) > label:has(> input:is([type=checkbox],[type=radio])){
   display:flex;flex-direction:row;grid-column:1 / -1;align-items:center;justify-content:flex-start;
   padding-inline-start:calc(var(--game-flow-label-width) + var(--game-flow-field-gap));
   min-block-size:0;text-align:start;white-space:normal
@@ -4311,9 +4268,6 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 
 /* 图片翻译步骤配置表：统一栅格与留白 */
 .game-flow-editable-fields { --game-flow-label-width: 110px; }
-.game-flow-editable-fields .game-translation-tabs { margin-inline: 0; margin-block: 2px 8px; }
-/* 该模式没有额外参数时整块收起，不留空白 */
-.game-flow-editable-fields .game-translation-page:empty { display: none; }
 .game-flow-editable-fields .game-flow-param-section:first-child { padding-block-start: 0; border-block-start: 0; }
 .game-flow-editable-fields .unity-inline-check { margin-block-start: 2px; }
 /* 底部动作区：一条发丝线收口 */
@@ -4823,7 +4777,7 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-processing-segment-options > button:focus-visible { outline:2px solid var(--signal);outline-offset:-2px; }
 .game-processing-segment-options > button:disabled { cursor:not-allowed; }
 .game-processing-segment.is-unlabelled { inline-size:100%; }
-.game-processing-segment.is-unlabelled > .game-processing-segment-options { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));inline-size:100%;box-sizing:border-box; }
+.game-processing-segment.is-unlabelled > .game-processing-segment-options { display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);inline-size:100%;box-sizing:border-box; }
 .game-text-parameters [data-parameter-group="models"] > .game-flow-group-fields,
 .game-text-parameters .game-text-body-models { display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-inline-size:0; }
 .game-text-parameters .game-flow-group-fields > .game-model-prompt-row { display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 8px;align-items:center; }
@@ -4837,10 +4791,12 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-text-parameters .game-model-prompt-row .game-model-controls { display:contents; }
 .game-text-parameters .game-model-head { display:block;grid-column:1;grid-row:1;min-inline-size:0;max-inline-size:none;color:var(--text-muted); }
 .game-text-parameters .game-model-head > span { white-space:nowrap; }
-.game-text-parameters[data-text-step="translate"] .game-model-head > span {
+.game-text-parameters[data-text-step="translate"] .game-model-head > span,
+.game-step-parameters[data-image-step="translate"] .game-model-head > span {
   display:inline-flex;align-items:center;gap:7px;color:var(--text);font-size:inherit;font-weight:600;line-height:1.4;
 }
-.game-text-parameters[data-text-step="translate"] .game-model-head > span::before {
+.game-text-parameters[data-text-step="translate"] .game-model-head > span::before,
+.game-step-parameters[data-image-step="translate"] .game-model-head > span::before {
   content:"";inline-size:2px;block-size:11px;border-radius:2px;background:var(--info);flex:none;
 }
 .game-text-parameters .game-model-filter { grid-column:2;grid-row:1;min-inline-size:0; }
@@ -4852,7 +4808,7 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-text-parameters[data-text-step="translate"] .game-flow-group-fields .game-model-prompt-row > label { grid-template-columns:var(--text-model-label-width) minmax(0,1fr);grid-row:2; }
 .game-text-parameters .game-flow-chip-row { display:flex;flex-wrap:wrap;gap:8px 20px;min-inline-size:0; }
 .game-text-parameters .game-flow-chip-row > label { color:var(--text-muted);white-space:nowrap; }
-.game-flow-grouped-fields:has(.game-text-parameters) > [data-parameter-group="actions"] { margin-block-start:9px;padding-block-start:9px;border-block-start:1px solid var(--border);align-items:center; }
+.game-flow-grouped-fields:has(.game-text-parameters, .game-step-parameters) > [data-parameter-group="actions"] { margin-block-start:9px;padding-block-start:9px;border-block-start:1px solid var(--border);align-items:center; }
 .game-flow-grouped-fields:has(.game-text-parameters) > [data-parameter-group="actions"] > button:nth-last-child(2) { margin-inline-start:auto; }
 @media (min-width:1100px) {
   @container game-flow-card (width >= 680px) {
@@ -4864,59 +4820,137 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   }
 }
 
-/* Image steps share one label column and model/prompt row structure. */
-.game-flow-grouped-fields .game-image-parameters {
-  --image-parameter-label-width: 112px;
+/* Configuration sections share the text card's control scale and align to one label column. */
+.game-flow-grouped-fields { --game-step-label-width: 92px; }
+.game-step-parameters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: 11px;
   min-inline-size: 0;
 }
-.game-image-parameters :is(.game-flow-param-section, .game-flow-group-fields, .game-flow-parameter-group, .game-translation-page) {
+.game-step-parameters :is(.game-flow-param-section, .game-flow-group-fields) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 7px;
   min-inline-size: 0;
 }
-.game-image-parameters :is(.game-flow-param-section, .game-translation-page):empty { display: none; }
-.game-image-parameters label:has(> :is(select, input:not([type="checkbox"], [type="radio"]), .searchable-select, .unity-description-select)) {
+.game-step-parameters .game-flow-param-section:empty { display: none; }
+:is(.game-step-parameters, .game-mosaic-controls .game-flow-grouped-fields) .game-flow-param-section[aria-labelledby] + .game-flow-param-section[aria-labelledby] {
+  margin-block-start: 0;
+  padding-block-start: 9px;
+}
+.game-mosaic-controls .game-flow-grouped-fields .game-flow-param-section[aria-labelledby] + .game-flow-param-section[aria-labelledby] { margin-block-start: 9px; }
+.game-step-parameters .game-flow-param-section > h6 { margin: 0; }
+
+.game-step-field-pair {
   display: grid;
-  grid-template-columns: var(--image-parameter-label-width) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 16px;
+}
+.game-step-parameters label:not(.game-flow-chip, .game-llama-parameters *):has(> :is(select, input:not([type="checkbox"], [type="radio"]), .searchable-select, .unity-description-select)),
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) > label {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--game-step-label-width) minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   min-inline-size: 0;
   margin: 0;
   text-align: start;
   color: var(--text-muted);
-  font-size: var(--fs-caption);
+  font-size: 11.5px;
 }
-.game-image-parameters label > :is(select, .searchable-select, .unity-description-select) { inline-size: 100%; min-inline-size: 0; }
-.game-image-parameters label > input[type="number"] { box-sizing: border-box; inline-size: 84px; min-inline-size: 0; }
-.game-image-parameters label > select.game-image-numeric-control { inline-size: 84px; }
-.game-image-parameters .game-model-prompt-row {
-  display: grid;
-  grid-template-columns: var(--image-parameter-label-width) minmax(0, 1fr) 94px;
-  gap: 8px;
-  align-items: center;
+.game-step-parameters label > :is(select, .searchable-select, .unity-description-select),
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) > label > .searchable-select {
+  inline-size: 100%;
   min-inline-size: 0;
 }
-.game-image-parameters .game-model-prompt-row > .game-model-column,
-.game-image-parameters .game-model-controls { display: contents; }
-.game-image-parameters .game-model-head { display: block; grid-column: 1; grid-row: 1; min-inline-size: 0; max-inline-size: none; color: var(--text-muted); }
-.game-image-parameters .game-model-head > span { padding-inline-end: 24px; overflow-wrap: anywhere; }
-.game-image-parameters .game-model-filter { grid-column: 2; grid-row: 1; min-inline-size: 0; }
-.game-image-parameters .model-filter-select { position: relative; }
-.game-image-parameters .model-filter-select > .model-filter-trigger { position: absolute; inset-inline-end: calc(100% + 6px); inline-size: 22px; block-size: 100%; }
-.game-image-parameters .game-model-prompt-row .game-flow-chip { grid-column: 3; grid-row: 1; justify-content: flex-end; gap: 6px; white-space: nowrap; }
-.game-image-parameters .game-model-prompt-row .game-flow-chip-value { inline-size: 48px; box-sizing: border-box; }
-.game-image-parameters .game-model-prompt-row > label { grid-column: 1 / -1; grid-row: 2; }
-.game-image-parameters .unity-inline-check { display: flex; align-items: start; gap: 8px; margin: 0; }
-.game-image-parameters .hint { margin: 0; font-size: var(--fs-caption); line-height: 1.6; color: var(--text-muted); }
-.game-image-parameters .game-translation-tabs { margin: 0; }
-.game-image-field-pair, .game-image-runtime-fields { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 20px;min-inline-size:0; }
-.game-image-runtime-field { display:grid;align-content:start;gap:6px;min-inline-size:0; }
-.game-image-runtime-field > small { color:var(--text-muted);font-size:var(--fs-caption); }
-.game-image-runtime-field .game-flow-chip { flex-wrap:wrap;gap:8px; }
+.game-step-parameters label:not(.game-flow-chip, .game-llama-parameters *) > select {
+  appearance: none;
+  padding-inline-end: 24px;
+  text-overflow: ellipsis;
+}
+.game-step-parameters label:not(.game-flow-chip, .game-llama-parameters *):has(> select)::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 9px;
+  inline-size: 6px;
+  block-size: 4px;
+  background: var(--text-muted);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  pointer-events: none;
+}
+.game-step-parameters :is(label:not(.game-flow-chip, .game-llama-parameters *) > select, .unity-description-trigger, .unity-scan-types input),
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .searchable-select-input {
+  box-sizing: border-box;
+  min-block-size: 28px;
+  block-size: auto;
+  border: 1px solid var(--flow-parameter-border);
+  border-radius: 6px;
+  background: var(--flow-parameter-bg);
+  font: 400 11.5px/1.55 var(--font);
+}
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .searchable-select-caption {
+  inset-inline: 9px 24px;
+  color: var(--text);
+  font-size: 11.5px;
+}
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .searchable-select-input { padding: 4px 24px 4px 9px; }
+.game-step-parameters .game-flow-chip :is(input, select).game-flow-chip-value,
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .game-flow-chip :is(input, select).game-flow-chip-value {
+  inline-size: 54px;
+  min-inline-size: 0;
+  min-block-size: 28px;
+  border-color: var(--flow-parameter-border);
+  background: var(--flow-parameter-bg);
+}
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) {
+  display: grid;
+  grid-template-columns: var(--game-step-label-width) minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 6px 8px;
+  min-inline-size: 0;
+}
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) :is(.game-model-column, .game-model-controls) { display: contents; }
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .game-model-head {
+  grid-column: 1;
+  grid-row: 1;
+  min-inline-size: 0;
+  max-inline-size: none;
+  color: var(--text-muted);
+  font-size: var(--flow-parameter-font-size);
+}
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .game-model-filter { grid-column: 2; grid-row: 1; min-inline-size: 0; }
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .game-flow-chip {
+  grid-column: 3;
+  grid-row: 1;
+  justify-content: end;
+  gap: 5px;
+  white-space: nowrap;
+}
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) > label { grid-column: 1 / -1; grid-row: 2; }
+.game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) > :is(.game-llama-model-hint, .game-llama-parameters) { grid-column: 1 / -1; }
+.game-step-parameters .game-model-prompt-row + .game-model-prompt-row {
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--flow-parameter-divider);
+}
+.game-step-parameters .hint { margin: 0; color: var(--text-muted); font-size: 11px; line-height: 1.55; }
+.game-step-parameters .unity-scan-types {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+}
+.game-step-parameters .unity-type-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.game-scan-guidance {
+  display: grid;
+  gap: 4px;
+  margin-block-start: 10px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.game-scan-guidance > .hint { margin: 0; }
+
 .game-flow-chip :is(input,select).game-flow-chip-value { box-sizing:border-box;inline-size:84px;min-inline-size:60px;min-block-size:32px;padding:4px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-panel);color:var(--text);font:inherit;text-align:start; }
 .game-flow-chip select.game-flow-chip-value { appearance:auto; }
 .game-flow-chip input.game-flow-chip-value { appearance:textfield; }
@@ -4925,14 +4959,23 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-flow-chip input.game-flow-chip-value::-webkit-outer-spin-button { appearance:none;margin:0; }
 .game-flow-chip-unit { color:var(--text-muted); }
 @container game-flow-card (width < 560px) {
-  .game-image-field-pair, .game-image-runtime-fields { grid-template-columns:minmax(0,1fr); }
+  .game-step-field-pair { grid-template-columns: minmax(0, 1fr); }
 }
 @container game-flow-card (width < 480px) {
   .game-flow-timing-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .game-image-parameters { --image-parameter-label-width: 100px; }
-  .game-image-parameters .game-model-prompt-row { grid-template-columns: var(--image-parameter-label-width) minmax(0, 1fr); }
-  .game-image-parameters .game-model-prompt-row .game-flow-chip { display: grid; grid-template-columns: var(--image-parameter-label-width) 48px; gap: 8px; grid-column: 1 / -1; grid-row: 2; justify-content: start; }
-  .game-image-parameters .game-model-prompt-row > label { grid-row: 3; }
+  .game-flow-grouped-fields { --game-step-label-width: 78px; }
+  .game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) { grid-template-columns: var(--game-step-label-width) minmax(0, 1fr); }
+  .game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) .game-flow-chip {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: var(--game-step-label-width) 54px;
+    justify-content: start;
+    gap: 8px;
+  }
+  .game-flow-grouped-fields .game-model-prompt-row:not(.game-text-parameters *) > label { grid-row: 3; }
+  .game-step-parameters .unity-scan-types { grid-template-columns: minmax(0, 1fr); }
+  .game-step-parameters .unity-type-actions { margin-inline-start: calc(var(--game-step-label-width) + 8px); }
 }
 
 .game-flow-configuration-row {
