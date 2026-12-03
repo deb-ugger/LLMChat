@@ -905,6 +905,11 @@
 .game-batch-list li > :is(.unity-progress-locate, .game-batch-detail) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .game-batch-list .unity-progress-locate { flex: 0 1 auto; max-width: 42%; white-space: nowrap; text-align: start; }
 .game-batch-detail { flex: 0 1 auto; }
+.game-batch-index-list { display:flex;flex-wrap:wrap;gap:2px 8px; }
+.game-batch-index-list li { padding:0; }
+.game-batch-list .game-batch-index-list .unity-progress-locate {
+  max-width:none;min-block-size:28px;padding-inline:4px;font-variant-numeric:tabular-nums;
+}
 .game-batch-page-controls { flex: none; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .game-batch-page-controls .game-page-number { color: var(--text-muted); }
 .game-batch-page-controls button { display: grid; place-items: center; width: 24px; height: 24px; padding: 2px; border: 0; background: transparent; color: var(--accent); cursor: pointer; }

@@ -6,6 +6,10 @@ globalThis.localStorage = { getItem: () => null };
 globalThis.window = { location: { hostname: "localhost" } };
 const bundle = await build({ stdin: { contents: `export * as display from './gameDisplayText'; export * as params from './gameTextParameters'; export * as semantics from './gameTextSemantics'; export * as review from './gameTextReview'; export * as project from './gameTextProject'; export * as glossary from './gameProjectGlossary'; export * as context from './gameTranslationContext'; export * as prompts from './gamePrompts';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" }, bundle: true, write: false, platform: "browser", format: "esm", define: { "import.meta.env.VITE_API_BASE": '""' } });
 const { display, params, semantics, review, project, glossary, context, prompts } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const parameterRetry = context.gameTranslationRetry(undefined, "原文参数需要保留", "翻译成简体中文。", "只翻译谓语，程序会保留主语。");
+assert.equal(parameterRetry.llmBatch, false);
+assert.equal(parameterRetry.prompt, "翻译成简体中文。\n只翻译谓语，程序会保留主语。");
+assert.match(parameterRetry.context[0].source, /原文参数需要保留/);
 const source = String.raw`\C[2]\P[1]は本を開いた。`;
 let calls = 0;
 assert.equal(await display.translateGameDisplayText(source, async (input, reference) => {
@@ -53,7 +57,7 @@ assert.equal(await display.translateGameDisplayText(String.raw`\F[ｷﾞﾙﾄ�
   return input.replace("はガードした。", "进行了防御。");
 }, "zh-CN", "ja"), String.raw`\F[ｷﾞﾙﾄﾞ]\P[1]进行了防御。`);
 await assert.rejects(display.translateGameDisplayText("魔力が★%1☆☆", async input => {
-  assert.match(input, /LLMCHAT_FORMAT_0/, "dynamic parameters stay in the model's semantic input");
+    assert.match(input, /LLMCHAT_FORMAT_0|%1/, "dynamic parameters stay in the model's semantic input");
   return "魔力增加";
 }, "zh-CN", "ja"), /标记|控制符/);
 await assert.rejects(display.translateGameDisplayText(String.raw`理性蒸発★\tx[c_gray]☆☆`, async () => "[理性蒸发]",

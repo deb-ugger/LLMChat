@@ -131,7 +131,7 @@ assert.equal(wrappedTerm, '我是"恶魔"');
 assert.equal(wrappedCalls, 1);
 const intentionalBraces = await display.translateGameDisplayText("{{0}}の説明", async text => text.replace("の説明", "的说明"), "zh-CN", "ja");
 assert.equal(intentionalBraces, "{{0}}的说明", "preserve double braces that already existed in the input");
-await assert.rejects(display.translateGameDisplayText(String.raw`こんにちは\V[19]の説明`, async () => "你好{{LLMCHAT_FORMAT_99}}", "zh-CN", "ja"), /括号|标记|占位符/, "do not repair unknown or invented placeholder IDs");
+await assert.rejects(display.translateGameDisplayText(String.raw`こんにちは\V[19]の説明`, async () => "你好{{LLMCHAT_FORMAT_99}}", "zh-CN", "ja"), /标记|控制符/, "do not repair unknown or invented placeholder IDs");
 const newlineSource = "最初の行\n次の行";
 assert.equal(await display.translateGameDisplayText(newlineSource, async () => String.raw`第一行\n第二行`, "zh-CN", "ja"), "第一行\n第二行");
 assert.equal(await display.translateGameDisplayText(newlineSource, async () => String.raw`第一行\\n第二行`, "zh-CN", "ja"), "第一行\n第二行", "decode doubled model-output escaping without leaving a stray backslash");
@@ -142,3 +142,38 @@ assert.equal(mixedResult, String.raw`第一行\n注释` + "\n第二行", "restor
 await assert.rejects(display.translateGameDisplayText("こんにちは", async () => String.raw`你好\n第二行`, "zh-CN", "ja"), /占位符|转义/);
 await assert.rejects(display.translateGameDisplayText("煙が出た", async () => "（冒烟了）", "zh-CN", "ja"), /括号|引用/);
 console.log("PASS redundant marker wrappers, mixed quote styles and encoded newlines are repaired while real added brackets and controls remain errors");
+
+let verbatimCalls = 0;
+assert.equal(await display.translateGameDisplayText("%1は本を開いた。", async () => {
+  verbatimCalls++;
+  return "%1打开了书。";
+}, "zh-CN", "ja"), "%1打开了书。");
+assert.equal(verbatimCalls, 1, "the model's exact engine parameter is accepted");
+
+const quotedRetry = [];
+const completeGroup = await display.translateGameDisplayText(String.raw`『\I[251]説明』を選ぶ`, async input => {
+  quotedRetry.push(input);
+  return quotedRetry.length === 1 ? "选择『说明』" : String.raw`选择『\I[251]说明』`;
+}, "zh-CN", "ja");
+assert.deepEqual(quotedRetry, ["『{LLMCHAT_FORMAT_0}説明』を選ぶ", String.raw`『\I[251]説明』を選ぶ`]);
+assert.equal(completeGroup, String.raw`选择『\I[251]说明』`, "retry the whole group with the original engine control");
+
+for (const [source, tail, expected] of [
+  ["%1の魔力が戻った。", "魔力恢复了。", "%1的魔力恢复了。"],
+  [String.raw`\C[2]\P[1]が扉を開けた。`, "打开了门。", String.raw`\C[2]\P[1]打开了门。`],
+]) {
+  const requests = [];
+  const result = await display.translateGameDisplayText(source, async (input, _context, _reason, instruction) => {
+    requests.push(input);
+    if (requests.length < 3) return tail;
+    assert.match(instruction, /程序会在译文前保留原参数/);
+    assert.ok(!input.match(/%1|\\P|FORMAT/));
+    return tail;
+  }, "zh-CN", "ja");
+  assert.equal(result, expected);
+  assert.equal(project.gameTextProblem(source, result), "");
+  assert.equal(requests.length, 3);
+}
+await assert.rejects(display.translateGameDisplayText("%1を追いかけた。", async () => "追赶了。", "zh-CN", "ja"), /未保留原文参数/);
+await assert.rejects(display.translateGameDisplayText("%1は扉を開けた。", async () => "他打开了门。", "zh-CN", "ja"), /未保留原文参数/);
+console.log("PASS verbatim parameters, whole quote retry, safe Japanese subject and possessive recovery, and refusal to guess ambiguous roles");

@@ -195,7 +195,7 @@ export async function runTextTranslation(p: UnityProject, controller: AbortContr
   };
   let terminology: ReadonlyMap<string, string> = new Map();
   let termIssues: ReadonlyMap<string, string> = new Map();
-  const requestTranslation = async (text: string, provider = options.provider, entry?: UnityEntry, nameContext?: string) => {
+  const requestTranslation = async (text: string, provider = options.provider, entry?: UnityEntry, nameContext?: string, termInstruction?: string) => {
     const { engineIds: _engines, includeContext: withContext, skipTargetLanguage: _skipTargetLanguage, dialogueOptions, nameOptions, ...mainOptions } = options;
     const dialogue = provider === "llm" && isGameDialogue(text, entry);
     const preserveDialogue = dialogue && options.wrapMode !== "natural";
@@ -203,7 +203,7 @@ export async function runTextTranslation(p: UnityProject, controller: AbortContr
     const context = provider === "llm" ? contextForEntry(entry, nameContext) : undefined;
     const relevantText = text + (context || []).map(item => item.source).join("\n");
     const terms = glossary.filter(term => term.src?.trim() && term.dst?.trim() && relevantText.includes(term.src));
-    const request = async (block: string, originalContext?: string, retryReason?: string) => {
+    const request = async (block: string, originalContext?: string, retryReason?: string, repairInstruction?: string) => {
       const reviewer = retryReason && provider === "llm" && primaryOptions.localModel
         ? Object.keys(localProfilesForRetry).find(id => /^qwen3\.5(?::|$)/i.test(id)) : undefined;
       const requestOptions = reviewer && reviewer !== primaryOptions.model
@@ -211,13 +211,13 @@ export async function runTextTranslation(p: UnityProject, controller: AbortContr
         : primaryOptions;
       const seconds = provider === "llm" ? 120 : 30;
       const signal = provider === "llm" ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(seconds * 1000)]);
-      const background = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason) : {};
+      const background = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason, requestOptions.prompt, repairInstruction ?? termInstruction) : {};
       try { const response = await translateGameWithOllama(prepareUnityTranslationRequest(block, mergeLines && options.wrapMode !== "natural"), { signal }, { ...requestOptions, glossary: terms, provider, ...background, autoFallback: provider === "llm" ? undefined : false, ...((nameContext || retryReason) && canDisableOllamaNameThinking(requestOptions) ? { ollamaReasoningOff: true } : {}) }, textLog); if (!response.ok) throw Object.assign(new Error(response.error || response.code || "翻译请求失败"), { code: response.code });
         return preserveDialogue && !/[\r\n]/.test(block) && /[\r\n]/.test(response.translation)
           ? prepareUnityTranslationText(response.translation) : response.translation; }
       catch (error) { if (!controller.signal.aborted && signal.reason?.name === "TimeoutError") throw new Error(`${requestOptions.model || provider} 请求超过 ${seconds} 秒未响应`); if (provider === "llm" && !controller.signal.aborted) throw new Error(`${requestOptions.model || "大模型"}：${error instanceof Error ? error.message : String(error)}`); throw error; }
     };
-    return translateGameDisplayText(text, request, options.skipTargetLanguage ? options.target : "", "auto", terminology,
+    return translateGameDisplayText(text, request, options.target, "auto", terminology,
       !!options.skipTargetLanguage, preserveDialogue, provider === "llm");
   };
   const measure = (text: string) => [...prepareUnityTranslationRequest(text, mergeLines)].length;
@@ -246,7 +246,7 @@ export async function runTextTranslation(p: UnityProject, controller: AbortContr
           ? [{ connection, lanes: connection.llmConcurrency }] : []), controller.signal, textLog);
       }
       const prepared = await prepareGameTerms(selectedEntries, next.entries, options.target || "zh-CN", glossary,
-      (name, context) => pool ? pool.translate(name) : requestTranslation(name, options.provider, undefined, context), controller.signal,
+      (name, context, instruction) => pool ? pool.translate(name) : requestTranslation(name, options.provider, undefined, context, instruction), controller.signal,
       (detail, completed, total) => onProgress?.({ detail, completed, total, textStage: "names", model: options.nameOptions?.model || options.model }), p.root);
       terminology = prepared.terms;
       termIssues = prepared.issues;

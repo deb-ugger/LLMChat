@@ -10,11 +10,25 @@ globalThis.localStorage = {
   setItem: (key, value) => { writes++; storage.set(key, String(value)); },
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
+// React's browser renderer keeps a scheduling channel open after synchronous rendering.
+const rendererChannels = [];
+globalThis.MessageChannel = class extends MessageChannel {
+  constructor() {
+    super();
+    rendererChannels.push(this);
+  }
+};
 const bundle = await build({
-  stdin: { contents: "export * as terms from './gameTermMemory'; export * as project from './gameTextProject'; export {batchFailureType} from './components/GameBatchResults';", resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
-  bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], define: { "import.meta.env.VITE_API_BASE": '""' },
+  stdin: { contents: `
+    import {createElement} from 'react'; import {renderToStaticMarkup} from 'react-dom/server';
+    import {GameBatchResults} from './components/GameBatchResults';
+    export * as terms from './gameTermMemory'; export * as project from './gameTextProject';
+    export {translateGameDisplayText} from './gameDisplayText'; export {batchFailureType} from './components/GameBatchResults';
+    export const renderFailures = errors => renderToStaticMarkup(createElement(GameBatchResults, {errors, onLocate() {}}));
+  `, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
+  bundle: true, write: false, jsx: "automatic", platform: "browser", format: "esm", external: ["fs", "path"], define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { terms, project, batchFailureType } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { terms, project, batchFailureType, renderFailures, translateGameDisplayText } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 
 const partial = {
   id: "769", source: "\\P[1]は盃に『\\V[342]』を注いだ", translation: "\\P[1]は盃に『\\V[342]把』倒了进去", error: "", selected: true,
@@ -126,3 +140,39 @@ localStorage.setItem = () => { throw new Error("quota exceeded"); };
 await assert.rejects(terms.prepareGameTerms([row], references, "zh-CN", [], async name => canonical.get(name), new AbortController().signal, undefined, "E:/games/cannot-save"), /保存工程术语缓存失败/);
 localStorage.setItem = originalSet;
 console.log("PASS stable totals across repeated term pauses, cached progress, completed input reuse, game/target isolation, failed-only retries, visible persistence errors and partial output warnings");
+
+const labels = ["MP", "TP", "MP★★★★★", "Cストリング"].map((source, index) =>
+  ({ id: String(index), source, translation: "", error: "", selected: true, rpgTextKind: "item" }));
+const requests = [];
+const retried = await terms.prepareGameTerms(labels, labels, "zh-CN", [], async (name, context, instruction) => {
+  assert.equal(name, "Cストリング");
+  if (requests.length === 1) assert.match(instruction, /只输出一行译名/);
+  requests.push(context);
+  return requests.length === 1 ? "C-string" : "C字裤";
+}, new AbortController().signal);
+assert.equal(requests.length, 2);
+assert.match(requests[1], /未完整译为目标语言/);
+assert.equal(retried.terms.get("Cストリング"), "C字裤");
+assert.equal(retried.issues.size, 0);
+for (const { source } of labels.slice(0, 3))
+  assert.equal(await translateGameDisplayText(source, async () => assert.fail("stat label should remain literal"), "zh-CN", "auto", new Map(), false), source);
+assert.equal(await translateGameDisplayText("MP", async () => assert.fail(), "zh-CN", "auto", new Map([["MP", "魔力值"]])), "魔力值", "a confirmed glossary entry wins");
+
+const failure = "模型返回的译名无效、括号引用不匹配或未完整译为目标语言";
+const oldControlError = "完整括号或引用组重译未保留控制符标记，请更换模型或提示词；此条译文未保存";
+assert.equal(batchFailureType(`确定译名「Cストリング」失败：${failure}`), "姓名或术语问题");
+assert.equal(batchFailureType(oldControlError), "译文格式校验失败");
+const rawRows = [
+  { id: "119", label: "#119", detail: `确定译名「Cストリング」失败：${failure}`, kind: "text" },
+  { id: "134", label: "#134", detail: `确定译名「MP」失败：${failure}`, kind: "text" },
+  { id: "30", label: "#30", detail: oldControlError, kind: "text" },
+  { id: "57", label: "#57", detail: oldControlError, kind: "text" },
+];
+const html = renderFailures(rawRows);
+assert.match(html, /<summary>确定译名失败 · 2<\/summary>/);
+assert.match(html, /「Cストリング」 · 模型返回/);
+assert.match(html, /「MP」 · 模型返回/);
+assert.match(html, /<ul class="game-batch-index-list">.*定位 #30.*定位 #57/u);
+assert.doesNotMatch(html, /<summary>确定译名「/);
+for (const { port1, port2 } of rendererChannels) { port1.close(); port2.close(); }
+console.log("PASS stable RPG abbreviations, corrective term requests, grouped term failures and compact numbered entries");

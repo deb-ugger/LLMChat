@@ -200,13 +200,13 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     return result.translation;
   }, { timingScope: scope }) : null;
   let terms: ReadonlyMap<string,string> = new Map();
-  const request = (input: string, entry?: UnityEntry, nameContext?: string) => {
+  const request = (input: string, entry?: UnityEntry, nameContext?: string, termInstruction?: string) => {
     onSample?.(entry?.source ?? input);
     const systemTranslation = translateRpgSystemMessage(entry, config.target);
     if (systemTranslation !== undefined) return Promise.resolve(systemTranslation);
     const role = nameContext ? "names" : isGameDialogue(input, entry) ? "dialogue" : "text";
     const model = models[role];
-    return translateGameDisplayText(input, async (text, reference, retryReason) => {
+    return translateGameDisplayText(input, async (text, reference, retryReason, repairInstruction) => {
       const prepared = prepareUnityTranslationRequest(text, config.wrap === "join");
       const observe = entry && ((model: string, requestMs: number, candidate?: string, error?: unknown) =>
         archive.attempt(entry.id, { stage: "body", model, input: prepared, requestMs, candidate, retryReason,
@@ -217,7 +217,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       try {
         const translate = config.localApiUrl ? api.translate : translateGameWithOllama;
         const result = await translate(prepared, { signal },
-          { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason), ollamaReasoningOff: !!nameContext && canDisableOllamaNameThinking(model) }, report);
+          { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason, model.prompt, repairInstruction ?? termInstruction), ollamaReasoningOff: !!nameContext && canDisableOllamaNameThinking(model) }, report);
         if (!result.ok) throw new Error(result.error || result.code || "翻译请求失败");
         observe?.(model.model || "", performance.now() - started, result.translation);
         return result.translation;
@@ -231,7 +231,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   try {
     const termsStarted = performance.now();
     const preparedTerms = await prepareGameTerms(rows, references, config.target, glossary,
-      (name, dialogue) => request(name, undefined, dialogue), signal,
+      (name, dialogue, instruction) => request(name, undefined, dialogue, instruction), signal,
       (detail, completed, total) => progress({ detail, completed, total, textStage: "names", model: models.names.model }));
     terms = preparedTerms.terms;
     const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));

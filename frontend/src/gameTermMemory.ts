@@ -6,13 +6,39 @@ import { GAME_RESOURCE_LABELS, isGameDialogue } from "./gameTranslationContext";
 import { gameBracketProblem } from "./gameTextStructure";
 
 type Term = { src: string; dst: string; enabled?: boolean };
+type TranslateTerm = (name: string, context: string, repairInstruction?: string) => Promise<string>;
 const literal = (name: string) => /\p{L}/u.test(name) && !/[\\{}<>]/.test(name);
 const bodyText = (text: string) => text.replace(gameFormatTokens(), "");
 const matchesTarget = (name: string, target: string) => target.startsWith("zh") ? /\p{Script=Han}/u.test(name) && !hasGameJapaneseText(name) && !/\p{Script=Hangul}/u.test(name)
   : target === "en" ? /\p{Script=Latin}/u.test(name) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
   : target === "ja" ? /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name) : target === "ko" && /\p{Script=Hangul}/u.test(name);
-const validTranslation = (source: string, value: string, target: string) => literal(value) && !/[\r\n]/.test(value) && !gameBracketProblem(source, value) &&
-  (!/^(zh|ja|ko|en)(?:-|$)/.test(target) || matchesTarget(value, target));
+function termTranslationProblem(source: string, value: string, target: string) {
+  if (!literal(value) || /[\r\n]/.test(value)) return "返回内容不是单行译名";
+  const brackets = gameBracketProblem(source, value);
+  if (brackets) return brackets;
+  return /^(zh|ja|ko|en)(?:-|$)/.test(target) && !matchesTarget(value, target) ? "译名未完整译为目标语言" : "";
+}
+const validTranslation = (source: string, value: string, target: string) => !termTranslationProblem(source, value, target);
+
+async function translateGameTerm(name: string, context: string, target: string,
+  translate: TranslateTerm, signal: AbortSignal) {
+  let issue: string;
+  try {
+    const value = (await translate(name, context)).trim();
+    issue = termTranslationProblem(name, value, target);
+    if (!issue) return value;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/译文仍含日文|译文括号或引用|译文缺少正文/u.test(message)) throw error;
+    issue = message;
+  }
+  signal.throwIfAborted();
+  const value = (await translate(name, context + `\n上次译名未通过校验（${issue}）。`,
+    "把可翻译的词语完整译为目标语言，保留原有括号及必要的英文标识。只输出一行译名。")).trim();
+  const problem = termTranslationProblem(name, value, target);
+  if (problem) throw new Error("模型返回的译名无效：" + problem);
+  return value;
+}
 
 const termMemoryKey = (scope: string, target: string) => "llmchat-game-term-memory:v1:" + JSON.stringify([scope.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase(), target]);
 
@@ -47,7 +73,7 @@ function openTermMemory(scope: string | undefined, target: string) {
 
 /** Prepare a game-local, target-specific dictionary before concurrent dialogue requests. */
 export async function prepareGameTerms(selected: TermEntry[], references: TermEntry[], target: string, glossary: string | Term[] | undefined,
-  translate: (name: string, context: string) => Promise<string>, signal: AbortSignal, progress?: (detail: string, completed: number, total: number) => void, memoryScope?: string, reuseReferences = true) {
+  translate: TranslateTerm, signal: AbortSignal, progress?: (detail: string, completed: number, total: number) => void, memoryScope?: string, reuseReferences = true) {
   signal.throwIfAborted();
   progress?.("正在从插件姓名框和游戏数据库收集术语", 0, 0);
   const terms = new Map<string, string>();
@@ -128,8 +154,7 @@ export async function prepareGameTerms(selected: TermEntry[], references: TermEn
       progress?.(`正在确定术语：${name}`, completedNames, totalNames);
       let value: string;
       try {
-        value = (await translate(name, context)).trim();
-        if (!validTranslation(name, value, target)) throw new Error("模型返回的译名无效、括号引用不匹配或未完整译为目标语言");
+        value = await translateGameTerm(name, context, target, translate, signal);
       } catch (error) {
         signal.throwIfAborted();
         issues.set(name, `确定译名「${name}」失败：${error instanceof Error ? error.message : String(error)}`);

@@ -31,9 +31,14 @@ export function gameImageBatchErrors(images: UnityImage[], includeExcluded = fal
 
 const pageSize = 30;
 const imagePresenceConflictGroup = "复筛判断矛盾";
+const termFailure = /^确定译名「([^\r\n]+?)」失败[：:]\s*([\s\S]*)$/u;
+const termConflict = /^术语「([^\r\n]+?)」有多个译名[，。:：]\s*([\s\S]*)$/u;
+const controlRetryFailure = /重译未保留(?:原文)?(?:参数或)?控制符(?:标记)?/u;
 
 export function batchFailureType(detail: string) {
   if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return imagePresenceConflictGroup;
+  if (termFailure.test(detail) || termConflict.test(detail)) return "姓名或术语问题";
+  if (controlRetryFailure.test(detail)) return "译文格式校验失败";
   const categories: [RegExp, string][] = [
     [/括号|引用.*(?:成对|错配|嵌套)/, "括号与引用结构错误"],
     [/仍含日文|日文残留|尚未翻译/, "译文残留原文"],
@@ -60,6 +65,12 @@ export function batchFailureType(detail: string) {
 function failureMessage(detail: string) {
   if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return { title: imagePresenceConflictGroup, detail: "" };
   const message = detail.trim();
+  const term = termFailure.exec(message);
+  const conflict = termConflict.exec(message);
+  if (term || conflict) {
+    const [, name, reason] = (term || conflict)!;
+    return { title: term ? "确定译名失败" : "术语译名冲突", detail: [`「${name}」`, reason].filter(Boolean).join(" · ") };
+  }
   const parts = /^([^：:\r\n]{3,})[：:]\s*([\s\S]*)$/.exec(message);
   return parts ? { title: parts[1], detail: parts[2] } : { title: message || batchFailureType(detail), detail: "" };
 }
@@ -68,12 +79,13 @@ function BatchGroup({ title, rows, onLocate, failed = false }: { title: string; 
   const [page, setPage] = useState(0);
   const pages = Math.ceil(rows.length / pageSize);
   const current = Math.max(0, Math.min(page, pages - 1));
-  const visible = rows.slice(current * pageSize, (current + 1) * pageSize);
+  const visible = rows.slice(current * pageSize, (current + 1) * pageSize)
+    .map(row => ({ row, detail: failed ? failureMessage(row.detail).detail : row.detail }));
+  const indexOnly = failed && visible.every(({ row, detail }) => row.kind === "text" && /^#\d+$/.test(row.label) && !detail);
   return <details className="game-batch-group">
     <summary>{title} · {rows.length}</summary>
     {title === imagePresenceConflictGroup && <p className="hint">{IMAGE_PRESENCE_REVIEW_HINT}</p>}
-    <ul>{visible.map(row => {
-      const detail = failed ? failureMessage(row.detail).detail : row.detail;
+    <ul className={indexOnly ? "game-batch-index-list" : undefined}>{visible.map(({ row, detail }) => {
       return <li key={row.kind + ":" + row.id}>
       <button type="button" className="unity-progress-locate" aria-label={"定位 " + row.label} data-tooltip={row.label}
         onClick={() => onLocate(row)}>{row.label}</button>

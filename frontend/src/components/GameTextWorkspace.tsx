@@ -660,16 +660,16 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         }
         const requestGroup = options.kind === "engine" || !options.dialogueModel
           ? undefined : localTextRequestGroup(getOptions("llm", "text"), getOptions("llm", "dialogue"));
-        const request = async (provider: TranslateProvider, text: string, nameContext?: string, entry?: UnityEntry) => {
+        const request = async (provider: TranslateProvider, text: string, nameContext?: string, entry?: UnityEntry, termInstruction?: string) => {
           const input = messageCore ? repairMessageCoreNameLineBreak(repairMessageCorePositionPrefix(text)) : text;
           const scene = nameContext ? "names" : isGameDialogue(input, entry) ? "dialogue" : "text";
           const primary = getOptions(provider, scene);
           const preserveDialogueLines = provider === "llm" && scene === "dialogue" && wrapMode !== "natural";
           const signal = provider === "llm" ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]);
-          return translateGameControls(input, async (protectedText, originalContext, retryReason) => {
+          return translateGameControls(input, async (protectedText, originalContext, retryReason, repairInstruction) => {
             const config = primary;
             try {
-              const context = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason) : {};
+              const context = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason, config.prompt, repairInstruction ?? termInstruction) : {};
               const response = await translateGameWithOllama(prepareUnityTranslationRequest(protectedText, options.joinLines && wrapMode !== "natural"), { signal }, { ...config, ...context, autoFallback: false, ...((nameContext || retryReason) && canDisableOllamaNameThinking(config) ? { ollamaReasoningOff: true } : {}) }, errors.status);
               if (!response.ok) throw Object.assign(new Error(response.error || response.code || "翻译失败"), { code: response.code });
               // The protected request already carries the original display breaks as tokens.
@@ -685,7 +685,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         };
         if (options.kind === "engine") pool = createUnityEnginePool(engines.filter(row => engineReady(parseEngineKeys(general.translateEngineKeys), row.id)), abort.signal, request, { timingScope: promptState.scope + ":text", onStats: value => { engineStats = value; if (currentProgress) setProgress({ ...currentProgress, engineStats }); } });
         const preparedTerms = await prepareGameTerms(taskEntries, next.entries, options.target, glossary,
-          (name, context) => options.kind !== "engine" ? request("llm", name, context) : pool!.translate(name), abort.signal,
+          (name, context, instruction) => options.kind !== "engine" ? request("llm", name, context, undefined, instruction) : pool!.translate(name), abort.signal,
           (detail, completed, total) => setProgress({ detail, completed, total, textStage: "names", model: options.kind !== "engine" ? options.nameModel || options.model : undefined }), gamePath, !next.workflow.freshTerms);
         terminology = preparedTerms.terms;
         const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));
