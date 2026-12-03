@@ -1308,6 +1308,15 @@ def _box_iou(a,b):
     return area/total if total else 0.
 
 
+def jasna_text_background_input(original, boxes):
+    import cv2
+    mask = selected_mask(original, [{"box": box} for box in boxes])
+    pixels = np.array(original)
+    filled = cv2.inpaint(np.asarray(original.convert("RGB")), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
+    pixels[mask, :3] = filled[mask]
+    return Image.fromarray(pixels)
+
+
 def jasna_mask_guided_batch(entries, *, on_item=None, on_progress=None):
     settings=jasna_preprocess_settings(entries[0]['profile']);state=jasna_state_directory(entries[0]['profile']);state.mkdir(parents=True,exist_ok=True)
     reports=state/'detections';reports.mkdir(exist_ok=True);results={};pending=[]
@@ -1353,14 +1362,25 @@ def jasna_mask_guided_batch(entries, *, on_item=None, on_progress=None):
             jobs=[];owners={}
             for image_index,item in enumerate(pending):
                 entry=item['entry']
-                for target in item['report']['targets']:
-                    if not target['matched']:continue
+                targets = [target for target in item['report']['targets'] if target['matched']]
+                source = entry['input']
+                text_background = entry['profile'].get('textBackground') is True
+                if text_background and targets:
+                    try:
+                        source = str(Path(directory) / f"text-background-{image_index}.png")
+                        with Image.open(entry['input']) as original, original.convert("RGBA") as rgba:
+                            # Give the restorer background context without letting it copy the original strokes back.
+                            with jasna_text_background_input(rgba, [target['box'] for target in targets]) as cleared:
+                                cleared.save(source, "PNG")
+                    except Exception as error:
+                        item.setdefault('errors', []).append("无法准备文字背景：" + str(error));continue
+                for target in targets:
                     identifier=f"{image_index}-{target['index']}";owners[identifier]=(item,target)
                     p={**entry['profile'],'detectionMode':'off','imageRegions':[target['box']],
-                       'preprocess':{'mode':'regions' if target['resolvedStage']=='original' else 'remosaic','context':'regions','padding':96,'minimumSize':256,'feather':32,
+                       'preprocess':{'mode':'regions' if target['resolvedStage']=='original' and not text_background else 'remosaic','context':'regions','padding':96,'minimumSize':256,'feather':32,
                                      'mosaicBlockSize':settings['mosaicBlockSize'],'mosaicRetryExpansion':0},
                        'cli':{**entry['profile'].get('cli',{}),'--detection-model':'rfdetr-v6','--detection-score-threshold':'.25'}}
-                    jobs.append({'id':identifier,'input':entry['input'],'output':str(Path(directory)/(identifier+'.png')),'count':1,'profile':p,
+                    jobs.append({'id':identifier,'input':source,'output':str(Path(directory)/(identifier+'.png')),'count':1,'profile':p,
                                  'cropPlan':[{'rectangle':target['rectangle'],'regionIndex':0,'box':target['box']}],
                                  'mosaicRegions':[target['mosaicBox']] if target['mosaicBox'] else [target['box']]})
             def repaired(identifier,outcome):

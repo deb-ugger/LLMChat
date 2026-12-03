@@ -2033,6 +2033,20 @@ Path(sys.argv[4]).write_text('done')
 
 
 class JasnaMaskGuidedContracts(unittest.TestCase):
+    def test_text_background_input_removes_glyphs_and_keeps_alpha_and_surroundings(self):
+        source = np.full((40, 48, 4), (100, 120, 140, 192), dtype=np.uint8)
+        source[14:25, 16:20, :3] = (0, 0, 0)
+        source[20:24, 20:29, :3] = (0, 0, 0)
+        boxes = [[12, 10, 32, 30]]
+        with Image.fromarray(source) as original, worker.jasna_text_background_input(original, boxes) as result:
+            before, after = np.asarray(original), np.asarray(result)
+        unselected = np.ones((40, 48), dtype=bool)
+        unselected[10:30, 12:32] = False
+        np.testing.assert_array_equal(before[unselected], after[unselected])
+        np.testing.assert_array_equal(before[:, :, 3], after[:, :, 3])
+        self.assertEqual(before[16, 18, 0], 0)
+        self.assertGreater(after[16, 18, 0], 90)
+
     def test_game_redraw_only_publishes_changed_mask_pixels_outside_protected_text(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
