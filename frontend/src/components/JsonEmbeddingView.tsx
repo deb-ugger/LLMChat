@@ -1009,6 +1009,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     else show();
   };
   const textBatch = (textFailures.length > 0 || textRepairs.length > 0) && <GameBatchResults errors={textFailures} repairs={textRepairs} onLocate={locateBatch}
+    onOpenFailure={row => row.kind === "text" && textHandle.current?.openFailure?.(row.id) === true}
     onRetry={textFailures.length && !testing && !busy && textHandle.current?.canRetryFailures ? () => textHandle.current?.retryFailures?.() : undefined} />;
   const scanResources = <section className="unity-scan-resources" aria-label="资源信息"><h3>资源信息</h3>
     {workDirectory}

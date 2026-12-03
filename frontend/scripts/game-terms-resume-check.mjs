@@ -26,7 +26,8 @@ const bundle = await build({
     export {translateGameDisplayText} from './gameDisplayText'; export {batchFailureType} from './components/GameBatchResults';
     export const renderFailures = errors => renderToStaticMarkup(createElement(GameBatchResults, {errors, onLocate() {}}));
   `, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
-  bundle: true, write: false, jsx: "automatic", platform: "browser", format: "esm", external: ["fs", "path"], define: { "import.meta.env.VITE_API_BASE": '""' },
+  bundle: true, write: false, jsx: "automatic", platform: "browser", format: "esm", external: ["fs", "path"],
+  loader: { ".css": "empty" }, define: { "import.meta.env.VITE_API_BASE": '""' },
 });
 const { terms, project, batchFailureType, renderFailures, translateGameDisplayText } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 
@@ -185,12 +186,13 @@ const rawRows = [
 ];
 const html = renderFailures(rawRows);
 assert.match(html, /确定译名失败<\/span><span[^>]*aria-label="2 条">2<\/span>/u);
-assert.match(html, /aria-label="确定译名失败".*原名.*Cストリング.*模型返回.*MP/u);
-assert.match(html, /<ul class="game-batch-index-list">.*定位 #30.*定位 #57/u);
+assert.match(html, /aria-label="确定译名失败".*详情 #119.*详情 #134/u);
+assert.match(html, /<ul class="game-batch-index-list">.*详情 #30.*详情 #57/u);
 assert.doesNotMatch(html, /game-failure-heading">确定译名「/u);
 assert.match(html, /场景译文失败<\/span><span[^>]*aria-label="2 条">2<\/span>/u);
-assert.match(html, /aria-label="场景译文失败".*失败场景.*1 处.*完整括号.*4 处.*完整括号/u);
-assert.match(html, /aria-label="括号与引用结构错误".*应为.*当前.*<mark>【】<\/mark>.*定位 #993/u);
-assert.match(html, /aria-label="生成前译文检查".*Map001\.json.*獲得：%1.*获得道具.*生成前校验未通过.*查看问题 Map001\.json/u);
+assert.match(html, /aria-label="场景译文失败".*1 处场景失败.*4 处场景失败/u);
+assert.match(html, /aria-label="括号与引用结构错误".*详情 #993/u);
+assert.match(html, /aria-label="生成前译文检查".*Map001\.json.*详情 Map001\.json/u);
+assert.doesNotMatch(html, /Cストリング|完整括号或引用组重译|<mark>|獲得：%1|获得道具|生成前校验未通过/u);
 for (const { port1, port2 } of rendererChannels) { port1.close(); port2.close(); }
 console.log("PASS stable RPG abbreviations, corrective term requests, grouped term failures and compact numbered entries");

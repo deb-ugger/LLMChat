@@ -56,12 +56,12 @@ export function GameFailureTable({ title, itemLabel, columns, rows }: {
 }) {
   return <table className="game-failure-table" aria-label={title} role="table">
     <thead role="rowgroup"><tr role="row">
-      <th scope="col" role="columnheader">{itemLabel}</th>
+      <th scope="col" role="columnheader" className="game-failure-item-heading">{itemLabel}</th>
       {columns.map(column => <th key={column} scope="col" role="columnheader">{column}</th>)}
       <th scope="col" role="columnheader">操作</th>
     </tr></thead>
     <tbody role="rowgroup">{rows.map(row => <tr key={row.key} role="row" data-current={row.current || undefined} onContextMenu={row.onContextMenu}>
-      <th scope="row" role="rowheader" className="game-failure-item">{row.name}</th>
+      <th scope="row" role="rowheader" className="game-failure-item" data-entry-number={/^#\d+$/u.test(row.name) || undefined}>{row.name}</th>
       {columns.map((column, index) => <td role="cell" key={column} className="game-failure-value">
         {row.cells[index] != null && <><span className="game-failure-cell-label">{column}</span>{row.cells[index]}</>}
       </td>)}

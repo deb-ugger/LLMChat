@@ -22,6 +22,7 @@ const result = await build({
   bundle: true, write: false, platform: "browser", format: "esm",
   external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
+  loader: { ".css": "empty" },
 });
 const { structure, display, project, prompts, output, filters, failures, session, layout, translation: translationModule, scenes, glossary, reviewGameText, gameTextReviewPrompt, semantics, dialogueContext, params } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { GameDialog } from "./GameActionConfirm";
-import { currentGameSemanticReview, gameSemanticReviewReason, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
+import { currentGameSemanticReview, gameSemanticReviewReason, outstandingGameSemanticIssues, type GameSemanticEntry, type GameSemanticIssue } from "../gameTextSemantics";
 import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, type GameSceneTranslation } from "../gameTextScenes";
 import { createGameTextValidator, gameTextImportPartial, type GameTextEntry, type GameTextProject } from "../gameTextProject";
 import { gameLegacyTermVariantMarks, gameTextFailureMarks } from "../gameTextDiagnostics";
@@ -22,12 +22,23 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   project: GameTextProject; entry: GameTextEntry; target: string; disabled: boolean;
   onChange: (patch: Partial<GameSemanticEntry>) => void;
   onSceneChange: (scene: GameSceneTranslation) => void;
-  requestedReview?: { sceneKey?: string; onClose: () => void };
+  requestedReview?: { sceneKey?: string; issues?: readonly GameSemanticIssue[]; onClose: () => void };
   manualReviewInList?: boolean;
 }) {
   const locations = gameEntrySceneLocations(project, entry), scenes = gameEntrySceneTranslations(project, entry, target);
+  const preferredPosition = (requested?: string) => {
+    if (requested) {
+      const exact = locations.findIndex(({ location }) => gameSceneKey(location) === requested);
+      if (exact >= 0) return exact;
+    }
+    const failed = new Set(scenes.filter(value => value.error).map(gameSceneKey));
+    const firstFailure = locations.findIndex(({ location }) => failed.has(gameSceneKey(location)));
+    if (firstFailure >= 0) return firstFailure;
+    const manual = new Set(scenes.filter(value => currentGameSemanticReview(value, target)?.state === "uncertain").map(gameSceneKey));
+    return Math.max(0, locations.findIndex(({ location }) => manual.has(gameSceneKey(location))));
+  };
   const [opened, setOpened] = useState(!!requestedReview);
-  const [position, setPosition] = useState(() => Math.max(0, locations.findIndex(({ location }) => gameSceneKey(location) === requestedReview?.sceneKey)));
+  const [position, setPosition] = useState(() => opened ? preferredPosition(requestedReview?.sceneKey) : 0);
   const [correction, setCorrection] = useState<string>();
   const [legacyTerms, setLegacyTerms] = useState<{ candidate: string; marks: TranslationMarks }>();
   const failed = !!entry.error;
@@ -35,10 +46,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const review = !failed && entry.translation.trim() ? currentGameSemanticReview(entry, target) : undefined;
   const partial = gameTextImportPartial(entry);
   const openEditor = () => {
-    const failedScenes = new Set(scenes.filter(value => value.error).map(gameSceneKey));
-    const manualScenes = new Set(scenes.filter(value => currentGameSemanticReview(value, target)?.state === "uncertain").map(gameSceneKey));
-    const firstFailure = locations.findIndex(({ location }) => failedScenes.has(gameSceneKey(location)));
-    setPosition(firstFailure >= 0 ? firstFailure : Math.max(0, locations.findIndex(({ location }) => manualScenes.has(gameSceneKey(location)))));
+    setPosition(preferredPosition());
     setCorrection(undefined);
     setOpened(true);
   };
@@ -72,7 +80,8 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const hasValidTranslation = !!text.trim() && !error;
   const activeReview = hasValidTranslation && !editingRejected ? currentGameSemanticReview(shown, target) : undefined;
   const reviewReason = activeReview && gameSemanticReviewReason(activeReview.reason);
-  const issueDetails = hasValidTranslation && !editingRejected ? [...new Set(outstandingGameSemanticIssues(shown, target, project.glossary)
+  const requestedIssues = activeReview?.state === "uncertain" && requestedReview?.sceneKey === (scene && gameSceneKey(scene)) ? requestedReview?.issues : undefined;
+  const issueDetails = hasValidTranslation && !editingRejected ? [...new Set((requestedIssues ?? outstandingGameSemanticIssues(shown, target, project.glossary))
     .map(issue => issue.detail).filter(detail => detail !== reviewReason && detail !== activeReview?.reason))] : [];
   const patch = (value: Partial<GameSemanticEntry>) => {
     if (location && locations.length > 1) onSceneChange({ ...location, source: entry.source, target, translation: value.translation ?? shown.translation,

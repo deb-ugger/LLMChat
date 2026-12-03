@@ -27,7 +27,7 @@ import { showAppNotice } from "./AppNotice";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { moveScreenedImageToGroup, type ManualImageGroup } from "../gameImageScreening";
 import { imageGroupHistory, type ImageIndexIssue, type ImageResultGroup } from "../gameImageGroupChanges";
-import { batchFailureCells, batchFailureMessage, gameImageBatchErrors } from "./GameBatchResults";
+import { BatchFailureDetails, batchFailureMessage, batchFailureSummary, gameImageBatchErrors } from "./GameBatchResults";
 import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { rememberRecentGameFailures } from "../unityLastGame";
 import { type UnityImage, type UnityImageRegion, type UnityProject } from "../unityOffline";
@@ -428,28 +428,27 @@ function ImageErrorGroup({ title, issues, names, selected, onSelect, onMenu }: {
   selected?: ImageIndexIssue; onSelect: (issue: ImageIndexIssue) => void; onMenu: (event: React.MouseEvent, id: string) => void;
 }) {
   const [open, setOpen] = useState(false), [page, setPage] = useState(0);
+  const [detail, setDetail] = useState<{ issue: ImageIndexIssue; message: ReturnType<typeof batchFailureMessage> }>();
   const pages = Math.ceil(issues.length / imageListPageSize);
   const current = Math.min(page, pages - 1);
   const visible = issues.slice(current * imageListPageSize, (current + 1) * imageListPageSize)
     .map(issue => ({ issue, message: batchFailureMessage(issue.detail) }));
-  const note = visible.find(({ message }) => message.note)?.message.note;
-  const columns = title === "导入校验" ? ["差异"] : visible.find(({ message }) => message.fields)?.message.fields?.columns ?? ["原因"];
-  return <GameFailureGroup title={title} count={issues.length} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <><GameFailureGroup title={title} count={issues.length} onToggle={event => setOpen(event.currentTarget.open)}>
     {open && <>
-      {note && <p className="game-failure-note">{note}</p>}
-      <GameFailureTable title={title} itemLabel="图片" columns={columns}
+      <GameFailureTable title={title} itemLabel="图片" columns={["原因"]}
         rows={visible.map(({ issue, message }, index) => ({
           key: issue.id + ":" + index,
           name: names.get(issue.id) ?? issue.id,
-          cells: batchFailureCells(message, columns),
-          action: "查看图片",
+          cells: [title === "导入校验" ? "导入内容需核对" : batchFailureSummary(message)],
+          action: "详情",
           current: selected === issue,
-          onLocate: () => onSelect(issue),
+          onLocate: () => setDetail({ issue, message }),
           onContextMenu: event => onMenu(event, issue.id),
         }))} />
       <GameImageListPagination label={title + "分页"} page={current} pages={pages} onPage={setPage} />
     </>}
-  </GameFailureGroup>;
+  </GameFailureGroup>{detail && <BatchFailureDetails name={names.get(detail.issue.id) ?? detail.issue.id} message={detail.message}
+    locateLabel="查看图片" onClose={() => setDetail(undefined)} onLocate={() => onSelect(detail.issue)} />}</>;
 }
 export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
   project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;

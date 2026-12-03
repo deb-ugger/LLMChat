@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { GamePageNumber } from "./GamePageNumber";
 import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
+import { GameDialog } from "./GameActionConfirm";
 import type { UnityImage } from "../unityOffline";
 import type { ImageIndexIssue } from "../gameImageGroupChanges";
 import { imageSemanticReviewPending } from "../gameImageSemanticReview";
@@ -112,20 +113,33 @@ function comparisonValues(fields: FailureFields) {
   });
 }
 
-export function batchFailureCells(message: FailureMessage, columns: readonly string[]) {
+export function batchFailureSummary(message: FailureMessage) {
+  if (message.title === "场景译文失败" && message.fields) return `${message.fields.values[0]}场景失败`;
+  if (controlRetryFailure.test(message.detail)) return "参数或控制符未保留";
+  if (/未保留固定译名/u.test(message.detail)) return "固定译名不一致";
+  if (message.title === "其他处理失败" && message.fields?.columns[0] === "原文") return "生成前译文检查";
+  return message.title;
+}
+
+export function BatchFailureDetails({ name, message, onClose, onLocate, locateLabel = "定位条目" }: {
+  name: string; message: FailureMessage; onClose: () => void; onLocate: () => void; locateLabel?: string;
+}) {
   const fields = message.fields;
-  if (!fields || fields.columns[0] !== columns[0] || fields.columns[1] !== columns[1]) {
-    return columns.length === 2 ? [null, message.detail] : [message.detail];
-  }
-  if (fields.compare) return comparisonValues(fields);
-  const [first, second] = fields.values;
-  return fields.columns[0] === "原文" ? [first, <>{second}<small className="game-failure-description">{message.detail}</small></>]
-    : fields.values;
+  const values = fields && (fields.compare ? comparisonValues(fields) : fields.values);
+  return <GameDialog title={`${name} · 失败详情`} description={message.title} className="game-batch-failure-details" onCancel={onClose}
+    details={<>
+      {(!fields || fields.columns[0] === "原文") && <p className="game-failure-note">{message.detail}</p>}
+      {fields && values && <dl>{fields.columns.map((column, index) => <div key={column}><dt>{column}</dt><dd>{values[index]}</dd></div>)}</dl>}
+      {message.note && message.note !== message.detail && <p className="game-failure-note">{message.note}</p>}
+    </>}>
+    <button type="button" className="unity-btn" onClick={() => { onClose(); onLocate(); }}>{locateLabel}</button>
+    <button type="button" className="game-confirm-cancel" onClick={onClose}>关闭</button>
+  </GameDialog>;
 }
 
 type FailedRow = { row: BatchRow; message: FailureMessage };
 
-function FailureGroup({ title, rows, onLocate }: { title: string; rows: FailedRow[]; onLocate: (row: BatchRow) => void }) {
+function FailureGroup({ title, rows, onDetails }: { title: string; rows: FailedRow[]; onDetails: (row: FailedRow) => void }) {
   const [page, setPage] = useState(0);
   const pages = Math.ceil(rows.length / pageSize);
   const current = Math.max(0, Math.min(page, pages - 1));
@@ -133,19 +147,16 @@ function FailureGroup({ title, rows, onLocate }: { title: string; rows: FailedRo
   const sharedNote = rows[0].message.note;
   const note = sharedNote && rows.every(({ message }) => message.note === sharedNote) ? sharedNote : undefined;
   const indexOnly = !!note && rows.every(({ row, message }) => message.detail === note && row.kind === "text");
-  const fields = rows.find(({ message }) => message.fields)?.message.fields;
-  const columns = fields?.columns ?? ["原因"];
-  return <GameFailureGroup title={title} count={rows.length} note={indexOnly ? note : undefined}>
-    {note && !indexOnly && <p className="game-failure-note">{note}</p>}
+  return <GameFailureGroup title={title} count={rows.length} note={indexOnly ? batchFailureSummary(rows[0].message) : undefined}>
     {indexOnly ? <ul className="game-batch-index-list">
-      {visible.map(({ row }) => <li key={row.id}><button type="button" aria-label={"定位 " + row.label} onClick={() => onLocate(row)}>{row.label}</button></li>)}
-    </ul> : <GameFailureTable title={title} itemLabel={rows.some(({ row }) => row.kind === "resource") ? "资源" : "条目"} columns={columns}
-      rows={visible.map(({ row, message }) => ({
-        key: row.kind + ":" + row.id,
-        name: row.label,
-        cells: batchFailureCells(message, columns),
-        action: row.kind === "text" ? "定位" : row.text ? "查看问题" : "打开位置",
-        onLocate: () => onLocate(row),
+      {visible.map(item => <li key={item.row.id}><button type="button" aria-label={"详情 " + item.row.label} onClick={() => onDetails(item)}>{item.row.label}</button></li>)}
+    </ul> : <GameFailureTable title={title} itemLabel={rows.some(({ row }) => row.kind === "resource") ? "资源" : "条目"} columns={["原因"]}
+      rows={visible.map(item => ({
+        key: item.row.kind + ":" + item.row.id,
+        name: item.row.label,
+        cells: [batchFailureSummary(item.message)],
+        action: "详情",
+        onLocate: () => onDetails(item),
       }))} />}
     {pages > 1 && <BatchPagination title={title} page={current} pages={pages} onPage={setPage} />}
   </GameFailureGroup>;
@@ -179,9 +190,10 @@ function BatchGroup({ title, rows, onLocate }: { title: string; rows: BatchRow[]
   </details>;
 }
 
-function BatchFailures({ rows, onLocate, onRetry }: {
-  rows: BatchRow[]; onLocate: (row: BatchRow) => void; onRetry?: () => void;
+function BatchFailures({ rows, onLocate, onRetry, onOpenFailure }: {
+  rows: BatchRow[]; onLocate: (row: BatchRow) => void; onRetry?: () => void; onOpenFailure?: (row: BatchRow) => boolean;
 }) {
+  const [details, setDetails] = useState<FailedRow>();
   const groups = new Map<string, FailedRow[]>();
   for (const row of rows) {
     const message = batchFailureMessage(row.detail, row.kind === "resource" ? row.text : undefined);
@@ -192,7 +204,11 @@ function BatchFailures({ rows, onLocate, onRetry }: {
     groups.set(title, group);
   }
   return <GameFailurePanel count={rows.length} onRetry={onRetry}>
-    {[...groups].map(([name, items]) => <FailureGroup key={name} title={name} rows={items} onLocate={onLocate} />)}
+    {[...groups].map(([name, items]) => <FailureGroup key={name} title={name} rows={items} onDetails={item => {
+      if (!onOpenFailure?.(item.row)) setDetails(item);
+    }} />)}
+    {details && <BatchFailureDetails name={details.row.label} message={details.message} onClose={() => setDetails(undefined)} onLocate={() => onLocate(details.row)}
+      locateLabel={details.row.kind === "resource" ? "定位资源" : "定位条目"} />}
   </GameFailurePanel>;
 }
 
@@ -210,11 +226,11 @@ function BatchCorrections({ rows, onLocate }: { rows: BatchRow[]; onLocate: (row
   </details>;
 }
 
-export function GameBatchResults({ errors, repairs, onLocate, onRetry }: {
-  errors: BatchRow[]; repairs?: BatchRow[]; onLocate: (row: BatchRow) => void; onRetry?: () => void;
+export function GameBatchResults({ errors, repairs, onLocate, onRetry, onOpenFailure }: {
+  errors: BatchRow[]; repairs?: BatchRow[]; onLocate: (row: BatchRow) => void; onRetry?: () => void; onOpenFailure?: (row: BatchRow) => boolean;
 }) {
   return <div className="game-batch-results">
-    {!!errors.length && <BatchFailures rows={errors} onLocate={onLocate} onRetry={onRetry} />}
+    {!!errors.length && <BatchFailures rows={errors} onLocate={onLocate} onRetry={onRetry} onOpenFailure={onOpenFailure} />}
     {!!repairs?.length && <BatchCorrections rows={repairs} onLocate={onLocate} />}
   </div>;
 }
