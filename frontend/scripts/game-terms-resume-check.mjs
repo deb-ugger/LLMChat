@@ -169,15 +169,18 @@ const rawRows = [
   { id: "57", label: "#57", detail: oldControlError, kind: "text" },
   { id: "60", label: "#60", detail: `1 处场景译文失败：${oldControlError}`, kind: "text" },
   { id: "79", label: "#79", detail: `4 处场景译文失败：${oldControlError}`, kind: "text" },
+  { id: "993", label: "#993", detail: "译文括号或引用类型、数量或嵌套与原文不一致：应为「{}『{}』」，当前为「【】{}『{}』」", kind: "text" },
+  { id: "validation-1", label: "Map001.json", detail: "生成前校验未通过", kind: "resource", paths: ["Map001.json"],
+    text: { source: "獲得：%1", translation: "获得道具" } },
 ];
 const html = renderFailures(rawRows);
-assert.match(html, /<summary>确定译名失败 · 2<\/summary>/);
-assert.match(html, /「Cストリング」 · 模型返回/);
-assert.match(html, /「MP」 · 模型返回/);
+assert.match(html, /确定译名失败<\/span><span[^>]*aria-label="2 条">2<\/span>/u);
+assert.match(html, /aria-label="确定译名失败".*原名.*Cストリング.*模型返回.*MP/u);
 assert.match(html, /<ul class="game-batch-index-list">.*定位 #30.*定位 #57/u);
-assert.doesNotMatch(html, /<summary>确定译名「/);
-assert.match(html, /<summary>场景译文失败 · 2<\/summary>/u);
-assert.match(html, /1 处 · 完整括号/u);
-assert.match(html, /4 处 · 完整括号/u);
+assert.doesNotMatch(html, /game-failure-heading">确定译名「/u);
+assert.match(html, /场景译文失败<\/span><span[^>]*aria-label="2 条">2<\/span>/u);
+assert.match(html, /aria-label="场景译文失败".*失败场景.*1 处.*完整括号.*4 处.*完整括号/u);
+assert.match(html, /aria-label="括号与引用结构错误".*应为.*当前.*<mark>【】<\/mark>.*定位 #993/u);
+assert.match(html, /aria-label="生成前译文检查".*Map001\.json.*獲得：%1.*获得道具.*生成前校验未通过.*查看问题 Map001\.json/u);
 for (const { port1, port2 } of rendererChannels) { port1.close(); port2.close(); }
 console.log("PASS stable RPG abbreviations, corrective term requests, grouped term failures and compact numbered entries");

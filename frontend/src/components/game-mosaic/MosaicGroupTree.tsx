@@ -218,17 +218,24 @@ export function MosaicGroupTree({ listId, readImage, toolbarActions, filterMenu,
                 const details = retrying ? ["重试中 · 上次" + failure] : row.manualStatus ? [status, failure]
                   : failure ? [failure] : [status, change];
                 const detail = details.filter(Boolean).join(" · ");
+                const divider = failure?.indexOf(" · ") ?? -1;
+                const phase = failure && divider >= 0 ? failure.slice(0, divider) : undefined;
+                const rowDetail = phase && failure ? [row.manualStatus && state !== "failed" ? status : "",
+                  (retrying ? "上次：" : "") + failure.slice(divider + 3)].filter(Boolean).join(" · ") : detail;
                 const tooltip = [image.file, `${image.width} × ${image.height}`, detail].filter(Boolean).join("\n");
                 const adopted = isAdopted(image), reference = !!(row.saved && row.reference);
-                return <li key={image.id} data-mosaic-item={image.id} className={`unity-image-item${image.id === active?.id ? " is-selected" : ""}${state === "failed" ? " has-error" : ""}${edited.checked ? " is-mosaic-check-draft" : ""}`}>
+                return <li key={image.id} data-mosaic-item={image.id} className={`unity-image-item${image.id === active?.id ? " is-selected" : ""}${state === "failed" ? " has-error" : ""}${phase ? " game-mosaic-failure-row" : ""}${edited.checked ? " is-mosaic-check-draft" : ""}`}>
                   <input type="checkbox" aria-label={"勾选去码 " + image.name} checked={row.checked} disabled={actionsDisabled}
                     onChange={event => setMosaicChecked([image], event.target.checked)} />
                   <button type="button" data-mosaic-row={image.id} aria-current={image.id === active?.id || undefined} data-tooltip={tooltip}
                     onClick={() => selectPreview(image.id)}
                     onContextMenu={event => { setMenuImage(image); openGroupMenu(event, row.group); }}>
-                    <GameImageListName name={image.name} query={needle} />
-                    {(detail || adopted || reference) && <small className={`game-image-list-note game-mosaic-image-meta${state === "redrawn" || state === "manualRedrawn" ? " is-redrawn" : ""}`}>
-                      {detail && <span className="game-mosaic-meta-text">{detail}</span>}
+                    {phase ? <span className="game-mosaic-image-heading">
+                      <GameImageListName name={image.name} query={needle} />
+                      <small className="game-mosaic-failure-phase">{retrying ? "复筛重试中" : phase}</small>
+                    </span> : <GameImageListName name={image.name} query={needle} />}
+                    {(rowDetail || adopted || reference) && <small className={`game-image-list-note game-mosaic-image-meta${state === "redrawn" || state === "manualRedrawn" ? " is-redrawn" : ""}`}>
+                      {rowDetail && <span className="game-mosaic-meta-text">{rowDetail}</span>}
                       <MosaicImageBadges adopted={adopted} reference={reference} />
                     </small>}
                     {edited.mask && <span className="game-mosaic-mask-draft">蒙版变动</span>}

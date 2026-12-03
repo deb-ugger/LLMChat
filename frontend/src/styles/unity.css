@@ -2829,14 +2829,14 @@ body.ocr-image-resizing * {
   z-index: 120; border: 1px solid var(--border, #dcd6c6); border-radius: var(--radius-lg); overflow: hidden;
 }
 
-.game-batch-group > .game-batch-page-controls {
+:is(.game-batch-group,.game-failure-content) > .game-batch-page-controls {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
   padding-block: 5px 2px;
   border-top: 1px solid var(--border);
 }
-.game-batch-group > .game-batch-page-controls .game-page-number input {
+:is(.game-batch-group,.game-failure-content) > .game-batch-page-controls .game-page-number input {
   box-sizing: content-box;
   min-inline-size: 1.5ch;
   block-size: 24px;

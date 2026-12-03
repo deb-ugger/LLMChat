@@ -27,7 +27,8 @@ import { showAppNotice } from "./AppNotice";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { moveScreenedImageToGroup, type ManualImageGroup } from "../gameImageScreening";
 import { imageGroupHistory, type ImageIndexIssue, type ImageResultGroup } from "../gameImageGroupChanges";
-import { gameImageBatchErrors } from "./GameBatchResults";
+import { batchFailureCells, batchFailureMessage, gameImageBatchErrors } from "./GameBatchResults";
+import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { rememberRecentGameFailures } from "../unityLastGame";
 import { type UnityImage, type UnityImageRegion, type UnityProject } from "../unityOffline";
 import { canSelectUnityImage, unityImageParticipates, unityImageUsesRegionMask, unityImageHasText, unityImageResultGroup, unityImageTranslationRegions, maskUnityImageRegions } from "../unityImages";
@@ -429,19 +430,26 @@ function ImageErrorGroup({ title, issues, names, selected, onSelect, onMenu }: {
   const [open, setOpen] = useState(false), [page, setPage] = useState(0);
   const pages = Math.ceil(issues.length / imageListPageSize);
   const current = Math.min(page, pages - 1);
-  return <details className="game-image-list-subgroup" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><GameImageGroupTitle label={title} count={issues.length} /></summary>
-    {open && <div className="game-image-list-children">
-      {issues.slice(current * imageListPageSize, (current + 1) * imageListPageSize).map((issue, index) =>
-        <div key={issue.id + ":" + index} className={`unity-image-item has-error${selected === issue ? " is-selected" : ""}`}>
-          <button type="button" data-tooltip={issue.detail} aria-current={selected === issue || undefined}
-            onClick={() => onSelect(issue)} onContextMenu={event => onMenu(event, issue.id)}>
-            <GameImageListName name={names.get(issue.id) ?? issue.id} /><small className="game-image-list-note">{issue.detail}</small>
-          </button>
-        </div>)}
+  const visible = issues.slice(current * imageListPageSize, (current + 1) * imageListPageSize)
+    .map(issue => ({ issue, message: batchFailureMessage(issue.detail) }));
+  const note = visible.find(({ message }) => message.note)?.message.note;
+  const columns = title === "导入校验" ? ["差异"] : visible.find(({ message }) => message.fields)?.message.fields?.columns ?? ["原因"];
+  return <GameFailureGroup title={title} count={issues.length} onToggle={event => setOpen(event.currentTarget.open)}>
+    {open && <>
+      {note && <p className="game-failure-note">{note}</p>}
+      <GameFailureTable title={title} itemLabel="图片" columns={columns}
+        rows={visible.map(({ issue, message }, index) => ({
+          key: issue.id + ":" + index,
+          name: names.get(issue.id) ?? issue.id,
+          cells: batchFailureCells(message, columns),
+          action: "查看图片",
+          current: selected === issue,
+          onLocate: () => onSelect(issue),
+          onContextMenu: event => onMenu(event, issue.id),
+        }))} />
       <GameImageListPagination label={title + "分页"} page={current} pages={pages} onPage={setPage} />
-    </div>}
-  </details>;
+    </>}
+  </GameFailureGroup>;
 }
 export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
   project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;
@@ -537,7 +545,19 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     const ids = new Set(categories.flatMap(([, issues]) => issues?.map(issue => issue.id) || []));
     const names = new Map<string, string>();
     if (ids.size) for (const image of images) if (ids.has(image.id)) names.set(image.id, image.name || image.file);
-    const sections = categories.map(([title, rows]) => ({ title, rows: rows?.filter(row => names.has(row.id)) || [] }));
+    const sections = categories.flatMap(([title, rows]) => {
+      const found = rows?.filter(row => names.has(row.id)) ?? [];
+      if (title !== "图片失败") return [{ title, rows: found }];
+      const groups = new Map<string, ImageIndexIssue[]>();
+      for (const issue of found) {
+        const failure = batchFailureMessage(issue.detail).title;
+        const name = failure === "其他处理失败" ? title : failure;
+        const items = groups.get(name) ?? [];
+        items.push(issue);
+        groups.set(name, items);
+      }
+      return [...groups].map(([name, items]) => ({ title: name, rows: items }));
+    });
     return { sections, names, count: sections.reduce((total, section) => total + section.rows.length, 0) };
   }, [images, imageErrors, archiveIssues, project?.folder, patchIssues]);
   const searchCache=useRef(new WeakMap<UnityImage,string>());
@@ -877,14 +897,11 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         </details>;
       })}<RenderedImageGroup key={project.folder+":rendered"} images={filtered} selectedId={image?.id}
         onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={filtered} runningId={redrawingId} selectedId={image?.id}
-        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} />{errorIndex.count > 0 && <details key={project.folder} className="unity-image-result-group unity-image-error-index">
-        <summary><GameImageGroupTitle label="失败条目" count={errorIndex.count} /></summary>
-        <div className="game-image-list-children">
-          {errorIndex.sections.map(({ title, rows }) => rows.length > 0 && <ImageErrorGroup key={title} title={title} issues={rows} names={errorIndex.names}
-            selected={selectedFailure} onSelect={issue => { setSelectedId(issue.id); setSelectedFailure(issue); }}
-            onMenu={(event, id) => openRowMenu(event, id, undefined, true)} />)}
-        </div>
-      </details>}</>}>
+        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} />{errorIndex.count > 0 && <GameFailurePanel key={project.folder} className="unity-image-error-index" count={errorIndex.count}>
+        {errorIndex.sections.map(({ title, rows }) => rows.length > 0 && <ImageErrorGroup key={title} title={title} issues={rows} names={errorIndex.names}
+          selected={selectedFailure} onSelect={issue => { setSelectedId(issue.id); setSelectedFailure(issue); }}
+          onMenu={(event, id) => openRowMenu(event, id, undefined, true)} />)}
+      </GameFailurePanel>}</>}>
       {!focusedDetail && !filtered.length && <div className="unity-offline-empty">没有符合筛选条件的图片。</div>}
       {image && <div className="unity-image-detail" tabIndex={0} data-game-image-preview-pane="" onPointerDown={focusGameImagePreview} aria-label="当前图片详情" onKeyDown={event => { if (event.key === "Escape") setRegionMenu(null); }} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setRegionMenu({...getFixedMenuPoint(event.clientX, event.clientY, 190, 90)});}}>
         <div className="unity-image-actions">{focusedDetail && <button className="unity-btn unity-image-back" aria-label="返回缩略图位置" data-tooltip="返回原来的缩略图位置" onClick={() => requestView(()=>setGallery(true))}>←</button>}<strong data-tooltip={image.file}><SearchHighlight text={image.name} query={deferredSearch} />{deferredSearch && image.file.toLowerCase().includes(deferredSearch) && <small className="search-matched-field"><SearchHighlight text={image.file} query={deferredSearch} /></small>}</strong><div className="unity-image-button-group">

@@ -895,9 +895,6 @@
 .game-batch-results { display: grid; gap: var(--space-2); min-width: 0; }
 .game-batch-list { min-width: 0; }
 .game-batch-list > summary { cursor: pointer; padding-block: 5px; font-weight: 600; }
-.game-batch-list.is-error > summary,
-.game-batch-list.is-error li,
-.game-batch-list.is-error li .unity-progress-locate { color: var(--danger, #a3231a); }
 .game-batch-list ul { list-style: none; margin: 4px 0; padding: 0; }
 .game-batch-group { min-width: 0; margin-inline-start: 12px; }
 .game-batch-group > summary { padding-block: var(--space-1); cursor: pointer; }
@@ -906,17 +903,206 @@
 .game-batch-list .unity-progress-locate { flex: 0 1 auto; max-width: 42%; white-space: nowrap; text-align: start; }
 .game-batch-detail { flex: 0 1 auto; }
 .game-batch-index-list { display:flex;flex-wrap:wrap;gap:2px 8px; }
-.game-batch-index-list li { padding:0; }
-.game-batch-list .game-batch-index-list .unity-progress-locate {
-  max-width:none;min-block-size:28px;padding-inline:4px;font-variant-numeric:tabular-nums;
-}
 .game-batch-page-controls { flex: none; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .game-batch-page-controls .game-page-number { color: var(--text-muted); }
 .game-batch-page-controls button { display: grid; place-items: center; width: 24px; height: 24px; padding: 2px; border: 0; background: transparent; color: var(--accent); cursor: pointer; }
 .game-batch-page-controls button:hover:enabled { color: var(--text); }
 .game-batch-page-controls button:disabled { opacity: .45; cursor: not-allowed; }
 .game-batch-page-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-sm); }
-.game-batch-list > p { margin: 4px 0; }
+.game-failure-panel {
+  container: game-failures / inline-size;
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+}
+.unity-image-list > .game-failure-panel,
+.unity-image-result-group + .game-failure-panel { margin-block-start: var(--space-2); }
+.game-failure-panel > .game-failure-summary,
+.game-failure-group > .game-failure-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-block-size: 42px;
+  padding: 8px 14px;
+  color: var(--text);
+  list-style: none;
+  cursor: pointer;
+}
+.game-failure-panel > .game-failure-summary {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  min-block-size: 48px;
+  font-size: var(--fs-section);
+}
+.game-failure-summary::-webkit-details-marker { display: none; }
+.game-failure-summary:hover { background: color-mix(in srgb, var(--bg-muted) 45%, var(--bg-panel)); }
+.game-failure-summary:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.game-failure-panel > summary { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.game-failure-panel:not([open]) > summary { border-radius: inherit; }
+.game-failure-emblem {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.game-failure-heading { min-inline-size: 0; overflow-wrap: anywhere; font-weight: 650; }
+.game-failure-heading small {
+  display: block;
+  margin-block-start: 2px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  font-weight: normal;
+}
+.game-failure-chevron {
+  display: block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline: 4px;
+  border-inline-end: 1.5px solid var(--text-muted);
+  border-block-end: 1.5px solid var(--text-muted);
+  transform: rotate(-45deg);
+}
+[open] > .game-failure-summary > .game-failure-chevron { transform: translateY(-1px) rotate(45deg); }
+.game-failure-count, .game-mosaic-failure-phase {
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  background: var(--bg-muted);
+  padding: 2px 6px;
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.game-failure-count { min-inline-size: 2.2em; white-space: nowrap; }
+.game-failure-panel > summary > .game-failure-count { background: var(--danger-soft); color: var(--danger); }
+.game-failure-group { border-block-start: 1px solid var(--border); }
+.game-failure-group[open] {
+  background: color-mix(in srgb, var(--bg-muted) 44%, var(--bg-panel));
+}
+.game-failure-group:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.game-failure-content { min-inline-size: 0; padding: 0 12px 9px; }
+.game-failure-note, .game-failure-description {
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.game-failure-note { margin: 0 0 8px; }
+.game-failure-description { display: block; margin-block-start: 3px; }
+.game-failure-toolbar { padding: 0 12px 8px; }
+.game-failure-table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  border-spacing: 0;
+  overflow: hidden;
+  background: var(--bg-panel);
+  font-size: var(--fs-body);
+  text-align: start;
+}
+.game-failure-item-col { inline-size: 23%; }
+.game-failure-action-col { inline-size: 7em; }
+.game-failure-table :is(th, td) {
+  padding: 6px 9px;
+  color: inherit;
+  text-align: start;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.game-failure-table thead {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--bg-muted) 34%, var(--bg-panel));
+  font-size: var(--fs-caption);
+}
+.game-failure-table tbody tr > * { border-block-start: 1px solid var(--border); }
+.game-failure-table tbody tr:hover > *,
+.game-failure-table tr[data-current] > * { background: color-mix(in srgb, var(--info) 6%, var(--bg-panel)); }
+.game-failure-table .game-failure-item { font-weight: 550; font-variant-numeric: tabular-nums; }
+.game-failure-table th:last-child, .game-failure-table .game-failure-operation { text-align: end; }
+.game-failure-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.game-failure-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.game-failure-action:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.game-failure-action svg { flex: none; }
+.game-failure-cell-label { display: none; }
+.game-failure-comparison { color: var(--text); font: inherit; }
+.game-failure-table mark {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: 2px;
+  padding-inline: 1px;
+  box-decoration-break: clone;
+}
+.game-failure-content .game-batch-index-list { padding: 0; margin: 0; list-style: none; }
+.game-failure-content .game-batch-index-list button {
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  color: var(--info);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.game-mosaic-status-group.has-error > details > summary .game-image-list-count {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+}
+.game-mosaic-status-group .game-mosaic-failure-row .game-mosaic-image-meta {
+  color: var(--text-muted);
+  white-space: normal;
+}
+.game-mosaic-status-group .game-mosaic-failure-row .game-mosaic-meta-text {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.game-mosaic-failure-row .game-image-list-name { flex: 1 1 auto; }
+.game-mosaic-failure-phase { flex: none; padding-block: 0; }
+
+@container game-failures (max-width: 500px) {
+  .game-failure-panel > .game-failure-summary,
+  .game-failure-group > .game-failure-summary { padding-inline: 8px; gap: 5px; }
+  .game-failure-content { padding-inline: 7px; }
+  .game-failure-table, .game-failure-table tbody { display: block; }
+  .game-failure-table colgroup, .game-failure-table thead { display: none; }
+  .game-failure-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 4px;
+    padding: 6px 8px;
+  }
+  .game-failure-table tbody tr + tr { border-block-start: 1px solid var(--border); }
+  .game-failure-table tbody tr:hover,
+  .game-failure-table tr[data-current] { background: color-mix(in srgb, var(--info) 6%, var(--bg-panel)); }
+  .game-failure-table tbody tr:hover > *,
+  .game-failure-table tr[data-current] > * { background: transparent; }
+  .game-failure-table tbody tr[data-current] { box-shadow: inset 2px 0 var(--info); }
+  .game-failure-table tbody tr > * { min-inline-size: 0; border: 0; padding: 0; }
+  .game-failure-table .game-failure-item { grid-area: 1 / 1; }
+  .game-failure-table .game-failure-operation { grid-area: 1 / 2; }
+  .game-failure-table .game-failure-value { grid-column: 1 / -1; }
+  .game-failure-table .game-failure-value:empty { display: none; }
+  .game-failure-cell-label { display: inline; margin-inline-end: 7px; color: var(--text-muted); font-size: var(--fs-caption); }
+}
+
 
 .unity-offline.is-deployment .unity-workflow { border: 0; border-radius: 0; background: var(--bg-app); }
 .unity-offline.is-deployment .unity-step-panel { padding: 0 var(--space-3); }
