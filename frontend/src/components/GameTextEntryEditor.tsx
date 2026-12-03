@@ -1,21 +1,29 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { GameDialog } from "./GameActionConfirm";
-import { currentGameSemanticReview, gameSemanticReviewReason, outstandingGameSemanticIssues, type GameSemanticEntry, type GameSemanticIssue } from "../gameTextSemantics";
+import { DialogFrame } from "./ConfirmDialog";
+import { gameFormatTokens } from "../gameDisplayText";
+import { currentGameSemanticReview, gameSemanticIssueLabel, gameSemanticReviewReason, gameTextNumberValues, outstandingGameSemanticIssues, type GameSemanticEntry, type GameSemanticIssue } from "../gameTextSemantics";
 import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, type GameSceneTranslation } from "../gameTextScenes";
 import { createGameTextValidator, gameTextImportPartial, type GameTextEntry, type GameTextProject } from "../gameTextProject";
 import { gameLegacyTermVariantMarks, gameTextFailureMarks } from "../gameTextDiagnostics";
 import { gameTranslationHeading, type TranslationMarks, type TranslationSpan } from "../translationCandidate";
 import "./GameTextEntryEditor.css";
 
-function highlighted(text: string, spans: readonly TranslationSpan[] = []): ReactNode {
+function highlighted(text: string, spans: readonly TranslationSpan[] = [], markClass = "game-text-error-mark"): ReactNode {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const { start, end } of [...spans].sort((a, b) => a.start - b.start || b.end - a.end)) {
     if (start < cursor || end <= start || end > text.length) continue;
-    parts.push(text.slice(cursor, start), <mark key={start} className="game-text-error-mark">{text.slice(start, end)}</mark>);
+    parts.push(text.slice(cursor, start), <mark key={start} className={markClass}>{text.slice(start, end)}</mark>);
     cursor = end;
   }
   return <>{parts}{text.slice(cursor)}</>;
+}
+
+function sourceNumberSpans(source: string, values: readonly string[]) {
+  const masked = source.replace(gameFormatTokens(), token => " ".repeat(token.length));
+  return [...masked.matchAll(/[+＋\-－]?[0-9０-９]+(?:[.．][0-9０-９]+)?[%％]?/gu)]
+    .filter(match => values.includes(match[0].normalize("NFKC")))
+    .map(match => ({ start: match.index, end: match.index + match[0].length }));
 }
 
 export function GameTextEntryEditor({ project, entry, target, disabled, onChange, onSceneChange, requestedReview, manualReviewInList = false }: {
@@ -78,11 +86,23 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
     : legacy && unresolvedMarker ? "候选译文与已用术语存在简繁字形差异"
       : unresolvedMarker && candidate ? "旧记录报告保护标记不一致，当前候选里未发现原文参数缺失" : error;
   const hasValidTranslation = !!text.trim() && !error;
-  const activeReview = hasValidTranslation && !editingRejected ? currentGameSemanticReview(shown, target) : undefined;
+  const activeReview = opened && hasValidTranslation && !editingRejected ? currentGameSemanticReview(shown, target) : undefined;
   const reviewReason = activeReview && gameSemanticReviewReason(activeReview.reason);
   const requestedIssues = activeReview?.state === "uncertain" && requestedReview?.sceneKey === (scene && gameSceneKey(scene)) ? requestedReview?.issues : undefined;
-  const issueDetails = hasValidTranslation && !editingRejected ? [...new Set((requestedIssues ?? outstandingGameSemanticIssues(shown, target, project.glossary))
-    .map(issue => issue.detail).filter(detail => detail !== reviewReason && detail !== activeReview?.reason))] : [];
+  const reviewIssues = opened && hasValidTranslation && !editingRejected ? requestedIssues ?? outstandingGameSemanticIssues(shown, target, project.glossary) : [];
+  const reviewGroups = new Map<string, Set<string>>();
+  for (const issue of reviewIssues) {
+    const label = gameSemanticIssueLabel(issue.code);
+    const details = reviewGroups.get(label) ?? new Set<string>();
+    if (issue.detail && issue.detail !== reviewReason && issue.detail !== activeReview?.reason) {
+      details.add(issue.code === "numbers" && issue.detail.startsWith("数值写法需要核对（原文 ") ? "请核对数值、增减方向和百分比。" : issue.detail);
+    }
+    reviewGroups.set(label, details);
+  }
+  const numberComparison = reviewIssues.some(issue => issue.code === "numbers")
+    ? { source: gameTextNumberValues(entry.source), translation: gameTextNumberValues(text) } : undefined;
+  const reviewStatus = activeReview?.state === "uncertain" ? "待人工确认" : activeReview?.state === "failed" ? "复核未完成"
+    : reviewGroups.size ? "待复核" : undefined;
   const patch = (value: Partial<GameSemanticEntry>) => {
     if (location && locations.length > 1) onSceneChange({ ...location, source: entry.source, target, translation: value.translation ?? shown.translation,
       error: value.translation !== undefined ? "" : shown.error, contextKnown: true, semanticReview: value.semanticReview,
@@ -100,26 +120,66 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   if (!opened && locations.length <= 1 && !failed && !entry.rejectedTranslation && !issues.length && !review && !partial) return null;
   const showButton = !requestedReview && (!manualReviewInList || locations.length > 1 || review?.state !== "uncertain");
   return <>{showButton && <div className="game-text-entry-quality"><button type="button" className="unity-btn" aria-haspopup="dialog" disabled={disabled} onClick={openEditor}>{locations.length > 1 ? `${locations.length} 处场景` : failed || entry.rejectedTranslation ? "失败详情" : review?.state === "uncertain" ? "待确认" : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button></div>}
-    {opened && <GameDialog className="game-text-scene-editor" title={`第 ${entry.id} 条 · ${error ? "翻译失败" : "场景与复核"}`} description={editingRejected || shown.error ? "修正译文后先确认，再到文本页保存。" : "修改后使用文本页的保存按钮保存到文件。"} onCancel={closeEditor} details={<>
-      {locations.length > 1 && <label>场景<select value={position} onChange={e => { setPosition(Number(e.target.value)); setCorrection(undefined); }}>{locations.map(({ location }, index) => <option key={gameSceneKey(location)} value={index}>{gameSceneLabel(location)}</option>)}</select></label>}
-      {location && locations.length <= 1 && <small>{gameSceneLabel(location)}</small>}
-      {locations[position] && project.dialoguePages && <div className="game-scene-context">{[-1, 1].map(offset => {
-        const line = project.dialoguePages![locations[position].position.page].lines[locations[position].position.line + offset];
-        return line && <p key={offset}>{offset < 0 ? "上文：" : "下文："}{line}</p>;
-      })}</div>}
-      <label>原文<pre>{highlighted(entry.source, marks.source)}</pre></label>
-      {errorDescription && <p className="unity-offline-error" role="alert">{errorDescription}</p>}
-      {!editingRejected && (candidate && candidate !== shown.translation ? <div aria-label="失败译文">
-        <strong>失败译文</strong><pre>{highlighted(candidate, marks.candidate)}</pre>
-        <button type="button" className="unity-btn" disabled={disabled} onClick={() => setCorrection(candidate)}>载入修改</button>
-      </div> : error && !shown.translation.trim() && <p className="hint">本次记录没有可显示的候选译文。</p>)}
-      <label>{editingRejected ? "修正译文" : "当前译文"}<textarea aria-label="场景译文" rows={4} value={text} disabled={disabled} onChange={e => {
-        if (editingRejected || error) setCorrection(e.target.value);
-        else patch({ translation: e.target.value });
-      }} /></label>
-      {!!issueDetails.length && <p role="status">{issueDetails.join("；")}</p>}
-      {activeReview && <div><p>{activeReview.state === "uncertain" ? "待确认" : activeReview.state === "failed" ? "复核未完成" : "复核结论"}：{reviewReason}</p>{activeReview.previous !== undefined && <><label>修订前<pre>{activeReview.previous}</pre></label><button className="unity-btn" disabled={disabled} onClick={() => patch({ translation: activeReview.previous! })}>恢复修订前译文</button></>}</div>}
-      {hasValidTranslation && <button className="unity-btn" disabled={disabled} onClick={confirmTranslation}>确认当前译文</button>}
-    </>}><button className="game-confirm-cancel" onClick={closeEditor}>关闭</button></GameDialog>}
+    {opened && <DialogFrame className="game-text-scene-editor" title={error ? "翻译失败" : "场景与复核"}
+      titleMeta={`第 ${entry.id} 条`} onCancel={closeEditor} details={<>
+        {errorDescription ? <section className="game-entry-review-focus is-error" role="alert">
+          <h3>译文校验未通过</h3>
+          <p>{errorDescription}</p>
+        </section> : reviewStatus && <section className="game-entry-review-focus" aria-label="核对重点">
+          <div className="game-entry-review-focus-heading">
+            <h3><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="9" cy="9" r="6.5" /><path d="M9 5.7v3.6" strokeLinecap="round" /><circle cx="9" cy="12" r=".7" fill="currentColor" stroke="none" />
+            </svg>{reviewGroups.size === 1 ? [...reviewGroups.keys()][0] : "核对重点"}</h3>
+            <span className="game-entry-review-badge">{reviewStatus}</span>
+          </div>
+          {reviewGroups.size ? [...reviewGroups].map(([label, details]) => <div className="game-entry-review-issue" key={label}>
+            {reviewGroups.size > 1 && <strong>{label}</strong>}
+            {[...details].map(detail => <p key={detail}>{detail}</p>)}
+          </div>) : <p>结合原文和当前译文核对。</p>}
+          {numberComparison && (numberComparison.source.length > 0 || numberComparison.translation.length > 0) &&
+            <dl className="game-entry-number-comparison" aria-label="数值对照">
+              <div><dt>原文</dt><dd><mark>{numberComparison.source.join("、") || "无"}</mark></dd></div>
+              <div><dt>当前译文</dt><dd><mark>{numberComparison.translation.join("、") || "无"}</mark></dd></div>
+            </dl>}
+        </section>}
+        {locations.length > 1 && <label className="game-entry-scene-choice">场景<select value={position} onChange={e => {
+          setPosition(Number(e.target.value)); setCorrection(undefined);
+        }}>{locations.map(({ location }, index) => <option key={gameSceneKey(location)} value={index}>{gameSceneLabel(location)}</option>)}</select></label>}
+        {location && locations.length <= 1 && <small className="game-entry-scene-location">{gameSceneLabel(location)}</small>}
+        {locations[position] && project.dialoguePages && <div className="game-scene-context" aria-label="场景上下文">{[-1, 1].map(offset => {
+          const line = project.dialoguePages![locations[position].position.page]?.lines[locations[position].position.line + offset];
+          return line && <p key={offset}><strong>{offset < 0 ? "上文" : "下文"}</strong>{line}</p>;
+        })}</div>}
+        <div className="game-entry-text-compare">
+          <section aria-label="原文">
+            <h3>原文</h3>
+            <pre>{marks.source?.length || !numberComparison ? highlighted(entry.source, marks.source)
+              : highlighted(entry.source, sourceNumberSpans(entry.source, numberComparison.source), "game-text-number-mark")}</pre>
+          </section>
+          <label><span>{editingRejected ? "修正译文" : "当前译文"}</span>
+            <textarea aria-label="场景译文" rows={4} value={text} disabled={disabled} onChange={e => {
+              if (editingRejected || error) setCorrection(e.target.value);
+              else patch({ translation: e.target.value });
+            }} />
+          </label>
+        </div>
+        {!editingRejected && (candidate && candidate !== shown.translation ? <section className="game-entry-rejected" aria-label="失败译文">
+          <h3>失败译文</h3><pre>{highlighted(candidate, marks.candidate)}</pre>
+          <button type="button" className="unity-btn" disabled={disabled} onClick={() => setCorrection(candidate)}>载入修改</button>
+        </section> : error && !shown.translation.trim() && <p className="hint">本次记录没有可显示的候选译文。</p>)}
+        {activeReview && (reviewReason || activeReview.previous !== undefined) && <details className="game-entry-review-record" key={location && gameSceneKey(location)}>
+          <summary><span>复核依据</span><small>{reviewReason === "人工确认当前译文" ? "人工确认" : "模型说明"}</small></summary>
+          <div className="game-entry-review-record-body">
+            {reviewReason && <p>{reviewReason}</p>}
+            {activeReview.previous !== undefined && <section><h3>修订前</h3><pre>{activeReview.previous}</pre>
+              <button type="button" className="unity-btn" disabled={disabled} onClick={() => patch({ translation: activeReview.previous! })}>恢复修订前译文</button>
+            </section>}
+          </div>
+        </details>}
+      </>}>
+      <p className="game-entry-save-note">{editingRejected || shown.error ? "修正并确认译文后，在文本页保存。" : "修改需在文本页保存到文件。"}</p>
+      <button type="button" className="game-confirm-cancel" onClick={closeEditor}>关闭</button>
+      {hasValidTranslation && <button type="button" className="game-confirm-primary" disabled={disabled} onClick={confirmTranslation}>确认当前译文</button>}
+    </DialogFrame>}
   </>;
 }

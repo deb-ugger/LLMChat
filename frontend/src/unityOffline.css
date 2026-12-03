@@ -946,6 +946,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   padding-inline-end: 14px;
+  background: color-mix(in srgb, var(--bg-muted) 55%, var(--bg-panel));
+  box-shadow: inset 0 -1px var(--border);
 }
 .game-failure-panel-toggle {
   display: flex;
@@ -958,7 +960,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: var(--fs-section);
+  font-size: calc(var(--fs-section) + 1px);
   text-align: start;
   cursor: pointer;
 }
@@ -976,6 +978,7 @@
   color: var(--danger);
 }
 .game-failure-heading { min-inline-size: 0; overflow-wrap: anywhere; font-weight: 650; }
+.game-failure-panel-toggle .game-failure-heading { font-weight: 700; }
 .game-failure-heading small {
   display: block;
   margin-block-start: 2px;

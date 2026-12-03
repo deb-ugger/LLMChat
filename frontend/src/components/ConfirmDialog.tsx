@@ -4,6 +4,7 @@ import "./ConfirmDialog.css";
 
 type DialogFrameProps = {
   title: string;
+  titleMeta?: ReactNode;
   description?: ReactNode;
   details?: ReactNode;
   className?: string;
@@ -13,7 +14,7 @@ type DialogFrameProps = {
 };
 
 // The same modal frame also serves existing editors with their own action rows.
-export function DialogFrame({ title, description, details, className, disabled, onCancel, children }: DialogFrameProps) {
+export function DialogFrame({ title, titleMeta, description, details, className, disabled, onCancel, children }: DialogFrameProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useLayoutEffect(() => {
@@ -33,7 +34,7 @@ export function DialogFrame({ title, description, details, className, disabled, 
       aria-busy={disabled || undefined}
       onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!disabled) onCancel?.(); }}>
       <header className="confirm-dialog-heading">
-        <h2 id={id}>{title}</h2>
+        <h2 id={id}>{title}{titleMeta && <span className="confirm-dialog-title-meta">{titleMeta}</span>}</h2>
         {onCancel && <button type="button" className="game-confirm-close" aria-label="关闭确认窗口" disabled={disabled} onClick={onCancel}>×</button>}
       </header>
       {description && <div id={`${id}-description`} className="confirm-dialog-description">{description}</div>}

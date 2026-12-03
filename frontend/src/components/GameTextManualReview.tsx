@@ -2,18 +2,13 @@ import { useState } from "react";
 import { BatchPagination } from "./GameBatchResults";
 import { GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { gameSceneKey } from "../gameTextScenes";
-import type { GameTextManualReviewItem } from "../gameTextSemantics";
+import { gameSemanticIssueLabel, type GameTextManualReviewItem } from "../gameTextSemantics";
 import "./GameTextManualReview.css";
 
 const pageSize = 30;
 const title = "待人工确认";
-const reasonLabels: Record<string, string> = {
-  term: "术语需核对", scene: "场景语境需核对", subject: "主语指代需核对", perspective: "叙述人称需核对",
-  numbers: "数值写法需核对", negative: "否定含义需核对", repetition: "译文疑似重复", expansion: "译文疑似增译",
-};
-
 function reviewSummary(item: GameTextManualReviewItem) {
-  const labels = [...new Set(item.issues.map(issue => reasonLabels[issue.code] ?? "译意需核对"))];
+  const labels = [...new Set(item.issues.map(issue => gameSemanticIssueLabel(issue.code)))];
   if (labels.length) return labels.join("、");
   const first = item.reason.split(/[。！？；\n]/u, 1)[0].trim();
   return first && first.length <= 24 ? first : "译意需核对";

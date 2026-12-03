@@ -14,6 +14,15 @@ export type GameSemanticEntry = UnityEntry & {
   rpgTerm?: boolean;
 };
 
+const semanticIssueLabels: Readonly<Record<string, string>> = {
+  term: "术语需核对", scene: "场景语境需核对", subject: "主语指代需核对", perspective: "叙述人称需核对",
+  numbers: "数值与参数需核对", negative: "否定含义需核对", repetition: "译文疑似重复", expansion: "译文疑似增译",
+};
+
+export function gameSemanticIssueLabel(code: string) {
+  return Object.hasOwn(semanticIssueLabels, code) ? semanticIssueLabels[code] : "译意需核对";
+}
+
 type ReviewedText = Pick<GameSemanticEntry, "translation" | "semanticReview">;
 
 export function currentGameSemanticReview(entry: ReviewedText, target: string) {
@@ -29,9 +38,12 @@ export function gameSemanticReviewReason(reason: string) {
   return reason.trim().replace(/^(?:需人工确认|候选待确认|待确认)[：:]\s*/u, "");
 }
 
+export function gameTextNumberValues(value: string) {
+  return (value.replace(gameFormatTokens(), "").normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
+}
+
 function numberIssue(source: string, translation: string) {
-  const numbers = (value: string) => (value.replace(gameFormatTokens(), "").normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
-  const original = numbers(source), translated = numbers(translation);
+  const original = gameTextNumberValues(source), translated = gameTextNumberValues(translation);
   return JSON.stringify(original) === JSON.stringify(translated) ? undefined : {
     code: "numbers", detail: `数值写法需要核对（原文 ${original.join("、") || "无"}，译文 ${translated.join("、") || "无"}）`,
   };
