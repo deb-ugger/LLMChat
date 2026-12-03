@@ -260,7 +260,7 @@ const runMessages = [], savedBatches = [], liveFailures = [];
 const fixtureRows = ["一番目の説明", "二番目の説明", "三番目の説明", "四番目の説明"].map((source, index) => ({ ...entry, source, id: String(index + 1), translation: "" }));
 const runningProject = { ...initialProject, entries: fixtureRows, workflow: { screened: true, version: project.gameTextScreeningVersion, screenedIds: fixtureRows.map(row => row.id), skippedIds: [] } };
 const runtime = {
-  ...context, createTextRunErrors, reviewGameText, createGameScenePlan: scenes.createGameScenePlan, mergeGameGlossary: glossary.mergeGameGlossary, qualityPending: () => 0, gameTextSupplementIds: project.gameTextSupplementIds,
+  ...context, createTextRunErrors, reviewGameText, createGameScenePlan: scenes.createGameScenePlan, mergeGameGlossary: glossary.mergeGameGlossary, qualityPending: () => 0, gameTextSupplementIds: project.gameTextSupplementIds, setTextPhase() {},
   ...configurationFixture({ translate: true }),
   gameTextManuallyConfirmed: semantics.gameTextManuallyConfirmed, acceptGameTextTranslation: project.acceptGameTextTranslation,
   gameTextReviewPrompt,
@@ -287,6 +287,10 @@ const runtime = {
   } }),
   translateUnitySession: session.translateUnitySession,
 };
+const readinessStart = workspaceCode.indexOf("  const completeSceneTranslations =");
+const readinessEnd = workspaceCode.indexOf("  const stats =", readinessStart);
+const readiness = (await transform(workspaceCode.slice(readinessStart, readinessEnd), { loader: "ts", target: "es2022" })).code;
+runtime.bodyReadyFor = new Function("context", "with(context) {" + readiness + ";return bodyReadyFor;}")(runtime);
 const runTranslation = new Function("context", "with(context) {" + runCode + ";return run;}")(runtime);
 assert.equal(await runTranslation(true), false);
 assert.equal(savedBatches[0].workflow.screened, true, "automatic translation keeps the freshly saved screen result before React renders");
@@ -531,7 +535,59 @@ runtime.requestGameModelJson = async (_settings, _model, prompt) => {
     return { id: value.id, verdict: "revise", reason: "所选候选符合事件语境", translation: chosen.label };
   });
 };
-assert.equal(await runTranslation(),true,runtime.progressFailure);assert.equal(primary,2);assert.equal(reviews,2);
+assert.equal(await runTranslation(false, false, undefined, "review"), false, "review is blocked while primary translations are missing");
+assert.equal(reviews, 0);
+assert.equal(await runTranslation(), true, runtime.progressFailure);
+assert.equal(primary, 2);
+assert.equal(reviews, 0, "finishing the translation step does not start the review step");
+const savedScenes = runtime.current.current.sceneTranslations;
+const failedScene = savedScenes[0];
+failedScene.error = "译文仍含日文";
+assert.equal(await runTranslation(false, false, undefined, "review"), false, "one failed scene blocks review even with a usable parent translation");
+failedScene.error = "";
+assert.equal(await runTranslation(false, true, "1"), true, runtime.progressFailure);
+assert.equal(reviews, 0, "a row retry must not launch review");
+assert.equal(await runTranslation(false, false, undefined, "review"), true, runtime.progressFailure);
+assert.equal(primary, 2, "review must not rerun the translation models");
+assert.equal(reviews, 2);
 assert.deepEqual(reviewKinds, ["proposal", "comparison"], "revisions require independent candidate selection");
 assert.deepEqual(new Set(runtime.finalFile.sceneTranslations.map(value=>value.translation)),new Set([String.raw`\P[1]伤得重吗？`,String.raw`\P[1]准备好了吗？`]));assert.ok(runtime.finalFile.sceneTranslations.every(value=>value.contextKnown&&value.semanticReview.state==="changed"));
 console.log("PASS actual workspace repeated-scene translation, batched semantic revision and full project persistence");
+
+const automaticSignature = "automatic: async signal => {";
+const automaticStart = workspaceCode.indexOf(automaticSignature) + "automatic: ".length;
+const automaticEnd = workspaceCode.indexOf("  } };", automaticStart);
+assert.ok(automaticStart > 0 && automaticEnd > automaticStart);
+const automaticCode = (await transform("const execute = " + workspaceCode.slice(automaticStart, automaticEnd) + "};", { loader: "ts", target: "es2022" })).code;
+const automaticCalls = [];
+let bodyComplete = false, translateSucceeds = false;
+const stageRuntime = {
+  current: { current: runningProject }, controller: { current: null }, isGameTextScreened: project.isGameTextScreened,
+  bodyReadyFor: () => bodyComplete, qualityPending: () => 1,
+  automaticSteps: { current: { run: async (_automatic, _failedOnly, _id, phase = "translate") => {
+    automaticCalls.push(phase);
+    if (phase === "translate") bodyComplete = translateSucceeds;
+    return bodyComplete;
+  } } },
+};
+const chainStart = workspaceCode.indexOf("  const continueRequiredReview =");
+const chainEnd = workspaceCode.indexOf("  const retranslate =", chainStart);
+assert.ok(chainStart > 0 && chainEnd > chainStart);
+const chainCode = (await transform(workspaceCode.slice(chainStart, chainEnd), { loader: "ts", target: "es2022" })).code;
+stageRuntime.run = stageRuntime.automaticSteps.current.run;
+const { execute, runAndReview } = new Function("context", "with(context) {" + chainCode + automaticCode + ";return { execute, runAndReview };}")(stageRuntime);
+assert.equal(await execute(new AbortController().signal), false);
+assert.deepEqual(automaticCalls, ["translate"], "the full workflow stops before review if translation is incomplete");
+automaticCalls.length = 0;
+translateSucceeds = true;
+assert.equal(await execute(new AbortController().signal), true);
+assert.deepEqual(automaticCalls, ["translate", "review"], "the full workflow runs both stages in order after successful translation");
+automaticCalls.length = 0;
+translateSucceeds = false;
+assert.equal(await runAndReview(false, true, "1"), false);
+assert.deepEqual(automaticCalls, ["translate"], "a row retry cannot start review while another translation error remains");
+automaticCalls.length = 0;
+translateSucceeds = true;
+assert.equal(await runAndReview(false, true, "2"), true);
+assert.deepEqual(automaticCalls, ["translate", "review"], "the retry that resolves the last translation error starts review");
+console.log("PASS workflow and row retry start review only when every translation is ready");

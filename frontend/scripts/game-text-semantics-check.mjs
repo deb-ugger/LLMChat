@@ -110,7 +110,7 @@ await review.reviewGameText(mixed, {target:"zh-CN",terms:[],signal:new AbortCont
 assert.deepEqual(attempts,[["0","1","2","3"],["1","3"],["4"]]);
 assert.deepEqual(saved,[["0","2"],["1","3"],["4"]]);
 assert.deepEqual(mixed.map(x=>x.semanticReview.state),["checked","failed","checked","failed","checked"]);
-assert.equal(counts.at(-1)[0],3);assert.match(counts.at(-1)[2],/已保存 5\/5 条，待确认 2 条/);
+assert.equal(counts.at(-1)[0],5);assert.match(counts.at(-1)[2],/已校验通过 3 条，已保存 5\/5 条，待确认 2 条/);
 const stop=new AbortController(), committed=[];
 await assert.rejects(review.reviewGameText(Array.from({length:5},(_,i)=>row(String(i),"こちらを見た。","看见了我。")),{
   target:"zh-CN",terms:[],signal:stop.signal,request:async items=>{

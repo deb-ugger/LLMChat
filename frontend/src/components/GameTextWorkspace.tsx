@@ -15,6 +15,7 @@ import { GamePageNumber } from "./GamePageNumber";
 import { wrapGameTextToSource, validateGameNaturalLines } from "../gameTextLayout";
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt, type GamePromptSelection } from "../gamePrompts";
 import { GameFlowSequence } from "./GameFlowSequence";
+import { GameFlowParameterGroup } from "./GameFlowCard";
 import { applyGameTestRoles, captureGameTestRoles, gameTextProjectOptions, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameTextParameters } from "./GameTextParameters";
 import { gameAvailableModels, GameModelSelect, GameProcessingMethod, GameTranslationMethod } from "./GameTranslationTabs";
@@ -61,10 +62,14 @@ export type GameTextHandle = { benchmark?: () => BenchmarkInput; locate?: (id: s
 type Props = { gamePath: string; settings: Settings; sourcePath: string; controls: HTMLElement | null; results: HTMLElement | null; batchResults?: ReactNode; visible: boolean; step: number; active: boolean; disabled: boolean; skipped:boolean; onSkip:()=>void; handle: { current: GameTextHandle | null }; onInfo: (info: GameTextInfo) => void; onBatchFailures?: (rows: BatchRow[]) => void; onBatchCorrections?: (rows: BatchRow[]) => void; onMessage: (text: string, level?: "info" | "warning" | "error" | "success") => void; testConfigurations: GameTestConfigurationAccess; testConfigurationDisabled: boolean };
 
 const emptyTextEntries: GameTextEntry[] = [];
-const textPromptRoles = ["text", "dialogue", "names", "textReview", "line"] as const;
+const textPromptRoles = ["text", "dialogue", "names", "line"] as const;
 
 function textLanguageOptions({ source, target, onlySourceLanguage, skipTargetLanguage, screeningModel }: GameTextOptions) {
   return { source, target, onlySourceLanguage, skipTargetLanguage, screeningModel };
+}
+
+function textReviewOptions({ reviewModel, semanticReview }: GameTextOptions) {
+  return { reviewModel, semanticReview };
 }
 
 function textConfigurationKeys(options: GameTextOptions, engines: ReturnType<typeof loadGameWorkflowEngines>,
@@ -74,12 +79,13 @@ function textConfigurationKeys(options: GameTextOptions, engines: ReturnType<typ
   const wrapMode = options.wrapMode || (options.joinLines ? "join" : "keep");
   const lineMode = options.joinLines && wrapMode !== "natural" ? options.lineMode || "local" : undefined;
   const models = [options.model, prompt("text"), options.dialogueModel || "", prompt("dialogue"), options.nameModel || "", prompt("names"),
-    options.reviewModel || "", prompt("textReview"), options.semanticReview !== false, options.sceneAware !== false, !!options.includeContext];
+    options.sceneAware !== false, !!options.includeContext];
   return {
     screen: configurationSignature([language, options.screeningModel ?? null, options.screeningModel !== undefined ? prompt("textScreen") : null]),
     translate: configurationSignature([options.kind, language, wrapMode, lineMode,
       lineMode === "model" ? [options.lineModel || defaultLineModel, prompt("line")] : null,
       options.kind === "engine" ? engines : models]),
+    review: configurationSignature([options.reviewModel || "", options.semanticReview !== false, prompt("textReview")]),
   };
 }
 
@@ -126,15 +132,16 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     select: (role, id) => setPromptDraft(previous => ({ ...previous, [role]: id })),
   };
   const [running, setRunning] = useState(false), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false), [dirty, setDirty] = useState(false);
+  const [textPhase, setTextPhase] = useState<"translate" | "review">("translate");
   const [importingFile, setImportingFile] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const qualityPending = (value: GameTextProject) => {
     if (options.kind === "engine") return 0;
     const selected = value.entries.filter(entry => entry.selected), sources = new Map(selected.map(entry => [entry.source, entry]));
-    const scenes = (value.sceneTranslations || []).filter(scene => scene.target === options.target && sources.has(scene.source));
+    const scenes = options.sceneAware === false ? [] : (value.sceneTranslations || []).filter(scene => scene.target === options.target && sources.has(scene.source));
     const scoped = new Set(scenes.map(scene => scene.source));
-    return selected.filter(entry => !scoped.has(entry.source) && !gameTextManuallyConfirmed(entry, options.target) && (options.sceneAware !== false && entry.dialoguePositions?.length && entry.translation || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
-      scenes.filter(scene => !scene.contextKnown || scene.error || options.semanticReview !== false && outstandingGameSemanticIssues({ ...sources.get(scene.source)!, translation: scene.translation, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, options.target, value.glossary).length).length;
+    return selected.filter(entry => !scoped.has(entry.source) && !gameTextManuallyConfirmed(entry, options.target) && (options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 && entry.translation || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
+      scenes.filter(scene => !scene.contextKnown || options.semanticReview !== false && outstandingGameSemanticIssues({ ...sources.get(scene.source)!, translation: scene.translation, error: scene.error, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, options.target, value.glossary).length).length;
   };
   const latestOptions = useRef(options);
   latestOptions.current = options;
@@ -203,6 +210,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       const failed = selected.filter(entry => !!entry.error).length;
       const recordedRun = stepPerformance(promptState.scope + ":text", "translate");
       const restored = restoreGameTextState(selectionScreened, selected.length, completed, failed, !!recordedRun.taskId && !recordedRun.endedAt);
+      setTextPhase("translate");
       setState(restored);
       setProgress(restored !== "idle" ? { completed, total: selected.length, detail: `已恢复工程 · 有效译文 ${completed}/${selected.length} 条 · 失败 ${failed} 条` } : null);
       setProgressFailure("");
@@ -228,11 +236,25 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       return problem ? [[entry.id, problem] as const] : [];
     }));
   }, [entries, importIssues, gameTextProblem]);
+  const completeSceneTranslations = (value: GameTextProject, selectedSources: ReadonlySet<string>) =>
+    options.kind === "engine" || options.sceneAware === false || (value.sceneTranslations ?? []).every(scene =>
+      scene.target !== options.target || !selectedSources.has(scene.source) ||
+      !!scene.translation.trim() && !scene.error && !gameTextProblem(scene.source, scene.translation));
+  const bodyReadyFor = (value: GameTextProject) => {
+    const rows = value.entries.filter(entry => entry.selected);
+    return rows.every(entry => !!entry.translation.trim() && !entry.error && !gameTextImportPartial(entry) &&
+      textTranslationMatchesTarget(entry, options.target) && !gameTextProblem(entry.source, entry.translation)) &&
+      completeSceneTranslations(value, new Set(rows.map(entry => entry.source)));
+  };
   const stats = useMemo(() => unityTranslationStats(selected.map(entry => gameTextImportPartial(entry) ? { ...entry, error: "仍有未替换原文" } : entry), gameTextProblem, gameDialogueReuseKey, options.target), [selected, gameTextProblem, options.target]);
   const partialWritable = useMemo(() => selected.filter(entry => gameTextImportPartial(entry) && entry.translation !== entry.source && !entry.error && textTranslationMatchesTarget(entry, options.target) && !validateGameText(entry.source, entry.translation, messageCore)).length, [selected, options.target, messageCore]);
   const writableChanged = stats.coverageChanged + partialWritable;
   const pendingQuality = project ? qualityPending(project) : 0;
-  const textReady = configurationChanges.translate === true || screened && !!project?.sourcePath && stats.coverageCompleted === selected.length && !pendingQuality;
+  const bodyReady = screened && !!project?.sourcePath && stats.coverageCompleted === selected.length &&
+    completeSceneTranslations(project, new Set(selected.map(entry => entry.source)));
+  const bodyComplete = configurationChanges.translate === true || bodyReady;
+  const textReady = bodyComplete && !pendingQuality;
+  const reviewEnabled = options.kind !== "engine" && (options.semanticReview !== false || options.sceneAware !== false);
   const screenComplete = screened || configurationChanges.screen === true;
   const configurationChanged = configurationChanges.screen !== undefined || configurationChanges.translate !== undefined;
 
@@ -342,10 +364,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       if (!project?.entries.length) return true;
       if (signal.aborted || !isGameTextScreened(project) && !await automaticSteps.current.screen(true)) return false;
       if (signal.aborted) return false;
-      const rows = current.current?.entries.filter(entry => entry.selected) || [];
-      if (rows.every(entry => !gameTextImportPartial(entry) && !!entry.translation && textTranslationMatchesTarget(entry, options.target) && !gameTextProblem(entry.source, entry.translation) && !entry.error) && !qualityPending(current.current!)) return true;
-      if (signal.aborted) return false;
-      return !!await automaticSteps.current.run(true);
+      const screenedProject = current.current;
+      if (!screenedProject || !bodyReadyFor(screenedProject) && !await automaticSteps.current.run(true)) return false;
+      return !signal.aborted && await continueRequiredReview();
     }
     finally { signal.removeEventListener("abort", stop); }
   } };
@@ -506,7 +527,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       clearGameTermMemory(gamePath, options.target);
       await persist(next, true); publish(next); setDirty(false);
       report(`清理完成：译文 ${counts.text} 条，排版草稿 ${counts.drafts} 条，错误记录 ${counts.errors} 条，工程术语缓存已清理；原文保留`, "success");
-      clearGamePerformance(promptState.scope + ":text", ["translate"]);
+      clearGamePerformance(promptState.scope + ":text", ["translate", "review"]);
       setScreened(screened || forTranslation); setProgress(null); setState(screened || forTranslation ? "screened" : "idle");
       if (!screened && !forTranslation) setScreenStarted(false);
       report(forTranslation ? "所选译文已清除" : "所选译文已清除，点击开始筛选继续");
@@ -514,17 +535,21 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     } catch (error) { setState("error"); report(String(error), "error"); return false; }
     finally { setSaving(false); }
   };
-  const run = async (automatic = false, failedOnly = false, entryId?: string) => {
+  const run = async (automatic = false, failedOnly = false, entryId?: string, phase: "translate" | "review" = "translate") => {
     if (isBenchmarkRunning()) return false;
-    if (options.kind !== "engine" && !models.includes(options.model)) { report("请选择常规文本模型", "warning"); return false; }
+    const reviewing = phase === "review";
+    if (!reviewing && options.kind !== "engine" && !models.includes(options.model)) { report("请选择常规文本模型", "warning"); return false; }
     const project = current.current;
     if (controller.current || loading || !project?.entries.length) return false;
     const selectionScreened = isGameTextScreened(project);
     const retryEntry = entryId ? project.entries.find(entry => entry.id === entryId) : undefined;
     const ready = selectionScreened || !!(retryEntry && canRetryTextEntry(retryEntry));
     if (!automatic && (busy || !ready)) return false;
+    if (reviewing && (options.kind === "engine" || !selectionScreened || !bodyReadyFor(project))) {
+      report("请先处理正文翻译中未完成或失败的条目", "warning"); return false;
+    }
     const next = { ...project, workflow: { ...project.workflow, screened: selectionScreened, supplementalIds: [...gameTextSupplementIds(project)] }, entries: project.entries.map(entry => ({ ...entry })) };
-    const retryIds = entryId ? new Set([entryId]) : failedOnly ? new Set(next.entries.filter(entry => entry.error || failureReasons.has(entry.id)).map(entry => entry.id)) : undefined;
+    const retryIds = entryId ? new Set([entryId]) : failedOnly ? new Set(next.entries.filter(entry => entry.selected && (entry.error || failureReasons.has(entry.id))).map(entry => entry.id)) : undefined;
     const selectedEntries = next.entries.filter(entry => retryIds ? retryIds.has(entry.id) : entry.selected);
     const sceneEnabled = options.kind !== "engine" && options.sceneAware !== false;
     const scenes = next.sceneTranslations?.filter(scene => scene.target === options.target) || [];
@@ -533,13 +558,14 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const scenePlan = createGameScenePlan(next, selectedEntries.filter(entry => sceneEnabled
       ? !gameTextManuallyConfirmed(entry, options.target) || sceneSources.has(entry.source)
       : !gameTextManuallyConfirmed(entry, options.target) && !confirmedSceneSources.has(entry.source)), options.target, sceneEnabled);
+    if (reviewing && !sceneEnabled) next.sceneTranslations = project.sceneTranslations;
     const taskEntries = scenePlan.entries;
-    report(failedOnly ? "开始重试失败文本" : "开始翻译文本");
-    const errors = createTextRunErrors("翻译正文", report);
+    report(reviewing ? "开始语义复核" : failedOnly ? "开始重试失败文本" : "开始翻译文本");
+    const errors = createTextRunErrors(reviewing ? "语义复核" : "翻译正文", report);
     let fatalError = "";
     const segmenter = new UnitySegmentation();
-    setConfigurationChanges(previous => previous.translate === undefined ? previous : { ...previous, translate: false });
-    const abort = new AbortController(); controller.current = abort; beginGameStep(promptState.scope + ":text", "translate"); setRunning(true); setState("running"); setProgressFailure(""); setProgress(null);
+    if (!reviewing) setConfigurationChanges(previous => previous.translate === undefined ? previous : { ...previous, translate: false });
+    const abort = new AbortController(); controller.current = abort; beginGameStep(promptState.scope + ":text", phase); setTextPhase(phase); setRunning(true); setState("running"); setProgressFailure(""); setProgress(null);
     publish(next); setDirty(false);
     let pool: ReturnType<typeof createUnityEnginePool> | undefined;
     const indexes = new Map(next.entries.map((entry, index) => [entry.id, index]));
@@ -599,18 +625,20 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             setProgress({ ...value, engineStats }); publish({ ...next, entries: [...next.entries] }); last = performance.now();
           }
         };
-        measureGameWork(promptState.scope + ":text", "processingMs", () => {
-          if (options.screeningModel === undefined) preserveTargetGameText(selectedEntries.filter(entry => entry.selected && !gameTextManuallyConfirmed(entry, options.target) && (!messageCore || !hasMessageCoreNameOverride(entry.source, entry.translation))),
-            options.target, sourceFilter, options.skipTargetLanguage !== false);
-          for (const entry of next.entries)
-            if (entry.selected && entry.translation === entry.source) entry.translationTarget = options.target;
-        });
-        const savedEntries = new Map(baseline.current?.entries.map(entry => [entry.id, entry]));
-        const dirtyEntries = next.entries.filter(entry => {
-          const saved = savedEntries.get(entry.id);
-          return !saved || !sameTextEdit(entry, saved);
-        });
-        await checkpoint(dirtyEntries.map(entry => ({ ...entry })), true);
+        if (!reviewing) {
+          measureGameWork(promptState.scope + ":text", "processingMs", () => {
+            if (options.screeningModel === undefined) preserveTargetGameText(selectedEntries.filter(entry => entry.selected && !gameTextManuallyConfirmed(entry, options.target) && (!messageCore || !hasMessageCoreNameOverride(entry.source, entry.translation))),
+              options.target, sourceFilter, options.skipTargetLanguage !== false);
+            for (const entry of next.entries)
+              if (entry.selected && entry.translation === entry.source) entry.translationTarget = options.target;
+          });
+          const savedEntries = new Map(baseline.current?.entries.map(entry => [entry.id, entry]));
+          const dirtyEntries = next.entries.filter(entry => {
+            const saved = savedEntries.get(entry.id);
+            return !saved || !sameTextEdit(entry, saved);
+          });
+          await checkpoint(dirtyEntries.map(entry => ({ ...entry })), true);
+        }
         const general = await api.getSettings();
         const glossary = mergeGameGlossary(general.textGlossary, next.glossary || [], options.target);
         let terminology: ReadonlyMap<string, string> = new Map();
@@ -649,92 +677,96 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             if (!plan.breaks.length) return translated;
             const config = getOptions("llm", "line", options.lineModel || general.model);
             const response = await translateGameWithOllama(unityLineModelInput(original, plan), { signal: abort.signal }, {
-              ...config, prompt: gameTaskPrompt("line", promptState.selection) + "\n" + UNITY_LINE_MODEL_PROMPT, autoChunk: false
+              ...config, ...(reviewing ? { performanceStep: phase } : {}), prompt: gameTaskPrompt("line", promptState.selection) + "\n" + UNITY_LINE_MODEL_PROMPT, autoChunk: false
             }, errors.status);
             if (!response.ok) throw new Error(response.error || "断行失败");
             return parseUnityLineModel(plan, response.translation);
           }
           return wrapGameTextToSource(original, translated);
         };
-        if (options.kind !== "engine") {
-          const roles: Role[] = ["text", "dialogue", "names"];
-          const connections = roles.map(role => getOptions("llm", role)).flatMap(connection =>
-            connection.llmConcurrency && connection.llmConcurrency > 1 ? [{ connection, lanes: connection.llmConcurrency }] : []);
-          await prepareGameOllamaModels(connections, abort.signal, errors.status);
-        }
-        const requestGroup = options.kind === "engine" || !options.dialogueModel
-          ? undefined : localTextRequestGroup(getOptions("llm", "text"), getOptions("llm", "dialogue"));
-        const request = async (provider: TranslateProvider, text: string, nameContext?: string, entry?: UnityEntry, termInstruction?: string) => {
-          const input = messageCore ? repairMessageCoreNameLineBreak(repairMessageCorePositionPrefix(text)) : text;
-          const scene = nameContext ? "names" : isGameDialogue(input, entry) ? "dialogue" : "text";
-          const primary = getOptions(provider, scene);
-          const preserveDialogueLines = provider === "llm" && scene === "dialogue" && wrapMode !== "natural";
-          const signal = provider === "llm" ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]);
-          return translateGameControls(input, async (protectedText, originalContext, retryReason, repairInstruction) => {
-            const config = primary;
-            try {
-              const context = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason, config.prompt, repairInstruction ?? termInstruction) : {};
-              const response = await translateGameWithOllama(prepareUnityTranslationRequest(protectedText, options.joinLines && wrapMode !== "natural"), { signal }, { ...config, ...context, autoFallback: false, ...((nameContext || retryReason) && canDisableOllamaNameThinking(config) ? { ollamaReasoningOff: true } : {}) }, errors.status);
-              if (!response.ok) throw Object.assign(new Error(response.error || response.code || "翻译失败"), { code: response.code });
-              // The protected request already carries the original display breaks as tokens.
-              return preserveDialogueLines && !/[\r\n]/.test(protectedText) && /[\r\n]/.test(response.translation)
-                ? prepareUnityTranslationText(response.translation)
-                : response.translation;
-            } catch (error) {
-              abort.signal.throwIfAborted();
-              if (provider !== "llm") throw error;
-              throw new Error(`${config.model || provider}：${signal.reason?.name === "TimeoutError" ? "请求超时" : error instanceof Error ? error.message : String(error)}`);
-            }
-          }, options.target, options.screeningModel === undefined ? sourceFilter : "auto", terminology, options.screeningModel === undefined && options.skipTargetLanguage !== false, preserveDialogueLines, provider === "llm");
-        };
-        if (options.kind === "engine") pool = createUnityEnginePool(engines.filter(row => engineReady(parseEngineKeys(general.translateEngineKeys), row.id)), abort.signal, request, { timingScope: promptState.scope + ":text", onStats: value => { engineStats = value; if (currentProgress) setProgress({ ...currentProgress, engineStats }); } });
-        const preparedTerms = await prepareGameTerms(taskEntries, next.entries, options.target, glossary,
-          (name, context, instruction) => options.kind !== "engine" ? request("llm", name, context, undefined, instruction) : pool!.translate(name), abort.signal,
-          (detail, completed, total) => setProgress({ detail, completed, total, textStage: "names", model: options.kind !== "engine" ? options.nameModel || options.model : undefined }), gamePath, !next.workflow.freshTerms);
-        terminology = preparedTerms.terms;
-        const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));
-        for (const entry of taskEntries) {
-          if (gameTextManuallyConfirmed(entry, options.target)) continue;
-          const translation = exactTerms.get(entry.source.trim());
-          if (translation === undefined) continue;
-          entry.translation = translation; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined;
-        }
-        const partialValues = new Map(next.entries.filter(entry => gameTextImportPartial(entry)).map(entry => [entry.source, entry.translation]));
-        const validateTranslation = gameTextProblem;
-        await translateUnitySession(taskEntries, new Map(), { onQueue: value => { queue.current = value; }, signal: abort.signal, concurrency: options.kind === "engine" ? Math.max(1, pool!.concurrency) : options.kind === "local" || [options.model || general.model, options.nameModel, options.dialogueModel].some(model => model && loadLocalModelProfiles()[model]) ? 8 : 16, references: taskEntries,
-          translate: (text, entry) => {
-            const systemTranslation = translateRpgSystemMessage(entry, options.target);
-            if (systemTranslation !== undefined) return Promise.resolve(systemTranslation);
-            return options.kind !== "engine" ? request("llm", text, undefined, entry) : pool!.translate(text, entry?.id);
-          },
-          format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
-          preserveLayout: wrapMode === "natural" ? undefined : options.kind !== "engine" ? isGameDialogue : options.joinLines ? undefined : gameTextHasSpeaker,
-          timingScope: promptState.scope + ":text", requestGroup,
-          key: gameDialogueReuseKey, targetLanguage: options.target, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues),
-          retainDraft: wrapMode === "natural",
-          canReuseTranslation: entry => !gameTextImportPartial(entry),
-          canReuseDraft: (source, translation) => partialValues.get(source) !== translation,
-          onValidated: entry => Object.assign(entry, acceptGameTextTranslation(entry as GameTextEntry, options.target, messageCore)),
-          validate: validateTranslation, persist: checkpoint,
-          progress: reportProgress,
-        });
-        if (options.kind !== "engine" && !abort.signal.aborted) {
+        if (!reviewing) {
+          if (options.kind !== "engine") {
+            const roles: Role[] = ["text", "dialogue", "names"];
+            const connections = roles.map(role => getOptions("llm", role)).flatMap(connection =>
+              connection.llmConcurrency && connection.llmConcurrency > 1 ? [{ connection, lanes: connection.llmConcurrency }] : []);
+            await prepareGameOllamaModels(connections, abort.signal, errors.status);
+          }
+          const requestGroup = options.kind === "engine" || !options.dialogueModel
+            ? undefined : localTextRequestGroup(getOptions("llm", "text"), getOptions("llm", "dialogue"));
+          const request = async (provider: TranslateProvider, text: string, nameContext?: string, entry?: UnityEntry, termInstruction?: string) => {
+            const input = messageCore ? repairMessageCoreNameLineBreak(repairMessageCorePositionPrefix(text)) : text;
+            const scene = nameContext ? "names" : isGameDialogue(input, entry) ? "dialogue" : "text";
+            const primary = getOptions(provider, scene);
+            const preserveDialogueLines = provider === "llm" && scene === "dialogue" && wrapMode !== "natural";
+            const signal = provider === "llm" ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]);
+            return translateGameControls(input, async (protectedText, originalContext, retryReason, repairInstruction) => {
+              const config = primary;
+              try {
+                const context = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason, config.prompt, repairInstruction ?? termInstruction) : {};
+                const response = await translateGameWithOllama(prepareUnityTranslationRequest(protectedText, options.joinLines && wrapMode !== "natural"), { signal }, { ...config, ...context, autoFallback: false, ...((nameContext || retryReason) && canDisableOllamaNameThinking(config) ? { ollamaReasoningOff: true } : {}) }, errors.status);
+                if (!response.ok) throw Object.assign(new Error(response.error || response.code || "翻译失败"), { code: response.code });
+                // The protected request already carries the original display breaks as tokens.
+                return preserveDialogueLines && !/[\r\n]/.test(protectedText) && /[\r\n]/.test(response.translation)
+                  ? prepareUnityTranslationText(response.translation)
+                  : response.translation;
+              } catch (error) {
+                abort.signal.throwIfAborted();
+                if (provider !== "llm") throw error;
+                throw new Error(`${config.model || provider}：${signal.reason?.name === "TimeoutError" ? "请求超时" : error instanceof Error ? error.message : String(error)}`);
+              }
+            }, options.target, options.screeningModel === undefined ? sourceFilter : "auto", terminology, options.screeningModel === undefined && options.skipTargetLanguage !== false, preserveDialogueLines, provider === "llm");
+          };
+          if (options.kind === "engine") pool = createUnityEnginePool(engines.filter(row => engineReady(parseEngineKeys(general.translateEngineKeys), row.id)), abort.signal, request, { timingScope: promptState.scope + ":text", onStats: value => { engineStats = value; if (currentProgress) setProgress({ ...currentProgress, engineStats }); } });
+          const preparedTerms = await prepareGameTerms(taskEntries, next.entries, options.target, glossary,
+            (name, context, instruction) => options.kind !== "engine" ? request("llm", name, context, undefined, instruction) : pool!.translate(name), abort.signal,
+            (detail, completed, total) => setProgress({ detail, completed, total, textStage: "names", model: options.kind !== "engine" ? options.nameModel || options.model : undefined }), gamePath, !next.workflow.freshTerms);
+          terminology = preparedTerms.terms;
+          const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));
+          for (const entry of taskEntries) {
+            if (gameTextManuallyConfirmed(entry, options.target)) continue;
+            const translation = exactTerms.get(entry.source.trim());
+            if (translation === undefined) continue;
+            entry.translation = translation; entry.translationTarget = options.target; entry.error = ""; entry.semanticReview = undefined;
+          }
+          const partialValues = new Map(next.entries.filter(entry => gameTextImportPartial(entry)).map(entry => [entry.source, entry.translation]));
+          await translateUnitySession(taskEntries, new Map(), { onQueue: value => { queue.current = value; }, signal: abort.signal, concurrency: options.kind === "engine" ? Math.max(1, pool!.concurrency) : options.kind === "local" || [options.model || general.model, options.nameModel, options.dialogueModel].some(model => model && loadLocalModelProfiles()[model]) ? 8 : 16, references: taskEntries,
+            translate: (text, entry) => {
+              const systemTranslation = translateRpgSystemMessage(entry, options.target);
+              if (systemTranslation !== undefined) return Promise.resolve(systemTranslation);
+              return options.kind !== "engine" ? request("llm", text, undefined, entry) : pool!.translate(text, entry?.id);
+            },
+            format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
+            preserveLayout: wrapMode === "natural" ? undefined : options.kind !== "engine" ? isGameDialogue : options.joinLines ? undefined : gameTextHasSpeaker,
+            timingScope: promptState.scope + ":text", requestGroup,
+            key: gameDialogueReuseKey, targetLanguage: options.target, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues),
+            retainDraft: wrapMode === "natural",
+            canReuseTranslation: entry => !gameTextImportPartial(entry),
+            canReuseDraft: (source, translation) => partialValues.get(source) !== translation,
+            onValidated: entry => Object.assign(entry, acceptGameTextTranslation(entry as GameTextEntry, options.target, messageCore)),
+            validate: gameTextProblem, persist: checkpoint,
+            progress: reportProgress,
+          });
+        } else {
           const reviewer = options.reviewModel || options.nameModel || options.model;
           const candidates = options.semanticReview === false ? taskEntries.filter(entry => entry.sceneContextPending) : taskEntries;
-          const result = await reviewGameText(candidates, { target: options.target, terms: next.glossary || [], signal: abort.signal, includeFailures: true,
+          const result = await reviewGameText(candidates, { target: options.target, terms: next.glossary || [], signal: abort.signal,
             buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", promptState.selection, { source: sourceFilter, target: options.target }),
               options.target, items, glossary, contextForEntry, entry => [gameSystemMessageContext(entry.rpgSystemMessage),
                 ...new Set([...entry.source.matchAll(gameFormatTokens())].map(match => `${match[0]}：${semanticGameParameter(match[0])}`))].filter(Boolean)),
             request: (_items, prompt) => requestGameModelJson(general, reviewer, prompt, abort.signal, undefined, "game-text", errors.status, { selection: promptState.selection, role: "textReview" }),
-            validate: validateTranslation, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
+            validate: gameTextProblem, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
             persist: async changes => {
               for (const entry of changes) if (entry.semanticReview?.state === "checked" || entry.semanticReview?.state === "changed") {
                 Object.assign(entry, acceptGameTextTranslation(entry as GameTextEntry, options.target, messageCore));
               }
               await checkpoint(changes);
             },
-            progress: (completed, total, detail) => { setProgress({ completed, total, detail }); publish({ ...next, entries: [...next.entries] }); },
+            progress: (completed, total, detail) => {
+              reportGameStepItems(promptState.scope + ":text", phase, completed);
+              setProgress({ completed, total, detail }); publish({ ...next, entries: [...next.entries] });
+            },
           });
+          reportGameStepItems(promptState.scope + ":text", phase, result.total, result.unresolved);
           if (result.unresolved) report(`语义复核：已修订 ${result.changed} 条，${result.unresolved} 条待确认，原译文已保留`, "warning");
         }
         scenePlan.finish();
@@ -742,14 +774,14 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           next.workflow = { ...next.workflow, freshTerms: false };
         const failed = taskEntries.filter(entry => entry.error);
         const pending = qualityPending(next);
-        const completed = !abort.signal.aborted && !pending && taskEntries.every(entry => !!entry.translation && !entry.error);
+        const completed = !abort.signal.aborted && !failed.length && (reviewing ? !pending : bodyReadyFor(next));
         const previousChanges = configurationChangesRef.current;
-        if (completed) setConfigurationChanges(previous => ({ ...previous, translate: undefined }));
+        if (completed && !reviewing) setConfigurationChanges(previous => ({ ...previous, translate: undefined }));
         try { await persist(next, true); }
         catch (error) { setConfigurationChanges(previousChanges); checkpointFailed = true; throw error; }
         publish({ ...next, entries: [...next.entries] }); setDirty(false);
         setState(failed.length ? "error" : pending ? "review" : "done");
-        if (!failed.length && !pending) report("文本翻译完成", "success");
+        if (completed) report(reviewing ? "语义复核完成" : "正文翻译完成", "success");
         finishGameStep(promptState.scope + ":text", completed);
         return !failed.length && completed;
       } catch (error) {
@@ -759,18 +791,25 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         const detail = error instanceof Error ? error.message : String(error);
         if (!abort.signal.aborted || checkpointFailed) {
           fatalError = detail; setProgressFailure(detail); errors.notify();
-        } else report("文本翻译已中止，已完成结果保留", "warning");
+        } else report((reviewing ? "语义复核" : "文本翻译") + "已中止，已完成结果保留", "warning");
         return false;
       } finally {
-        errors.finish([...taskEntries.filter(entry => entry.error).map(entry => entry.error), ...(fatalError ? [fatalError] : [])], abort.signal.aborted ? "文本翻译已中止" : "文本翻译结束");
+        const outcome = reviewing ? "语义复核" : "文本翻译";
+        errors.finish([...taskEntries.filter(entry => entry.error).map(entry => entry.error), ...(fatalError ? [fatalError] : [])], outcome + (abort.signal.aborted ? "已中止" : "结束"));
         segmenter.dispose(); finishGameStep(promptState.scope + ":text"); pool?.dispose(); controller.current = null; setRunning(false); work.current = null;
       }
     };
     work.current = task(); return await work.current;
   };
+  const continueRequiredReview = async () => {
+    const latest = current.current;
+    return !!latest && (!qualityPending(latest) || await automaticSteps.current.run(true, false, undefined, "review"));
+  };
+  const runAndReview = async (automatic = false, failedOnly = false, entryId?: string) =>
+    await run(automatic, failedOnly, entryId) && await continueRequiredReview();
   const retranslate = async () => {
     if (!current.current?.entries.some(entry => entry.selected)) return;
-    if (await resetTranslation(true)) await run(true);
+    if (await resetTranslation(true)) await runAndReview(true);
   };
   const importFile = async (file: GameImportSource, mode = importMode) => {
     const importing = current.current;
@@ -886,7 +925,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       return matches.length === 1 ? matches[0].id : undefined;
     };
     handle.current.canRetryFailures = !busy && screened;
-    handle.current.retryFailures = () => { if (!busy && screened) void run(false, true); };
+    handle.current.retryFailures = () => { if (!busy && screened) void runAndReview(false, true); };
   }
   const textCleanupAvailable = !!stepPerformance(promptState.scope + ":text", "translate").taskId ||
     selected.some(entry => entry.layoutDraft || entry.error || (entry.translation && entry.translation !== entry.source));
@@ -905,17 +944,20 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       publish(saved); baseline.current = saved; setDirty(false); setProgressFailure("");
       setScreened(false); setScreenStarted(false); setProgress(null); setState("idle");
       setImportIssues([]); setImportReport(undefined);
-      clearGamePerformance(promptState.scope + ":text", ["screen", "translate"]);
+      clearGamePerformance(promptState.scope + ":text", ["screen", "translate", "review"]);
       report("筛选及后续译文、排版草稿、工程术语缓存已清理", "success");
     } catch(error) { setState("error"); report(String(error), "error"); }
     finally { setSaving(false); }
   };
   const screenableCount = selected.length + (project?.workflow?.skippedIds?.length ?? 0);
   const screeningProgress = !screenComplete || ["screening", "screen-stopped", "screened"].includes(state);
-  const currentPhase = screeningProgress ? "screen" : "translate";
+  const currentPhase = screeningProgress ? "screen" : textPhase;
+  const activeComplete = currentPhase === "screen" ? screenComplete : currentPhase === "translate" ? bodyComplete : textReady;
+  const reviewer = options.reviewModel || options.nameModel || options.model;
+  const startReview = () => void run(false, false, undefined, "review");
   const automaticSteps = useRef({ screen, run });
   automaticSteps.current = { screen, run };
-  const configLocked = loading || saving || (running && configured === currentPhase);
+  const configLocked = loading || saving || running && (configured === currentPhase || currentPhase === "review" && configured === "translate");
 
   const [, refreshElapsed] = useState(0);
   useEffect(() => {
@@ -931,19 +973,23 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const progressLabel = loading ? "正在读取" : state === "clearing" ? "正在清理"
     : state === "screening" ? "正在筛选" : state === "screen-stopped" || state === "stopped" ? "已中止"
     : running ? "正在处理"
-    : state === "error" ? progressFailure ? "失败" : "有条目失败" : pendingQuality ? "待复核" : (screeningProgress ? screenComplete : textReady) ? "已完成" : "待开始";
-  const progressCompleted = screeningProgress ? screenComplete ? selected.length : progress?.completed ?? 0 : progress?.completed ?? stats.completed;
-  const progressTotal = screeningProgress ? screenComplete ? selected.length : progress?.total ?? selected.length : progress?.total ?? stats.total;
-  const percent = progressTotal ? Math.min(100, Math.floor(progressCompleted / progressTotal * 100)) : screenComplete && textReady ? 100 : 0;
+    : state === "error" ? progressFailure ? "失败" : "有条目失败" : activeComplete ? "已完成" : currentPhase === "review" && pendingQuality ? "待复核" : "待开始";
+  const fallbackCompleted = currentPhase === "screen" ? 0 : currentPhase === "translate" ? stats.completed : 0;
+  const fallbackTotal = currentPhase === "screen" ? selected.length : currentPhase === "translate" ? stats.total : 0;
+  const progressTotal = currentPhase === "screen" && screenComplete ? selected.length : progress?.total ?? fallbackTotal;
+  const progressCompleted = currentPhase === "screen" && screenComplete ? progressTotal : progress?.completed ?? fallbackCompleted;
+  const percent = progressTotal ? Math.min(100, Math.floor(progressCompleted / progressTotal * 100)) : activeComplete ? 100 : 0;
   const draftWrapMode = draftOptions.wrapMode || (draftOptions.joinLines ? "join" : "keep");
   const configuration = textConfigurationKeys(draftOptions, draftEngines, draftSelection, settings.model);
   const appliedConfiguration = textConfigurationKeys(options, engines, promptState.selection, settings.model);
   const saveDraftConfiguration = async () => {
-    if ((configured !== "screen" && configured !== "translate") || configuration[configured] === appliedConfiguration[configured]) return;
+    if ((configured !== "screen" && configured !== "translate" && configured !== "review") || configuration[configured] === appliedConfiguration[configured]) return;
     const screening = configured === "screen";
-    const roles = screening ? ["textScreen"] as const : textPromptRoles;
+    const reviewing = configured === "review";
+    const roles = screening ? ["textScreen"] as const : reviewing ? ["textReview"] as const : textPromptRoles;
     const nextOptions = screening ? { ...options, ...textLanguageOptions(draftOptions) }
-      : { ...draftOptions, screeningModel: options.screeningModel };
+      : reviewing ? { ...options, ...textReviewOptions(draftOptions) }
+        : { ...draftOptions, screeningModel: options.screeningModel, ...textReviewOptions(options) };
     const nextSelection = { ...promptState.selection };
     for (const role of roles) nextSelection[role] = draftSelection[role];
     const reset = textConfigurationKeys(nextOptions, engines, nextSelection, settings.model).screen !== appliedConfiguration.screen;
@@ -951,7 +997,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     try {
       await saveConfiguration(nextOptions, reset);
       setOptions(nextOptions);
-      if (!screening && nextOptions.kind === "engine" && configurationSignature(draftEngines) !== configurationSignature(engines)) {
+      if (!screening && !reviewing && nextOptions.kind === "engine" && configurationSignature(draftEngines) !== configurationSignature(engines)) {
         saveGameWorkflowEngines(promptState.scope, draftEngines);
         setEngines(draftEngines);
         setEngineDraft(null);
@@ -966,11 +1012,13 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const restoreConfiguration = (step: string) => {
     if (step === "screen") {
       setDraft({ ...draftOptions, ...textLanguageOptions(options) });
+    } else if (step === "review") {
+      setDraft({ ...draftOptions, ...textReviewOptions(options) });
     } else {
-      setDraft({ ...options, screeningModel: draftOptions.screeningModel });
+      setDraft({ ...options, screeningModel: draftOptions.screeningModel, ...textReviewOptions(draftOptions) });
       setEngineDraft(null);
     }
-    const roles = step === "screen" ? ["textScreen"] as const : textPromptRoles;
+    const roles = step === "screen" ? ["textScreen"] as const : step === "review" ? ["textReview"] as const : textPromptRoles;
     setPromptDraft(previous => Object.fromEntries(Object.entries(previous).filter(([role]) => !roles.some(item => item === role))));
   };
   const languageFields = <>
@@ -983,7 +1031,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   </>;
   const progressState = loading || state === "clearing" || state === "screening" || running ? "running"
     : state === "screen-stopped" || state === "stopped" ? "stopped"
-    : state === "error" ? "error" : (screeningProgress ? screenComplete : textReady) ? "done" : "pending";
+    : state === "error" ? "error" : activeComplete ? "done" : "pending";
   const progressDetails = <>
     {state === "clearing" && <p className="unity-task-detail">{progress?.detail}</p>}
     {progress && (!screeningProgress || progress.textStage === "screening") && <UnityTranslationProgress progress={progress} running={running || state === "screening"} failure={state === "error" ? progressFailure : undefined} onLocate={locateEntry} />}
@@ -1013,12 +1061,21 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         models: options.kind === "engine" ? [] : [
         {role:"names",id:options.nameModel || options.model}, {role:"text",id:options.model}, {role:"dialogue",id:options.dialogueModel || options.model},
       ], summary: options.kind === "engine" ? "翻译引擎" : options.model.split("/").pop(),
-        state: textReady ? "done" : screenComplete ? "current" : "waiting",
-        run: screenComplete ? textReady ? () => void retranslate() : () => void run() : undefined,
-        stop: running ? () => controller.current?.abort() : undefined,
-        runLabel: textReady ? "重新翻译" : state === "stopped" || state === "error" ? "继续" : configurationChanges.translate !== undefined ? "重新运行" : pendingQuality && stats.coverageCompleted === selected.length ? "复核" : "开始",
-        runDisabled: !running && (busy || !selected.length || options.kind !== "engine" && !models.includes(options.model)),
+        state: bodyComplete ? "done" : screenComplete ? "current" : "waiting",
+        run: screenComplete ? bodyComplete ? () => void retranslate() : () => void runAndReview() : undefined,
+        stop: running && textPhase === "translate" ? () => controller.current?.abort() : undefined,
+        runLabel: bodyComplete ? "重新翻译" : textPhase === "translate" && (state === "stopped" || state === "error") ? "继续" : configurationChanges.translate !== undefined ? "重新运行" : "开始",
+        runDisabled: busy || !selected.length || options.kind !== "engine" && !models.includes(options.model),
         clear: !busy && textCleanupAvailable ? () => void resetTranslation(true) : undefined },
+      ...(options.kind !== "engine" ? [{ id: "review", title: "语义复核", groupedParameters: true,
+        models: [{ role: "textReview", id: reviewer }], summary: bodyReady ? reviewer.split("/").pop() : "正文全部通过校验后可复核",
+        state: !reviewEnabled ? "done" as const : !bodyReady ? "waiting" as const : pendingQuality ? "current" as const : "done" as const,
+        stateLabel: !reviewEnabled ? "已关闭" : bodyReady && pendingQuality ? "待复核" : undefined,
+        run: reviewEnabled && bodyReady && pendingQuality ? startReview : undefined,
+        stop: running && textPhase === "review" ? () => controller.current?.abort() : undefined,
+        runLabel: textPhase === "review" && (state === "stopped" || state === "error") ? "继续复核" : "开始复核",
+        runDisabled: busy || !reviewer,
+      }] : []),
     ]}><div className="unity-translation-settings game-flow-parameter-layout">
     {configured === "screen" && <GameTextParameters step="screen"
       method={<GameProcessingMethod segmented label="筛选方式" localLabel="本地筛选" value={draftOptions.screeningModel === undefined ? "local" : "llm"}
@@ -1043,15 +1100,20 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           </div>
         </> : <UnityEngineList choices={draftEngines} keys={parseEngineKeys(settings.translateEngineKeys)} disabled={configLocked} expanded={expanded} onExpandedChange={setExpanded} onChange={setEngineDraft} />}
         {draftOptions.joinLines && draftWrapMode !== "natural" && draftOptions.lineMode === "model" && <GameModelSelect label="断行辅助模型" promptKey="line" models={models} value={draftOptions.lineModel || settings.model} disabled={configLocked} onChange={lineModel=>setDraft({...draftOptions,lineModel})}/>}
-        {draftOptions.kind !== "engine" && draftOptions.semanticReview !== false && <GameModelSelect optional compactLabel="语义复核" label="语义复核模型（可选）" promptKey="textReview" models={models} value={draftOptions.reviewModel || ""} disabled={configLocked} onChange={reviewModel => setDraft({ ...draftOptions, reviewModel })} />}
       </>}
       switches={<>{languageSwitches}
         {draftOptions.kind !== "engine" && <label data-tooltip={GAME_CONTEXT_HINT + " 词典型工程仅有独立原文时，使用条目自身的语境。"}><input type="checkbox" role="switch" checked={!!draftOptions.includeContext} disabled={configLocked} onChange={event => setDraft({ ...draftOptions, includeContext: event.target.checked })} />附带上下文</label>}
-        {draftOptions.kind !== "engine" && <><label data-tooltip="正文翻译结束后，批量复核主语、数字、否定、术语等风险条目；不确定时保留原译文。未指定模型时使用术语模型或常规文本模型。"><input type="checkbox" role="switch" checked={draftOptions.semanticReview !== false} disabled={configLocked} onChange={e => setDraft({ ...draftOptions, semanticReview: e.target.checked })} />风险语义复核</label><label data-tooltip="重复原文按事件位置分别理解和保存；已有通用译文先结合场景复核。不确定的场景不会作为通用译文回写。"><input type="checkbox" role="switch" checked={draftOptions.sceneAware !== false} disabled={configLocked} onChange={e => setDraft({ ...draftOptions, sceneAware: e.target.checked })} />区分重复文本场景</label></>}
+        {draftOptions.kind !== "engine" && <label data-tooltip="重复原文按事件位置分别理解和保存；已有通用译文先结合场景复核。不确定的场景不会作为通用译文回写。"><input type="checkbox" role="switch" checked={draftOptions.sceneAware !== false} disabled={configLocked} onChange={e => setDraft({ ...draftOptions, sceneAware: e.target.checked })} />区分重复文本场景</label>}
       </>} />}
+    {configured === "review" && <div className="game-text-parameters" data-text-step="translate">
+      <GameFlowParameterGroup kind="models" title="模型">
+        <GameModelSelect optional compactLabel="复核模型" label="语义复核模型（可选）" promptKey="textReview" models={models} value={draftOptions.reviewModel || ""} disabled={configLocked} onChange={reviewModel => setDraft({ ...draftOptions, reviewModel })} />
+      </GameFlowParameterGroup>
+      <div className="game-flow-chip-row"><label data-tooltip="复核主语、数字、否定、术语等风险条目。不确定时保留原译文；未指定模型时使用术语或常规模型。"><input type="checkbox" role="switch" checked={draftOptions.semanticReview !== false} disabled={configLocked} onChange={e => setDraft({ ...draftOptions, semanticReview: e.target.checked })} />风险语义复核</label></div>
+    </div>}
     </div></GameFlowSequence></GamePromptContext.Provider>{batchResults && <div className="unity-step-batch">{batchResults}</div>}</div>
     </div>, controls)}
-    {results && createPortal(<section hidden={!visible} ref={root} data-game-drop-zone="text" {...drop.handlers} className="unity-offline-workbench game-text-workbench"><div className="unity-offline-toolbar"><div className="unity-result-filters"><strong>文本与译文</strong><button className="unity-btn" disabled={busy || !project} onClick={() => setGlossaryOpen(true)}>本游戏词表{project?.glossary?.length ? ` · ${project.glossary.filter(term => term.target === options.target).length}` : ""}</button>{!!pendingQuality && <button className="unity-btn" disabled={busy || !screened} onClick={() => void run()}>复核待确认 · {pendingQuality}</button>}<GameTextFileMenu kind="download" active={active&&visible} disabled={busy||!entries.length} options={[
+    {results && createPortal(<section hidden={!visible} ref={root} data-game-drop-zone="text" {...drop.handlers} className="unity-offline-workbench game-text-workbench"><div className="unity-offline-toolbar"><div className="unity-result-filters"><strong>文本与译文</strong><button className="unity-btn" disabled={busy || !project} onClick={() => setGlossaryOpen(true)}>本游戏词表{project?.glossary?.length ? ` · ${project.glossary.filter(term => term.target === options.target).length}` : ""}</button>{!!pendingQuality && <button className="unity-btn" disabled={busy || !bodyReady || !reviewer} onClick={startReview}>复核待确认 · {pendingQuality}</button>}<GameTextFileMenu kind="download" active={active&&visible} disabled={busy||!entries.length} options={[
       {value:"all",label:"下载全部",title:`下载工程全部 ${entries.length} 条，包含未勾选条目`},
       {value:"filtered",label:"下载筛选内容",title:`下载当前筛选匹配的全部 ${filtered.length} 条，包含其他分页`,disabled:!filtered.length},
       {value:"scenes",label:"下载场景译文",title:"按文件和事件位置保存不同场景的译文",disabled:!project?.sceneTranslations?.length},
@@ -1065,7 +1127,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     {loading ? <div className="unity-offline-empty">正在读取文本工程…</div> : !entries.length ? <div className="unity-offline-empty">请先在步骤 1 扫描资源</div> : <><div className="unity-offline-table-scroll"><table ref={tableRef} className="unity-offline-table"><colgroup><col style={{ width: 32 }} /><col style={{ width: 125 }} /><col /><col /></colgroup><thead><tr><th><input type="checkbox" aria-label="勾选当前筛选结果"
         data-tooltip="仅勾选或取消当前筛选结果，包含其他分页。" disabled={busy || !filtered.length}
         checked={filtered.length > 0 && checkedCount === filtered.length}
-        ref={input => { if (input) input.indeterminate = hasMixedSelection; }} onChange={event => { membership.current = null; editEntries(new Set(filtered.map(entry => entry.id)), { selected: event.target.checked }); }} /></th><th>来源</th><th>原文</th><th>译文</th></tr></thead><tbody>{rows.map(entry => <tr key={entry.id} data-entry-id={entry.id} tabIndex={-1} className={(failureReasons.has(entry.id) ? "has-error " : "") + (rowJump?.id === entry.id ? "unity-entry-target" : "")}><td><input type="checkbox" aria-label={`选择第 ${entry.id} 条`} disabled={busy} checked={entry.selected} onChange={event => edit(entry.id, { selected: event.target.checked })} /></td><td><span><SearchHighlight text={`#${entry.id} · 游戏文本`} query={search} /></span><small>MTool.json</small></td><td className="unity-offline-source"><div className="unity-source-text"><GameTextScreenedSource repairs={entry.dialogueRepairs} completed={!!entry.translation && !failureReasons.has(entry.id) && !gameTextImportPartial(entry)} source={entry.source} target={options.target} sourceLanguage={sourceFilter} locale={entry.locale} skipTarget={options.skipTargetLanguage !== false} screened={options.screeningModel === undefined && entry.selected && (screened || entry.screeningDraft !== undefined || entry.translation === entry.source)} query={search} /></div></td><td><div className="unity-entry-editor"><GameTextScreenedEditor title={entry.dialoguePositions?.length ? "通用译文：在此修改会清除当前语言的场景差异；逐场景修改请使用场景按钮。" : undefined} repairPreview={entry.dialogueRepairPreview} repairs={entry.dialogueRepairs} screening={{ source: entry.source, target: options.target, sourceLanguage: sourceFilter, locale: entry.locale, skipTarget: options.skipTargetLanguage !== false, screened: options.screeningModel === undefined && entry.selected && (screened || entry.screeningDraft !== undefined || entry.translation === entry.source) }} screeningDraft={entry.screeningDraft} query={search} aria-label={`第 ${entry.id} 条译文`} value={entry.translation} rows={1} readOnly={busy} onChange={event => edit(entry.id, { translation: event.target.value, screeningDraft: undefined })} /><GameTextEntryEditor project={project!} entry={entry} target={options.target} disabled={busy} onChange={patch => edit(entry.id, patch)} onSceneChange={editScene} />{gameTextImportPartial(entry) && <small className="hint" data-tooltip={gameTextImportPartial(entry)!.unmatched.join("\n")}>部分替换，还剩 {gameTextImportPartial(entry)!.unmatched.length} 段原文</small>}{failureReasons.has(entry.id) && <><button type="button" className="unity-btn" title={testTitle} disabled={testing || (busy ? queue.current?.status(entry.id)!=="failed" : !canRetryTextEntry(entry))} onClick={()=>{ if(queue.current){queue.current.retry(entry.id);}else void run(false,true,entry.id); }}>重试此条</button><button className="unity-row-error" data-tooltip={failureReasons.get(entry.id)} aria-label={failureReasons.get(entry.id)} onClick={() => { const reason = failureReasons.get(entry.id)!; report(`第 ${entry.id} 条翻译失败：${reason}`, "error"); showAppNotice(`第 ${entry.id} 条：${reason}`, "error"); }}>!</button></>}</div></td></tr>)}</tbody></table>{!filtered.length && <div className="game-text-no-matches" role="status"><strong>没有匹配的文本</strong><span>请修改搜索词或筛选条件后重试。</span></div>}</div><div className="unity-results-footer"><span>{options.onlySourceLanguage === false ? "全部语言" : UNITY_LANGUAGES.find(language => language.value === detectedSource)?.label || "自动检测"} · 可回写 {stats.coverageCompleted + partialWritable} / {selected.length} 条{partialWritable ? `（含 ${partialWritable} 条部分译文）` : ""}</span><div className="unity-offline-pagination" aria-label="文本结果分页"><button className="unity-btn" disabled={!visiblePage} onClick={() => setPage(Math.max(0, visiblePage - 10))}>-10 页</button><button className="unity-btn" disabled={!visiblePage} onClick={() => setPage(visiblePage - 1)}>上一页</button><GamePageNumber page={visiblePage} pages={pages} onPage={setPage} /><button className="unity-btn" disabled={visiblePage + 1 >= pages} onClick={() => setPage(visiblePage + 1)}>下一页</button><button className="unity-btn" disabled={visiblePage + 1 >= pages} onClick={() => setPage(Math.min(pages - 1, visiblePage + 10))}>+10 页</button></div></div></>}
+        ref={input => { if (input) input.indeterminate = hasMixedSelection; }} onChange={event => { membership.current = null; editEntries(new Set(filtered.map(entry => entry.id)), { selected: event.target.checked }); }} /></th><th>来源</th><th>原文</th><th>译文</th></tr></thead><tbody>{rows.map(entry => <tr key={entry.id} data-entry-id={entry.id} tabIndex={-1} className={(failureReasons.has(entry.id) ? "has-error " : "") + (rowJump?.id === entry.id ? "unity-entry-target" : "")}><td><input type="checkbox" aria-label={`选择第 ${entry.id} 条`} disabled={busy} checked={entry.selected} onChange={event => edit(entry.id, { selected: event.target.checked })} /></td><td><span><SearchHighlight text={`#${entry.id} · 游戏文本`} query={search} /></span><small>MTool.json</small></td><td className="unity-offline-source"><div className="unity-source-text"><GameTextScreenedSource repairs={entry.dialogueRepairs} completed={!!entry.translation && !failureReasons.has(entry.id) && !gameTextImportPartial(entry)} source={entry.source} target={options.target} sourceLanguage={sourceFilter} locale={entry.locale} skipTarget={options.skipTargetLanguage !== false} screened={options.screeningModel === undefined && entry.selected && (screened || entry.screeningDraft !== undefined || entry.translation === entry.source)} query={search} /></div></td><td><div className="unity-entry-editor"><GameTextScreenedEditor title={entry.dialoguePositions?.length ? "通用译文：在此修改会清除当前语言的场景差异；逐场景修改请使用场景按钮。" : undefined} repairPreview={entry.dialogueRepairPreview} repairs={entry.dialogueRepairs} screening={{ source: entry.source, target: options.target, sourceLanguage: sourceFilter, locale: entry.locale, skipTarget: options.skipTargetLanguage !== false, screened: options.screeningModel === undefined && entry.selected && (screened || entry.screeningDraft !== undefined || entry.translation === entry.source) }} screeningDraft={entry.screeningDraft} query={search} aria-label={`第 ${entry.id} 条译文`} value={entry.translation} rows={1} readOnly={busy} onChange={event => edit(entry.id, { translation: event.target.value, screeningDraft: undefined })} /><GameTextEntryEditor project={project!} entry={entry} target={options.target} disabled={busy} onChange={patch => edit(entry.id, patch)} onSceneChange={editScene} />{gameTextImportPartial(entry) && <small className="hint" data-tooltip={gameTextImportPartial(entry)!.unmatched.join("\n")}>部分替换，还剩 {gameTextImportPartial(entry)!.unmatched.length} 段原文</small>}{failureReasons.has(entry.id) && <><button type="button" className="unity-btn" title={testTitle} disabled={testing || (busy ? queue.current?.status(entry.id)!=="failed" : !canRetryTextEntry(entry))} onClick={()=>{ if(queue.current){queue.current.retry(entry.id);}else void runAndReview(false, true, entry.id); }}>重试此条</button><button className="unity-row-error" data-tooltip={failureReasons.get(entry.id)} aria-label={failureReasons.get(entry.id)} onClick={() => { const reason = failureReasons.get(entry.id)!; report(`第 ${entry.id} 条翻译失败：${reason}`, "error"); showAppNotice(`第 ${entry.id} 条：${reason}`, "error"); }}>!</button></>}</div></td></tr>)}</tbody></table>{!filtered.length && <div className="game-text-no-matches" role="status"><strong>没有匹配的文本</strong><span>请修改搜索词或筛选条件后重试。</span></div>}</div><div className="unity-results-footer"><span>{options.onlySourceLanguage === false ? "全部语言" : UNITY_LANGUAGES.find(language => language.value === detectedSource)?.label || "自动检测"} · 可回写 {stats.coverageCompleted + partialWritable} / {selected.length} 条{partialWritable ? `（含 ${partialWritable} 条部分译文）` : ""}</span><div className="unity-offline-pagination" aria-label="文本结果分页"><button className="unity-btn" disabled={!visiblePage} onClick={() => setPage(Math.max(0, visiblePage - 10))}>-10 页</button><button className="unity-btn" disabled={!visiblePage} onClick={() => setPage(visiblePage - 1)}>上一页</button><GamePageNumber page={visiblePage} pages={pages} onPage={setPage} /><button className="unity-btn" disabled={visiblePage + 1 >= pages} onClick={() => setPage(visiblePage + 1)}>下一页</button><button className="unity-btn" disabled={visiblePage + 1 >= pages} onClick={() => setPage(Math.min(pages - 1, visiblePage + 10))}>+10 页</button></div></div></>}
     </section>, results)}
     {glossaryOpen && project && <GameProjectGlossary terms={project.glossary || []} entries={entries} target={options.target} onClose={() => setGlossaryOpen(false)} onSave={async glossary => { const next = { ...current.current!, glossary }; try { await persist(next, true); publish(next); setDirty(false); report("本游戏词表已保存", "success"); return true; } catch (error) { report(String(error), "error"); return false; } }} />}
     {pendingLeave && <GameDialog title="文本修改尚未保存" description="保存修改后继续，或放弃尚未保存的文本修改。" onCancel={()=>{pendingLeave("cancel");setPendingLeave(null);}}>{([["cancel", "返回"], ["discard", "放弃修改"], ["save", "保存后继续"]] as const).map(([choice,label])=><button key={choice} autoFocus={choice==="cancel"} className={choice==="save"?"game-confirm-primary":choice==="discard"?"game-confirm-accept":"game-confirm-cancel"} onClick={()=>{pendingLeave(choice);setPendingLeave(null);}}>{label}</button>)}</GameDialog>}

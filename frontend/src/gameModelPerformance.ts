@@ -106,7 +106,7 @@ const scopes = new Map<string, Record<string, StepPerformance>>();
 const selectionScopes = new WeakMap<object, string>();
 const concurrencyPrefix = "llmchat-game-model-concurrency:";
 const imageRoles = new Set(["screen", "refine", "recognize", "image", "review", "layout", "redrawClassify"]);
-const steps: Record<string, string> = { textScreen: "screen", textReview: "translate", text: "translate", dialogue: "translate", names: "translate", line: "translate", screen: "filter", refine: "refine", recognize: "recognize", image: "translate", review: "review", layout: "render", redrawClassify: "redraw" };
+const steps: Record<string, string> = { textScreen: "screen", textReview: "review", text: "translate", dialogue: "translate", names: "translate", line: "translate", screen: "filter", refine: "refine", recognize: "recognize", image: "translate", review: "review", layout: "render", redrawClassify: "redraw" };
 export function rememberPromptSelection(selection: object, scope: string) { selectionScopes.set(selection, scope); }
 export function modelConcurrency(scope: string, role: string, model: string) {
   const translationRole = role === "text" || role === "dialogue" || role === "names" || role === "image";

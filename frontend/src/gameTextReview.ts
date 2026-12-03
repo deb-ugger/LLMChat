@@ -88,7 +88,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     if (!items.length) return;
     await options.persist(items.map(item => item.entry));
     completed += items.length;
-    options.progress?.(completed - unresolved, pending.length, status());
+    options.progress?.(completed, pending.length, status());
   };
   const promptFor = (items: GameTextReviewItem[]) => options.buildPrompt?.(items) ??
     gameTextReviewPrompt(proposalRules, target, items, terms.filter(term => term.target === target), () => undefined, () => "");
@@ -103,7 +103,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     const items = rows.map(row => row.request);
     if (!items.length) return;
     signal.throwIfAborted();
-    options.progress?.(completed - unresolved, pending.length, status() + " · 独立复核候选 " + items.length + " 条");
+    options.progress?.(completed, pending.length, status() + " · 独立复核候选 " + items.length + " 条");
     let raw: unknown;
     let failure = "";
     try { raw = await options.request(items, promptFor(items)); }
@@ -127,7 +127,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
 
   const submit = async (items: GameTextReviewItem[], prompt: string, canRetry: boolean): Promise<void> => {
     signal.throwIfAborted();
-    options.progress?.(completed - unresolved, pending.length, status() + " · 等待模型" + (canRetry ? "判定" : "补查") + " " + items.length + " 条");
+    options.progress?.(completed, pending.length, status() + " · 等待模型" + (canRetry ? "判定" : "补查") + " " + items.length + " 条");
     let raw: unknown;
     let invalidReply = "";
     try {
