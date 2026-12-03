@@ -10,7 +10,7 @@ import { decodeGameOcrSheet, gameOcrMissingTile, isGameLogoName, prepareGameOcrS
 import { correctGameLogoText, gameImageNameHint, gameLetteringCandidate, type ImageNameMemory } from "./gameImageNames";
 import { TRANSLATION_PROMPT_LEAK, unityTranslationProblem, unityTranslationTokens } from "./unityTokens";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
-import type { GameOcrLine } from "./imageTextRules";
+import { gameOcrReadingOrder, type GameOcrLine } from "./imageTextRules";
 import { hunyuanOcrPrompt, isLocalHunyuanOcr, parseHunyuanOcrRegions } from "./gameHunyuanOcr";
 import { loadLocalModelProfiles } from "./modelPresets";
 import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
@@ -128,7 +128,7 @@ export function mergeGameImageFieldLines<T extends GameOcrLine>(lines: T[], comp
   const endsSentence = /[。！？!?…]$/u;
   const continuation = /^(?:的[\p{Script=Han}]|之[\p{Script=Han}]|[をがにでへともの][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[，、。！？])/u;
   const blocks: { box: T; tail: T }[] = [];
-  for (const line of [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)) {
+  for (const line of gameOcrReadingOrder(lines)) {
     let match: typeof blocks[number] | undefined;
     let minGap = Infinity;
     if (!fieldStart.test(line.text.trim()) && !/[\r\n]/.test(line.text)) {

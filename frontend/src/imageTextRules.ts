@@ -2,6 +2,28 @@ export type GameOcrLine = { text: string; confidence: number | null; x0: number;
 export type TextRegion = GameOcrLine & {selected:boolean;manualSelected?:boolean;ocrConfirmed?:boolean;reviewReason?:string;translation?:string};
 export const IMAGE_TEXT_RULE_VERSION = 2;
 type ImageTextSize = { width: number; height: number; kind?: string };
+
+export function gameOcrReadingOrder<T extends GameOcrLine>(lines: readonly T[]) {
+  const ordered = [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const verticalCjk = (line: GameOcrLine) => line.y1 - line.y0 >= 1.4 * (line.x1 - line.x0) &&
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(line.text);
+  for (let start = 0; start < ordered.length;) {
+    const first = ordered[start];
+    let end = start + 1;
+    if (verticalCjk(first)) {
+      // Adjacent columns can start a few pixels apart. Use one glyph width as the top alignment tolerance.
+      while (end < ordered.length && verticalCjk(ordered[end]) &&
+        ordered[end].y0 - first.y0 <= Math.min(first.x1 - first.x0, ordered[end].x1 - ordered[end].x0)) end++;
+      if (end > start + 1) {
+        const columns = ordered.slice(start, end).sort((a, b) => b.x0 - a.x0);
+        for (let i = 0; i < columns.length; i++) ordered[start + i] = columns[i];
+      }
+    }
+    start = end;
+  }
+  return ordered;
+}
+
 export function usesUnityImageTextEvidence(size?: ImageTextSize) {
   return size?.kind === "texture" || size?.kind === "hidc";
 }

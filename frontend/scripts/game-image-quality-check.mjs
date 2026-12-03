@@ -7,22 +7,27 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
   const left = line("残り34個", 166, 46, 202, 221), right = line("第12章", 316, 46, 353, 175);
   const heading = line("設定", 55, 3, 150, 30), lower = line("次の頁", 160, 360, 196, 495);
-  const read = rows => mergeUnityOcrLines(rows).map(row => row.text);
-  assert.deepEqual(read([left, lower, right, heading]), ["設定", "第12章", "残り34個", "次の頁"]);
-  assert.deepEqual(read([left, { ...right, y0: 48 }]), ["第12章", "残り34個"]);
-  assert.deepEqual(read([line("12", 40, 50, 60, 105), line("34", 140, 50, 160, 105)]), ["12", "34"]);
-  assert.deepEqual(read([line("閉じる", 180, 50, 280, 80), line("開く", 30, 50, 100, 80)]), ["開く", "閉じる"]);
+  for (const merge of [mergeUnityOcrLines, mergeGameImageFieldLines]) {
+    const read = rows => merge(rows).map(row => row.text);
+    assert.deepEqual(read([left, lower, right, heading]), ["設定", "第12章", "残り34個", "次の頁"]);
+    assert.deepEqual(read([left, { ...right, y0: 48 }]), ["第12章", "残り34個"]);
+    assert.deepEqual(read([line("12", 40, 50, 60, 105), line("34", 140, 50, 160, 105)]), ["12", "34"]);
+    assert.deepEqual(read([line("閉じる", 180, 50, 280, 80), line("開く", 30, 50, 100, 80)]), ["開く", "閉じる"]);
+    const archiveLeft = line("東の門へ", 1317.265, 268.905, 1365.605, 468.86);
+    const archiveRight = line("攻撃力12上昇", 1474.37, 310.275, 1522.71, 620.55);
+    assert.deepEqual(merge([archiveLeft, archiveRight]), [archiveRight, archiveLeft]);
+  }
 }
 {
   const calls = [];

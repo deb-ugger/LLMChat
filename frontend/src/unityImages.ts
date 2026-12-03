@@ -1,6 +1,6 @@
 import { measureGameWork } from "./gameModelPerformance";
 import { ImageRecognitionCache } from "./imageRecognitionCache";
-import {applyImageTextRules, usesUnityImageTextEvidence, type GameOcrLine} from "./imageTextRules";
+import {applyImageTextRules, gameOcrReadingOrder, usesUnityImageTextEvidence, type GameOcrLine} from "./imageTextRules";
 import type { OcrMode } from "./api";
 import type { UnityImage, UnityImageRegion, UnityProject, UnityProgress } from "./unityOffline";
 import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
@@ -32,31 +32,10 @@ async function png(canvas: HTMLCanvasElement) {
   return blob;
 }
 
-function localOcrReadingOrder<T extends GameOcrLine>(lines: T[]) {
-  const ordered = [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-  const verticalCjk = (line: GameOcrLine) => line.y1 - line.y0 >= 1.4 * (line.x1 - line.x0) &&
-    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(line.text);
-  for (let start = 0; start < ordered.length;) {
-    const first = ordered[start];
-    let end = start + 1;
-    if (verticalCjk(first)) {
-      // Adjacent columns can start a few pixels apart. Use one glyph width as the top alignment tolerance.
-      while (end < ordered.length && verticalCjk(ordered[end]) &&
-        ordered[end].y0 - first.y0 <= Math.min(first.x1 - first.x0, ordered[end].x1 - ordered[end].x0)) end++;
-      if (end > start + 1) {
-        const columns = ordered.slice(start, end).sort((a, b) => b.x0 - a.x0);
-        for (let i = 0; i < columns.length; i++) ordered[start + i] = columns[i];
-      }
-    }
-    start = end;
-  }
-  return ordered;
-}
-
 export function mergeUnityOcrLines<T extends GameOcrLine>(lines: T[]): T[] {
   const blocks: { box: T; tail: T }[] = [];
   const token = (text: string) => /^[\d\s.,%+\-/:０-９]+$/u.test(text);
-  for (const line of localOcrReadingOrder(lines)) {
+  for (const line of gameOcrReadingOrder(lines)) {
     const height = Math.max(1, line.y1 - line.y0); let match = -1, distance = Infinity;
     if (!token(line.text)) blocks.forEach(({ box, tail }, index) => {
       if (token(tail.text) || [...box.text.trim()].length <= 3) return;
