@@ -195,21 +195,24 @@ function visitSequence(node) {
   ts.forEachChild(node, visitSequence);
 }
 visitSequence(sequence);
-const configurationFor = new Function("expanded", "renderConfiguration", "configured", "step", "children",
+const configurationFor = new Function("expanded", "renderConfiguration", "step",
   compile("return " + declarations.get("stepConfiguration") + ";"));
-const toggleCard = new Function("expanded", "renderConfiguration", "expansion", "expansionId", "onConfigure", "step",
+const toggleCard = new Function("expanded", "expansion", "expansionId", "step",
   compile("return " + declarations.get("toggle") + ";"));
-const imageForms = { filter: "筛选设置", refine: "复筛设置" };
-const renderImageForm = id => imageForms[id];
-const expandedSteps = { filter: true, refine: false };
-const expansion = { setExpanded: (id, value) => { expandedSteps[id] = value; } };
-const toggleImage = id => toggleCard(expandedSteps[id], renderImageForm, expansion, step => step.id, undefined, { id })();
-const imageForm = id => configurationFor(expandedSteps[id], renderImageForm, "filter", { id }, undefined);
-toggleImage("refine");
-assert.deepEqual([imageForm("filter"), imageForm("refine")], ["筛选设置", "复筛设置"]);
-toggleImage("filter");
-assert.deepEqual([imageForm("filter"), imageForm("refine")], [false, "复筛设置"]);
-assert.equal(configurationFor(true, undefined, "translate", { id: "translate" }, "文本参数"), "文本参数");
+for (const forms of [{ translate: "正文配置", review: "语义复核配置" }, { filter: "筛选设置", refine: "复筛设置" }]) {
+  const [firstStep, secondStep] = Object.keys(forms);
+  const expandedSteps = { [firstStep]: true, [secondStep]: false };
+  const expansion = { setExpanded: (id, value) => { expandedSteps[id] = value; } };
+  const toggle = id => toggleCard(expandedSteps[id], expansion, step => step.id, { id })();
+  const contents = id => configurationFor(expandedSteps[id], step => forms[step], { id });
+  toggle(secondStep);
+  assert.deepEqual([contents(firstStep), contents(secondStep)], [forms[firstStep], forms[secondStep]]);
+  toggle(secondStep);
+  assert.deepEqual([contents(firstStep), contents(secondStep)], [forms[firstStep], false]);
+  toggle(secondStep);
+  toggle(firstStep);
+  assert.deepEqual([contents(firstStep), contents(secondStep)], [false, forms[secondStep]]);
+}
 
 if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
   const { createRequire } = await import("node:module");

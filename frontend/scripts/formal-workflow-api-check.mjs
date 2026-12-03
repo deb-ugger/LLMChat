@@ -347,8 +347,8 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
     window.call=createFormalWorkflowApi({currentScope:()=>scope,targets:readFormalWorkflowTargets,history:async()=>[],
       snapshot:()=>({jobs:[],formalBusy:false})});
     function App(){
-      const [running,setRunning]=useState(false),[configured,configure]=useState(null);
-      return <GameFlowSequence formalScope="fixture" configurationScope="fixture" configured={configured} onConfigure={configure}
+      const [running,setRunning]=useState(false);
+      return <GameFlowSequence formalScope="fixture" configurationScope="fixture" renderConfiguration={()=>null}
         configuration={{}} restoreConfiguration={()=>{}} steps={[{id:"translate",title:"翻译正文",state:"current",
           run:()=>setRunning(true),stop:running?()=>setRunning(false):undefined}]}
         activity={{step:"translate",state:running?"running":"pending",progress:{current:3,total:8}}}/>;

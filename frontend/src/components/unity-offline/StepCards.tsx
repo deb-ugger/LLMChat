@@ -11,7 +11,7 @@ import { UnityActionIcon } from "../UnityActionIcon";
 import { UnityIconButton } from "../UnityIconButton";
 import { UnityTranslationProgress } from "../UnityTranslationProgress";
 
-export type TranslationCardFlow = Omit<ComponentProps<typeof GameFlowSequence>, "actions" | "children">;
+export type TranslationCardFlow = Omit<ComponentProps<typeof GameFlowSequence>, "actions">;
 export type WorkflowTrack = Omit<ComponentProps<typeof GameWorkflowSteps>, "idPrefix" | "panelId">;
 
 type ProgressDetailsProps = {
@@ -59,7 +59,6 @@ type StepCardsProps = {
   translation?: {
     prompts: ComponentProps<typeof GamePromptContext.Provider>["value"];
     flow: TranslationCardFlow;
-    configuration: ReactNode;
     skipDisabled: boolean;
     skipRemaining: () => void;
   };
@@ -97,9 +96,7 @@ export function StepCards({ panelRef, workflowRef, panelStyle, generationState, 
               {translation && <GamePromptContext.Provider value={translation.prompts}>
                 <GameFlowSequence key={imagePart ? "images" : "text"} {...translation.flow}
                   actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={translation.skipDisabled}
-                    onClick={translation.skipRemaining}>跳过剩余内容</button>}>
-                  {translation.configuration}
-                </GameFlowSequence>
+                    onClick={translation.skipRemaining}>跳过剩余内容</button>} />
               </GamePromptContext.Provider>}
               {batch && <div className="unity-step-batch">{batch}</div>}
               {deployment}

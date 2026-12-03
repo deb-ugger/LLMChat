@@ -1620,7 +1620,6 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     return true;
   };
   useProjectBenchmarkLauncher(active && !!game, openBenchmark, () => game ? readBenchmarkInput() : undefined);
-  const [flowConfig, setFlowConfig] = useState<string | null>(null);
   const imageRefine = imageScreeningOptions.refine;
   const imageRefineModel = imageRefine.method === "llm" ? imageRefine.model ?? defaultGameImageVision(gameModels) : undefined;
   const imagesNeedScreen = (project?.images || []).some(image => needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions));
@@ -2228,12 +2227,12 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           ...(!imagePart ? [{ scope: "config" as const, label: "附带上下文", value: includeContext ? "开启" : "关闭" }] : []),
         ],
     configurationCommit: imagePart ? imageConfigurationCommit : textConfigurationCommit, configurationRevision, testConfigurations, testConfigurationDisabled,
-    configurationActions: !imagePart && flowConfig === "translate" && joinLines && wrapMode !== "natural" &&
+    configurationActions: step => !imagePart && step === "translate" && joinLines && wrapMode !== "natural" &&
       <button className="unity-btn" disabled={!!busy || restoring || !scanReady || !selected.some(entry => !!entry.translation)} data-tooltip="保留译文，仅重新处理换行" aria-label="保留译文，仅重新处理换行" onClick={() => void reflowExisting()}>仅重新断行</button>,
     onSaveConfiguration: saveConfiguration, configurationScope: project && !restoring ? root : null, configuration, restoreConfiguration,
     activity: { ...((!generation || generation.step === 2 && progressIsImage === imagePart) ? cardActivity : {}),
       step: runningFlowStep, state: flowProgressState },
-    configured: flowConfig, onConfigure: setFlowConfig,
+    renderConfiguration: renderTranslationConfiguration,
     onRun: imagePart && !testConfigurationDisabled && !project?.imagesSkipped && !imagesReady ? () => void startWorkflow(2, 2, false, false, false, "images", true) : undefined,
     steps: imagePart ? [
             { id: "filter", title: "筛选图片", models: [{role:"screen",id:imageScreeningOptions.filterModel}],
@@ -2299,7 +2298,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               runLabel: textPartPaused ? "继续" : "开始", runDisabled: partActionDisabled, clear: !busy && textCleanupAvailable ? () => void restartStage(2, true) : undefined },
           ],
   } : undefined;
-  const renderTranslationConfiguration = (flowConfig: string | null) => {
+  function renderTranslationConfiguration(flowConfig: string) {
     const flowConfigLocked = restoring || saving || applyingTestConfiguration || !scanReady || !!importPreview ||
       flowProgressState === "running" && flowConfig === runningFlowStep;
     const recognitionConfigLocked = flowConfigLocked || currentParts?.images.state === "running" && imageTask.current === "recognize";
@@ -2519,7 +2518,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
             </div>}
           </div>
     );
-  };
+  }
   return <div ref={workspaceRef} className={`unity-offline${deploymentPage ? " is-deployment" : mosaicPage ? " is-mosaic" : ""}`}
     style={workspaceStyle} onClickCapture={event => logGameButton(event, logAction)}>{confirmation.dialog}{textDrop.overlay}
     {active && saveFeedback && createPortal(saveFeedback, document.body)}
@@ -2545,8 +2544,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       scan={activeStep === 1 ? { ...cardActivity, measurement: progressMeasurement,
         configuration: scanConfiguration, resources: scanResources } : undefined}
       translation={translationFlow ? { prompts: promptState,
-        flow: imagePart ? { ...translationFlow, renderConfiguration: renderTranslationConfiguration } : translationFlow,
-        configuration: imagePart ? undefined : renderTranslationConfiguration(flowConfig),
+        flow: translationFlow,
         skipDisabled: !!busy || restoring || saving || !scanReady, skipRemaining: () => void skipTranslationPart(imagePart) } : undefined}
       batch={activeStep === 2 && !imagePart && (textBatch || textTransfer) ? <>{textBatch}{textTransfer}</> : undefined}
       deployment={deploymentPage && <DeploySlot model={deployment.model} actions={deployment.actions} onFocusStep={focusDeploymentStep}

@@ -142,7 +142,6 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   };
   const latestOptions = useRef(options);
   latestOptions.current = options;
-  const [configured, setConfigured] = useState<string | null>(null);
   const [configurationRevision, setConfigurationRevision] = useState(0);
   const wrapMode=options.wrapMode||(options.joinLines?"join":"keep");
   const [screened, setScreened] = useState(false);
@@ -993,7 +992,6 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       : reviewStatus.retry ? `${reviewStatus.unreviewed ? "" : "本轮结束 · "}${reviewStatus.retry} 条待重试` : modelReviewRemaining ? "待复核" : undefined;
   const automaticSteps = useRef({ screen, run });
   automaticSteps.current = { screen, run };
-  const configLocked = loading || saving || running && (configured === currentPhase || currentPhase === "review" && configured === "translate");
 
   const [, refreshElapsed] = useState(0);
   useEffect(() => {
@@ -1018,14 +1016,20 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const draftWrapMode = draftOptions.wrapMode || (draftOptions.joinLines ? "join" : "keep");
   const configuration = textConfigurationKeys(draftOptions, draftEngines, draftSelection, settings.model);
   const appliedConfiguration = textConfigurationKeys(options, engines, promptState.selection, settings.model);
-  const saveDraftConfiguration = async () => {
-    if ((configured !== "screen" && configured !== "translate" && configured !== "review") || configuration[configured] === appliedConfiguration[configured]) return;
-    const screening = configured === "screen";
-    const reviewing = configured === "review";
-    const roles = screening ? ["textScreen"] as const : reviewing ? ["textReview"] as const : textPromptRoles;
-    const nextOptions = screening ? { ...options, ...textLanguageOptions(draftOptions) }
-      : reviewing ? { ...options, ...textReviewOptions(draftOptions) }
-        : { ...draftOptions, screeningModel: options.screeningModel, ...textReviewOptions(options) };
+  const saveDraftConfiguration = async (steps: readonly string[]) => {
+    const screening = steps.includes("screen") && configuration.screen !== appliedConfiguration.screen;
+    const translating = steps.includes("translate") && configuration.translate !== appliedConfiguration.translate;
+    const reviewing = steps.includes("review") && configuration.review !== appliedConfiguration.review;
+    if (!screening && !translating && !reviewing) return;
+    const roles: (keyof GamePromptSelection)[] = [];
+    if (screening) roles.push("textScreen");
+    if (translating) roles.push(...textPromptRoles);
+    if (reviewing) roles.push("textReview");
+    const nextOptions = {
+      ...(translating ? { ...draftOptions, screeningModel: options.screeningModel, ...textReviewOptions(options) } : options),
+      ...(screening ? textLanguageOptions(draftOptions) : {}),
+      ...(reviewing ? textReviewOptions(draftOptions) : {}),
+    };
     const nextSelection = { ...promptState.selection };
     for (const role of roles) nextSelection[role] = draftSelection[role];
     const reset = textConfigurationKeys(nextOptions, engines, nextSelection, settings.model).screen !== appliedConfiguration.screen;
@@ -1033,7 +1037,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     try {
       await saveConfiguration(nextOptions, reset);
       setOptions(nextOptions);
-      if (!screening && !reviewing && nextOptions.kind === "engine" && configurationSignature(draftEngines) !== configurationSignature(engines)) {
+      if (translating && nextOptions.kind === "engine" && configurationSignature(draftEngines) !== configurationSignature(engines)) {
         saveGameWorkflowEngines(promptState.scope, draftEngines);
         setEngines(draftEngines);
         setEngineDraft(null);
@@ -1075,48 +1079,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       failure={state === "error" ? progressFailure : undefined} onLocate={locateEntry} />}
     {!progress && state === "error" && progressFailure && <p className="game-text-progress-failure" role="alert">{progressFailure}</p>}
   </>;
-  return <>{active && visible && loading && openedGame.current !== gamePath && <UnityProjectLoading project={gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "游戏工程"} path={gamePath} detail="正在读取文本、译文和处理进度…"/>}{confirmation.dialog}{closingPhase&&<ClosingProgress phase={closingPhase}/>}{drop.overlay}{controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[
-      { scope: "config", label: "原文语言", value: UNITY_LANGUAGES.find(language => language.value === options.source)?.label ?? "自动检测" },
-      { scope: "config", label: "目标语言", value: UNITY_LANGUAGES.find(language => language.value === options.target)?.label ?? options.target },
-      { scope: "config", label: "仅翻译原语言", value: options.onlySourceLanguage !== false ? "开启" : "关闭" },
-      { scope: "config", label: "跳过目标语言", value: options.skipTargetLanguage !== false ? "开启" : "关闭" },
-      { scope: "config", label: "合并换行", value: options.joinLines ? "开启" : "关闭" },
-    ]} configurationRevision={configurationRevision} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || loading || !project} onSaveConfiguration={saveDraftConfiguration} configurationScope={project && !loading ? gamePath + ':' + sourcePath : null} configuration={configuration} appliedConfiguration={appliedConfiguration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={busy || !entries.length || skipped || stats.coverageCompleted === selected.length} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: currentPhase, state: progressState, label: progressLabel, elapsed: elapsedLabel,
-      progress: { current: !loading && state !== "clearing" && progressTotal ? progressCompleted : undefined,
-        total: !loading && state !== "clearing" ? progressTotal || undefined : undefined,
-        percent: loading || state === "clearing" || !progressTotal && progressState === "running" ? undefined : percent,
-        details: progressState === "running" ? progressDetails : undefined },
-      details: progressState !== "running" ? progressDetails : undefined }} configured={configured} onConfigure={setConfigured}
-    onRun={!busy && (!screenComplete || !bodyComplete || modelReviewRemaining > 0) && screenableCount ? () => void handle.current?.automatic(new AbortController().signal) : undefined}
-    steps={[
-      { id: "screen", title: "筛选文本", configurationNotice: configurationChanges.screen !== undefined ? "筛选配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true, models: [{role:"textScreen",id:options.screeningModel}], summary: options.screeningModel !== undefined ? "大模型判断是否需要翻译" : "按语言规则筛选",
-        state: screenComplete ? "done" : "current",
-        run: screenableCount ? () => void screen() : undefined,
-        stop: state === "screening" ? () => controller.current?.abort() : undefined,
-        runLabel: state === "screen-stopped" ? "继续" : screenComplete ? "重新筛选" : "开始", runDisabled: busy && state !== "screening",
-        clear: !busy && (screenStarted || screenComplete) ? () => void clearScreen() : undefined },
-      { id: "translate", title: "翻译正文", configurationNotice: configurationChanges.translate !== undefined ? "翻译配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true,
-        models: options.kind === "engine" ? [] : [
-        {role:"names",id:options.nameModel || options.model}, {role:"text",id:options.model}, {role:"dialogue",id:options.dialogueModel || options.model},
-      ], summary: options.kind === "engine" ? "翻译引擎" : options.model.split("/").pop(),
-        state: bodyComplete ? "done" : screenComplete ? "current" : "waiting",
-        run: screenComplete ? bodyComplete ? () => void retranslate() : () => void runAndReview() : undefined,
-        stop: running && textPhase === "translate" ? () => controller.current?.abort() : undefined,
-        runLabel: bodyComplete ? "重新翻译" : textPhase === "translate" && (state === "stopped" || state === "error") ? "继续" : configurationChanges.translate !== undefined ? "重新运行" : "开始",
-        runDisabled: busy || !selected.length || options.kind !== "engine" && !models.includes(options.model),
-        clear: !busy && textCleanupAvailable ? () => void resetTranslation(true) : undefined },
-      ...(options.kind !== "engine" ? [{ id: "review", title: "语义复核", groupedParameters: true,
-        configurationNotice: configurationChanges.review !== undefined ? "复核配置已修改，下次复核使用新配置。" : undefined,
-        models: [{ role: "textReview", id: reviewer }], summary: bodyReady ? reviewer.split("/").pop() : "正文全部通过校验后可复核",
-        state: !reviewEnabled ? "done" as const : !bodyReady ? "waiting" as const : pendingQuality ? "current" as const : "done" as const,
-        stateLabel: reviewStateLabel,
-        run: reviewEnabled && bodyReady && modelReviewRemaining ? startReview : undefined,
-        stop: running && textPhase === "review" ? () => controller.current?.abort() : undefined,
-        runLabel: textPhase === "review" && (state === "stopped" || state === "error") ? "继续复核"
-          : reviewStatus.retry && !reviewStatus.unreviewed ? "重试复核" : reviewHasStarted || reviewStatus.manual || reviewStatus.retry ? "继续复核" : "开始复核",
-        runDisabled: busy || !reviewer,
-      }] : []),
-    ]}><div className="unity-translation-settings game-flow-parameter-layout">
+  const renderConfiguration = (configured: string) => {
+    const configLocked = loading || saving || running && (configured === currentPhase || currentPhase === "review" && configured === "translate");
+    return <div className="unity-translation-settings game-flow-parameter-layout">
     {configured === "screen" && <GameTextParameters step="screen"
       method={<GameProcessingMethod segmented label="筛选方式" localLabel="本地筛选" value={draftOptions.screeningModel === undefined ? "local" : "llm"}
           disabled={configLocked} onChange={method => setDraft({ ...draftOptions, screeningModel: method === "llm" ? "" : undefined })} />}
@@ -1151,7 +1116,50 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       </GameFlowParameterGroup>
       <div className="game-flow-chip-row"><label data-tooltip="复核主语、数字、否定、术语等风险条目。不确定时保留原译文；未指定模型时使用术语或常规模型。"><input type="checkbox" role="switch" checked={draftOptions.semanticReview !== false} disabled={configLocked} onChange={e => setDraft({ ...draftOptions, semanticReview: e.target.checked })} />风险语义复核</label></div>
     </div>}
-    </div></GameFlowSequence></GamePromptContext.Provider>{batchResults && <div className="unity-step-batch">{batchResults}</div>}</div>
+    </div>;
+  };
+  return <>{active && visible && loading && openedGame.current !== gamePath && <UnityProjectLoading project={gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "游戏工程"} path={gamePath} detail="正在读取文本、译文和处理进度…"/>}{confirmation.dialog}{closingPhase&&<ClosingProgress phase={closingPhase}/>}{drop.overlay}{controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[
+      { scope: "config", label: "原文语言", value: UNITY_LANGUAGES.find(language => language.value === options.source)?.label ?? "自动检测" },
+      { scope: "config", label: "目标语言", value: UNITY_LANGUAGES.find(language => language.value === options.target)?.label ?? options.target },
+      { scope: "config", label: "仅翻译原语言", value: options.onlySourceLanguage !== false ? "开启" : "关闭" },
+      { scope: "config", label: "跳过目标语言", value: options.skipTargetLanguage !== false ? "开启" : "关闭" },
+      { scope: "config", label: "合并换行", value: options.joinLines ? "开启" : "关闭" },
+    ]} configurationRevision={configurationRevision} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || loading || !project} onSaveConfiguration={saveDraftConfiguration} configurationScope={project && !loading ? gamePath + ':' + sourcePath : null} configuration={configuration} appliedConfiguration={appliedConfiguration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={busy || !entries.length || skipped || stats.coverageCompleted === selected.length} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: currentPhase, state: progressState, label: progressLabel, elapsed: elapsedLabel,
+      progress: { current: !loading && state !== "clearing" && progressTotal ? progressCompleted : undefined,
+        total: !loading && state !== "clearing" ? progressTotal || undefined : undefined,
+        percent: loading || state === "clearing" || !progressTotal && progressState === "running" ? undefined : percent,
+        details: progressState === "running" ? progressDetails : undefined },
+      details: progressState !== "running" ? progressDetails : undefined }} renderConfiguration={renderConfiguration}
+    onRun={!busy && (!screenComplete || !bodyComplete || modelReviewRemaining > 0) && screenableCount ? () => void handle.current?.automatic(new AbortController().signal) : undefined}
+    steps={[
+      { id: "screen", title: "筛选文本", configurationNotice: configurationChanges.screen !== undefined ? "筛选配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true, models: [{role:"textScreen",id:options.screeningModel}], summary: options.screeningModel !== undefined ? "大模型判断是否需要翻译" : "按语言规则筛选",
+        state: screenComplete ? "done" : "current",
+        run: screenableCount ? () => void screen() : undefined,
+        stop: state === "screening" ? () => controller.current?.abort() : undefined,
+        runLabel: state === "screen-stopped" ? "继续" : screenComplete ? "重新筛选" : "开始", runDisabled: busy && state !== "screening",
+        clear: !busy && (screenStarted || screenComplete) ? () => void clearScreen() : undefined },
+      { id: "translate", title: "翻译正文", configurationNotice: configurationChanges.translate !== undefined ? "翻译配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true,
+        models: options.kind === "engine" ? [] : [
+        {role:"names",id:options.nameModel || options.model}, {role:"text",id:options.model}, {role:"dialogue",id:options.dialogueModel || options.model},
+      ], summary: options.kind === "engine" ? "翻译引擎" : options.model.split("/").pop(),
+        state: bodyComplete ? "done" : screenComplete ? "current" : "waiting",
+        run: screenComplete ? bodyComplete ? () => void retranslate() : () => void runAndReview() : undefined,
+        stop: running && textPhase === "translate" ? () => controller.current?.abort() : undefined,
+        runLabel: bodyComplete ? "重新翻译" : textPhase === "translate" && (state === "stopped" || state === "error") ? "继续" : configurationChanges.translate !== undefined ? "重新运行" : "开始",
+        runDisabled: busy || !selected.length || options.kind !== "engine" && !models.includes(options.model),
+        clear: !busy && textCleanupAvailable ? () => void resetTranslation(true) : undefined },
+      ...(options.kind !== "engine" ? [{ id: "review", title: "语义复核", groupedParameters: true,
+        configurationNotice: configurationChanges.review !== undefined ? "复核配置已修改，下次复核使用新配置。" : undefined,
+        models: [{ role: "textReview", id: reviewer }], summary: bodyReady ? reviewer.split("/").pop() : "正文全部通过校验后可复核",
+        state: !reviewEnabled ? "done" as const : !bodyReady ? "waiting" as const : pendingQuality ? "current" as const : "done" as const,
+        stateLabel: reviewStateLabel,
+        run: reviewEnabled && bodyReady && modelReviewRemaining ? startReview : undefined,
+        stop: running && textPhase === "review" ? () => controller.current?.abort() : undefined,
+        runLabel: textPhase === "review" && (state === "stopped" || state === "error") ? "继续复核"
+          : reviewStatus.retry && !reviewStatus.unreviewed ? "重试复核" : reviewHasStarted || reviewStatus.manual || reviewStatus.retry ? "继续复核" : "开始复核",
+        runDisabled: busy || !reviewer,
+      }] : []),
+    ]} /></GamePromptContext.Provider>{batchResults && <div className="unity-step-batch">{batchResults}</div>}</div>
     </div>, controls)}
     {results && createPortal(<section hidden={!visible} ref={root} data-game-drop-zone="text" {...drop.handlers} className="unity-offline-workbench game-text-workbench"><div className="unity-offline-toolbar"><div className="unity-result-filters"><strong>文本与译文</strong><button className="unity-btn" disabled={busy || !project} onClick={() => setGlossaryOpen(true)}>本游戏词表{project?.glossary?.length ? ` · ${project.glossary.filter(term => term.target === options.target).length}` : ""}</button>{!!reviewStatus.manual || filter === "review-confirm" ? <button type="button" className="unity-btn" aria-pressed={filter === "review-confirm"} disabled={busy} onClick={toggleManualReview}>{filter === "review-confirm" ? "显示全部文本" : `查看待人工确认 · ${reviewStatus.manual}`}</button> : null}<GameTextFileMenu kind="download" active={active&&visible} disabled={busy||!entries.length} options={[
       {value:"all",label:"下载全部",title:`下载工程全部 ${entries.length} 条，包含未勾选条目`},

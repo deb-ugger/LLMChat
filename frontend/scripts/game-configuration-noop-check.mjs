@@ -97,7 +97,7 @@ assert.notEqual(keys({ ...savedOptions, reviewModel: "other-review" }).review, o
 
 const commits = [];
 const editor = {
-  ...textHelpers, configurationSignature: api.configurationSignature, configured: "translate", options: savedOptions,
+  ...textHelpers, configurationSignature: api.configurationSignature, options: savedOptions,
   draftOptions: { ...savedOptions }, engines: engineOptions, draftEngines: engineOptions, settings: { model: "default" },
   promptState: { scope: "explicit-save", selection: savedPrompts, select(role, value) {
     if ((this.selection[role] || "builtin:" + role) === value) return;
@@ -113,14 +113,14 @@ const editor = {
 };
 const commitDraft = await callback("GameTextWorkspace.tsx", null, editor, "saveDraftConfiguration");
 const cancelDraft = await callback("GameTextWorkspace.tsx", null, editor, "restoreConfiguration");
-await commitDraft();
+await commitDraft(["translate"]);
 assert.deepEqual(commits, [], "equal configurations never save");
 editor.draftOptions = { ...savedOptions, target: "en", screeningModel: "screen-draft" };
 editor.draftSelection = { text: "draft-prompt", textScreen: "screen-prompt-draft" };
 editor.configuration = keys(editor.draftOptions, editor.draftSelection);
 assert.equal(editor.options.target, "zh-CN");
 assert.deepEqual(commits, [], "working changes do not commit or reset screening");
-await commitDraft();
+await commitDraft(["translate"]);
 assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined, reviewModel: undefined, semanticReview: undefined }, true],
   ["prompt", "text", "draft-prompt"], ["reset"]]);
 assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
@@ -137,7 +137,7 @@ editor.appliedConfiguration = keys(editor.options);
 editor.draftOptions = { ...editor.options, lineMode: "ratio" };
 editor.configuration = keys(editor.draftOptions);
 editor.saveConfiguration = async () => { throw Error("disk-error"); };
-await assert.rejects(commitDraft(), /disk-error/);
+await assert.rejects(commitDraft(["translate"]), /disk-error/);
 assert.equal(editor.options.lineMode, undefined);
 assert.equal(editor.draftOptions.lineMode, "ratio");
 assert.equal(commits.length, 3, "failed save retains the draft without applying changes");
@@ -148,6 +148,27 @@ let ran = false;
 assert.equal(await withConfiguration(() => { ran = true; }, "translate"), true);
 assert.equal(ran, true);
 assert.equal(commits.length, 3, "starting uses applied settings without committing drafts");
+
+const cardSaves = [];
+editor.saveConfiguration = async (options, reset) => { cardSaves.push([options, reset]); };
+editor.draftOptions = { ...editor.options, model: "unsaved-text", reviewModel: "new-review", screeningModel: "new-screen" };
+editor.draftSelection = { text: "unsaved-text-prompt", textReview: "new-review-prompt", textScreen: "new-screen-prompt" };
+editor.appliedConfiguration = keys(editor.options, editor.promptState.selection);
+editor.configuration = keys(editor.draftOptions, editor.draftSelection);
+await commitDraft(["review"]);
+assert.equal(editor.options.reviewModel, "new-review");
+assert.equal(editor.options.model, savedOptions.model);
+assert.equal(editor.options.screeningModel, undefined);
+assert.equal(editor.draftOptions.model, "unsaved-text");
+assert.equal(editor.draftSelection.text, "unsaved-text-prompt");
+assert.equal(editor.draftSelection.textScreen, "new-screen-prompt");
+assert.equal(cardSaves[0][1], false, "review-only save does not reset screening");
+editor.appliedConfiguration = keys(editor.options, editor.promptState.selection);
+await commitDraft(["screen", "translate"]);
+assert.equal(cardSaves.length, 2, "a multi-step commit persists the combined draft once");
+assert.equal(editor.options.screeningModel, "new-screen");
+assert.equal(editor.options.model, "unsaved-text");
+assert.equal(editor.options.reviewModel, "new-review");
 
 const picture = { options: { mode: "manga", concurrency: 1, confidence: 50, translation: { source: "ja", target: "zh-CN" }, mosaic: api.defaultMosaicSettings }, roles: { image: {model:"",concurrency:1,prompt:"builtin:image"} } };
 const imageEnvironment = { testConfigurationDisabled: false, busy: "", clearing: false, operationActive: { current: false }, configurationSignature: api.configurationSignature,
