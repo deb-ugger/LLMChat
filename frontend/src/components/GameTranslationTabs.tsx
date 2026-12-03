@@ -79,8 +79,9 @@ export function gameAvailableModels(settings: Settings) {
   });
 }
 
-export function GameModelSelect({ label, value, models, disabled, onChange, optional = false, promptKey = "text", compactLabel }: {
+export function GameModelSelect({ label, value, models, disabled, onChange, optional = false, autoSelect = true, promptKey = "text", compactLabel }: {
   label: string; value: string; models: string[]; disabled: boolean; onChange: (model: string) => void; optional?: boolean; promptKey?: GamePromptScene; compactLabel?: string;
+  autoSelect?: boolean;
 }) {
   const unset = useId();
   const concurrencyId = unset + "-concurrency";
@@ -90,7 +91,7 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
   const grouped = useContext(GameFlowGroupedParameters);
   const concurrency = drafts?.value(promptKey, value) ?? modelConcurrency(context?.scope || "game", promptKey, value);
   const promptId = context?.selection[promptKey] || "builtin:" + promptKey;
-  useEffect(()=>{if(value||optional||disabled)return;const preset=recommendedGameModels(),candidate=promptKey==="recognize"||promptKey==="screen"?preset?.vision||models.find(model=>/^qwen3-vl:4b-instruct$/i.test(model)):promptKey==="review"?preset?.review:promptKey==="names"?preset?.names:promptKey==="dialogue"?preset?.dialogue:preset?.text;if(candidate&&models.includes(candidate))onChange(candidate);},[value,optional,disabled,models,promptKey,onChange]);
+  useEffect(()=>{if(!autoSelect||value||optional||disabled)return;const preset=recommendedGameModels(),candidate=promptKey==="recognize"||promptKey==="screen"?preset?.vision||models.find(model=>/^qwen3-vl:4b-instruct$/i.test(model)):promptKey==="review"?preset?.review:promptKey==="names"?preset?.names:promptKey==="dialogue"?preset?.dialogue:preset?.text;if(candidate&&models.includes(candidate))onChange(candidate);},[autoSelect,value,optional,disabled,models,promptKey,onChange]);
   const scope = context?.scope || "game";
   return <div className="game-model-prompt-row">
     <div className="game-model-column">

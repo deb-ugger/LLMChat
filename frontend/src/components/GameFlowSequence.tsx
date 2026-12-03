@@ -388,7 +388,7 @@ export function StepRunningMetrics({ measured = emptyPerformance, models = [], p
 
 export type GameStepConfigurationCommit = (step: string) => Promise<boolean>;
 
-export function GameFlowSequence({ configurationCommit, steps, configured, onConfigure, onRun, actions, activity, children, onSaveConfiguration, configurationScope, configuration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope }: {
+export function GameFlowSequence({ configurationCommit, steps, configured, onConfigure, onRun, actions, activity, children, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope }: {
   configurationCommit?: RefObject<GameStepConfigurationCommit | null>;
   steps: GameFlowStep[];
   configured: string | null;
@@ -403,6 +403,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   onSaveConfiguration?:()=>void|Promise<void>;
   configurationScope: string | null;
   configuration: Readonly<Partial<Record<string, string>>>;
+  appliedConfiguration?: Readonly<Partial<Record<string, string>>>;
   restoreConfiguration: (step: string) => void;
   actions?: ReactNode;
   activity?: Activity;
@@ -500,13 +501,14 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
     setFilterDrafts({});
     setConfigurationError("");
   }
-  const optionsChanged = (step: string) => configuration[step] !== saved.values[step];
+  const optionsChanged = (step: string) => configuration[step] !== (appliedConfiguration ?? saved.values)[step];
   const changed = (step: string) => !!configurationScope && saved.scope === configurationScope &&
     (optionsChanged(step) || !!concurrencyDrafts[step]?.length || !!Object.keys(filterDrafts[step] || {}).length);
   const formalStep = activity?.state === "running" ? activity.step : undefined;
   const configurationLocked = testing || formalStep !== undefined;
   const withConfiguration = async (action?: () => void, stepId?: string, announce = false) => {
     if (pendingSave.current && !await pendingSave.current) return false;
+    if (appliedConfiguration && !announce) { action?.(); return true; }
     const selectedSteps = stepId ? announce ? configurationSteps(stepId) : [stepId] : steps.map(step => step.id);
     const draftSteps = selectedSteps.filter(changed);
     if (!onSaveConfiguration || !draftSteps.length) { action?.(); return true; }
@@ -567,7 +569,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   const cancelConfiguration = (step: string) => {
     const selectedSteps = configurationSteps(step);
     for (const id of selectedSteps) {
-      if (optionsChanged(id)) saved.restore[id]?.(id);
+      if (optionsChanged(id)) (appliedConfiguration ? restoreConfiguration : saved.restore[id])?.(id);
     }
     setFilterDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !selectedSteps.includes(id))));
     setConcurrencyDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !selectedSteps.includes(id))));
@@ -606,7 +608,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
           : showingBenchmark ? benchmark : pausedStep === step.id ? pausedBenchmark : undefined;
         const testMetrics = !!displayedTest;
         const measured = testMetrics ? displayedTest?.performance ?? emptyPerformance : formalMeasurement;
-        const chosen = testMetrics ? undefined : saved.scope === configurationScope ? saved.models[step.id] : step.models;
+        const chosen = testMetrics ? undefined : !appliedConfiguration && saved.scope === configurationScope ? saved.models[step.id] : step.models;
         const configuredModels = (chosen || []).flatMap(({ role, id }) => id
           ? [{ model: id, concurrency: modelConcurrency(promptScope, role, id) }] : []);
         const modelRows = Object.values(measured.models);

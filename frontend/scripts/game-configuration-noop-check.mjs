@@ -43,7 +43,9 @@ const textEnvironment = {
   settings: { model: "default" }, engines: api.normalizeUnityEngines([]), promptState: { scope: "fixture", selection: {}, select(scene, id) { this.selection[scene] = id; } },
   handle: { current: {} }, screenComplete: true, textReady: true, configurationChangesRef: { current: {} },
   saveConfiguration: async () => writes.push("save"), setOptions: options => { textEnvironment.latestOptions.current = options; },
-  setEngines: value => { textEnvironment.engines = value; }, setConfigurationChanges: value => { textEnvironment.configurationChangesRef.current = value; writes.push("notice"); },
+  setEngines: value => { textEnvironment.engines = value; }, saveGameWorkflowEngines() {},
+  setDraft() {}, setEngineDraft() {}, setPromptDraft() {},
+  setConfigurationChanges: value => { textEnvironment.configurationChangesRef.current = value; writes.push("notice"); },
   applyGameTestRoles: (...args) => { writes.push("roles"); api.applyGameTestRoles(...args); },
   setScreened: () => writes.push("reset-screen"), setScreenStarted() {}, setState() {}, setProgress() {}, setConfigurationRevision: () => writes.push("revision"),
 };
@@ -61,6 +63,76 @@ assert.ok(writes.includes("save")); assert.ok(!writes.includes("reset-screen"), 
 writes.length = 0;
 const screen = structuredClone(translatedModel); screen.roles.textScreen.prompt = "custom-screen";
 await applyText(screen); assert.ok(writes.includes("reset-screen"), "a real screening change still takes effect");
+
+const workspace = await readFile(src + "components/GameTextWorkspace.tsx", "utf8");
+const helpers = workspace.slice(workspace.indexOf("const textPromptRoles"), workspace.indexOf("function createTextRunErrors"));
+const compiled = await transform(helpers, { loader: "ts", target: "es2022" });
+const textHelpers = new Function("configurationSignature", compiled.code +
+  "\nreturn { textPromptRoles, textLanguageOptions, textConfigurationKeys }")(api.configurationSignature);
+const savedOptions = { kind: "llm", model: "fixture", source: "ja", target: "zh-CN", joinLines: true };
+const savedPrompts = {};
+const engineOptions = api.normalizeUnityEngines([]);
+const keys = (options, prompts = savedPrompts) => textHelpers.textConfigurationKeys(options, engineOptions, prompts, "default");
+const originalKeys = keys(savedOptions);
+assert.deepEqual(keys({ ...savedOptions, lineMode: "local", onlySourceLanguage: true }, { text: "builtin:text" }), originalKeys);
+assert.notEqual(keys({ ...savedOptions, lineMode: "ratio" }).translate, originalKeys.translate);
+const modelLine = { ...savedOptions, lineMode: "model" };
+assert.equal(keys({ ...modelLine, lineModel: "default" }).translate, keys(modelLine).translate);
+assert.notEqual(keys(modelLine, { line: "custom-lines" }).translate, keys(modelLine).translate);
+
+const commits = [];
+const editor = {
+  ...textHelpers, configurationSignature: api.configurationSignature, configured: "translate", options: savedOptions,
+  draftOptions: { ...savedOptions }, engines: engineOptions, draftEngines: engineOptions, settings: { model: "default" },
+  promptState: { scope: "explicit-save", selection: savedPrompts, select(role, value) {
+    if ((this.selection[role] || "builtin:" + role) === value) return;
+    this.selection[role] = value;
+    commits.push(["prompt", role, value]);
+  } },
+  draftSelection: {}, configuration: originalKeys, appliedConfiguration: originalKeys,
+  saveConfiguration: async (options, reset) => { commits.push(["save", options, reset]); },
+  setOptions: options => { editor.options = options; }, setDraft: options => { editor.draftOptions = options; },
+  setSaving() {}, setEngines() {}, setEngineDraft() {}, setPromptDraft: update => { editor.draftSelection = update(editor.draftSelection); },
+  saveGameWorkflowEngines: () => commits.push(["engines"]), setScreened: () => commits.push(["reset"]),
+  setScreenStarted() {}, setState() {}, setProgress() {},
+};
+const commitDraft = await callback("GameTextWorkspace.tsx", null, editor, "saveDraftConfiguration");
+const cancelDraft = await callback("GameTextWorkspace.tsx", null, editor, "restoreConfiguration");
+await commitDraft();
+assert.deepEqual(commits, [], "equal configurations never save");
+editor.draftOptions = { ...savedOptions, target: "en", screeningModel: "screen-draft" };
+editor.draftSelection = { text: "draft-prompt", textScreen: "screen-prompt-draft" };
+editor.configuration = keys(editor.draftOptions, editor.draftSelection);
+assert.equal(editor.options.target, "zh-CN");
+assert.deepEqual(commits, [], "working changes do not commit or reset screening");
+await commitDraft();
+assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined }, true],
+  ["prompt", "text", "draft-prompt"], ["reset"]]);
+assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
+assert.equal(editor.draftOptions.screeningModel, "screen-draft", "saving translation keeps the screening model draft");
+editor.draftOptions = { ...editor.options, target: "ko", lineMode: "ratio", screeningModel: "screen-draft" };
+editor.draftSelection = { textScreen: "screen-prompt-draft", line: "line-prompt-draft" };
+cancelDraft("translate");
+assert.equal(editor.draftOptions.target, "en");
+assert.equal(editor.draftOptions.lineMode, undefined);
+assert.equal(editor.draftOptions.screeningModel, "screen-draft");
+assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
+assert.equal(commits.length, 3, "cancellation has no persistence or screening side effect");
+editor.appliedConfiguration = keys(editor.options);
+editor.draftOptions = { ...editor.options, lineMode: "ratio" };
+editor.configuration = keys(editor.draftOptions);
+editor.saveConfiguration = async () => { throw Error("disk-error"); };
+await assert.rejects(commitDraft(), /disk-error/);
+assert.equal(editor.options.lineMode, undefined);
+assert.equal(editor.draftOptions.lineMode, "ratio");
+assert.equal(commits.length, 3, "failed save retains the draft without applying changes");
+
+const flowEnvironment = { pendingSave: { current: null }, appliedConfiguration: originalKeys, onSaveConfiguration: () => commits.push(["flow-save"]) };
+const withConfiguration = await callback("GameFlowSequence.tsx", null, flowEnvironment, "withConfiguration");
+let ran = false;
+assert.equal(await withConfiguration(() => { ran = true; }, "translate"), true);
+assert.equal(ran, true);
+assert.equal(commits.length, 3, "starting uses applied settings without committing drafts");
 
 const picture = { options: { mode: "manga", concurrency: 1, confidence: 50, translation: { source: "ja", target: "zh-CN" }, mosaic: api.defaultMosaicSettings }, roles: { image: {model:"",concurrency:1,prompt:"builtin:image"} } };
 const imageEnvironment = { testConfigurationDisabled: false, busy: "", clearing: false, operationActive: { current: false }, configurationSignature: api.configurationSignature,
@@ -122,4 +194,4 @@ assert.equal(unread(), 0);
 api.writeOutput(["test"], "summary\nimage A: timeout\nimage B: invalid response", "error");
 api.writeOutput(["test"], "warning", "warning"); assert.equal(unread(), 2, "a multiline error summary counts as one unread event");
 const stopViewing = api.viewAppOutput(); assert.equal(unread(), 0); stopViewing();
-console.log("PASS repeated text/image/Unity/mosaic configuration application, property order, real changes and warning/error-only unread counts");
+console.log("PASS explicit text configuration save/cancel, repeated configuration application, and warning/error-only unread counts");
