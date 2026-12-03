@@ -836,25 +836,43 @@ export function SettingsView({
     } catch (error) { notify(error instanceof Error ? error.message : String(error), false); }
   };
   const [ollamaBusy, setOllamaBusy] = useState(false);
+  const ollamaRefreshInFlight = useRef(false);
+  const lastOllamaCatalog = useRef("");
   const refreshOllama = async () => {
+    if (ollamaRefreshInFlight.current) return;
+    ollamaRefreshInFlight.current = true;
     setOllamaBusy(true);
     try {
       const directory = await validateOllamaDirectory(ollamaDirectory);
       if (directory === null) return;
-      const models = [...new Set(await api.listOllamaModels(directory, validatedOllamaUrl()))].sort();
+      const endpoint = validatedOllamaUrl();
+      const models = [...new Set(await api.listOllamaModels(directory, endpoint))].sort();
       setOllamaModels(models);
-      const next = loadLocalModelProfiles();
+      const current = loadLocalModelProfiles();
+      const next = { ...current };
       for (const model of models) {
         if (!isLlamaCppProfile(model, next[model]) && !vendorOfModel(model, activePresets) && (!next[model]?.apiUrl || isOllamaModel(model)))
-          next[model] = { apiUrl: ollamaUrl.trim(), apiKey: "" };
+          next[model] = { apiUrl: endpoint, apiKey: "" };
       }
-      saveLocalModelProfiles(next); setProfiles(next);
-      localStorage.setItem("llmchat-ollama-url", ollamaUrl.trim());
-      setSavedOllamaUrl(ollamaUrl.trim());
-      notify(models.length ? "已更新 Ollama 模型列表，共 " + models.length + " 个" : "未找到已安装的 Ollama 模型");
+      const changedProfiles = JSON.stringify(next) !== JSON.stringify(current);
+      if (changedProfiles) saveLocalModelProfiles(next);
+      setProfiles(next);
+      localStorage.setItem("llmchat-ollama-url", endpoint);
+      setSavedOllamaUrl(endpoint);
+      const catalog = JSON.stringify([directory, endpoint, models]);
+      if (changedProfiles || lastOllamaCatalog.current !== catalog) {
+        notify(models.length ? "已更新 Ollama 模型列表，共 " + models.length + " 个" : "未找到已安装的 Ollama 模型");
+      } else {
+        showAppNotice("Ollama 模型列表无变化");
+      }
+      lastOllamaCatalog.current = catalog;
     } catch (error) {
+      lastOllamaCatalog.current = "";
       notify(error instanceof Error ? error.message : String(error), false);
-    } finally { setOllamaBusy(false); }
+    } finally {
+      ollamaRefreshInFlight.current = false;
+      setOllamaBusy(false);
+    }
   };
   const testOllamaModels = async () => {
     const key = "ollama-all";

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { api } from "./api";
 import { parseLogLine } from "./components/UnityViewHelpers";
 
@@ -97,18 +98,22 @@ export function formatOutputMessage({ level, text }: OutputRow) {
 }
 
 const imageTranslationPath = /^\[游戏翻译\](?:\[[^\]\r\n]+\])+\[图片翻译\]:/;
-const imageFitNotice = /^(?:区域\s+\d+\s*[：:]\s*)?译文无法以可读字号放入区域（\d+\s*×\s*\d+\s*像素），请扩大选区或使用较短的译文$/;
+const imageRegionNotice = /^(?:区域\s+\d+\s*[：:]\s*)?(?:译文无法以可读字号放入区域(?:（\d+\s*×\s*\d+\s*像素），请扩大选区或使用较短的译文|，请调整文字区域或译文断行)$|待语义复核[：:]\s*请运行复核与重译$|译文语义待确认(?:[：:]|$)|选区没有足够的可见笔画(?:[，。]|$))/;
+const imageRoutineNotice = /^(?:未检测到本地重绘环境，使用原位嵌字|OCR：GPU · WebGPU（文字识别批量 \d+）|开始读取图片工程|图片工程已准备完成|读取图片工程完成)$|^日文增强：CPU · KV 缓存，GPU 不可用[：:]/;
 
-function withoutImageFitNotices(text: string) {
-  if (!text.includes("请扩大选区或使用较短的译文")) return text;
+function visibleOutput(text: string) {
+  if (!text.startsWith("[游戏翻译]") || !text.includes("[图片翻译]:")) return text;
   const original = text.split(/\r?\n/);
   const lines = original.map(line => {
     const path = imageTranslationPath.exec(line)?.[0];
     if (!path) return line;
     const message = line.slice(path.length);
-    const asset = /^(?!\s*区域\s+\d+)[^；]+?(?:[：:]| · )\s*(?=区域\s+\d+\s*[：:]|译文无法以可读字号)/.exec(message)?.[0] || "";
+    const assetSeparator = message.indexOf(" · ");
+    if (imageRoutineNotice.test(message.trim()) ||
+        (assetSeparator >= 0 && imageRoutineNotice.test(message.slice(assetSeparator + 3).trim()))) return "";
+    const asset = /^(?!\s*区域\s+\d+)[^；]+?(?:[：:]| · )\s*(?=区域\s+\d+\s*[：:]|译文无法以可读字号|待语义复核|译文语义待确认|选区没有足够的可见笔画)/.exec(message)?.[0] || "";
     const reasons = message.slice(asset.length).split(/；(?=\s*区域\s+\d+\s*[：:])/);
-    const visible = reasons.filter(reason => !imageFitNotice.test(reason.trim()));
+    const visible = reasons.filter(reason => !imageRegionNotice.test(reason.trim()));
     return visible.length ? path + asset + visible.join("；") : "";
   });
   return lines.filter((line, index) => {
@@ -133,7 +138,7 @@ function readRecords(text: string) {
     try {
       const row: OutputRow = JSON.parse(line);
       if (row && typeof row.text === "string" && typeof row.id === "string") {
-        const visible = withoutImageFitNotices(row.text);
+        const visible = visibleOutput(row.text);
         if (visible) records.push({ ...row, text: visible });
       } else incomplete = true;
     } catch { incomplete = true; }
@@ -156,30 +161,37 @@ function append(row: OutputRow) {
   }
   rows = rows.concat(row);
   if (!viewing && rows.length > limit) rows = rows.slice(-limit);
-  pending.push(row);
-  if ((!ready || warning) && pending.length > limit) pending = pending.slice(-limit);
+  if (isTauri()) {
+    pending.push(row);
+    if ((!ready || warning) && pending.length > limit) pending = pending.slice(-limit);
+  }
   publish();
   void flush();
 }
 
 export function writeOutput(path: readonly string[], message: string, level: OutputLevel = "info", important = isIssueLevel(level) || level === "warning", _task?: string) {
   const prefix = path.map(label => `[${label}]`).join("") + ":";
-  const text = withoutImageFitNotices(message.split(/\r?\n/).filter(line => line.trim()).map(line => prefix + line).join("\n"));
+  const text = visibleOutput(message.split(/\r?\n/).filter(line => line.trim()).map(line => prefix + line).join("\n"));
   if (!text) return;
   append({ id: crypto.randomUUID(), time: new Date().toISOString(), level, text, important });
 }
 
 export async function exportAppOutput() {
-  await initializeAppOutput();
-  await flush();
-  const result = await api.readOutputLog(limit, false, true);
-  const { records, incomplete } = readRecords(result.text || "");
-  if (incomplete) { historyWarning = "部分输出历史不完整，已导出可读取的记录。"; publish(); }
+  let records = rows;
+  if (isTauri()) {
+    await initializeAppOutput();
+    await flush();
+    const result = await api.readOutputLog(limit, false, true);
+    const history = readRecords(result.text || "");
+    records = history.records;
+    if (history.incomplete) { historyWarning = "部分输出历史不完整，已导出可读取的记录。"; publish(); }
+  }
   return records.map(row => `${formatOutputTime(row.time)} ${formatOutputMessage(row)}`)
     .join("\n").replace(/\r\n|\r|\n/g, "\r\n");
 }
 
 export async function loadAppOutputHistory() {
+  if (!isTauri()) return;
   const [full, legacy] = await Promise.all([
     api.readOutputLog(2000, false, true),
     api.readOutputLog(2000, true).catch(error => {
@@ -196,6 +208,7 @@ export async function loadAppOutputHistory() {
 }
 
 export function initializeAppOutput() {
+  if (!isTauri()) return Promise.resolve();
   initialization ??= (async () => {
     try {
       const response = await api.readOutputLog(limit);

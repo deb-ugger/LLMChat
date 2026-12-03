@@ -662,7 +662,7 @@ export function StatsView({ active = true }: { active?: boolean }) {
   /** Minute-level database aggregates used only by the chart. */
   const [events, setEvents] = useState<UsageEvent[]>([]);
   const [detailEvents, setDetailEvents] = useState<UsageEvent[]>([]);
-  const [detailPage, setDetailPage] = useState(1);
+  const [requestedPage, setRequestedPage] = useState<{ reportKey: string; page: number }>();
   const [detailTotal, setDetailTotal] = useState(0);
   const [detailPages, setDetailPages] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -670,6 +670,8 @@ export function StatsView({ active = true }: { active?: boolean }) {
   const [pricingReady, setPricingReady] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const loadedReportKeyRef = useRef<string | null>(null);
+  const reportedSummaries = useRef(new Map<string, string>());
+  const lastReportFailure = useRef("");
   const [error, setError] = useState<string | null>(null);
   const [dateRangeOpen, setDateRangeOpen] = useState(false);
 
@@ -736,7 +738,6 @@ export function StatsView({ active = true }: { active?: boolean }) {
 
   useEffect(() => {
     setSelectedActor(null);
-    setDetailPage(1);
   }, [bandFilter, feature, groupBy, okFilter, range.from, range.to]);
 
   const applyPreset = (preset: RangePreset) => {
@@ -762,8 +763,10 @@ export function StatsView({ active = true }: { active?: boolean }) {
   const reportKey = JSON.stringify([
     bandFilter, currency, feature, groupBy, okFilter, range.from, range.to,
   ]);
+  useEffect(() => { setRequestedPage(undefined); }, [reportKey]);
+  const detailPage = requestedPage?.reportKey === reportKey ? requestedPage.page : 1;
   const load = useCallback(async (forceFull = false) => {
-    if (!active || !pricingReady) return;
+    if (!active || !pricingReady || forceFull && requestRef.current) return;
     requestRef.current?.abort();
     const controller = new AbortController();
     requestRef.current = controller;
@@ -794,19 +797,29 @@ export function StatsView({ active = true }: { active?: boolean }) {
         detailsOnly,
       }, { signal: controller.signal });
       if (controller.signal.aborted) return;
+      const total = report.pagination?.total ?? 0;
       if (!detailsOnly) {
-        setSummary((report.summary ?? []).filter(hasConsumption));
+        const nextSummary = (report.summary ?? []).filter(hasConsumption);
+        setSummary(nextSummary);
         setEvents(report.chart ?? []);
         loadedReportKeyRef.current = reportKey;
+        const signature = JSON.stringify([total, nextSummary]);
+        if (forceFull || lastReportFailure.current || reportedSummaries.current.get(reportKey) !== signature) {
+          writeOutput(["统计", "用量报告"], `已刷新 · ${total} 条记录`, "success", false, reportKey);
+          reportedSummaries.current.set(reportKey, signature);
+        }
       }
+      lastReportFailure.current = "";
       setDetailEvents(report.events ?? []);
-      if (!detailsOnly) writeOutput(["统计", "用量报告"], `已刷新 · ${report.pagination?.total || 0} 条记录`, "success", false, reportKey);
-      setDetailTotal(report.pagination?.total ?? 0);
+      setDetailTotal(total);
       setDetailPages(report.pagination?.pages ?? 0);
     } catch (error) {
       if (controller.signal.aborted) return;
       const detail = toFriendlyError(error, "加载统计失败");
-      setError(detail); writeOutput(["统计", "用量报告"], detail, "error", true, reportKey);
+      setError(detail);
+      const failure = JSON.stringify([reportKey, detail]);
+      if (forceFull || lastReportFailure.current !== failure) writeOutput(["统计", "用量报告"], detail, "error", true, reportKey);
+      lastReportFailure.current = failure;
       if (!detailsOnly) {
         setSummary([]);
         setEvents([]);
@@ -1252,7 +1265,7 @@ export function StatsView({ active = true }: { active?: boolean }) {
               type="button"
               className="stats-btn"
               disabled={detailsLoading || detailPage <= 1}
-              onClick={() => setDetailPage((page) => Math.max(1, page - 1))}
+              onClick={() => setRequestedPage({ reportKey, page: Math.max(1, detailPage - 1) })}
             >
               上一页
             </button>
@@ -1260,9 +1273,7 @@ export function StatsView({ active = true }: { active?: boolean }) {
               type="button"
               className="stats-btn"
               disabled={detailsLoading || detailPages <= 0 || detailPage >= detailPages}
-              onClick={() =>
-                setDetailPage((page) => Math.min(detailPages, page + 1))
-              }
+              onClick={() => setRequestedPage({ reportKey, page: Math.min(detailPages, detailPage + 1) })}
             >
               下一页
             </button>

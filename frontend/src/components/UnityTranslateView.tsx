@@ -497,16 +497,26 @@ export function UnityTranslateView({
 
   const games = scanState?.games ?? [];
   const installationRoots = JSON.stringify([...new Set([...games.map(game => game.gameDir), ...recentGames.filter(game => !game.engine || game.engine === "Unity").map(game => game.gameDir)])]);
+  const lastInstallationFailure = useRef("");
   useEffect(() => {
-    if (!active) return;
+    if (!active || viewMode !== "list" || !isTauri()) return;
     const roots: string[] = JSON.parse(installationRoots);
     if (!roots.length) return;
     let cancelled = false;
     void unityRun<Array<{ root: string; installed: boolean }>>("installation-status", { roots }).then(statuses => {
-      if (!cancelled) setEmbeddedInstalled(previous => ({ ...previous, ...Object.fromEntries(statuses.map(status => [installKey(status.root), status.installed])) }));
-    }).catch(error => { if (!cancelled) reportError(`读取嵌字翻译安装状态失败：${String(error)}`); });
+      if (cancelled) return;
+      lastInstallationFailure.current = "";
+      setEmbeddedInstalled(previous => ({ ...previous, ...Object.fromEntries(statuses.map(status => [installKey(status.root), status.installed])) }));
+    }).catch(error => {
+      if (cancelled) return;
+      const failure = JSON.stringify([installationRoots, String(error)]);
+      const message = `读取嵌字翻译安装状态失败：${String(error)}`;
+      if (lastInstallationFailure.current !== failure) reportError(message);
+      else setError(message);
+      lastInstallationFailure.current = failure;
+    });
     return () => { cancelled = true; };
-  }, [active, installationRoots, viewMode]);
+  }, [active, installationRoots, reportError, viewMode]);
 
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

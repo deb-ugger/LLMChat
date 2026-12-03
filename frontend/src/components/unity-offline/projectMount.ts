@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { useEffect } from "react";
 import type { UnityInspection, UnityProject, UnityWorkspace, legacyUnityOutputDirectory, unityRun } from "../../unityOffline";
 import { sameUnityGamePath } from "../../unityTranslation";
@@ -35,22 +36,24 @@ export function useProjectMount<T extends MountCheckpoint>(root: string, ports: 
 
   useEffect(() => {
     let cancelled = false; setInspection(null); setInspectionError("");
-    if (root) void run<UnityInspection>("inspect", { root }).then(result => { if (!cancelled) setInspection(result); }).catch(error => { if (!cancelled) setInspectionError(String(error)); });
+    if (root && isTauri()) void run<UnityInspection>("inspect", { root }).then(result => { if (!cancelled) setInspection(result); }).catch(error => { if (!cancelled) setInspectionError(String(error)); });
     return () => { cancelled = true; };
   }, [root]);
 
   useEffect(() => {
     resetView();
+    if (!root || !isTauri()) { setRestoring(false); return; }
     let cancelled = false;
     const saved = readLegacyTask();
-    if (!root) { setRestoring(false); return; }
     setLoadingDetail("正在读取工作目录与任务检查点…");
     resetScreening();
     setRestoring(true);
     const loading = (detail: string) => { if (!cancelled) setLoadingDetail(detail); };
     void (async () => {
       try {
-        const workspace = await run<UnityWorkspace<T>>("workspace", { root, outputRoot: await outputDirectory(), task: saved ? JSON.parse(saved) : null },
+        const outputRoot = await outputDirectory();
+        if (cancelled) return;
+        const workspace = await run<UnityWorkspace<T>>("workspace", { root, outputRoot, task: saved ? JSON.parse(saved) : null },
           progress => loading(progress.detail));
         if (cancelled) return;
         setWorkspaceFolders(workspace);
@@ -62,7 +65,7 @@ export function useProjectMount<T extends MountCheckpoint>(root: string, ports: 
         else {
           const found = workspace.saved;
           if (cancelled) return;
-          reportRestore(found.notices); p = found.project;
+          p = found.project;
           if (p) {
             const incomplete = found.scanTotal !== null;
             if (!value) value = projectCheckpoint(p, incomplete, found.scanCompleted, found.scanTotal);

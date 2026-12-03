@@ -91,6 +91,17 @@ function PagePanel({ feature, active, children }: { feature: Page; active: boole
   </div>;
 }
 
+function logBackendReady(recovered: boolean) {
+  if (isTauri()) {
+    const key = "llmchat-backend-ready-logged";
+    try {
+      if (!recovered && sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch { /* Logging remains available without session storage. */ }
+  }
+  writeOutput(["系统", "后端连接"], "服务已就绪", "success", false, "启动");
+}
+
 export default function App() {
   useEffect(attachBenchmarkRunner, []);
   useEffect(() => registerFormalQueueHandler(createFormalWorkflowApi({
@@ -230,7 +241,7 @@ export default function App() {
           setChat({ current: conv, displayOffset: offset });
           setBackendError(null);
           setBackendReady(true);
-          writeOutput(["系统", "后端连接"], "服务已就绪", "success", false, "启动");
+          logBackendReady(!!lastFailure);
           return;
         } catch (err) {
           if (cancelled) return;
