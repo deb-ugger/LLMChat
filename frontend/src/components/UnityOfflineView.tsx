@@ -2370,9 +2370,11 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
             modelTitle={flowTranslationKind === "engine" ? "翻译引擎" : "每类模型"}
             models={<>
               {flowTranslationKind === "engine" ? translationEngineList : <>
-                <GameModelSelect compactLabel="常规文本" label="常规文本模型" promptKey="text" models={gameModels} value={llmModel} disabled={flowConfigLocked} onChange={setLlmModel} />
-                <GameModelSelect optional compactLabel="对白" label="对白模型（可选）" promptKey="dialogue" models={gameModels} value={dialogueModel} disabled={flowConfigLocked} onChange={setDialogueModel} />
                 <GameModelSelect optional compactLabel="术语" label="术语模型（可选）" promptKey="names" models={gameModels} value={nameModel} disabled={flowConfigLocked} onChange={setNameModel} />
+                <div className="game-flow-group-fields game-text-body-models" role="group" aria-label="正文翻译">
+                  <GameModelSelect compactLabel="常规文本" label="常规文本模型" promptKey="text" models={gameModels} value={llmModel} disabled={flowConfigLocked} onChange={setLlmModel} />
+                  <GameModelSelect optional compactLabel="对白" label="对白模型（可选）" promptKey="dialogue" models={gameModels} value={dialogueModel} disabled={flowConfigLocked} onChange={setDialogueModel} />
+                </div>
               </>}
               {joinLines && wrapMode !== "natural" && lineMode === "model" && <GameModelSelect label="断行辅助模型" promptKey="line" value={lineModel || settings.model}
                   models={gameModels} disabled={flowConfigLocked} onChange={value => updateLineOptions(lineMode, value === settings.model ? "" : value)} />}

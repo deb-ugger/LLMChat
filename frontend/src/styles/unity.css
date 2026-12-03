@@ -4700,10 +4700,11 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-processing-segment-options > button:disabled { cursor:not-allowed; }
 .game-processing-segment.is-unlabelled { inline-size:100%; }
 .game-processing-segment.is-unlabelled > .game-processing-segment-options { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));inline-size:100%;box-sizing:border-box; }
-.game-text-parameters [data-parameter-group="models"] > .game-flow-group-fields { display:grid;grid-template-columns:minmax(0,1fr);gap:8px; }
+.game-text-parameters [data-parameter-group="models"] > .game-flow-group-fields,
+.game-text-parameters .game-text-body-models { display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-inline-size:0; }
 .game-text-parameters .game-flow-group-fields > .game-model-prompt-row { display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 8px;align-items:center; }
 .game-text-parameters[data-text-step="translate"] .game-flow-group-fields > .game-model-prompt-row { --text-model-label-width:82px;grid-template-columns:var(--text-model-label-width) minmax(0,1fr) max-content; }
-.game-text-parameters [data-parameter-group="models"] .game-model-prompt-row + .game-model-prompt-row {
+.game-text-parameters [data-parameter-group="models"] > .game-flow-group-fields > :is(.game-model-prompt-row,.game-text-body-models) + :is(.game-model-prompt-row,.game-text-body-models) {
   border-block-start: 1px solid color-mix(in srgb, var(--border) 75%, var(--text));
   margin-block-start: 2px;
   padding-block-start: 10px;

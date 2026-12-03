@@ -1036,12 +1036,14 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       modelTitle={draftOptions.kind === "engine" ? "翻译引擎" : "每类模型"}
       models={<>
         {draftOptions.kind !== "engine" ? <>
-          <GameModelSelect compactLabel="常规文本" label="常规文本模型" promptKey="text" models={models} value={draftOptions.model} autoSelect={false} disabled={configLocked} onChange={model => setDraft({ ...draftOptions, model })} />
-          <GameModelSelect optional compactLabel="对白" label="对白模型（可选）" promptKey="dialogue" models={models} value={draftOptions.dialogueModel || ""} disabled={configLocked} onChange={dialogueModel => setDraft({ ...draftOptions, dialogueModel })} />
           <GameModelSelect optional compactLabel="术语" label="术语模型（可选）" promptKey="names" models={models} value={draftOptions.nameModel || ""} disabled={configLocked} onChange={nameModel => setDraft({ ...draftOptions, nameModel })} />
-          {draftOptions.semanticReview !== false && <GameModelSelect optional compactLabel="语义复核" label="语义复核模型（可选）" promptKey="textReview" models={models} value={draftOptions.reviewModel || ""} disabled={configLocked} onChange={reviewModel => setDraft({ ...draftOptions, reviewModel })} />}
+          <div className="game-flow-group-fields game-text-body-models" role="group" aria-label="正文翻译">
+            <GameModelSelect compactLabel="常规文本" label="常规文本模型" promptKey="text" models={models} value={draftOptions.model} autoSelect={false} disabled={configLocked} onChange={model => setDraft({ ...draftOptions, model })} />
+            <GameModelSelect optional compactLabel="对白" label="对白模型（可选）" promptKey="dialogue" models={models} value={draftOptions.dialogueModel || ""} disabled={configLocked} onChange={dialogueModel => setDraft({ ...draftOptions, dialogueModel })} />
+          </div>
         </> : <UnityEngineList choices={draftEngines} keys={parseEngineKeys(settings.translateEngineKeys)} disabled={configLocked} expanded={expanded} onExpandedChange={setExpanded} onChange={setEngineDraft} />}
         {draftOptions.joinLines && draftWrapMode !== "natural" && draftOptions.lineMode === "model" && <GameModelSelect label="断行辅助模型" promptKey="line" models={models} value={draftOptions.lineModel || settings.model} disabled={configLocked} onChange={lineModel=>setDraft({...draftOptions,lineModel})}/>}
+        {draftOptions.kind !== "engine" && draftOptions.semanticReview !== false && <GameModelSelect optional compactLabel="语义复核" label="语义复核模型（可选）" promptKey="textReview" models={models} value={draftOptions.reviewModel || ""} disabled={configLocked} onChange={reviewModel => setDraft({ ...draftOptions, reviewModel })} />}
       </>}
       switches={<>{languageSwitches}
         {draftOptions.kind !== "engine" && <label data-tooltip={GAME_CONTEXT_HINT + " 词典型工程仅有独立原文时，使用条目自身的语境。"}><input type="checkbox" role="switch" checked={!!draftOptions.includeContext} disabled={configLocked} onChange={event => setDraft({ ...draftOptions, includeContext: event.target.checked })} />附带上下文</label>}
