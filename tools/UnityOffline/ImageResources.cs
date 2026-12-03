@@ -28,6 +28,8 @@ public sealed class ImageRegion
     public bool Selected { get; set; } = true;
     public bool ManualSelected { get; set; }
     public bool? OcrConfirmed { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RedrawWorkflow { get; set; }
     public string ReviewReason { get; set; } = "";
     public string Error { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
