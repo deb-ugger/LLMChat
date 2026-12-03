@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { DialogFrame } from "./ConfirmDialog";
 import { gameFormatTokens } from "../gameDisplayText";
-import { currentGameSemanticReview, gameSemanticIssueLabel, gameSemanticReviewReason, gameTextNumberValues, outstandingGameSemanticIssues, type GameSemanticEntry, type GameSemanticIssue } from "../gameTextSemantics";
+import { currentGameSemanticReview, gameSemanticIssueLabel, gameSemanticReviewReason, gameSemanticReviewReasonComplete,
+  gameTextNumberValues, gameTextPerspectiveEvidence, outstandingGameSemanticIssues, type GameSemanticEntry, type GameSemanticIssue } from "../gameTextSemantics";
 import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, type GameSceneTranslation } from "../gameTextScenes";
 import { createGameTextValidator, gameTextImportPartial, type GameTextEntry, type GameTextProject } from "../gameTextProject";
 import { gameLegacyTermVariantMarks, gameTextFailureMarks } from "../gameTextDiagnostics";
@@ -102,9 +103,12 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const validReference = opened && !!shown.translation.trim() && !error;
   const hasValidTranslation = !!text.trim() && !(editingDraft ? draftError : error);
   const activeReview = validReference ? currentGameSemanticReview(shown, target) : undefined;
-  const reviewReason = activeReview && gameSemanticReviewReason(activeReview.reason);
+  const incompleteReviewReason = !!activeReview && activeReview.state !== "failed" && !gameSemanticReviewReasonComplete(activeReview.reason);
+  const reviewReason = activeReview && !incompleteReviewReason ? gameSemanticReviewReason(activeReview.reason) : "";
   const requestedIssues = activeReview?.state === "uncertain" && requestedReview?.sceneKey === (locations.length > 1 && location ? gameSceneKey(location) : undefined) ? requestedReview?.issues : undefined;
   const reviewIssues = validReference ? requestedIssues ?? outstandingGameSemanticIssues(shown, target, project.glossary) : [];
+  const availableEvidence = incompleteReviewReason ? [...new Set(reviewIssues.map(issue => issue.code === "perspective"
+    ? gameTextPerspectiveEvidence(entry.source, shown.translation) ?? issue.detail : issue.detail).filter(Boolean))] : [];
   const reviewGroups = new Map<string, Set<string>>();
   for (const issue of reviewIssues) {
     const label = gameSemanticIssueLabel(issue.code);
@@ -190,10 +194,12 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
           <h3>失败译文</h3><pre>{highlighted(candidate, marks.candidate)}</pre>
           <button type="button" className="unity-btn" disabled={disabled} onClick={() => setDraft(candidate)}>载入修改</button>
         </section> : error && !shown.translation.trim() && <p className="hint">本次记录没有可显示的候选译文。</p>)}
-        {((activeReview && (reviewReason || activeReview.previous !== undefined)) || showReviewedText) && <section className="game-entry-review-record" aria-label="复核依据" key={location && gameSceneKey(location)}>
-          <header className="game-entry-review-record-heading"><h3>复核依据</h3>{reviewReason && <small>{reviewReason === "人工确认当前译文" ? "人工确认" : "模型说明"}</small>}</header>
+        {(incompleteReviewReason || reviewReason || activeReview?.previous !== undefined || showReviewedText) && <section className="game-entry-review-record" aria-label="复核依据" key={location && gameSceneKey(location)}>
+          <header className="game-entry-review-record-heading"><h3>复核依据</h3>{incompleteReviewReason ? <small>模型说明不完整</small>
+            : reviewReason && <small>{reviewReason === "人工确认当前译文" ? "人工确认" : activeReview?.state === "failed" ? "复核状态" : "模型说明"}</small>}</header>
           <div className="game-entry-review-record-body">
             {showReviewedText && <section><h3>{activeReview ? "复核时译文" : "原有译文"}</h3><pre>{shown.translation}</pre></section>}
+            {incompleteReviewReason && <p>{availableEvidence.length ? availableEvidence.join("；") : "请结合原文、复核时的译文和场景核对。"}</p>}
             {reviewReason && <p>{reviewReason}</p>}
             {activeReview?.previous !== undefined && <section><h3>修订前</h3><pre>{activeReview.previous}</pre>
               <button type="button" className="unity-btn" disabled={disabled} onClick={() => setDraft(activeReview.previous!)}>载入修订前译文</button>

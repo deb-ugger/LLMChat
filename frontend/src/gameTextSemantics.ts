@@ -3,6 +3,7 @@ import type { GameTextOptions, GameTextProject } from "./gameTextProject";
 import type { GameSceneLocation } from "./gameTextScenes";
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
+import { gameBracketIssue } from "./gameTextStructure";
 
 export type GameSemanticIssue = { code: string; detail: string };
 export type GameSemanticReview = { translation: string; target: string; state: "checked" | "changed" | "uncertain" | "failed"; reason: string; previous?: string; issues: GameSemanticIssue[] };
@@ -38,6 +39,21 @@ export function gameSemanticReviewReason(reason: string) {
   return reason.trim().replace(/^(?:需人工确认|候选待确认|待确认)[：:]\s*/u, "");
 }
 
+export function gameSemanticReviewReasonComplete(reason: string) {
+  const note = gameSemanticReviewReason(reason);
+  return /[\p{L}\p{N}]/u.test(note) && !/[,，、:：;；]$/u.test(note) && !gameBracketIssue(note).includes("缺少配对");
+}
+
+function perspectivePronoun(source: string, translation: string) {
+  if (!source.includes("こちら") || /私|僕|俺|わたし|あなた|君|お前/u.test(source)) return;
+  return translation.match(/我们|你们|我|你/u)?.[0];
+}
+
+export function gameTextPerspectiveEvidence(source: string, translation: string) {
+  const pronoun = perspectivePronoun(source.replace(gameFormatTokens(), ""), translation.replace(gameFormatTokens(), ""));
+  if (pronoun) return `原文出现「こちら」，复核时的译文出现「${pronoun}」。请结合场景确认两处各指谁，以及是否涉及多人。`;
+}
+
 export function gameTextNumberValues(value: string) {
   return (value.replace(gameFormatTokens(), "").normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
 }
@@ -67,7 +83,7 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   if (!entry.translation.trim() || !target.startsWith("zh")) return issues;
   const source = entry.source.replace(gameFormatTokens(), ""), text = entry.translation.replace(gameFormatTokens(), "");
   if (/\\(?:P|N)\[\d+\][他她它我你您]/i.test(entry.translation)) issues.push({ code: "subject", detail: "人物姓名参数后又补了代词，可能重复主语或猜错性别" });
-  if (/こちら/.test(source) && /我|你/.test(text) && !/私|僕|俺|わたし|あなた|君|お前/.test(source)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
+  if (perspectivePronoun(source, text)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
   const number = numberIssue(entry.source, entry.translation);
   if (number) issues.push(number);
   if (/(?:できない|できません|禁止|無効|必要ない|ならない)/.test(source) && !/不|没|无|禁|免|别/.test(text)) issues.push({ code: "negative", detail: "原文含否定或限制条件，译文可能遗漏了否定关系" });

@@ -1,5 +1,5 @@
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
-import { currentGameSemanticReview, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
+import { currentGameSemanticReview, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
@@ -27,7 +27,8 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
     };
   });
   const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
-  return (items[0]?.candidates ? comparisonRules : rules) + "\n" + JSON.stringify({ target, glossary: relevant, entries });
+  const reasonRule = "reason 用简短完整的句子说明判定依据，指出相关的原文和译文词句。若无法判断，说明缺少哪项上下文。";
+  return (items[0]?.candidates ? comparisonRules : rules) + " " + reasonRule + "\n" + JSON.stringify({ target, glossary: relevant, entries });
 }
 
 const proposalRules = "结合原文、场景、控制符和词表复核译文。输出 JSON 数组，每项含 id、verdict（keep、revise 或 uncertain）、reason；仅 revise 时给出完整 translation。";
@@ -51,12 +52,13 @@ type Options = {
 type Comparison = { item: GameTextReviewItem; candidate: string; originalProblem: string };
 
 const reviewableFailure = /括号|引用|占位符|控制符|未保留|仍含日文|未翻译|正文|译文为空|重译|重复|标记|转义/;
+const incompleteReason = "模型复核理由未写完整";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function reviewReply(raw: unknown, id: number) {
   const rows = Array.isArray(raw) ? raw.filter(row => row?.id === id) : [];
   const row = rows[0] as { verdict?: unknown; reason?: unknown; translation?: unknown } | undefined;
-  return rows.length === 1 && row && typeof row.reason === "string" && row.reason.trim() ? row : undefined;
+  return rows.length === 1 && row && typeof row.reason === "string" ? { ...row, reason: row.reason } : undefined;
 }
 
 export async function reviewGameText(entries: GameSemanticEntry[], options: Options) {
@@ -124,6 +126,10 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     signal.throwIfAborted();
     for (const row of rows) {
       const reply = reviewReply(raw, row.request.id);
+      if (reply && !gameSemanticReviewReasonComplete(reply.reason)) {
+        record(row.item, "failed", incompleteReason);
+        continue;
+      }
       const chosen = reply?.verdict === "revise" ? reply.translation : undefined;
       if (reply && chosen === row.candidateLabel) {
         record(row.item, "changed", "候选择优：" + reply.reason, row.candidate);
@@ -182,6 +188,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
         const reply = reviewReply(raw, item.id);
         try {
           if (!reply) throw new Error(invalidReply || "语义复核未返回有效判定");
+          if (!gameSemanticReviewReasonComplete(reply.reason)) throw new Error(incompleteReason);
           if (reply.verdict === "uncertain") {
             record(item, "uncertain", "待确认：" + reply.reason);
           } else {

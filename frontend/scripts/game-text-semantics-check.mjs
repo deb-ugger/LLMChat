@@ -97,6 +97,41 @@ assert.equal(semantics.outstandingGameSemanticIssues(rows[0],"zh-CN").length,0);
 const malformed = row("bad", "こちらを見た。", "看见了我。");
 await review.reviewGameText([malformed], { target:"zh-CN", terms:[], signal:new AbortController().signal, request:async()=>[{id:8,verdict:"keep",reason:"ok"}],validate:project.gameTextProblem,persist:async()=>{} });
 assert.equal(malformed.translation,"看见了我。"); assert.equal(malformed.semanticReview.state,"failed");
+const incompleteNote = '原文中“こちら';
+const completeNote = '原文含「こちら」，译文用了「我」，需核对场景中的指代';
+assert.equal(semantics.gameSemanticReviewReasonComplete(incompleteNote), false);
+assert.equal(semantics.gameSemanticReviewReasonComplete("依据如下："), false);
+assert.equal(semantics.gameSemanticReviewReasonComplete(completeNote), true);
+const incompleteRows = ["recovered", "still-incomplete", "valid"].map(id => row(id, "こちらを見た。", "看见了我。"));
+const reasonCheckpoints = [];
+let reasonRequests = 0;
+await review.reviewGameText(incompleteRows, { target: "zh-CN", terms: [], signal: new AbortController().signal,
+  leaveUncertainForManualReview: true,
+  request: async (items, prompt) => {
+    reasonRequests++;
+    assert.match(prompt, /用简短完整的句子说明判定依据/u);
+    if (reasonRequests === 2) {
+      assert.deepEqual(reasonCheckpoints, [["valid"]]);
+      assert.deepEqual(items.map(item => item.entry.id), ["recovered", "still-incomplete"]);
+      const { entries } = JSON.parse(prompt.split("\n").at(-1));
+      assert.ok(entries.every(entry => entry.issues.some(issue => issue.detail === "模型复核理由未写完整")));
+    }
+    return items.map(({ id, entry }) => ({ id, verdict: "uncertain", reason: entry.id === "valid" ||
+      entry.id === "recovered" && reasonRequests === 2 ? completeNote : incompleteNote }));
+  }, validate: project.gameTextProblem, persist: async entries => { reasonCheckpoints.push(entries.map(entry => entry.id)); },
+});
+assert.equal(reasonRequests, 2);
+assert.deepEqual(incompleteRows.map(entry => entry.semanticReview.state), ["uncertain", "failed", "uncertain"]);
+assert.equal(incompleteRows[1].semanticReview.reason, "模型复核理由未写完整");
+assert.ok(incompleteRows.every(entry => entry.translation === "看见了我。"));
+const missingComparisonReason = row("comparison-reason", "こちらを見た。", "看见了我。");
+await review.reviewGameText([missingComparisonReason], { target: "zh-CN", terms: [], signal: new AbortController().signal,
+  request: async ([item]) => [{ id: item.id, verdict: "revise", reason: item.candidates ? incompleteNote : completeNote,
+    translation: item.candidates ? "B" : "看向这边了。" }], validate: project.gameTextProblem, persist: async () => {},
+});
+assert.equal(missingComparisonReason.semanticReview.state, "failed");
+assert.equal(missingComparisonReason.semanticReview.reason, "模型复核理由未写完整");
+assert.equal(missingComparisonReason.translation, "看见了我。");
 const mixed = Array.from({length:5}, (_,i) => row(String(i),"こちらを見た。","看见了我。"));
 const saved = [], attempts = [], counts = [];
 await review.reviewGameText(mixed, {target:"zh-CN",terms:[],signal:new AbortController().signal,
