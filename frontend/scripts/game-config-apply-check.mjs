@@ -8,11 +8,11 @@ globalThis.localStorage = { getItem: () => null };
 globalThis.window = { location: { hostname: "localhost" } };
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const bundle = await build({
-  stdin: { contents: 'export {planGameTestApply,gameTestPartLabels} from "./gameModelPreset";', resolveDir: src, loader: "ts" },
+  stdin: { contents: 'export {planGameTestApply,gameTestPartLabels,isBuiltinGameTestConfiguration} from "./gameModelPreset"; export {gameLlamaReviewer} from "./gameLlamaReview";', resolveDir: src, loader: "ts" },
   bundle: true, write: false, platform: "node", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { planGameTestApply, gameTestPartLabels } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { planGameTestApply, gameTestPartLabels, isBuiltinGameTestConfiguration, gameLlamaReviewer } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const value = { text: { options: {}, roles: {} }, images: { options: { mosaic: { model: "illustrious" } }, roles: {} } };
 const blocked = { text: "正文正在运行", mosaic: "图片去码尚未加载" };
 assert.deepEqual(planGameTestApply(value, blocked), {
@@ -72,11 +72,17 @@ findHandler(hostParsed);
 assert.ok(handler);
 const hostCompiled = await transform("(" + handler.getText(hostParsed) + ")", { loader: "ts", target: "es2022" });
 let activeBlocked = { ...blocked }, interrupt = false;
+let boundedAvailable = false, effectiveReviewer;
 const hostCalls = [];
-const source = { models: [], blockedParts: () => activeBlocked, apply: async (_value, _part, parts) => hostCalls.push(["apply", ...parts]) };
+const source = { models: [], blockedParts: () => activeBlocked, apply: async (configuration, _part, parts) => {
+  effectiveReviewer = configuration.images?.roles.review?.model;
+  hostCalls.push(["apply", ...parts]);
+} };
 const hostEnvironment = {
   sessions: { configuration: { kind: "configuration", session: "fixture", scope: "fixture" } }, applying: false,
-  gameTestSource: () => source, planGameTestApply, gameTestPartLabels,
+  gameTestSource: () => source, planGameTestApply, gameTestPartLabels, isBuiltinGameTestConfiguration, gameLlamaReviewer,
+  hasBoundedGameImageReviewer: async () => boundedAvailable, fallbackGameTestReviewModel: () => "qwen3.5:latest",
+  labelForModelId: id => id,
   prepareGameTestModels: async (_value, _models, part) => {
     hostCalls.push(["models", part]);
     if (interrupt) activeBlocked = { ...blocked, images: "图片翻译已开始" };
@@ -96,4 +102,19 @@ interrupt = true;
 await assert.rejects(handle({ ...request, action: "apply", parts: ["images"] }), /任务状态已变化/);
 assert.deepEqual(hostCalls, [["models", "images"]], "a task starting during model preparation prevents configuration writes");
 assert.equal(hostEnvironment.applying, false, "failed application releases the operation guard");
+interrupt = false;
+activeBlocked = {};
+const preset = structuredClone(request);
+preset.row.id = "builtin:japanese";
+preset.row.value.images.roles.review = { model: gameLlamaReviewer.model, concurrency: 1, prompt: "builtin:review" };
+await handle({ ...preset, action: "apply", parts: ["images"] });
+assert.equal(effectiveReviewer, "qwen3.5:latest", "the applied built-in keeps a usable review model if the managed service stopped");
+assert.equal(preset.row.value.images.roles.review.model, gameLlamaReviewer.model);
+boundedAvailable = true;
+await handle({ ...preset, action: "apply", parts: ["images"] });
+assert.equal(effectiveReviewer, gameLlamaReviewer.model);
+boundedAvailable = false;
+preset.row.id = "custom-preset";
+await handle({ ...preset, action: "apply", parts: ["images"] });
+assert.equal(effectiveReviewer, gameLlamaReviewer.model, "an explicitly saved model choice is retained");
 console.log("PASS apply planning, unavailable sections, confirmed subsets, read-only preflight and runtime races");

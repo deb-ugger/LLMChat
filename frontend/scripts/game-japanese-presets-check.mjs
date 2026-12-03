@@ -11,12 +11,12 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,hasBoundedGameImageReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
     export {readMosaicSettings,saveMosaicSettings} from './gameMosaic';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
+const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, hasBoundedGameImageReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
   readMosaicSettings, saveMosaicSettings } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
@@ -30,6 +30,12 @@ const original = JSON.stringify(current);
 const all = presets.builtinGameTestConfigurations(current);
 assert.equal(all.length, 3);
 assert.equal(new Set(all.map(row => row.id)).size, 3);
+const boundedPresets = presets.builtinGameTestConfigurations(current, [], true);
+for (const [index, preset] of boundedPresets.entries()) {
+  const expected = structuredClone(all[index]);
+  expected.value.images.roles.review.model = gameLlamaReviewer.model;
+  assert.deepEqual(preset, expected, "the ready bounded reviewer only changes the image review role");
+}
 for (const preset of all) {
   assert.equal(preset.value.text.options.wrapMode, "natural");
   assert.equal(preset.value.text.options.joinLines, true);
@@ -326,6 +332,26 @@ try {
   assert.deepEqual(discovered.skipped, ["qwen3.5:latest"]);
   assert.equal(loadLlamaCppUrl(), llamaUrl);
   assert.deepEqual(loadLocalModelProfiles(), { "qwen3.5:latest": ollamaProfile, [reviewer]: llamaProfile, "local-gguf": llamaProfile });
+  globalThis.isTauri = true;
+  let serviceStatus = { managed: true, running: true };
+  window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+    assert.equal(command, "llama_cpp_status");
+    assert.equal(args.port, 17814);
+    return serviceStatus;
+  } };
+  try {
+    assert.equal(await hasBoundedGameImageReviewer(), true);
+    serviceStatus = { managed: false, running: true };
+    assert.equal(await hasBoundedGameImageReviewer(), false);
+    serviceStatus = { managed: true, running: false };
+    assert.equal(await hasBoundedGameImageReviewer(), false);
+    serviceStatus = { managed: true, running: true };
+    globalThis.fetch = async () => Response.json(["local-gguf"]);
+    assert.equal(await hasBoundedGameImageReviewer(), false);
+  } finally {
+    delete globalThis.isTauri;
+    delete window.__TAURI_INTERNALS__;
+  }
   storage.set("llmchat-ollama-url", llamaUrl);
   assert.equal(gameOllamaNative({ ...ollamaProfile, localModel: true, model: "qwen3.5:latest" }), true);
   assert.equal(gameOllamaNative({ apiUrl: llamaUrl, localModel: true, model: reviewer }), false);

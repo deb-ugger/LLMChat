@@ -9,6 +9,7 @@ export type GameAuxKind = "help" | "configuration" | "benchmark-review";
 export type GameHelpSetup = { kind: "help"; mode: "unity-offline" | "unity-runtime" | "embedded"; supportsImages: boolean };
 export type GameConfigurationSetup = {
   kind: "configuration"; scope: string; models: string[]; current: GameTestConfiguration; initialPart: GameTestConfigurationPart;
+  boundedImageReview?: boolean;
 };
 export type GameBenchmarkReviewSetup = {
   kind: "benchmark-review"; queueId: string; jasnaRuns?:readonly BenchmarkResult[]; scope?: string; step?: string; label: string; itemUnit: "条" | "张"; formal?: boolean;

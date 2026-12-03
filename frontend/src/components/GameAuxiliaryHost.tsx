@@ -2,7 +2,9 @@ import { useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { gameAuxChannel, gameAuxOpenEvent, gameTestSource,
   type GameAuxKind, type GameAuxOpenSetup, type GameAuxRequest, type GameAuxSetup } from "../gameAuxWindows";
-import { gameTestPartLabels, planGameTestApply, prepareGameTestModels } from "../gameModelPreset";
+import { fallbackGameTestReviewModel, gameTestPartLabels, isBuiltinGameTestConfiguration, planGameTestApply, prepareGameTestModels } from "../gameModelPreset";
+import { gameLlamaReviewer, hasBoundedGameImageReviewer } from "../gameLlamaReview";
+import { labelForModelId } from "../modelPresets";
 import { showAppNotice } from "./AppNotice";
 import { openBrowserAuxiliaryWindow } from "../auxiliaryWindows";
 import { logRuntimeError } from "../runtimeLog";
@@ -62,6 +64,8 @@ export function GameAuxiliaryHost() {
       if (request.action === "setup") {
         const setup = sessions[request.kind];
         if (!setup) throw new Error("请从原游戏工程打开此窗口");
+        if (setup.kind === "configuration" && setup.current.images)
+          return { ...setup, boundedImageReview: await hasBoundedGameImageReviewer() };
         return setup;
       }
       const setup = sessions.configuration;
@@ -77,17 +81,27 @@ export function GameAuxiliaryHost() {
         const blocked = plan.blocked.filter(item => parts.includes(item.part));
         if (blocked.length) throw new Error(blocked.map(item => gameTestPartLabels[item.part] + "：" + item.reason).join("\n"));
         if (!parts.length) throw new Error("当前没有可应用的配置");
+        const { value } = request.row;
+        const images = value.images;
+        const review = images?.roles.review;
+        const fallback = parts.includes("images") && isBuiltinGameTestConfiguration(request.row.id) &&
+          review?.model === gameLlamaReviewer.model && !(await hasBoundedGameImageReviewer())
+          ? fallbackGameTestReviewModel(source.models) : undefined;
+        const effective = images && review && fallback
+          ? { ...value, images: { ...images, roles: { ...images.roles, review: { ...review, model: fallback } } } }
+          : value;
         for (const part of parts) {
           if (!plan.allowed.includes(part)) throw new Error("应用范围无效");
-          await prepareGameTestModels(request.row.value, source.models, part);
+          await prepareGameTestModels(effective, source.models, part);
         }
         if (sessions.configuration?.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
         const latest = gameTestSource(setup.scope);
-        const currentPlan = planGameTestApply(request.row.value, latest.blockedParts?.() ?? {}, request.part);
+        const currentPlan = planGameTestApply(effective, latest.blockedParts?.() ?? {}, request.part);
         const changed = currentPlan.blocked.filter(item => parts.includes(item.part));
         if (changed.length) throw new Error("任务状态已变化，请重新检查配置：" + changed.map(item => gameTestPartLabels[item.part] + "：" + item.reason).join("；"));
-        await latest.apply(request.row.value, request.part, parts);
-        showAppNotice("已应用「" + request.row.name + "」的" + parts.map(part => gameTestPartLabels[part]).join("、") + "配置");
+        await latest.apply(effective, request.part, parts);
+        showAppNotice("已应用「" + request.row.name + "」的" + parts.map(part => gameTestPartLabels[part]).join("、") + "配置" +
+          (fallback ? "。托管 llama.cpp 当前不可用，图片复核使用 " + labelForModelId(fallback) : ""));
       } finally { applying = false; }
     };
     channel.onmessage = async event => {

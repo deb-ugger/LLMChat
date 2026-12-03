@@ -11,6 +11,7 @@ import { loadUnityEngines, normalizeUnityEngines, UNITY_ENGINE_CHOICES_KEY, type
 import type { UnityLineMode } from "./unityLineLayout";
 import { GAME_IMAGE_SCREENING_LANES } from "./gameImageScreening";
 import type { GameOcrInputBudget } from "./gameImageRecognitionInput";
+import { gameLlamaReviewer } from "./gameLlamaReview";
 
 const defaultReviewModel = "qwen3.5:latest";
 const imageLayoutModel = "qwen3.5:4b";
@@ -61,6 +62,10 @@ export type SavedGameTestConfiguration = { id: string; name: string; value: Game
 export const DEFAULT_GAME_TEST_CONFIGURATION_ID = "builtin:default";
 export const JAPANESE_GAME_TEST_CONFIGURATION_ID = "builtin:japanese";
 export const JAPANESE_R18_GAME_TEST_CONFIGURATION_ID = "builtin:japanese-r18";
+export function isBuiltinGameTestConfiguration(id: string) {
+  return id === DEFAULT_GAME_TEST_CONFIGURATION_ID || id === JAPANESE_GAME_TEST_CONFIGURATION_ID ||
+    id === JAPANESE_R18_GAME_TEST_CONFIGURATION_ID;
+}
 
 const configurationsPrefix = "llmchat-game-test-configurations:";
 const configurationsKey = (scope: string) => configurationsPrefix + scope.replaceAll("\\", "/").toLowerCase();
@@ -163,7 +168,11 @@ export function gameTextProjectOptions(saved: Partial<GameTextOptions>, detected
   };
 }
 
-export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[]): GameTestConfiguration {
+export function fallbackGameTestReviewModel(available?: readonly string[]) {
+  return recommendedGameModels(available).review ?? defaultReviewModel;
+}
+
+export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[], boundedImageReview = false): GameTestConfiguration {
   const value = structuredClone(current);
   const models = recommendedGameModels(available);
   const normal = models.text ?? gameDefaultTextModel.id;
@@ -211,12 +220,12 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   setRole(images.roles, "layout", models.layout ?? defaultReviewModel);
   setRole(images.roles, "recognize", hasScreeningStep ? vision : undefined, hasScreeningStep ? gameVisionDefaultConcurrency(vision) : 1);
   setRole(images.roles, "image", normal, translationConcurrency);
-  setRole(images.roles, "review", review);
+  setRole(images.roles, "review", boundedImageReview ? gameLlamaReviewer.model : review);
   return value;
 }
 
-export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false, available?: readonly string[]): GameTestConfiguration {
-  const value = defaultGameTestConfiguration(current, available);
+export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false, available?: readonly string[], boundedImageReview = false): GameTestConfiguration {
+  const value = defaultGameTestConfiguration(current, available, boundedImageReview);
   const language = { source: "ja", target: "zh-CN" };
   Object.assign(value.text.options, language, gameJapaneseTextDefaults(language.source, language.target));
   if (value.images?.options.translation) Object.assign(value.images.options.translation, language, { onlySourceLanguage: true, skipTargetLanguage: true });
@@ -332,11 +341,11 @@ export function refreshSavedGameTestConfigurations() {
   localStorage.setItem(revision, String(refreshed));
 }
 
-export function builtinGameTestConfigurations(current: GameTestConfiguration, available?: readonly string[]): SavedGameTestConfiguration[] {
-  const value = defaultGameTestConfiguration(current, available);
+export function builtinGameTestConfigurations(current: GameTestConfiguration, available?: readonly string[], boundedImageReview = false): SavedGameTestConfiguration[] {
+  const value = defaultGameTestConfiguration(current, available, boundedImageReview);
   return [
     { id: DEFAULT_GAME_TEST_CONFIGURATION_ID, name: "默认配置", value },
-    { id: JAPANESE_GAME_TEST_CONFIGURATION_ID, name: "日语配置", value: japaneseGameTestConfiguration(current, false, available) },
-    { id: JAPANESE_R18_GAME_TEST_CONFIGURATION_ID, name: "日语 R18 配置", value: japaneseGameTestConfiguration(current, true, available) },
+    { id: JAPANESE_GAME_TEST_CONFIGURATION_ID, name: "日语配置", value: japaneseGameTestConfiguration(current, false, available, boundedImageReview) },
+    { id: JAPANESE_R18_GAME_TEST_CONFIGURATION_ID, name: "日语 R18 配置", value: japaneseGameTestConfiguration(current, true, available, boundedImageReview) },
   ];
 }

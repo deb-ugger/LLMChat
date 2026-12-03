@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { loadLocalModelProfiles, saveLocalModelProfiles, vendorOfModel, type ModelProfile } from "./modelPresets";
 
 export const gameLlamaReviewer = {
@@ -45,6 +46,20 @@ export function localLlamaCppUrl(value: string) {
   if (url.port === "11434" || ollama && URL.canParse(ollama) && origin(ollama) === origin(url.href))
     throw new Error("请使用与 Ollama 不同的本地服务端口");
   return url.origin + "/v1/chat/completions";
+}
+
+export async function hasBoundedGameImageReviewer() {
+  const profile = loadLocalModelProfiles()[gameLlamaReviewer.model];
+  if (!isTauri() || !profile?.apiUrl || !isLlamaCppProfile(gameLlamaReviewer.model, profile)) return false;
+  try {
+    const apiUrl = localLlamaCppUrl(profile.apiUrl);
+    const { running, managed } = await invoke<{ running: boolean; managed: boolean }>("llama_cpp_status", {
+      port: Number(new URL(apiUrl).port),
+    });
+    return running && managed && (await api.listOllamaModels("", apiUrl)).includes(gameLlamaReviewer.model);
+  } catch {
+    return false;
+  }
 }
 
 export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog, restart?: (apiUrl: string) => Promise<boolean>) {
