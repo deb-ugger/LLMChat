@@ -180,6 +180,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   let pendingReview = 0;
   let reviewBlocked = false;
   const glossary = mergeGameGlossary(settings.textGlossary, config.glossary || [], config.target);
+  const fixedTerms = new Map(glossary.map(term => [term.src, term.dst]));
   measureGameWork(scope, "processingMs", () => preserveTargetGameText(rows, config.target, config.source, config.skipTarget));
   const references = rows; // Reuse only content produced in this sample.
   const context = createGameTranslationContext(rows, config.includeContext, workload.dialoguePages);
@@ -226,7 +227,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
         observe?.(model.model || "", performance.now() - started, undefined, error);
         throw error;
       }
-    }, config.target, config.source, terms, config.skipTarget, !pool && role === "dialogue" && config.wrap !== "natural", !pool);
+    }, config.target, config.source, terms, config.skipTarget, !pool && role === "dialogue" && config.wrap !== "natural", !pool, fixedTerms);
   };
   const textTiming: TextBenchmarkTiming = { termsMs: 0, bodyMs: 0, bodyPassed: 0 };
   try {
@@ -235,9 +236,8 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       (name, dialogue, instruction) => request(name, undefined, dialogue, instruction), signal,
       (detail, completed, total) => progress({ detail, completed, total, textStage: "names", model: models.names.model }));
     terms = preparedTerms.terms;
-    const exactTerms = new Map(glossary.map(term => [term.src, term.dst]));
     for (const entry of rows) {
-      const translation = exactTerms.get(entry.source.trim());
+      const translation = fixedTerms.get(entry.source.trim());
       if (translation === undefined) continue;
       entry.translation = translation; entry.translationTarget = config.target; entry.error = "";
     }

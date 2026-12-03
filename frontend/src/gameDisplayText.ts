@@ -253,7 +253,7 @@ export function gameTermRepeated(source: string, translation: string, from: stri
 }
 
 function prepareGameDisplayText(source: string, target: string, sourceLanguage: string, terms: ReadonlyMap<string, string>,
-  skipTarget: boolean, preserveDialogueLines: boolean, preserveSemanticParameters: boolean) {
+  skipTarget: boolean, preserveDialogueLines: boolean, preserveSemanticParameters: boolean, fixedInlineTerms = terms) {
   const appliedTerms = new Map<string, string>();
   const confirmed = terms.get(source.trim());
   if (confirmed !== undefined) {
@@ -303,18 +303,19 @@ function prepareGameDisplayText(source: string, target: string, sourceLanguage: 
   // Keep delimiter fragments visible around protected controls.
   const screenedText = text.split(/(\{LLMCHAT_FORMAT_\d+\})/).map(part => /^\{LLMCHAT_FORMAT_\d+\}$/.test(part) || !keepTarget ||
     !/[\p{L}\p{N}]/u.test(part) || gameBracketIssue(part) || !gameTextNeedsNoTranslation(part, target) ? part : protect(part, true)).join("");
-  let termPattern = termPatterns.get(terms);
+  // Database labels and reused names apply to standalone labels or speaker tags. Inline locks come from the configured glossary.
+  let termPattern = termPatterns.get(fixedInlineTerms);
   if (termPattern === undefined) {
-    const escaped = [...terms].filter(([from, to]) => from !== to).map(([from]) => from)
+    const escaped = [...fixedInlineTerms].filter(([from, to]) => from !== to).map(([from]) => from)
       .sort((a, b) => b.length - a.length).map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     termPattern = escaped.length ? new RegExp(escaped.join("|"), "gu") : null;
-    termPatterns.set(terms, termPattern);
+    termPatterns.set(fixedInlineTerms, termPattern);
   }
   const termMarkers = new Map<string, { from: string; to: string }>();
   const protectedText = termPattern ? screenedText.split(/(\{LLMCHAT_FORMAT_\d+\})/).map(part => /^\{LLMCHAT_FORMAT_\d+\}$/.test(part) ? part : part.replace(termPattern, (term: string, offset: number, input: string) => {
     if (/^[A-Za-z0-9_]/.test(term) && offset > 0 && /[A-Za-z0-9_]/.test(input[offset - 1]) || /[A-Za-z0-9_]$/.test(term) && /[A-Za-z0-9_]/.test(input[offset + term.length] || "")) return term;
     if (/^\p{Script=Han}$/u.test(term) && part.trim() !== term) return term;
-    const translation = terms.get(term)!;
+    const translation = fixedInlineTerms.get(term)!;
     appliedTerms.set(term, translation);
     const marker = protect(translation, true);
     termMarkers.set(marker, { from: term, to: translation });
@@ -329,8 +330,8 @@ export function gameDisplayTermInputs(source: string, target: string, terms: Rea
 }
 
 /** Keep the whole body and speaker together instead of translating tag-separated fragments. */
-export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string, repairInstruction?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true) {
-  const prepared = prepareGameDisplayText(source, target, sourceLanguage, terms, skipTarget, preserveDialogueLines, preserveSemanticParameters);
+export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string, repairInstruction?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true, fixedInlineTerms = terms) {
+  const prepared = prepareGameDisplayText(source, target, sourceLanguage, terms, skipTarget, preserveDialogueLines, preserveSemanticParameters, fixedInlineTerms);
   if (prepared.immediate !== undefined) return prepared.immediate;
   const { tokens, semantic, appliedTerms, termMarkers, protectedText } = prepared;
   const markerPattern = /\{LLMCHAT_FORMAT_\d+\}/g;

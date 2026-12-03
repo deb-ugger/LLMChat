@@ -281,3 +281,27 @@ assert.equal(simplify(String.raw`\F[繁體]微風保護了\nc<風鈴>。`), Stri
 assert.equal(simplify("在繁體館裏看書。", ["繁體館"]), "在繁體館里看书。");
 assert.equal((await display.gameChineseConverter("zh-TW"))("微風保護了我。"), "微風保護了我。");
 console.log("PASS verbatim prompt heading cleanup, exact highlighted diagnostics, per-retry control/term instructions and simplified output");
+
+const automaticLabels = new Map([["長い", "长"], ["行動", "行动"], ["キラキラ", "闪耀"], ["アリス", "爱丽丝"]]);
+const manualGlossary = new Map([["魔結晶", "魔晶石"]]);
+for (const [source, candidate] of [
+  ["長い間動力として使われていた。", "长期被当作动力使用。"],
+  [String.raw`おかしな行動に見えても、\P[1]にとっては日常だ。`, String.raw`即使行为看起来奇怪，对\P[1]来说也是日常。`],
+  ["キラキラしたものが転がってきた。", "一个发光的东西滚了过来。"],
+]) {
+  let requests = 0;
+  assert.equal(await display.translateGameDisplayText(source, async input => {
+    requests++;
+    assert.match(input, /長い間|行動|キラキラ/u, "keep automatic database labels readable in prose");
+    return candidate;
+  }, "zh-CN", "ja", automaticLabels, false, false, true, manualGlossary), candidate);
+  assert.equal(requests, 1);
+}
+assert.equal(await display.translateGameDisplayText("アリス", async () => assert.fail("standalone names still reuse their known labels"),
+  "zh-CN", "ja", automaticLabels, false, false, true, manualGlossary), "爱丽丝");
+assert.equal(await display.translateGameDisplayText(String.raw`\nc<アリス>キラキラした魔結晶を拾った。`, async input =>
+  input.replace("キラキラした", "发光的").replace("を拾った。", "被捡起来了。"),
+  "zh-CN", "ja", automaticLabels, false, false, true, manualGlossary), String.raw`\nc<爱丽丝>发光的魔晶石被捡起来了。`);
+await assert.rejects(display.translateGameDisplayText("魔結晶があった。", async () => "那里有一块石头。",
+  "zh-CN", "ja", automaticLabels, false, false, true, manualGlossary), /固定译名「魔結晶 → 魔晶石」/u);
+console.log("PASS automatic database labels stay flexible in dialogue while standalone names, speaker tags and explicit glossary terms keep their rules");

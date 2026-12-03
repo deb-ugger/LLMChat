@@ -164,7 +164,7 @@ let breezeCalls = 0;
 assert.equal(await translateGameDisplayText(breezeLine.source, async () => {
   breezeCalls++;
   return "微風正在阻擋花粉！\n看樣子可以避開花粉的影響。";
-}, "zh-CN", "ja", reusedBreeze.terms, false), "微风正在阻挡花粉！\n看样子可以避开花粉的影响。");
+}, "zh-CN", "ja", reusedBreeze.terms, false, false, true, new Map()), "微风正在阻挡花粉！\n看样子可以避开花粉的影响。");
 assert.equal(breezeCalls, 1, "a glyph variant in a reused term cannot trigger a false control-character retry");
 assert.equal(await translateGameDisplayText("MP", async () => assert.fail(), "zh-CN", "auto", new Map([["MP", "魔力值"]])), "魔力值", "a confirmed glossary entry wins");
 
