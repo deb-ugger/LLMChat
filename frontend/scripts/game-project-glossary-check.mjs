@@ -22,7 +22,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, basename, sep } from "node:path";
 const root=fileURLToPath(new URL("../..",import.meta.url));
 const ui=await build({stdin:{contents:`import {useState} from 'react';import {createRoot} from 'react-dom/client';import {GameProjectGlossary} from './components/GameProjectGlossary';import {GameTextEntryEditor} from './components/GameTextEntryEditor';import {editGameScene} from './gameTextScenes';
-function Fixture(){const [open,setOpen]=useState(true);const [terms,setTerms]=useState([]);const [project,setProject]=useState({entries:[{id:'1',source:'大丈夫？',translation:'没事吧？',selected:true,error:'',dialoguePositions:[{page:0,line:1},{page:1,line:1}]}],dialoguePages:[{file:'Map001.json',event:1,page:0,commands:[1,3],lines:['受傷した人','大丈夫？']},{file:'CommonEvents.json',event:2,page:0,commands:[0,2],lines:['準備が終わった','大丈夫？']}]});window.fixture={terms,project};return <><button onClick={()=>setOpen(true)}>词表</button><GameTextEntryEditor project={project} entry={project.entries[0]} target="zh-CN" disabled={false} onChange={()=>{}} onSceneChange={scene=>setProject(editGameScene(project,scene))}/>{open&&<GameProjectGlossary terms={terms} entries={[{id:'2',source:'マナポット',translation:'魔力药剂',selected:true,error:'',rpgTextKind:'item'}]} target="zh-CN" onClose={()=>setOpen(false)} onSave={async values=>{setTerms(values);return true;}}/>}</>};createRoot(document.getElementById('root')).render(<Fixture/>);`,resolveDir:join(root,"frontend/src"),loader:"tsx"},bundle:true,write:false,outdir:"fixture",platform:"browser",format:"iife",jsx:"automatic",define:{"import.meta.env.VITE_API_BASE":'""'}});
+const numeric={id:'2',source:'回避+13%の装備。',translation:'回避提升13%的装备。',selected:true,error:'',semanticReview:{translation:'回避提升13%的装备。',target:'zh-CN',state:'uncertain',reason:'待确认：请核对正号。',issues:[{code:'numbers',detail:'核对数值方向'}]}};
+function Fixture(){const [open,setOpen]=useState(true);const [terms,setTerms]=useState([]);const [project,setProject]=useState({entries:[{id:'1',source:'大丈夫？',translation:'没事吧？',selected:true,error:'',dialoguePositions:[{page:0,line:1},{page:1,line:1}]},numeric],dialoguePages:[{file:'Map001.json',event:1,page:0,commands:[1,3],lines:['受傷した人','大丈夫？']},{file:'CommonEvents.json',event:2,page:0,commands:[0,2],lines:['準備が終わった','大丈夫？']}]});window.fixture={terms,project};return <><button onClick={()=>setOpen(true)}>词表</button><GameTextEntryEditor project={project} entry={project.entries[0]} target="zh-CN" disabled={false} onChange={()=>{}} onSceneChange={scene=>setProject(editGameScene(project,scene))}/><GameTextEntryEditor project={project} entry={project.entries[1]} target="zh-CN" disabled={false} onChange={patch=>setProject(previous=>({...previous,entries:previous.entries.map(row=>row.id==='2'?{...row,...patch}:row)}))} onSceneChange={()=>{}}/>{open&&<GameProjectGlossary terms={terms} entries={[{id:'2',source:'マナポット',translation:'魔力药剂',selected:true,error:'',rpgTextKind:'item'}]} target="zh-CN" onClose={()=>setOpen(false)} onSave={async values=>{setTerms(values);return true;}}/>}</>};createRoot(document.getElementById('root')).render(<Fixture/>);`,resolveDir:join(root,"frontend/src"),loader:"tsx"},bundle:true,write:false,outdir:"fixture",platform:"browser",format:"iife",jsx:"automatic",define:{"import.meta.env.VITE_API_BASE":'""'}});
 const script=ui.outputFiles.find(value=>value.path.endsWith('.js')).text;
 const base=await readFile(join(root,"frontend/src/unityOffline.css"),"utf8"),styles=ui.outputFiles.find(value=>value.path.endsWith('.css')).text;
 const server=createServer((req,res)=>{res.setHeader('Content-Type',req.url==='/bundle.js'?'application/javascript':'text/html; charset=utf-8');res.end(req.url==='/bundle.js'?script:`<!doctype html><meta charset="utf-8"><style>:root{--text:#1b1a16;--panel:#fffdf9;--muted:#6a675c;--border:#dcd6c6;--line:#dcd6c6;--accent:#1b1a16;--accent-soft:#e8e2d4;--space-3:12px;--radius-lg:8px;--fs-body:14px}body{font:14px 'Segoe UI',sans-serif}input,textarea,select,button{font:inherit;box-sizing:border-box}input,textarea,select{max-width:100%} ${base}\n${styles}</style><div id="root"></div><script src="/bundle.js"></script>`);});
@@ -47,7 +48,32 @@ try{
   assert.equal(await evaluate("window.fixture.project.sceneTranslations.filter(s=>s.contextKnown).length"),1,"manual scene confirmation materializes other unresolved locations safely");
   const screenshot=join(root,'backend/build/incremental/logs/text-quality-scene-editor.png');await mkdir(resolve(screenshot,'..'),{recursive:true});const capture=await call('Page.captureScreenshot',{format:'png'});await writeFile(screenshot,Buffer.from(capture.data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:800,deviceScaleFactor:1,mobile:false});assert.ok(await evaluate("(()=>{const d=document.querySelector('dialog[open]'),r=d.getBoundingClientRect();return r.x>=0&&r.right<=innerWidth&&d.scrollWidth<=d.clientWidth+1})()"));
-  assert.deepEqual(errors,[]);console.log('PASS browser glossary confirmation/save, independent scene switching/confirmation and narrow layout; screenshot: '+screenshot);
+  const closeEditor = () => evaluate("[...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='关闭').click()");
+  const openNumericReview = async () => {
+    await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='待确认').click()");
+    await waitFor(()=>evaluate("!!document.querySelector('dialog[open] .game-entry-number-comparison')"));
+  };
+  const enterDraft = () => evaluate(`(()=>{
+    const textarea=document.querySelector('dialog[open] textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(textarea,'回避+13%的装备。');
+    textarea.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await closeEditor();
+  await openNumericReview();
+  assert.ok(await evaluate("document.querySelector('dialog[open] section.game-entry-review-record').textContent.includes('请核对正号')"));
+  await enterDraft();
+  await waitFor(()=>evaluate("document.querySelector('dialog[open] .game-entry-text-compare label span').textContent==='修改草稿'"));
+  assert.equal(await evaluate("window.fixture.project.entries[1].translation"), "回避提升13%的装备。");
+  assert.equal(await evaluate("document.querySelector('dialog[open] .game-entry-number-comparison > div:last-child > dd').textContent"), "13%");
+  assert.match(await evaluate("document.querySelector('dialog[open] .game-entry-review-record').textContent"), /回避提升13%的装备。.*请核对正号/su);
+  await closeEditor();
+  await openNumericReview();
+  assert.equal(await evaluate("document.querySelector('dialog[open] textarea').value"), "回避提升13%的装备。");
+  await enterDraft();
+  await waitFor(()=>evaluate("document.querySelector('dialog[open] .game-entry-text-compare label span').textContent==='修改草稿'"));
+  await evaluate("[...document.querySelectorAll('dialog[open] button')].find(b=>b.textContent==='确认当前译文').click()");
+  await waitFor(()=>evaluate("window.fixture.project.entries[1].translation==='回避+13%的装备。'"));
+  assert.deepEqual(errors,[]);console.log('PASS browser glossary, separate scene confirmation, stable visible review evidence, and draft confirmation; screenshot: '+screenshot);
 }finally{
   if(socket?.readyState===WebSocket.OPEN)try{await call('Browser.close');}catch{}
   socket?.close();if(browser){browser.kill();await Promise.race([new Promise(resolve=>browser.once('exit',resolve)),new Promise(resolve=>setTimeout(resolve,1500))]);}

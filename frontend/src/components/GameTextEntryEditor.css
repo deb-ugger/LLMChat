@@ -113,20 +113,9 @@
 }
 .game-entry-rejected, .game-entry-review-record { border: 1px solid var(--border); border-radius: var(--radius-md); }
 .game-entry-rejected, .game-entry-review-record-body { display: grid; justify-items: start; gap: 7px; padding: 8px 10px; }
-.game-entry-review-record > summary { display: flex; align-items: center; gap: 8px; padding: 8px 10px; list-style: none; cursor: pointer; }
-.game-entry-review-record > summary::-webkit-details-marker { display: none; }
-.game-entry-review-record > summary::before {
-  content: "";
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-inline-end: 1.5px solid var(--text-muted);
-  border-block-end: 1.5px solid var(--text-muted);
-  transform: rotate(-45deg);
-}
-.game-entry-review-record[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
-.game-entry-review-record > summary > span { font-weight: 650; }
-.game-entry-review-record > summary > small { margin-inline-start: auto; color: var(--text-muted); }
+.game-entry-review-record-heading { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.game-entry-review-record-heading h3 { margin: 0; font-size: inherit; font-weight: 650; }
+.game-entry-review-record-heading small { margin-inline-start: auto; color: var(--text-muted); }
 .game-entry-review-record-body { border-block-start: 1px solid var(--border); color: var(--text-muted); }
 .game-entry-review-record-body > section { display: grid; justify-items: start; gap: 6px; }
 .confirm-dialog.game-text-scene-editor > .confirm-dialog-actions {

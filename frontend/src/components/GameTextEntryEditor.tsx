@@ -26,6 +26,12 @@ function sourceNumberSpans(source: string, values: readonly string[]) {
     .map(match => ({ start: match.index, end: match.index + match[0].length }));
 }
 
+type TextReviewEditor = {
+  position: number;
+  reference: GameSemanticEntry;
+  drafts: Partial<Record<number, string>>;
+};
+
 export function GameTextEntryEditor({ project, entry, target, disabled, onChange, onSceneChange, requestedReview, manualReviewInList = false }: {
   project: GameTextProject; entry: GameTextEntry; target: string; disabled: boolean;
   onChange: (patch: Partial<GameSemanticEntry>) => void;
@@ -45,51 +51,60 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
     const manual = new Set(scenes.filter(value => currentGameSemanticReview(value, target)?.state === "uncertain").map(gameSceneKey));
     return Math.max(0, locations.findIndex(({ location }) => manual.has(gameSceneKey(location))));
   };
-  const [opened, setOpened] = useState(!!requestedReview);
-  const [position, setPosition] = useState(() => opened ? preferredPosition(requestedReview?.sceneKey) : 0);
-  const [correction, setCorrection] = useState<string>();
+  const readReference = (position: number): GameSemanticEntry => {
+    const location = locations[position]?.location;
+    const scene = location && scenes.find(value => gameSceneKey(value) === gameSceneKey(location));
+    return scene ? { ...entry, translation: scene.translation, translationTarget: scene.target, error: scene.error,
+      semanticReview: scene.semanticReview, rejectedTranslation: scene.rejectedTranslation, layoutDraft: undefined,
+      sceneContextPending: !scene.contextKnown } : { ...entry, sceneContextPending: locations.length > 1 };
+  };
+  const beginEditing = (sceneKey?: string): TextReviewEditor => {
+    const position = preferredPosition(sceneKey);
+    return { position, reference: readReference(position), drafts: {} };
+  };
+  const [editor, setEditor] = useState<TextReviewEditor | undefined>(() => requestedReview ? beginEditing(requestedReview.sceneKey) : undefined);
+  const opened = editor !== undefined;
+  const position = editor?.position ?? 0;
+  const draft = editor?.drafts[position];
+  const setDraft = (value: string) => setEditor(current => current && { ...current, drafts: { ...current.drafts, [current.position]: value } });
   const [legacyTerms, setLegacyTerms] = useState<{ candidate: string; marks: TranslationMarks }>();
   const failed = !!entry.error;
   const issues = !failed && entry.translation.trim() ? outstandingGameSemanticIssues(entry, target, project.glossary) : [];
   const review = !failed && entry.translation.trim() ? currentGameSemanticReview(entry, target) : undefined;
   const partial = gameTextImportPartial(entry);
-  const openEditor = () => {
-    setPosition(preferredPosition());
-    setCorrection(undefined);
-    setOpened(true);
-  };
+  const openEditor = () => setEditor(beginEditing());
   const location = locations[position]?.location;
-  const scene = location && scenes.find(value => gameSceneKey(value) === gameSceneKey(location));
-  const shown: GameSemanticEntry = scene ? { ...entry, translation: scene.translation, error: scene.error, semanticReview: scene.semanticReview,
-    rejectedTranslation: scene.rejectedTranslation, layoutDraft: undefined, sceneContextPending: !scene.contextKnown } : { ...entry, sceneContextPending: locations.length > 1 };
+  const shown = editor?.reference ?? entry;
   const storedCandidate = shown.rejectedTranslation;
   const candidate = storedCandidate && (!storedCandidate.target || storedCandidate.target === target) ? storedCandidate.text
     : shown.error && (!shown.layoutDraftTarget || shown.layoutDraftTarget === target) ? shown.layoutDraft : undefined;
-  const editingRejected = correction !== undefined;
-  const text = correction ?? shown.translation;
-  const validation = opened && text.trim() ? createGameTextValidator(!!project.messageCore, target)(entry.source, text) : "";
-  const error = editingRejected ? validation : shown.error || validation;
-  const heading = opened && !editingRejected && candidate ? gameTranslationHeading(entry.source, candidate) : "";
+  const editingDraft = draft !== undefined;
+  const text = draft ?? shown.translation;
+  const validate = opened ? createGameTextValidator(!!project.messageCore, target) : undefined;
+  const error = shown.error || (shown.translation.trim() ? validate?.(entry.source, shown.translation) : "") || "";
+  const draftError = editingDraft && text.trim() ? validate?.(entry.source, text) : undefined;
+  const heading = opened && candidate ? gameTranslationHeading(entry.source, candidate) : "";
   const oldMarks = opened && candidate && !storedCandidate?.marks ? gameTextFailureMarks(entry.source, candidate, error) : {};
   const unresolvedMarker = !storedCandidate?.marks && /未保留原文参数或控制符/u.test(error) && !oldMarks.source?.length && !oldMarks.candidate?.length;
   useEffect(() => {
-    if (!opened || editingRejected || !candidate || !unresolvedMarker) return;
+    if (!opened || !candidate || !unresolvedMarker) return;
     let active = true;
     void gameLegacyTermVariantMarks(entry.source, candidate, target, project.entries).then(marks => {
       if (active) setLegacyTerms({ candidate, marks });
     }).catch(() => {});
     return () => { active = false; };
-  }, [opened, editingRejected, candidate, unresolvedMarker, entry.source, target, project.entries]);
+  }, [opened, candidate, unresolvedMarker, entry.source, target, project.entries]);
   const legacy = unresolvedMarker && target === "zh-CN" && candidate && legacyTerms?.candidate === candidate && legacyTerms.marks.source?.length ? legacyTerms.marks : undefined;
-  const marks = editingRejected ? {} : storedCandidate?.marks ?? legacy ?? oldMarks;
+  const marks = storedCandidate?.marks ?? legacy ?? oldMarks;
   const errorDescription = heading ? `译文多出了首行标题「${heading.trim()}」`
     : legacy && unresolvedMarker ? "候选译文与已用术语存在简繁字形差异"
       : unresolvedMarker && candidate ? "旧记录报告保护标记不一致，当前候选里未发现原文参数缺失" : error;
-  const hasValidTranslation = !!text.trim() && !error;
-  const activeReview = opened && hasValidTranslation && !editingRejected ? currentGameSemanticReview(shown, target) : undefined;
+  const validReference = opened && !!shown.translation.trim() && !error;
+  const hasValidTranslation = !!text.trim() && !(editingDraft ? draftError : error);
+  const activeReview = validReference ? currentGameSemanticReview(shown, target) : undefined;
   const reviewReason = activeReview && gameSemanticReviewReason(activeReview.reason);
-  const requestedIssues = activeReview?.state === "uncertain" && requestedReview?.sceneKey === (scene && gameSceneKey(scene)) ? requestedReview?.issues : undefined;
-  const reviewIssues = opened && hasValidTranslation && !editingRejected ? requestedIssues ?? outstandingGameSemanticIssues(shown, target, project.glossary) : [];
+  const requestedIssues = activeReview?.state === "uncertain" && requestedReview?.sceneKey === (locations.length > 1 && location ? gameSceneKey(location) : undefined) ? requestedReview?.issues : undefined;
+  const reviewIssues = validReference ? requestedIssues ?? outstandingGameSemanticIssues(shown, target, project.glossary) : [];
   const reviewGroups = new Map<string, Set<string>>();
   for (const issue of reviewIssues) {
     const label = gameSemanticIssueLabel(issue.code);
@@ -100,7 +115,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
     reviewGroups.set(label, details);
   }
   const numberComparison = reviewIssues.some(issue => issue.code === "numbers")
-    ? { source: gameTextNumberValues(entry.source), translation: gameTextNumberValues(text) } : undefined;
+    ? { source: gameTextNumberValues(entry.source), translation: gameTextNumberValues(shown.translation) } : undefined;
   const reviewStatus = activeReview?.state === "uncertain" ? "待人工确认" : activeReview?.state === "failed" ? "复核未完成"
     : reviewGroups.size ? "待复核" : undefined;
   const patch = (value: Partial<GameSemanticEntry>) => {
@@ -110,15 +125,23 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
     else onChange(value);
   };
   const confirmTranslation = () => {
-    patch({ translation: text, semanticReview: { translation: text, target, state: "checked", reason: "人工确认当前译文", issues: [] } });
-    setCorrection(undefined);
+    const semanticReview = { translation: text, target, state: "checked" as const, reason: "人工确认当前译文", issues: [] };
+    patch({ translation: text, semanticReview });
+    setEditor(current => {
+      if (!current) return current;
+      const drafts = { ...current.drafts };
+      delete drafts[position];
+      return { ...current, drafts, reference: { ...shown, translation: text, translationTarget: target, error: "", semanticReview,
+        sceneContextPending: false, rejectedTranslation: undefined, layoutDraft: undefined } };
+    });
   };
   const closeEditor = () => {
     if (requestedReview) requestedReview.onClose();
-    else setOpened(false);
+    else setEditor(undefined);
   };
   if (!opened && locations.length <= 1 && !failed && !entry.rejectedTranslation && !issues.length && !review && !partial) return null;
   const showButton = !requestedReview && (!manualReviewInList || locations.length > 1 || review?.state !== "uncertain");
+  const showReviewedText = editingDraft && text !== shown.translation && !!shown.translation.trim() && !!(reviewStatus || activeReview);
   return <>{showButton && <div className="game-text-entry-quality"><button type="button" className="unity-btn" aria-haspopup="dialog" disabled={disabled} onClick={openEditor}>{locations.length > 1 ? `${locations.length} 处场景` : failed || entry.rejectedTranslation ? "失败详情" : review?.state === "uncertain" ? "待确认" : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button></div>}
     {opened && <DialogFrame className="game-text-scene-editor" title={error ? "翻译失败" : "场景与复核"}
       titleMeta={`第 ${entry.id} 条`} onCancel={closeEditor} details={<>
@@ -135,15 +158,16 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
           {reviewGroups.size ? [...reviewGroups].map(([label, details]) => <div className="game-entry-review-issue" key={label}>
             {reviewGroups.size > 1 && <strong>{label}</strong>}
             {[...details].map(detail => <p key={detail}>{detail}</p>)}
-          </div>) : <p>结合原文和当前译文核对。</p>}
+          </div>) : <p>结合原文和复核时的译文核对。</p>}
           {numberComparison && (numberComparison.source.length > 0 || numberComparison.translation.length > 0) &&
             <dl className="game-entry-number-comparison" aria-label="数值对照">
               <div><dt>原文</dt><dd><mark>{numberComparison.source.join("、") || "无"}</mark></dd></div>
-              <div><dt>当前译文</dt><dd><mark>{numberComparison.translation.join("、") || "无"}</mark></dd></div>
+              <div><dt>{activeReview ? "复核时译文" : "原有译文"}</dt><dd><mark>{numberComparison.translation.join("、") || "无"}</mark></dd></div>
             </dl>}
         </section>}
         {locations.length > 1 && <label className="game-entry-scene-choice">场景<select value={position} onChange={e => {
-          setPosition(Number(e.target.value)); setCorrection(undefined);
+          const next = Number(e.target.value);
+          setEditor(current => current && { ...current, position: next, reference: readReference(next) });
         }}>{locations.map(({ location }, index) => <option key={gameSceneKey(location)} value={index}>{gameSceneLabel(location)}</option>)}</select></label>}
         {location && locations.length <= 1 && <small className="game-entry-scene-location">{gameSceneLabel(location)}</small>}
         {locations[position] && project.dialoguePages && <div className="game-scene-context" aria-label="场景上下文">{[-1, 1].map(offset => {
@@ -156,28 +180,28 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
             <pre>{marks.source?.length || !numberComparison ? highlighted(entry.source, marks.source)
               : highlighted(entry.source, sourceNumberSpans(entry.source, numberComparison.source), "game-text-number-mark")}</pre>
           </section>
-          <label><span>{editingRejected ? "修正译文" : "当前译文"}</span>
-            <textarea aria-label="场景译文" rows={4} value={text} disabled={disabled} onChange={e => {
-              if (editingRejected || error) setCorrection(e.target.value);
-              else patch({ translation: e.target.value });
-            }} />
+          <label><span>{editingDraft ? "修改草稿" : "当前译文"}</span>
+            <textarea aria-label="场景译文" rows={4} value={text} disabled={disabled} aria-invalid={!!draftError}
+              onChange={e => setDraft(e.target.value)} />
+            {draftError && <small className="unity-offline-error" role="status">{draftError}</small>}
           </label>
         </div>
-        {!editingRejected && (candidate && candidate !== shown.translation ? <section className="game-entry-rejected" aria-label="失败译文">
+        {!editingDraft && (candidate && candidate !== shown.translation ? <section className="game-entry-rejected" aria-label="失败译文">
           <h3>失败译文</h3><pre>{highlighted(candidate, marks.candidate)}</pre>
-          <button type="button" className="unity-btn" disabled={disabled} onClick={() => setCorrection(candidate)}>载入修改</button>
+          <button type="button" className="unity-btn" disabled={disabled} onClick={() => setDraft(candidate)}>载入修改</button>
         </section> : error && !shown.translation.trim() && <p className="hint">本次记录没有可显示的候选译文。</p>)}
-        {activeReview && (reviewReason || activeReview.previous !== undefined) && <details className="game-entry-review-record" key={location && gameSceneKey(location)}>
-          <summary><span>复核依据</span><small>{reviewReason === "人工确认当前译文" ? "人工确认" : "模型说明"}</small></summary>
+        {((activeReview && (reviewReason || activeReview.previous !== undefined)) || showReviewedText) && <section className="game-entry-review-record" aria-label="复核依据" key={location && gameSceneKey(location)}>
+          <header className="game-entry-review-record-heading"><h3>复核依据</h3>{reviewReason && <small>{reviewReason === "人工确认当前译文" ? "人工确认" : "模型说明"}</small>}</header>
           <div className="game-entry-review-record-body">
+            {showReviewedText && <section><h3>{activeReview ? "复核时译文" : "原有译文"}</h3><pre>{shown.translation}</pre></section>}
             {reviewReason && <p>{reviewReason}</p>}
-            {activeReview.previous !== undefined && <section><h3>修订前</h3><pre>{activeReview.previous}</pre>
-              <button type="button" className="unity-btn" disabled={disabled} onClick={() => patch({ translation: activeReview.previous! })}>恢复修订前译文</button>
+            {activeReview?.previous !== undefined && <section><h3>修订前</h3><pre>{activeReview.previous}</pre>
+              <button type="button" className="unity-btn" disabled={disabled} onClick={() => setDraft(activeReview.previous!)}>载入修订前译文</button>
             </section>}
           </div>
-        </details>}
+        </section>}
       </>}>
-      <p className="game-entry-save-note">{editingRejected || shown.error ? "修正并确认译文后，在文本页保存。" : "修改需在文本页保存到文件。"}</p>
+      <p className="game-entry-save-note">确认后应用到文本页，再保存到文件。</p>
       <button type="button" className="game-confirm-cancel" onClick={closeEditor}>关闭</button>
       {hasValidTranslation && <button type="button" className="game-confirm-primary" disabled={disabled} onClick={confirmTranslation}>确认当前译文</button>}
     </DialogFrame>}
