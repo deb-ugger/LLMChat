@@ -1,4 +1,5 @@
 import type { UnityEntry } from "./unityOffline";
+import type { GameTextOptions, GameTextProject } from "./gameTextProject";
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
 
@@ -55,4 +56,38 @@ export function outstandingGameSemanticIssues(entry: GameSemanticEntry, target: 
   const review = currentGameSemanticReview(entry, target);
   if (review?.state === "checked" || review?.state === "changed") return gameTextSemanticIssues(entry, target, terms).filter(issue => issue.code === "term" || issue.code === "scene");
   return review?.issues.length ? review.issues : gameTextSemanticIssues(entry, target, terms);
+}
+
+export function pendingFormalGameTextReview(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []) {
+  if (entry.error || !entry.translation.trim() || entry.translationTarget && entry.translationTarget !== target || gameTextManuallyConfirmed(entry, target)) return;
+  const review = currentGameSemanticReview(entry, target);
+  const issues = outstandingGameSemanticIssues(entry, target, terms);
+  if (review?.state === "uncertain") return { kind: "manual" as const, issues };
+  if (review?.state === "failed") return { kind: "retry" as const, issues };
+  if (issues.length) return { kind: "unreviewed" as const, issues };
+}
+
+export function gameTextReviewQueue(value: Pick<GameTextProject, "entries" | "sceneTranslations" | "glossary"> | null,
+  options: Pick<GameTextOptions, "kind" | "target" | "semanticReview" | "sceneAware">) {
+  const queue = { unreviewed: 0, retry: 0, manual: 0, manualIds: new Set<string>() };
+  if (!value || options.kind === "engine") return queue;
+  const parents = new Map(value.entries.filter(entry => entry.selected).map(entry => [entry.source, entry]));
+  const count = (entry: GameSemanticEntry, id: string) => {
+    if (options.semanticReview === false && !entry.sceneContextPending) return;
+    const pending = pendingFormalGameTextReview(entry, options.target, value.glossary);
+    if (!pending) return;
+    queue[pending.kind]++;
+    if (pending.kind === "manual") queue.manualIds.add(id);
+  };
+  const scoped = new Set<string>();
+  if (options.sceneAware !== false) for (const scene of value.sceneTranslations ?? []) {
+    const parent = parents.get(scene.source);
+    if (!parent || scene.target !== options.target) continue;
+    scoped.add(scene.source);
+    count({ ...parent, translation: scene.translation, translationTarget: scene.target, error: scene.error,
+      semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, parent.id);
+  }
+  for (const entry of parents.values()) if (!scoped.has(entry.source))
+    count({ ...entry, sceneContextPending: options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 }, entry.id);
+  return queue;
 }

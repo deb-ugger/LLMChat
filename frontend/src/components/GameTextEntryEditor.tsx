@@ -33,7 +33,9 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const partial = gameTextImportPartial(entry);
   const openEditor = () => {
     const failedScenes = new Set(scenes.filter(value => value.error).map(gameSceneKey));
-    setPosition(Math.max(0, locations.findIndex(({ location }) => failedScenes.has(gameSceneKey(location)))));
+    const manualScenes = new Set(scenes.filter(value => currentGameSemanticReview(value, target)?.state === "uncertain").map(gameSceneKey));
+    const firstFailure = locations.findIndex(({ location }) => failedScenes.has(gameSceneKey(location)));
+    setPosition(firstFailure >= 0 ? firstFailure : Math.max(0, locations.findIndex(({ location }) => manualScenes.has(gameSceneKey(location)))));
     setCorrection(undefined);
     setOpened(true);
   };

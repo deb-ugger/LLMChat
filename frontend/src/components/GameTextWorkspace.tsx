@@ -52,7 +52,7 @@ import { mergeGameGlossary } from "../gameProjectGlossary";
 import { GameProjectGlossary } from "./GameProjectGlossary";
 import { GameTextEntryEditor } from "./GameTextEntryEditor";
 import { createGameScenePlan, editGameScene, type GameSceneTranslation } from "../gameTextScenes";
-import { gameTextManuallyConfirmed, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
+import { gameTextManuallyConfirmed, gameTextReviewQueue, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
 import { gameTextReviewPrompt, reviewGameText } from "../gameTextReview";
 import { gameSystemMessageContext, semanticGameParameter } from "../gameTextParameters";
 import { requestGameModelJson } from "../gameModelRequest";
@@ -135,15 +135,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const [textPhase, setTextPhase] = useState<"translate" | "review">("translate");
   const [importingFile, setImportingFile] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const reviewQueue = (value: GameTextProject) => gameTextReviewQueue(value, options);
   const qualityPending = (value: GameTextProject) => {
-    if (options.kind === "engine") return 0;
-    const selected = value.entries.filter(entry => entry.selected), sources = new Map(selected.map(entry => [entry.source, entry]));
-    const scenes = options.sceneAware === false ? [] : (value.sceneTranslations || []).filter(scene => scene.target === options.target && sources.has(scene.source));
-    const scoped = new Set(scenes.map(scene => scene.source));
-    return selected.filter(entry => !entry.error && entry.translation.trim() && !scoped.has(entry.source) && !gameTextManuallyConfirmed(entry, options.target) &&
-      (options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 || options.semanticReview !== false && outstandingGameSemanticIssues(entry, options.target, value.glossary).length)).length +
-      scenes.filter(scene => !scene.error && scene.translation.trim() && (!scene.contextKnown || options.semanticReview !== false &&
-        outstandingGameSemanticIssues({ ...sources.get(scene.source)!, translation: scene.translation, error: scene.error, semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, options.target, value.glossary).length)).length;
+    const queue = reviewQueue(value);
+    return queue.unreviewed + queue.retry + queue.manual;
   };
   const latestOptions = useRef(options);
   latestOptions.current = options;
@@ -251,7 +246,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const stats = useMemo(() => unityTranslationStats(selected.map(entry => gameTextImportPartial(entry) ? { ...entry, error: "仍有未替换原文" } : entry), gameTextProblem, gameDialogueReuseKey, options.target), [selected, gameTextProblem, options.target]);
   const partialWritable = useMemo(() => selected.filter(entry => gameTextImportPartial(entry) && entry.translation !== entry.source && !entry.error && textTranslationMatchesTarget(entry, options.target) && !validateGameText(entry.source, entry.translation, messageCore)).length, [selected, options.target, messageCore]);
   const writableChanged = stats.coverageChanged + partialWritable;
-  const pendingQuality = project ? qualityPending(project) : 0;
+  const reviewStatus = useMemo(() => gameTextReviewQueue(project, options), [project, options]);
+  const modelReviewRemaining = reviewStatus.unreviewed + reviewStatus.retry;
+  const pendingQuality = modelReviewRemaining + reviewStatus.manual;
   const bodyReady = screened && !!project?.sourcePath && stats.coverageCompleted === selected.length &&
     completeSceneTranslations(project, new Set(selected.map(entry => entry.source)));
   const bodyComplete = configurationChanges.translate === true || bodyReady;
@@ -559,6 +556,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     if (reviewing && (options.kind === "engine" || !selectionScreened || !bodyReadyFor(project))) {
       report("请先处理正文翻译中未完成或失败的条目", "warning"); return false;
     }
+    if (reviewing) {
+      const pending = reviewQueue(project);
+      if (!pending.unreviewed && !pending.retry) return pending.manual === 0;
+    }
     const next = { ...project, workflow: { ...project.workflow, screened: selectionScreened, supplementalIds: [...gameTextSupplementIds(project)] }, entries: project.entries.map(entry => ({ ...entry })) };
     const retryIds = entryId ? new Set([entryId]) : failedOnly ? new Set(next.entries.filter(entry => entry.selected && (entry.error || failureReasons.has(entry.id))).map(entry => entry.id)) : undefined;
     const selectedEntries = next.entries.filter(entry => retryIds ? retryIds.has(entry.id) : entry.selected);
@@ -762,7 +763,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         } else {
           const reviewer = options.reviewModel || options.nameModel || options.model;
           const candidates = options.semanticReview === false ? taskEntries.filter(entry => entry.sceneContextPending) : taskEntries;
-          const result = await reviewGameText(candidates, { target: options.target, terms: next.glossary || [], signal: abort.signal,
+          const result = await reviewGameText(candidates, { target: options.target, terms: next.glossary || [], signal: abort.signal, leaveUncertainForManualReview: true,
             buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", promptState.selection, { source: sourceFilter, target: options.target }),
               options.target, items, glossary, contextForEntry, entry => [gameSystemMessageContext(entry.rpgSystemMessage),
                 ...new Set([...entry.source.matchAll(gameFormatTokens())].map(match => `${match[0]}：${semanticGameParameter(match[0])}`))].filter(Boolean)),
@@ -779,8 +780,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
               setProgress({ completed, total, detail }); publish({ ...next, entries: [...next.entries] });
             },
           });
-          reportGameStepItems(promptState.scope + ":text", phase, result.total, result.unresolved);
-          if (result.unresolved) report(`语义复核：已修订 ${result.changed} 条，${result.unresolved} 条待确认，原译文已保留`, "warning");
+          const remaining = reviewQueue(next);
+          reportGameStepItems(promptState.scope + ":text", phase, result.total, remaining.retry);
+          if (remaining.manual || remaining.retry) report(`语义复核本轮完成，已处理 ${result.total} 条，修订 ${result.changed} 条，待人工确认 ${remaining.manual} 条，待重试 ${remaining.retry} 条`, "warning");
         }
         scenePlan.finish();
         if (next.workflow.freshTerms && next.entries.every(entry => !entry.selected || !!entry.translation && !entry.error && !gameTextImportPartial(entry)))
@@ -816,7 +818,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   };
   const continueRequiredReview = async () => {
     const latest = current.current;
-    return !!latest && (!qualityPending(latest) || await automaticSteps.current.run(true, false, undefined, "review"));
+    if (!latest) return false;
+    const pending = reviewQueue(latest);
+    if (pending.unreviewed || pending.retry) return await automaticSteps.current.run(true, false, undefined, "review");
+    return pending.manual === 0;
   };
   const runAndReview = async (automatic = false, failedOnly = false, entryId?: string) =>
     await run(automatic, failedOnly, entryId) && await continueRequiredReview();
@@ -899,9 +904,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const matched = useMemo(() => {
     const key = `${search}\n${filter}\n${options.target}\n${JSON.stringify(textFilters)}`;
     if (dirty && membership.current?.key === key) return entries.filter(entry => membership.current!.ids.has(entry.id));
-    const rows = entries.filter(entry => matchesGameTextFilters(textFilters, entry.selected, !(textFilters.pending && textFilters.failed && textFilters.done) && !!entry.translation && !gameTextImportPartial(entry) && !failureReasons.has(entry.id), failureReasons.has(entry.id), qualityIssues.has(entry.id), targetTextIds.has(entry.id), (supplementalIds.has(entry.id) || failureReasons.has(entry.id) || gameTextNeedsSupplement(entry, options.target, sourceFilter, options.skipTargetLanguage !== false, messageCore))) && (filter === "all" || filter === "target" && targetTextIds.has(entry.id) || filter === "quality" && qualityIssues.has(entry.id) || filter === "unfinished" && (failureReasons.has(entry.id) || !entry.translation || !!gameTextImportPartial(entry))) && (!search || `#${entry.id}\n${entry.source}\n${entry.translation}\n${entry.file}`.toLowerCase().includes(search.toLowerCase())));
+    const rows = entries.filter(entry => matchesGameTextFilters(textFilters, entry.selected, !(textFilters.pending && textFilters.failed && textFilters.done) && !!entry.translation && !gameTextImportPartial(entry) && !failureReasons.has(entry.id), failureReasons.has(entry.id), qualityIssues.has(entry.id), targetTextIds.has(entry.id), (supplementalIds.has(entry.id) || failureReasons.has(entry.id) || gameTextNeedsSupplement(entry, options.target, sourceFilter, options.skipTargetLanguage !== false, messageCore))) && (filter === "all" || filter === "target" && targetTextIds.has(entry.id) || filter === "quality" && qualityIssues.has(entry.id) || filter === "review-confirm" && reviewStatus.manualIds.has(entry.id) || filter === "unfinished" && (failureReasons.has(entry.id) || !entry.translation || !!gameTextImportPartial(entry))) && (!search || `#${entry.id}\n${entry.source}\n${entry.translation}\n${entry.file}`.toLowerCase().includes(search.toLowerCase())));
     membership.current = { key, ids: new Set(rows.map(entry => entry.id)) }; return rows;
-  }, [entries, search, filter, dirty, targetTextIds, qualityIssues, textFilters, gameTextProblem, failureReasons, options.target, sourceFilter, options.skipTargetLanguage, messageCore, supplementalIds]);
+  }, [entries, search, filter, dirty, targetTextIds, qualityIssues, textFilters, gameTextProblem, failureReasons, options.target, sourceFilter, options.skipTargetLanguage, messageCore, supplementalIds, reviewStatus.manualIds]);
   const filtered = useMemo(() => limitGameText(matched, textFilters.limit), [matched, textFilters.limit]);
   const checkedCount = filtered.reduce((count, entry) => count + Number(entry.selected), 0);
   const hasMixedSelection = checkedCount > 0 && checkedCount < filtered.length;
@@ -928,6 +933,11 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     return () => window.clearTimeout(timer);
   }, [rowJump]);
   const changeView = async (change: () => void) => { if (!dirty || running || await leave()) { membership.current = null; change(); setPage(0); } };
+  const toggleManualReview = () => void changeView(() => {
+    setFilter(filter === "review-confirm" ? "all" : "review-confirm");
+    setTextFilters({ ...defaultGameTextFilters });
+    setSearch("");
+  });
   const models = gameAvailableModels(settings);
   const benchmarkWorkload = useRef({ entries, selected, dialoguePages: project?.dialoguePages });
   benchmarkWorkload.current = { entries, selected, dialoguePages: project?.dialoguePages };
@@ -976,6 +986,11 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const activeComplete = currentPhase === "screen" ? screenComplete : currentPhase === "translate" ? bodyComplete : textReady;
   const reviewer = options.reviewModel || options.nameModel || options.model;
   const startReview = () => void run(false, false, undefined, "review");
+  const reviewManualOnly = reviewStatus.manual > 0 && modelReviewRemaining === 0;
+  const reviewHasStarted = !!stepPerformance(promptState.scope + ":text", "review").taskId;
+  const reviewStateLabel = !reviewEnabled ? "已关闭" : !bodyReady ? undefined
+    : reviewManualOnly ? `复核完成 · ${reviewStatus.manual} 条待人工确认`
+      : reviewStatus.retry ? `${reviewStatus.unreviewed ? "" : "本轮结束 · "}${reviewStatus.retry} 条待重试` : modelReviewRemaining ? "待复核" : undefined;
   const automaticSteps = useRef({ screen, run });
   automaticSteps.current = { screen, run };
   const configLocked = loading || saving || running && (configured === currentPhase || currentPhase === "review" && configured === "translate");
@@ -994,7 +1009,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const progressLabel = loading ? "正在读取" : state === "clearing" ? "正在清理"
     : state === "screening" ? "正在筛选" : state === "screen-stopped" || state === "stopped" ? "已中止"
     : running ? "正在处理"
-    : state === "error" ? progressFailure ? "失败" : "有条目失败" : activeComplete ? "已完成" : currentPhase === "review" && pendingQuality ? "待复核" : "待开始";
+    : state === "error" ? progressFailure ? "失败" : "有条目失败" : activeComplete ? "已完成" : currentPhase === "review" && pendingQuality ? reviewStateLabel ?? "待复核" : "待开始";
   const fallbackCompleted = currentPhase === "screen" ? 0 : currentPhase === "translate" ? stats.completed : 0;
   const fallbackTotal = currentPhase === "screen" ? selected.length : currentPhase === "translate" ? stats.total : 0;
   const progressTotal = currentPhase === "screen" && screenComplete ? selected.length : progress?.total ?? fallbackTotal;
@@ -1072,7 +1087,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         percent: loading || state === "clearing" || !progressTotal && progressState === "running" ? undefined : percent,
         details: progressState === "running" ? progressDetails : undefined },
       details: progressState !== "running" ? progressDetails : undefined }} configured={configured} onConfigure={setConfigured}
-    onRun={!busy && (!screenComplete || !textReady) && screenableCount ? () => void handle.current?.automatic(new AbortController().signal) : undefined}
+    onRun={!busy && (!screenComplete || !bodyComplete || modelReviewRemaining > 0) && screenableCount ? () => void handle.current?.automatic(new AbortController().signal) : undefined}
     steps={[
       { id: "screen", title: "筛选文本", configurationNotice: configurationChanges.screen !== undefined ? "筛选配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true, models: [{role:"textScreen",id:options.screeningModel}], summary: options.screeningModel !== undefined ? "大模型判断是否需要翻译" : "按语言规则筛选",
         state: screenComplete ? "done" : "current",
@@ -1094,10 +1109,11 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         configurationNotice: configurationChanges.review !== undefined ? "复核配置已修改，下次复核使用新配置。" : undefined,
         models: [{ role: "textReview", id: reviewer }], summary: bodyReady ? reviewer.split("/").pop() : "正文全部通过校验后可复核",
         state: !reviewEnabled ? "done" as const : !bodyReady ? "waiting" as const : pendingQuality ? "current" as const : "done" as const,
-        stateLabel: !reviewEnabled ? "已关闭" : bodyReady && pendingQuality ? "待复核" : undefined,
-        run: reviewEnabled && bodyReady && pendingQuality ? startReview : undefined,
+        stateLabel: reviewStateLabel,
+        run: reviewEnabled && bodyReady && modelReviewRemaining ? startReview : undefined,
         stop: running && textPhase === "review" ? () => controller.current?.abort() : undefined,
-        runLabel: textPhase === "review" && (state === "stopped" || state === "error") ? "继续复核" : "开始复核",
+        runLabel: textPhase === "review" && (state === "stopped" || state === "error") ? "继续复核"
+          : reviewStatus.retry && !reviewStatus.unreviewed ? "重试复核" : reviewHasStarted || reviewStatus.manual || reviewStatus.retry ? "继续复核" : "开始复核",
         runDisabled: busy || !reviewer,
       }] : []),
     ]}><div className="unity-translation-settings game-flow-parameter-layout">
@@ -1137,7 +1153,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     </div>}
     </div></GameFlowSequence></GamePromptContext.Provider>{batchResults && <div className="unity-step-batch">{batchResults}</div>}</div>
     </div>, controls)}
-    {results && createPortal(<section hidden={!visible} ref={root} data-game-drop-zone="text" {...drop.handlers} className="unity-offline-workbench game-text-workbench"><div className="unity-offline-toolbar"><div className="unity-result-filters"><strong>文本与译文</strong><button className="unity-btn" disabled={busy || !project} onClick={() => setGlossaryOpen(true)}>本游戏词表{project?.glossary?.length ? ` · ${project.glossary.filter(term => term.target === options.target).length}` : ""}</button>{!!pendingQuality && <button className="unity-btn" disabled={busy || !bodyReady || !reviewer} onClick={startReview}>复核待确认 · {pendingQuality}</button>}<GameTextFileMenu kind="download" active={active&&visible} disabled={busy||!entries.length} options={[
+    {results && createPortal(<section hidden={!visible} ref={root} data-game-drop-zone="text" {...drop.handlers} className="unity-offline-workbench game-text-workbench"><div className="unity-offline-toolbar"><div className="unity-result-filters"><strong>文本与译文</strong><button className="unity-btn" disabled={busy || !project} onClick={() => setGlossaryOpen(true)}>本游戏词表{project?.glossary?.length ? ` · ${project.glossary.filter(term => term.target === options.target).length}` : ""}</button>{!!reviewStatus.manual || filter === "review-confirm" ? <button type="button" className="unity-btn" aria-pressed={filter === "review-confirm"} disabled={busy} onClick={toggleManualReview}>{filter === "review-confirm" ? "显示全部文本" : `查看待人工确认 · ${reviewStatus.manual}`}</button> : null}<GameTextFileMenu kind="download" active={active&&visible} disabled={busy||!entries.length} options={[
       {value:"all",label:"下载全部",title:`下载工程全部 ${entries.length} 条，包含未勾选条目`},
       {value:"filtered",label:"下载筛选内容",title:`下载当前筛选匹配的全部 ${filtered.length} 条，包含其他分页`,disabled:!filtered.length},
       {value:"scenes",label:"下载场景译文",title:"按文件和事件位置保存不同场景的译文",disabled:!project?.sceneTranslations?.length},

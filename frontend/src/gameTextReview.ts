@@ -1,5 +1,5 @@
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
-import { currentGameSemanticReview, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues,
+import { currentGameSemanticReview, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
@@ -40,6 +40,7 @@ const comparisonRules = [
 
 type Options = {
   target: string; terms: readonly GameProjectTerm[]; signal: AbortSignal; includeFailures?: boolean;
+  leaveUncertainForManualReview?: boolean;
   buildPrompt?: (items: GameTextReviewItem[]) => string;
   request: (items: GameTextReviewItem[], prompt: string) => Promise<unknown>;
   validate: (source: string, translation: string) => string;
@@ -61,6 +62,10 @@ function reviewReply(raw: unknown, id: number) {
 export async function reviewGameText(entries: GameSemanticEntry[], options: Options) {
   const { target, terms, signal } = options;
   const pending = entries.flatMap(entry => {
+    if (options.leaveUncertainForManualReview) {
+      const task = pendingFormalGameTextReview(entry, target, terms);
+      return task && task.kind !== "manual" ? [{ entry, issues: task.issues }] : [];
+    }
     if (entry.translationTarget && entry.translationTarget !== target || gameTextManuallyConfirmed(entry, target)) return [];
     const reviewed = currentGameSemanticReview(entry, target);
     const issues = gameTextSemanticIssues(entry, target, terms);
@@ -71,13 +76,15 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
   if (!pending.length) return { total: 0, changed: 0, unresolved: 0 };
   const convert = await gameChineseConverter(target);
   const exactTerms = terms.filter(term => term.target === target).map(term => term.dst);
-  let changed = 0, unresolved = 0, completed = 0, consecutiveTimeouts = 0, nextOriginalFirst = true;
-  const status = () => "已校验通过 " + (completed - unresolved) + " 条，已保存 " + completed + "/" + pending.length + " 条，待确认 " + unresolved + " 条";
+  let changed = 0, unresolved = 0, failedReviews = 0, completed = 0, consecutiveTimeouts = 0, nextOriginalFirst = true;
+  const status = () => `已校验通过 ${completed - unresolved} 条，已保存 ${completed}/${pending.length} 条，` +
+    (options.leaveUncertainForManualReview ? `待人工确认 ${unresolved - failedReviews} 条，待重试 ${failedReviews} 条` : `待确认 ${unresolved} 条`);
   const constraintProblem = (entry: GameSemanticEntry, translation: string) => !translation.trim() ? "译文为空" :
     options.validate(entry.source, translation) || gameTextTermIssues({ ...entry, translation }, target, terms)[0]?.detail || "";
 
   const record = ({ entry, issues }: GameTextReviewItem, state: GameSemanticReview["state"], reason: string, value = entry.translation) => {
     const previous = entry.translation;
+    if (state === "failed") failedReviews++;
     if (state === "failed" || state === "uncertain") unresolved++;
     else {
       entry.translation = value;

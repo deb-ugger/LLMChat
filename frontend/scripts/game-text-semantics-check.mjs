@@ -220,3 +220,21 @@ await assert.rejects(review.reviewGameText([malformed], {target:"zh-CN",terms:[]
 for (const preset of prompts.BUILTIN_GAME_PROMPTS.filter(row => row.scene === "textReview")) { assert.match(preset.prompt,/JSON/); assert.ok(!preset.prompt.includes(prompts.GAME_STRUCTURE_PROMPT),"review JSON protocol must not be contradicted by translation-only output rule"); }
 assert.match(context.createGameTranslationContext([],false)({ ...rows[0],rpgSystemMessage:"actorDrain"},undefined,"参数上下文").map(item=>item.source).join("\n"),/被吸取的数量/);
 console.log("PASS semantic parameters, verified system templates, risk-only batched review, safe uncertainty, invalid responses, control validation and cancellation");
+
+const manualReview = row("manual-review", "こちらを見た。", "看见了我。");
+manualReview.semanticReview = { translation: manualReview.translation, target: "zh-CN", state: "uncertain", reason: "待确认：请核对叙述视角", issues: [] };
+const retryReview = row("retry-review", "こちらを見た！", "看见了我！");
+retryReview.semanticReview = { translation: retryReview.translation, target: "zh-CN", state: "failed", reason: "复核响应无法解析", issues: [] };
+const freshReview = row("fresh-review", "こちらを見ている。", "正看着我。");
+const queue = semantics.gameTextReviewQueue({ entries: [manualReview, retryReview, freshReview] }, { kind: "llm", target: "zh-CN" });
+assert.deepEqual([queue.unreviewed, queue.retry, queue.manual], [1, 1, 1]);
+assert.deepEqual([...queue.manualIds], ["manual-review"]);
+const attemptedReview = [], summaryProgress = [];
+await review.reviewGameText([manualReview, retryReview, freshReview], { target: "zh-CN", terms: [], signal: new AbortController().signal,
+  leaveUncertainForManualReview: true,
+  request: async items => { attemptedReview.push(...items.map(item => item.entry.id)); return items.map(({ id }) => ({ id, verdict: "keep", reason: "原译可用" })); },
+  validate: project.gameTextProblem, persist: async () => {}, progress: (_completed, _total, detail) => summaryProgress.push(detail) });
+assert.deepEqual(attemptedReview, ["retry-review", "fresh-review"]);
+assert.equal(manualReview.semanticReview.state, "uncertain");
+assert.match(summaryProgress.at(-1), /已保存 2\/2 条，待人工确认 0 条，待重试 0 条/u);
+console.log("PASS formal review retains manual decisions and only submits new or retryable entries");

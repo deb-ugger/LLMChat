@@ -287,7 +287,9 @@ const runMessages = [], savedBatches = [], liveFailures = [];
 const fixtureRows = ["一番目の説明", "二番目の説明", "三番目の説明", "四番目の説明"].map((source, index) => ({ ...entry, source, id: String(index + 1), translation: "" }));
 const runningProject = { ...initialProject, entries: fixtureRows, workflow: { screened: true, version: project.gameTextScreeningVersion, screenedIds: fixtureRows.map(row => row.id), skippedIds: [] } };
 const runtime = {
-  ...context, createTextRunErrors, reviewGameText, createGameScenePlan: scenes.createGameScenePlan, mergeGameGlossary: glossary.mergeGameGlossary, qualityPending: () => 0, gameTextSupplementIds: project.gameTextSupplementIds, setTextPhase() {}, setLastBodyResult() {},
+  ...context, createTextRunErrors, reviewGameText, createGameScenePlan: scenes.createGameScenePlan, mergeGameGlossary: glossary.mergeGameGlossary,
+  qualityPending: () => 0, reviewQueue: value => semantics.gameTextReviewQueue(value, runtime.options),
+  gameTextSupplementIds: project.gameTextSupplementIds, setTextPhase() {}, setLastBodyResult() {},
   ...configurationFixture({ translate: true }),
   gameTextManuallyConfirmed: semantics.gameTextManuallyConfirmed, acceptGameTextTranslation: project.acceptGameTextTranslation,
   gameTextReviewPrompt,
@@ -588,9 +590,10 @@ assert.ok(automaticStart > 0 && automaticEnd > automaticStart);
 const automaticCode = (await transform("const execute = " + workspaceCode.slice(automaticStart, automaticEnd) + "};", { loader: "ts", target: "es2022" })).code;
 const automaticCalls = [];
 let bodyComplete = false, translateSucceeds = false;
+let remainingReview = { unreviewed: 1, retry: 0, manual: 0 };
 const stageRuntime = {
   current: { current: runningProject }, controller: { current: null }, isGameTextScreened: project.isGameTextScreened,
-  bodyReadyFor: () => bodyComplete, qualityPending: () => 1,
+  bodyReadyFor: () => bodyComplete, reviewQueue: () => remainingReview,
   automaticSteps: { current: { run: async (_automatic, _failedOnly, _id, phase = "translate") => {
     automaticCalls.push(phase);
     if (phase === "translate") bodyComplete = translateSucceeds;
@@ -617,4 +620,8 @@ automaticCalls.length = 0;
 translateSucceeds = true;
 assert.equal(await runAndReview(false, true, "2"), true);
 assert.deepEqual(automaticCalls, ["translate", "review"], "the retry that resolves the last translation error starts review");
+automaticCalls.length = 0;
+remainingReview = { unreviewed: 0, retry: 0, manual: 3 };
+assert.equal(await execute(new AbortController().signal), false);
+assert.deepEqual(automaticCalls, [], "manual-only results neither rerun the model nor report the formal workflow as complete");
 console.log("PASS workflow and row retry start review only when every translation is ready");
