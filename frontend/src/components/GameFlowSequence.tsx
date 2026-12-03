@@ -406,11 +406,12 @@ export function StepRunningMetrics({ measured = emptyPerformance, models = [], p
 
 export type GameStepConfigurationCommit = (step: string) => Promise<boolean>;
 
-export function GameFlowSequence({ configurationCommit, steps, configured, onConfigure, onRun, actions, activity, children, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope }: {
+export function GameFlowSequence({ configurationCommit, steps, configured, onConfigure, renderConfiguration, onRun, actions, activity, children, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope }: {
   configurationCommit?: RefObject<GameStepConfigurationCommit | null>;
   steps: GameFlowStep[];
-  configured: string | null;
-  onConfigure: (step: string | null) => void;
+  configured?: string | null;
+  onConfigure?: (step: string | null) => void;
+  renderConfiguration?: (step: string) => ReactNode;
   onRun?: () => void;
   formalScope?: string;
   testConfigurations?: GameTestConfigurationAccess;
@@ -622,12 +623,14 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
     steps.at(-1);
   const expansionId = (step: GameFlowStep) => imageFlow && step.id === "translate" ? "imageTranslate" : step.id;
   const isExpanded = (step: GameFlowStep) => expansion.isExpanded(expansionId(step), step === defaultStep);
-  const expandedRun = steps.find(step => isExpanded(step) && (step.id === formalStep || benchmarkRunning && step.id === benchmarkStep));
-  const editorStep = steps.find(step => step.id === configured && isExpanded(step)) ?? expandedRun ?? steps.find(isExpanded);
+  const editorStep = renderConfiguration ? undefined :
+    steps.find(step => step.id === configured && isExpanded(step)) ??
+    steps.find(step => isExpanded(step) && (step.id === formalStep || benchmarkRunning && step.id === benchmarkStep)) ??
+    steps.find(isExpanded);
   const editorId = editorStep?.id ?? null;
   useLayoutEffect(() => {
-    if (configured !== editorId) onConfigure(editorId);
-  }, [configured, editorId, onConfigure]);
+    if (!renderConfiguration && configured !== editorId) onConfigure?.(editorId);
+  }, [configured, editorId, onConfigure, renderConfiguration]);
   return <div className="game-flow">
     <div className="game-flow-list">
       {(onRun || actions || testConfigurations) && <div className="game-flow-run">
@@ -656,12 +659,12 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         const runLabel = (state === "stopped" || state === "error") && (!step.runLabel || step.runLabel === "开始") ? "继续" : step.runLabel || "开始";
         const actionLabel = step.stop ? (step.stopDisabled ? "正在中止" : "中止") : runLabel;
         const expanded = isExpanded(step);
-        const openConfiguration = () => {
-          if (!expanded) expansion.setExpanded(expansionId(step), true);
-          onConfigure(step.id);
+        const toggle = () => {
+          expansion.setExpanded(expansionId(step), !expanded);
+          if (!expanded && !renderConfiguration) onConfigure?.(step.id);
         };
         const clearAllowed = !!step.clear && step.state !== "waiting" && state !== "running";
-        const hasConfiguration = expanded && configured === step.id && !!children;
+        const stepConfiguration = expanded && (renderConfiguration ? renderConfiguration(step.id) : configured === step.id && children);
         const liveActivity = matchesActivity && (!benchmarkRunning || activity.state === "running") ? activity : undefined;
         const elapsed = liveActivity?.elapsed ?? (measured.elapsedMs > 0 || measured.started !== undefined
           ? gameDuration(measured.elapsedMs) : undefined);
@@ -673,8 +676,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
           textTranslation={textTranslation}
           groupedParameters={step.groupedParameters} headerSummary={step.summary} stepMeasurement={measured}
-          disclosure={{ expanded, toggle: expanded ? () => expansion.setExpanded(expansionId(step), false) : openConfiguration }}
-          onConfigure={openConfiguration}
+          disclosure={{ expanded, toggle }}
           label={statusLabel ?? ((state === "current" || state === "done") && step.stateLabel ? step.stateLabel : stateLabels[state])}
           elapsed={elapsed}
           progress={{ ...liveActivity?.progress, unit: imageFlow ? "张" : "条" }}
@@ -696,15 +698,15 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
                 onClick={step.stop || (pausedResume ? () => { resumeBenchmarkJob(pausedResume); } : () => runConfigured(step.run, step.id))}>{pausedResume ? "继续" : actionLabel}</button>}
               <button type="button" className="unity-btn game-flow-clear" disabled={!clearAllowed || configurationLocked || savingConfiguration} aria-label={`清理${step.title}`} onClick={step.clear}>清理</button>
           </>}
-          saveConfiguration={hasConfiguration && onSaveConfiguration ? {
+          saveConfiguration={stepConfiguration && onSaveConfiguration ? {
             disabled: savingConfiguration || formalStep === step.id || benchmarkRunning && benchmarkStep === step.id || !configurationSteps(step.id).some(changed),
             saving: savingConfiguration,
             run: () => void withConfiguration(undefined, step.id, true),
             cancel: () => cancelConfiguration(step.id),
           } : undefined}
-          configurationActions={hasConfiguration ? configurationActions : undefined}
-          configuration={hasConfiguration ? <div className="game-flow-field-wide game-flow-config-content">
-            <GameConcurrencyDraft.Provider value={draftForStep(step.id)}>{children}</GameConcurrencyDraft.Provider>
+          configurationActions={stepConfiguration ? configurationActions : undefined}
+          configuration={stepConfiguration ? <div className="game-flow-field-wide game-flow-config-content">
+            <GameConcurrencyDraft.Provider value={draftForStep(step.id)}>{stepConfiguration}</GameConcurrencyDraft.Provider>
           </div> : undefined} /></li>;
       })}</ol>
     </div>

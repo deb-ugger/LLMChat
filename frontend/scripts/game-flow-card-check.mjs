@@ -186,6 +186,31 @@ const summary = new Function("id", "running", "benchmark", "refineSelection", co
 check(summary("refine", true, undefined, "已勾选 663 张") === undefined, "running refinement has no preparation header summary");
 check(summary("refine", false, undefined, "已勾选 663 张") === "已勾选 663 张", "idle refinement retains the selection summary");
 
+const sequence = ts.createSourceFile("GameFlowSequence.tsx", await readFile(new URL("../src/components/GameFlowSequence.tsx", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+const declarations = new Map();
+function visitSequence(node) {
+  if (ts.isVariableDeclaration(node) && ["stepConfiguration", "toggle"].includes(node.name.getText(sequence))) {
+    declarations.set(node.name.getText(sequence), node.initializer.getText(sequence));
+  }
+  ts.forEachChild(node, visitSequence);
+}
+visitSequence(sequence);
+const configurationFor = new Function("expanded", "renderConfiguration", "configured", "step", "children",
+  compile("return " + declarations.get("stepConfiguration") + ";"));
+const toggleCard = new Function("expanded", "renderConfiguration", "expansion", "expansionId", "onConfigure", "step",
+  compile("return " + declarations.get("toggle") + ";"));
+const imageForms = { filter: "筛选设置", refine: "复筛设置" };
+const renderImageForm = id => imageForms[id];
+const expandedSteps = { filter: true, refine: false };
+const expansion = { setExpanded: (id, value) => { expandedSteps[id] = value; } };
+const toggleImage = id => toggleCard(expandedSteps[id], renderImageForm, expansion, step => step.id, undefined, { id })();
+const imageForm = id => configurationFor(expandedSteps[id], renderImageForm, "filter", { id }, undefined);
+toggleImage("refine");
+assert.deepEqual([imageForm("filter"), imageForm("refine")], ["筛选设置", "复筛设置"]);
+toggleImage("filter");
+assert.deepEqual([imageForm("filter"), imageForm("refine")], [false, "复筛设置"]);
+assert.equal(configurationFor(true, undefined, "translate", { id: "translate" }, "文本参数"), "文本参数");
+
 if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
   const { createRequire } = await import("node:module");
   const { chromium } = createRequire(import.meta.url)(process.env.GAME_FLOW_TEST_PLAYWRIGHT);
