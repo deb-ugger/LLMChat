@@ -46,7 +46,7 @@ const translation = await display.translateGameDisplayText(source, async input =
   calls.push(input);
   assert.equal(structure.gameBracketIssue(input), "", "never issue a half-quote translation request");
   if (calls.length === 1) return "错误的『译文";
-  const markers = input.match(/\{LLMCHAT_FORMAT_\d+\}/g);
+  const markers = input.match(/\{LLMCHAT_FORMAT_\d+\}|\\P\[1\]/g);
   const marker = markers?.[1];
   assert.ok(marker, "retry quoted text together with its internal marker");
   return `${markers[0]}向洞口倒入『${marker}的母乳』`;
@@ -72,6 +72,10 @@ const screenedProject = { ...initialProject, entries: [{ ...entry, selected: fal
   screened: true, version: project.gameTextScreeningVersion, screenedIds: ["1"], skippedIds: ["1"],
 } };
 assert.equal(project.isGameTextScreened(screenedProject), true);
+const resumedProject = { ...screenedProject, entries: [entry], workflow: { ...screenedProject.workflow, screened: false } };
+assert.equal(project.isGameTextScreened(resumedProject), true, "an old translation checkpoint cannot invalidate complete saved screening coverage");
+assert.equal(project.isGameTextScreened({ ...resumedProject, entries: [entry, { ...entry, id: "new" }] }), false,
+  "adding an unscreened selection still requires screening");
 const reset = project.resetGameTextScreening(screenedProject);
 assert.equal(reset.entries[0].selected, true);
 assert.equal(reset.entries[0].translation, "你好");
@@ -260,7 +264,7 @@ const runtime = {
   ...configurationFixture({ translate: true }),
   gameTextManuallyConfirmed: semantics.gameTextManuallyConfirmed, acceptGameTextTranslation: project.acceptGameTextTranslation,
   gameTextReviewPrompt,
-  models: [], screened: true, baseline: { current: JSON.parse(JSON.stringify(runningProject)) },
+  models: [], screened: false, isGameTextScreened: project.isGameTextScreened, baseline: { current: JSON.parse(JSON.stringify(runningProject)) },
   current: { current: runningProject }, controller: { current: null }, writes: { current: Promise.resolve() }, work: { current: null }, queue: { current: null },
   options: { kind: "engine", target: "zh-CN", skipTargetLanguage: true, joinLines: false }, wrapMode: "keep", gamePath: "fixture", engines: [], failureReasons: new Map(),
   UnitySegmentation: class { dispose() {} }, setRunning() {}, setProgress: value => { if (value?.translation) liveFailures.push(value.translation.failedEntries); },
@@ -284,7 +288,8 @@ const runtime = {
   translateUnitySession: session.translateUnitySession,
 };
 const runTranslation = new Function("context", "with(context) {" + runCode + ";return run;}")(runtime);
-assert.equal(await runTranslation(), false);
+assert.equal(await runTranslation(true), false);
+assert.equal(savedBatches[0].workflow.screened, true, "automatic translation keeps the freshly saved screen result before React renders");
 const translationErrors = runMessages.filter(row => row.level === "error");
 assert.deepEqual(translationErrors.map(row => row.message), [
   "翻译正文出现错误，详情见文本翻译区域，结束后汇总",

@@ -45,7 +45,8 @@ export function resetGameTextScreening(project: GameTextProject): GameTextProjec
 }
 
 export function isGameTextScreened(project: GameTextProject) {
-  return project.workflow?.version === gameTextScreeningVersion && project.workflow.screened &&
+  // Coverage is written when screening finishes. Older translation runs could overwrite just the boolean.
+  return project.workflow?.version === gameTextScreeningVersion &&
     isTextSelectionScreened(project.entries, project.workflow.screenedIds);
 }
 

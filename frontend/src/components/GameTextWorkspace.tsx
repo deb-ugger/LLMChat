@@ -194,8 +194,8 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         !(value.messageCore && hasMessageCoreNameOverride(entry.source, entry.translation))), value.options.target || "zh-CN", value.options.onlySourceLanguage ? value.options.source || "auto" : "auto", value.options.skipTargetLanguage !== false);
       publish(value); baseline.current = value; setDirty(false); setSearch(""); setPage(0);
       const selected = value.entries.filter(entry => entry.selected);
-      const selectionScreened = !!isGameTextScreened(value);
-      const screenedIds = selectionScreened ? value.workflow?.screenedIds ?? [] : [];
+      const selectionScreened = isGameTextScreened(value);
+      const screenedIds = value.workflow?.version === gameTextScreeningVersion ? value.workflow.screenedIds ?? [] : [];
       value.workflow = { ...value.workflow, screened: selectionScreened, screenedIds };
       setScreened(selectionScreened); setScreenStarted(screenedIds.length > 0);
       const validate = createGameTextValidator(!!value.messageCore, value.options.target || "zh-CN");
@@ -338,8 +338,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     prepare: async () => { if (controller.current || loading) return false; return save(); }, leave, stop: () => controller.current?.abort(), automatic: async signal => {
     const stop = () => controller.current?.abort(); signal.addEventListener("abort", stop, { once: true });
     try {
-      if (!current.current?.entries.length) return true;
-      if (signal.aborted || !screened && !await automaticSteps.current.screen(true)) return false;
+      const project = current.current;
+      if (!project?.entries.length) return true;
+      if (signal.aborted || !isGameTextScreened(project) && !await automaticSteps.current.screen(true)) return false;
       if (signal.aborted) return false;
       const rows = current.current?.entries.filter(entry => entry.selected) || [];
       if (rows.every(entry => !gameTextImportPartial(entry) && !!entry.translation && textTranslationMatchesTarget(entry, options.target) && !gameTextProblem(entry.source, entry.translation) && !entry.error) && !qualityPending(current.current!)) return true;
@@ -516,10 +517,13 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const run = async (automatic = false, failedOnly = false, entryId?: string) => {
     if (isBenchmarkRunning()) return false;
     if (options.kind !== "engine" && !models.includes(options.model)) { report("请选择常规文本模型", "warning"); return false; }
-    const retryEntry = entryId ? current.current?.entries.find(entry => entry.id === entryId) : undefined;
-    const ready = screened || !!(retryEntry && canRetryTextEntry(retryEntry));
-    if (controller.current || loading || !automatic && (busy || !ready) || !current.current?.entries.length) return false;
-    const next = { ...current.current, workflow: { ...current.current.workflow, screened, supplementalIds: [...gameTextSupplementIds(current.current)] }, entries: current.current.entries.map(entry => ({ ...entry })) };
+    const project = current.current;
+    if (controller.current || loading || !project?.entries.length) return false;
+    const selectionScreened = isGameTextScreened(project);
+    const retryEntry = entryId ? project.entries.find(entry => entry.id === entryId) : undefined;
+    const ready = selectionScreened || !!(retryEntry && canRetryTextEntry(retryEntry));
+    if (!automatic && (busy || !ready)) return false;
+    const next = { ...project, workflow: { ...project.workflow, screened: selectionScreened, supplementalIds: [...gameTextSupplementIds(project)] }, entries: project.entries.map(entry => ({ ...entry })) };
     const retryIds = entryId ? new Set([entryId]) : failedOnly ? new Set(next.entries.filter(entry => entry.error || failureReasons.has(entry.id)).map(entry => entry.id)) : undefined;
     const selectedEntries = next.entries.filter(entry => retryIds ? retryIds.has(entry.id) : entry.selected);
     const sceneEnabled = options.kind !== "engine" && options.sceneAware !== false;
