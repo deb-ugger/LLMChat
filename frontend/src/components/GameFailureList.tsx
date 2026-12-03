@@ -1,23 +1,29 @@
-import type { ComponentPropsWithoutRef, MouseEventHandler, ReactNode } from "react";
+import { useId, useState, type ComponentPropsWithoutRef, type MouseEventHandler, type ReactNode } from "react";
 
-function FailureSummary({ title, count, panel, note }: { title: string; count: number; panel?: boolean; note?: string }) {
-  return <summary className="game-failure-summary">
-    {panel ? <span className="game-failure-emblem" aria-hidden="true">
-      <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
-        <circle cx="9" cy="9" r="6.5" /><path d="M9 5.7v3.6" strokeLinecap="round" /><circle cx="9" cy="12" r=".7" fill="currentColor" stroke="none" />
-      </svg>
-    </span> : <span className="game-failure-chevron" aria-hidden="true" />}
-    <span className="game-failure-heading">{title}{note && <small>{note}</small>}</span>
-    <span className="game-failure-count" aria-label={count + " 条"}>{count.toLocaleString("zh-CN")}{panel && " 条"}</span>
-    {panel && <span className="game-failure-chevron" aria-hidden="true" />}
-  </summary>;
-}
-
-export function GameFailurePanel({ count, children, className }: { count: number; children: ReactNode; className?: string }) {
-  return <details className={className ? "game-failure-panel " + className : "game-failure-panel"}>
-    <FailureSummary title="失败条目" count={count} panel />
-    {children}
-  </details>;
+export function GameFailurePanel({ count, children, className, onRetry }: {
+  count: number; children: ReactNode; className?: string; onRetry?: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const id = useId(), countId = id + "-count";
+  return <div className={className ? "game-failure-panel " + className : "game-failure-panel"}>
+    <div className="game-failure-panel-header">
+      <button type="button" className="game-failure-panel-toggle" aria-expanded={expanded} aria-controls={id}
+        aria-describedby={countId} onClick={() => setExpanded(value => !value)}>
+        <span className="game-failure-emblem" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <circle cx="9" cy="9" r="6.5" /><path d="M9 5.7v3.6" strokeLinecap="round" /><circle cx="9" cy="12" r=".7" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
+        <span className="game-failure-heading">失败条目</span>
+        <span className="game-failure-chevron" aria-hidden="true" />
+      </button>
+      <div className="game-failure-panel-status">
+        <span id={countId}>{count.toLocaleString("zh-CN")} 条</span>
+        {onRetry && <button type="button" className="game-failure-retry" aria-label="重试失败文本" onClick={onRetry}>重试</button>}
+      </div>
+    </div>
+    <div id={id} hidden={!expanded}>{children}</div>
+  </div>;
 }
 
 export function GameFailureGroup({ title, count, note, children, onToggle }: {
@@ -25,7 +31,11 @@ export function GameFailureGroup({ title, count, note, children, onToggle }: {
   onToggle?: ComponentPropsWithoutRef<"details">["onToggle"];
 }) {
   return <details className="game-failure-group" onToggle={onToggle}>
-    <FailureSummary title={title} count={count} note={note} />
+    <summary className="game-failure-summary">
+      <span className="game-failure-chevron" aria-hidden="true" />
+      <span className="game-failure-heading">{title}{note && <small>{note}</small>}</span>
+      <span className="game-failure-count" aria-label={count + " 条"}>{count.toLocaleString("zh-CN")}</span>
+    </summary>
     <div className="game-failure-content">{children}</div>
   </details>;
 }

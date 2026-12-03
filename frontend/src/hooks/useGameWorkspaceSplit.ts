@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type CSSProperties, type PointerEvent } from "react";
 import { usePersistedWidth } from "./usePersistedWidth";
+import { keepGameCollapseScroll } from "../gameCollapseScroll";
 
 const previewProperty = "--unity-panel-drag-width";
 
@@ -17,6 +18,10 @@ type PanelDrag = {
 
 export function useGameWorkspaceSplit(enabled: boolean, mosaic = false) {
   const workspaceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const workspace = workspaceRef.current;
+    if (workspace) return keepGameCollapseScroll(workspace);
+  }, []);
   const panelRef = useRef<HTMLElement>(null);
   const dividerRef = useRef<HTMLButtonElement>(null);
   const previewRef = mosaic ? workspaceRef : panelRef;

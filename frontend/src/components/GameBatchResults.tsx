@@ -191,8 +191,7 @@ function BatchFailures({ rows, onLocate, onRetry }: {
     group.push({ row, message });
     groups.set(title, group);
   }
-  return <GameFailurePanel count={rows.length}>
-    {onRetry && <div className="game-failure-toolbar"><button type="button" className="unity-btn" onClick={onRetry}>重试失败文本</button></div>}
+  return <GameFailurePanel count={rows.length} onRetry={onRetry}>
     {[...groups].map(([name, items]) => <FailureGroup key={name} title={name} rows={items} onLocate={onLocate} />)}
   </GameFailurePanel>;
 }
