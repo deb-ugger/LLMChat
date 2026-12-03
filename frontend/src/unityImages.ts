@@ -147,6 +147,12 @@ export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"
 const noVisibleImageInk = "选区没有足够的可见笔画";
 const imageInkReview = "选区没有可替换的笔画，请核对识别结果";
 
+export function imageStepFailureSummary(detail: string) {
+  const [headline] = detail.trim().split(/\r?\n/, 1);
+  const failed = /^(\d+ 张图片未完成)(?:，|。|$)/.exec(headline);
+  return failed ? `${failed[1]}，详见「失败条目」` : headline;
+}
+
 export function isImageRenderIssue(reason: string | undefined) {
   return !!reason && (reason.startsWith(noVisibleImageInk) ||
     /^(?:译文无法(?:以可读字号)?放入(?:原文字)?区域|文字区域(?:位于边框外|内没有足够的排版空间|超出图片或尺寸无效))/.test(reason));
@@ -574,7 +580,10 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
           : validate(region.text, region.translation));
         return reason ? [`  区域 ${index + 1}：${reason}`] : [];
       });
-      const reason = image.error || (!image.ocrCompleted ? "尚未取得识字结果"
+      const regionMessages = new Set(regions.map(line => line.trim()));
+      const imageMessage = image.error.split(/\r?\n|；(?=区域 \d+：)/).map(line => line.trim())
+        .filter(line => line && !regionMessages.has(line)).join("；");
+      const reason = imageMessage || (!image.ocrCompleted ? "尚未取得识字结果"
         : regions.length ? "" : mode === "translate-only" ? "译文处理未完成，未返回具体原因" : "尚未生成符合目标语言的译图");
       return [`${image.name || image.file || image.id}：${reason}`, ...regions].join("\n");
     }).join("\n");

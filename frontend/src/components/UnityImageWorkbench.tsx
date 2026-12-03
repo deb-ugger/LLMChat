@@ -12,6 +12,7 @@ import { GamePageNumber } from "./GamePageNumber";
 import { allGameImageFilters, focusGameImagePreview, gameImageFilterMatch, GameImageFilter, GameImageFilterOptions, GameImageGroupTitle, GameImageListName, GameImageListPagination, GameImagePreviewFrame, GameImageSplit } from "./GameImageBrowserLayout";
 import { GameImageViewer, type GameImageView, type GameImageViews } from "./GameImageViewer";
 import { gameImageJapaneseTextIssue } from "../gameDisplayText";
+import { imageSemanticReviewPending } from "../gameImageSemanticReview";
 import { useGameFileDrop } from "../hooks/useGameFileDrop";
 import { importSourceName,type GameImportSource } from "../gameImageImport";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -514,7 +515,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const [gallery, setGallery] = useState(false), [galleryVisited, setGalleryVisited] = useState(false), [returnToGallery, setReturnToGallery] = useState(false), [activeRegion, setActiveRegion] = useState(-1);
   const [selectedRegions,setSelectedRegions]=useState<ReadonlySet<number>>(new Set());
   const [openRegionDetails, setOpenRegionDetails] = useState<ReadonlySet<number>>(new Set());
-  const [onlyReview, setOnlyReview] = useState(false);
+  const [regionFilter, setRegionFilter] = useState<"all" | "review" | "error">("all");
   const [regionTarget, setRegionTarget] = useState<{ index: number; focus: boolean }>();
   const [regionMenu,setRegionMenu]=useState<{x:number;y:number}|null>(null);
   useEffect(()=>{if(!regionMenu)return;const close=()=>setRegionMenu(null);window.addEventListener("click",close);window.addEventListener("resize",close);window.addEventListener("scroll",close,true);return()=>{window.removeEventListener("click",close);window.removeEventListener("resize",close);window.removeEventListener("scroll",close,true);};},[regionMenu]);
@@ -713,16 +714,21 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     [image, confidenceThreshold]);
   const regionRows = useMemo(() => effectiveRegions.map((region, index) => {
     const filtered = region.selected && !region.translation.trim() && includeTranslationRegion?.(region.text) === false;
-    return {region, index, filtered, needsReview: filtered || regionNeedsReview(region, confidenceThreshold)};
+    const storedError = region.error?.trim() || "";
+    const reviewMessage = storedError === imageSemanticReviewPending || /^译文语义待确认(?:[：:]|$)/.test(storedError) ? storedError : "";
+    const error = reviewMessage ? "" : storedError || (region.selected ? gameImageJapaneseTextIssue(region.text, region.translation, region.translationTarget) : "");
+    return { region, index, filtered, error, reviewMessage, needsReview: !!reviewMessage || filtered || regionNeedsReview(region, confidenceThreshold) };
   }), [effectiveRegions, confidenceThreshold, includeTranslationRegion]);
-  const visibleRegions = onlyReview ? regionRows.filter(row => row.needsReview) : regionRows;
+  const matchesRegionFilter = (row: typeof regionRows[number] | undefined) =>
+    regionFilter === "all" || (regionFilter === "error" ? !!row?.error : !!row?.needsReview);
+  const visibleRegions = regionFilter === "all" ? regionRows : regionRows.filter(matchesRegionFilter);
   const tabRegion = visibleRegions.some(row => row.index === activeRegion) ? activeRegion : visibleRegions[0]?.index;
   const selectRegion = (index: number) => {
     setActiveRegion(index);
     setSelectedRegions(new Set([index]));
   };
   const locateRegion = (index: number) => {
-    if (onlyReview && !regionRows[index]?.needsReview) setOnlyReview(false);
+    if (!matchesRegionFilter(regionRows[index])) setRegionFilter("all");
     selectRegion(index);
     setRegionTarget({ index, focus: false });
   };
@@ -943,21 +949,26 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         <div className="unity-image-previews" key={project.folder + ":" + image.id}><ImagePreview keyboardPane project={project} image={image} translated={false} enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={() => openViewer(image.id, false, false)} onMenu={(x, y, src) => setPreviewMenu({ id: image.id, translated: false, src, ...getFixedMenuPoint(x, y, 170, 70) })} /><ImagePreview keyboardPane project={project} image={image} translated enabled={active} threshold={confidenceThreshold} activeRegion={activeRegion} onRegion={locateRegion} onOpen={image.renderedFile ? () => openViewer(image.id, true, false) : undefined} onMenu={image.renderedFile ? (x, y, src) => setPreviewMenu({ id: image.id, translated: true, src, ...getFixedMenuPoint(x, y, 170, 70) }) : undefined} /></div>
         <div className="unity-image-regions" aria-label="识别区域" onKeyDown={navigateRegions}>
           <div className="unity-image-region-table-head">
-            <strong>识别区域 <small>{visibleRegions.length}{onlyReview ? ` / ${regionRows.length}` : ""}</small></strong>
-            <label><input type="checkbox" role="switch" checked={onlyReview} onChange={event => setOnlyReview(event.target.checked)} />仅看待复核</label>
+            <strong>识别区域 <small>{visibleRegions.length}{regionFilter !== "all" ? ` / ${regionRows.length}` : ""}</small></strong>
+            <div className="unity-image-region-filters" role="group" aria-label="识别区域筛选">
+              <label><input type="checkbox" checked={regionFilter === "review"}
+                onChange={event => setRegionFilter(event.target.checked ? "review" : "all")} />仅看待复核</label>
+              <label><input type="checkbox" checked={regionFilter === "error"}
+                onChange={event => setRegionFilter(event.target.checked ? "error" : "all")} />仅看错误</label>
+            </div>
           </div>
           <div className="unity-image-region-table-scroll">
             <table aria-label="识别区域清单">
               <thead><tr><th scope="col">#</th><th scope="col">原文</th><th scope="col">译文</th><th scope="col">置信度</th></tr></thead>
-              <tbody>{visibleRegions.map(({ region, index, needsReview, filtered }) => {
+              <tbody>{visibleRegions.map(({ region, index, needsReview, filtered, error, reviewMessage }) => {
                 const expanded = openRegionDetails.has(index);
-                const error = expanded && (region.error || (region.selected ? gameImageJapaneseTextIssue(region.text, region.translation, region.translationTarget) : ""));
+                const active = activeRegion === index || selectedRegions.has(index);
                 const detailId = `${imageListId}-region-${index}`;
                 const confidence = region.confidence === null ? "unknown" : region.confidence >= 95 ? "high" : region.confidence >= 90 ? "medium" : "low";
                 const checked = region.selected && (region.confidence !== null && region.confidence >= confidenceThreshold ||
                   !!region.manualSelected || region.confidence === null && !!region.ocrConfirmed);
                 return <Fragment key={index}>
-                  <tr data-region-index={index} className={activeRegion === index || selectedRegions.has(index) ? "is-active" : undefined}
+                  <tr data-region-index={index} data-error={!!error} className={active ? "is-active" : undefined}
                     tabIndex={tabRegion === index ? 0 : -1}
                     onFocus={() => setActiveRegion(index)}
                     onClick={event => {
@@ -975,10 +986,13 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                         onChange={event => edit(index, { selected: event.target.checked, manualSelected: event.target.checked })} />
                     </div></td>
                     <td><span className="unity-image-region-cell" title={region.text}><SearchHighlight text={region.text || "—"} query={deferredSearch} /></span></td>
-                    <td><span className="unity-image-region-cell" title={region.translation}><SearchHighlight text={region.translation || "—"} query={deferredSearch} /></span></td>
+                    <td><div className="unity-image-region-translation">
+                      <span className="unity-image-region-cell" title={region.translation}><SearchHighlight text={region.translation || "—"} query={deferredSearch} /></span>
+                      {error && <span className="unity-image-region-error-tag">错误</span>}
+                    </div></td>
                     <td className="unity-image-region-confidence" data-confidence={confidence}>{region.confidence === null ? "未评分" : (Math.floor(region.confidence * 10) / 10).toFixed(1) + "%"}</td>
                   </tr>
-                  {expanded && <tr className="unity-image-region-expanded"><td colSpan={4}>
+                  {expanded && <tr className="unity-image-region-expanded" data-error={!!error}><td colSpan={4}>
                     <div id={detailId} className="unity-image-region-editor">
                       <label>原文<SearchTextarea query={deferredSearch} value={region.text} rows={2} readOnly={disabled || !!archiveBusy}
                         onChange={event => edit(index, { text: event.target.value, translation: "" })} /></label>
@@ -1002,14 +1016,14 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                       {onTranslate && <button type="button" className="unity-btn" disabled={testing || disabled || !!archiveBusy || !checked || !region.text.trim()}
                         onClick={() => onTranslate(image,index)}>{filtered ? "确认原文并仅翻译此区域" : "仅翻译此区域"}</button>}
                       {needsReview && <p className="unity-image-region-notes">
-                        {[filtered && "语言筛除，待核对原图", region.reviewReason && `待复核：${region.reviewReason}`, region.confidence !== null && region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}
+                        {[reviewMessage, filtered && "语言筛除，待核对原图", region.reviewReason && `待复核：${region.reviewReason}`, region.confidence !== null && region.confidence < confidenceThreshold && "低于阈值"].filter(Boolean).join(" · ")}
                       </p>}
                       {error && <p className="unity-offline-error">{error}</p>}
                     </div>
                   </td></tr>}
                 </Fragment>;
               })}
-              {!visibleRegions.length && <tr><td colSpan={4} className="unity-image-region-empty">{onlyReview ? "没有待复核区域" : "尚无识别区域"}</td></tr>}</tbody>
+              {!visibleRegions.length && <tr><td colSpan={4} className="unity-image-region-empty">{regionFilter === "error" ? "没有错误区域" : regionFilter === "review" ? "没有待复核区域" : "尚无识别区域"}</td></tr>}</tbody>
             </table>
           </div>
         </div>

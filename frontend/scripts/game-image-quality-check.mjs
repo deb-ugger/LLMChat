@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], loader: { ".css": "empty" },
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -86,6 +86,12 @@ async function translate(images, extra = {}, mode = "translate-only") {
   const layoutError = "译文无法以可读字号放入区域，请调整文字区域或译文断行";
   const failed = { ...translatedImage, error: "区域 1：" + layoutError,
     regions: [{ ...translatedImage.regions[0], error: layoutError }] };
+  const newFailure = await translate([translatedImage], {
+    render: async () => { throw new UnityImageLayoutError([{ index: 0, message: layoutError }]); },
+  }, "render");
+  assert.equal(newFailure.result.message.split(layoutError).length, 2, "the full output contains each region error once");
+  assert.equal(imageStepFailureSummary(newFailure.result.message), "1 张图片未完成，详见「失败条目」");
+  assert.equal(imageStepFailureSummary("译图保存失败\r\n文件访问错误"), "译图保存失败");
   const retry = await translate([failed], {
     render: async (_, regions) => {
       assert.equal(regions[0].translation, "打开");

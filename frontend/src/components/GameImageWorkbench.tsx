@@ -42,7 +42,7 @@ import { buildUnityTranslateOptions, UNITY_LANGUAGES } from "../unityTranslation
 import { createUnityEnginePool, normalizeUnityEngines } from "../unityEnginePool";
 import { UnityEngineList } from "./UnityEngineList";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
-import { isImageRenderIssue, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
+import { imageStepFailureSummary, isImageRenderIssue, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
 import type { UnityImage, UnityImageRegion, UnityProgress, UnityProject } from "../unityOffline";
 import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender } from "../gameImageArtifacts";
 import { unityImageReadyForTarget, unityImageWorkDone, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, measureDeploymentStage } from "../unityWorkflow";
@@ -935,8 +935,12 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     : stepPaused || stepProgress?.state === "stopped" ? "stopped" : stepProgress?.state === "done" ? "done" : "pending";
   const progressCount = stepProgress?.completed ?? 0;
   const redrawSummary = operationStep.current === "redraw" ? gameImageRedrawSummary(stepProgress, progressState === "error") : undefined;
-  const progressDetails = (busy || progressState === "error") && stepProgress?.detail &&
-    <p className="unity-task-detail">{stepProgress.detail}</p>;
+  const stepDetail = stepProgress?.detail;
+  const failedStep = progressState === "error";
+  const progressDetails = (busy || failedStep) && stepDetail &&
+    <p className={failedStep ? "unity-task-detail unity-image-step-error-summary" : "unity-task-detail"}>
+      {failedStep ? imageStepFailureSummary(stepDetail) : stepDetail}
+    </p>;
   const prompt = (scene: keyof typeof promptState.selection) => promptState.selection[scene] || "builtin:" + scene;
   const configuration = {
     filter: JSON.stringify(stageModels.filter === undefined ? [strategy] : [stageModels.filter, prompt("screen")]),
