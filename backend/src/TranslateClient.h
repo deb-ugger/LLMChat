@@ -55,7 +55,8 @@ public:
         const std::string& glossaryJson = "",
         const std::string& contextJson = "",
         bool ollamaReasoningOff = false, int maxOutputTokens = 0, bool nativeOllama = false, int ollamaContextLength = 0,
-        bool gameTranslation = false, LlmHttpTrace* httpTrace = nullptr);
+        bool gameTranslation = false, LlmHttpTrace* httpTrace = nullptr,
+        const nlohmann::json& generationOptions = nlohmann::json::object());
 
     /** JSON: {ok, entry?, error?, provider?} — Bing webpage dictionary. */
     static std::string lookupDictionaryJson(

@@ -10,6 +10,10 @@ import type { Settings } from "../api";
 import type { GameTranslationKind } from "../unityTranslation";
 import { SearchableSelect } from "./SearchableSelect";
 import { gameOcrInputBudgetLabels, normalizeGameOcrInputBudget, type GameOcrInputBudget } from "../gameImageRecognitionInput";
+import { isLlamaCppProfile } from "../gameLlamaReview";
+import { isLocalHunyuanOcr } from "../gameHunyuanOcr";
+import { GameLlamaParametersEditor } from "./GameLlamaParameters";
+import { loadGameLlamaParameters } from "../gameLlamaParameters";
 
 export function GameOcrBudgetSelect({ value, onChange, disabled }: {
   value?: GameOcrInputBudget; onChange: (value: GameOcrInputBudget) => void; disabled?: boolean;
@@ -93,6 +97,9 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
   const promptId = context?.selection[promptKey] || "builtin:" + promptKey;
   useEffect(()=>{if(!autoSelect||value||optional||disabled)return;const preset=recommendedGameModels(),candidate=promptKey==="recognize"||promptKey==="screen"?preset?.vision||models.find(model=>/^qwen3-vl:4b-instruct$/i.test(model)):promptKey==="review"?preset?.review:promptKey==="names"?preset?.names:promptKey==="dialogue"?preset?.dialogue:preset?.text;if(candidate&&models.includes(candidate))onChange(candidate);},[autoSelect,value,optional,disabled,models,promptKey,onChange]);
   const scope = context?.scope || "game";
+  const profiles = loadLocalModelProfiles();
+  const llama = !!value && isLlamaCppProfile(value, profiles[value]);
+  const eligibleModels = promptKey === "recognize" ? models : models.filter(model => !isLocalHunyuanOcr(model, profiles[model]));
   return <div className="game-model-prompt-row">
     <div className="game-model-column">
       <div className="game-model-head">
@@ -101,7 +108,7 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
       </div>
       <div className="game-model-controls">
         <div className="game-model-filter">
-          <ModelFilterSelect key={scope + ":" + promptKey} label={label} value={value} models={models}
+          <ModelFilterSelect key={scope + ":" + promptKey} label={label} value={value} models={eligibleModels}
             disabled={disabled} optionalValue={optional ? unset : undefined}
             filter={drafts?.filter(promptKey) ?? readModelFilter(scope + ":" + promptKey)}
             setFilter={filter => drafts?.updateFilter(promptKey, filter)}
@@ -124,5 +131,12 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
       onChange={event => context?.select(promptKey, event.target.value)}>
       {prompts.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
     </SearchableSelect>
-  </label></div>;
+  </label>
+    {promptKey === "recognize" && isLocalHunyuanOcr(value, profiles[value]) &&
+      <small className="game-llama-model-hint">HunyuanOCR 返回未评分结果，核对后纳入翻译。</small>}
+    {llama && <GameLlamaParametersEditor key={promptKey + ":" + value} modelLabel={label}
+      value={drafts?.llama(promptKey, value) ?? loadGameLlamaParameters(scope, promptKey, value)}
+      disabled={disabled || !drafts}
+      onChange={parameters => drafts?.updateLlama({ role: promptKey, model: value, parameters })} />}
+  </div>;
 }

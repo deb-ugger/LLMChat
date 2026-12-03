@@ -143,13 +143,15 @@ export function createLlmTranslationScheduler(raw: Raw) {
       const batch = [first];
       if (first.options.llmBatch !== false && resource.pending.length) {
         const { batchInputTokens, maxOutputTokens } = loadLlmRuntime();
+        const outputLimit = typeof first.options.llamaParameters?.max_tokens === "number"
+          ? first.options.llamaParameters.max_tokens : maxOutputTokens;
         // Count shared instructions and glossary once, then each encoded row.
         let tokens = estimateTextTokens(JSON.stringify({ prompt: batchPrompt(first.options), glossary: first.options.glossary })) + estimateJobInput(first);
         for (let index = 0; index < resource.pending.length && batch.length < 8;) {
           const candidate = resource.pending[index];
           if (candidate.key !== first.key || candidate.options.llmBatch === false) { index++; continue; }
           const cost = estimateJobInput(candidate);
-          if (tokens + cost <= batchInputTokens && (!maxOutputTokens || estimateTextTokens(JSON.stringify([...batch, candidate].map(job => ({ id: job.id, translation: job.text })))) * 1.5 <= maxOutputTokens)) {
+          if (tokens + cost <= batchInputTokens && (!outputLimit || estimateTextTokens(JSON.stringify([...batch, candidate].map(job => ({ id: job.id, translation: job.text })))) * 1.5 <= outputLimit)) {
             batch.push(candidate);
             tokens += cost;
             resource.pending.splice(index, 1);

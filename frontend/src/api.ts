@@ -1,6 +1,8 @@
 import { loadLlmRuntime, runModelRequest } from "./llmRuntime";
 import { gameRequestTaskId, type ModelServiceTiming } from "./gameModelPerformance";
 import { createLlmTranslationScheduler } from "./llmTranslationScheduler";
+import { gameOutputBudget } from "./gameOutputBudget";
+import type { GameLlamaParameters } from "./gameLlamaParameters";
 import { toFriendlyError } from "./friendlyError";
 import { ollamaRequestContext } from "./ollamaContext";
 import { addDownload, updateDownload } from "./appDownloads";
@@ -288,6 +290,9 @@ export type TranslateOptions = {
   /** The Unity engine pool handles fallback and provider concurrency itself. */
   autoFallback?: boolean;
   localModel?: boolean;
+  gameRole?: string;
+  llamaCpp?: boolean;
+  llamaParameters?: GameLlamaParameters;
   ollamaReasoningOff?: boolean;
   ollamaNative?: boolean;
   /** LLM overrides for connection test / per-request */
@@ -493,10 +498,11 @@ export type StorageStatus = {
 };
 
 async function rawTranslate(text:string,init?:RequestInit,opts?:TranslateOptions):Promise<TranslateResponse>{
-    const {llmBatch:_batch,llmConcurrency:_limit,performanceScope:_scope,performanceStep:_step,...rest}=opts||{};
-    const ollama = rest.provider === "llm" ? ollamaRequestContext(rest.apiUrl) : {};
+    const {llmBatch:_batch,llmConcurrency:_limit,performanceScope:_scope,performanceStep:_step,gameRole,...rest}=opts||{};
+    const ollama = rest.provider === "llm" && !rest.llamaCpp ? ollamaRequestContext(rest.apiUrl) : {};
+    const output = gameOutputBudget(gameRole, loadLlmRuntime().maxOutputTokens, rest.llamaParameters);
     const serverOptions = { ...rest, ...ollama, performanceTaskId: gameRequestTaskId(opts),
-      ...(ollama.ollamaNative ? { localModel: true } : {}), maxOutputTokens: loadLlmRuntime().maxOutputTokens };
+      ...(ollama.ollamaNative || rest.llamaCpp ? { localModel: true } : {}), maxOutputTokens: output.limit };
     const signal = init?.signal;
     signal?.throwIfAborted();
     const taskId = crypto.randomUUID();

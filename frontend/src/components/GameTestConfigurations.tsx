@@ -14,7 +14,10 @@ import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
-import { gameLlamaLayoutModel, gameLlamaReviewer, modelProviderLabel } from "../gameLlamaReview";
+import { gameLlamaLayoutModel, gameLlamaReviewer, isLlamaCppProfile, modelProviderLabel } from "../gameLlamaReview";
+import { isLocalHunyuanOcr } from "../gameHunyuanOcr";
+import { defaultGameLlamaParameters } from "../gameLlamaParameters";
+import { GameLlamaParametersEditor } from "./GameLlamaParameters";
 import { labelForModelId, loadLocalModelProfiles } from "../modelPresets";
 import { SearchableSelect } from "./SearchableSelect";
 
@@ -126,16 +129,27 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   };
   const roleFields = (where: "text" | "images", scene: GamePromptScene, label: string, follow = "请选择模型", method?: ReactNode) => {
     const role = value?.[where]?.roles[scene];
+    const eligible = scene === "recognize" ? models : models.filter(model => !isLocalHunyuanOcr(model, localProfiles[model]));
+    const selected = role?.model;
     return role && <div className={method ? "game-test-role has-method" : "game-test-role"}>
       {method}
       <label>{label}<SearchableSelect aria-label={label} value={role.model || noModel} optionBadges={modelBadges}
-        onChange={event => updateRole(where, scene, { model: event.target.value === noModel ? "" : event.target.value })}>
+        onChange={event => {
+          const model = event.target.value === noModel ? "" : event.target.value;
+          updateRole(where, scene, { model, llamaParameters: isLlamaCppProfile(model, localProfiles[model]) ? defaultGameLlamaParameters(scene, model) : undefined });
+        }}>
         <option value={noModel}>{follow}</option>
-        {role.model && !models.includes(role.model) && <option value={role.model}>{labelForModelId(role.model)}</option>}
-        {models.map(model => <option value={model} key={model}>{labelForModelId(model)}</option>)}
+        {role.model && !eligible.includes(role.model) && <option value={role.model}>{labelForModelId(role.model)}</option>}
+        {eligible.map(model => <option value={model} key={model}>{labelForModelId(model)}</option>)}
       </SearchableSelect></label>
       <Select label="提示词" accessibleLabel={`${label}提示词`} value={role.prompt} choices={prompts.filter(prompt => prompt.scene === scene).map(prompt => ({ value: prompt.id, label: prompt.name }))} change={prompt => updateRole(where, scene, { prompt })} />
       <Count label="并发" accessibleLabel={`${label}并发`} value={role.concurrency} choices={[1, 2, 3, 4]} change={concurrency => updateRole(where, scene, { concurrency })} />
+      {selected && scene === "recognize" && isLocalHunyuanOcr(selected, localProfiles[selected]) &&
+        <small className="game-llama-model-hint">HunyuanOCR 返回未评分结果，核对后纳入翻译。</small>}
+      {selected && (isLlamaCppProfile(selected, localProfiles[selected]) || role.llamaParameters) &&
+        <GameLlamaParametersEditor key={scene + ":" + selected} modelLabel={label}
+          value={role.llamaParameters ?? defaultGameLlamaParameters(scene, selected)} disabled={working}
+          onChange={llamaParameters => updateRole(where, scene, { llamaParameters })} />}
     </div>;
   };
   const toggleModel = (where: "text" | "images", scene: GamePromptScene, label: string, local: string) => {

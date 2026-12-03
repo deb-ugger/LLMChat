@@ -9,6 +9,7 @@
 #include "TextRunStore.h"
 #include "TextTaskQueue.h"
 #include "TranslateClient.h"
+#include "GameLlamaParameters.h"
 #include "UsageStore.h"
 #include "Utf8Path.h"
 
@@ -642,7 +643,9 @@ TranslateHandler registerTranslationRoute(httplib::Server& svr, const ConfigStor
                     body.value("localModel", false) ? "direct" : cfg.proxyMode, cfg.httpProxy, prompt, glossary, contextJson,
                     body.value("localModel", false) && body.value("ollamaReasoningOff", false), body.value("maxOutputTokens", 0),
                     body.value("localModel", false) && body.value("ollamaNative", false), body.value("ollamaContextLength", 0),
-                    body.value("feature", "") == "unity", runId.empty() ? nullptr : &httpTrace);
+                    body.value("feature", "") == "unity", runId.empty() ? nullptr : &httpTrace,
+                    gameLlamaParameters(body, body.value("localModel", false) && body.value("llamaCpp", false) &&
+                        !body.value("ollamaNative", false) && isLoopbackGameModel(usageLog.ev().apiHost)));
             }
             else
             {

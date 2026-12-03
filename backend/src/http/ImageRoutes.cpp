@@ -6,6 +6,7 @@
 #include "Config.h"
 #include "GameMosaicPatch.h"
 #include "GameTextProject.h"
+#include "GameLlamaParameters.h"
 #include "JsonEmbedding.h"
 #include "LlmClient.h"
 #include "RequestCancellation.h"
@@ -111,7 +112,7 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             const auto reviewHost = UsageStore::hostFromApiUrl(request.apiUrl);
             const bool llamaReview = body.value("localModel", false) && !request.nativeOllama &&
                 (body.value("llamaCpp", false) || request.model == "qwen3.5-llama-review") &&
-                (reviewHost == "127.0.0.1" || reviewHost == "localhost");
+                isLoopbackGameModel(reviewHost);
             const auto setReviewFormat = [&](const char* name, json schema) {
                 if (request.nativeOllama) request.options["format"] = std::move(schema);
                 else request.options["response_format"] = {{"type","json_schema"},
@@ -227,6 +228,7 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                             "breakAfter":{"type":"array","items":{"type":"integer","minimum":1}}}
                     }}}})schema"));
             }
+            request.options.update(gameLlamaParameters(body, llamaReview));
             if (request.apiUrl.empty() || request.model.empty() || prompt.empty() || prompt.size() > 2000000) throw std::runtime_error("处理模型、接口或请求内容无效");
             json content = json::array({json{{"type","text"},{"text",prompt}}});
             if (!image.empty()) {

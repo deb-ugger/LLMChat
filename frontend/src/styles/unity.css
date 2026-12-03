@@ -4853,3 +4853,19 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 @media (max-width: 420px) { .game-action-confirm.game-test-apply-confirm { padding: 18px; } }
 
 .game-test-apply-confirm footer button { min-inline-size: 104px; block-size: 38px; }
+
+.game-llama-parameters, .game-llama-model-hint { grid-column: 1 / -1; min-inline-size: 0; }
+.game-llama-model-hint { color: var(--text-muted); font-size: var(--fs-caption); }
+.game-llama-parameters { border-block-start: 1px solid var(--border); padding-block-start: 6px; }
+.game-llama-parameters summary { color: var(--text-muted); cursor: pointer; font-size: var(--fs-caption); line-height: 1.6; }
+.game-llama-parameters > summary > span { color: var(--text); font-weight: 600; }
+.game-llama-parameters > summary > small { margin-inline-start: 8px; }
+.game-llama-parameters > fieldset { border: 0; min-inline-size: 0; padding: 8px 0 0; margin: 0; }
+.game-llama-fields { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); }
+.game-llama-parameters .game-llama-fields > label,
+.game-llama-parameters .game-llama-json { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-inline-size: 0; margin: 0; }
+.game-llama-parameters :is(input, select, textarea) { box-sizing: border-box; min-inline-size: 0; inline-size: 100%; }
+.game-llama-advanced { margin-block-start: 8px; }
+.game-llama-advanced[open] > :not(summary) { margin-block-start: 8px; }
+.game-llama-advanced .hint { display: block; overflow-wrap: anywhere; }
+.game-llama-json-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }

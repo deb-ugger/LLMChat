@@ -10,6 +10,7 @@ import { GameFlowCard, useGameFlowExpansion, type GameFlowActivity } from "./Gam
 import type { BenchmarkParameter } from "../benchmark/benchmarkParameters";
 import { benchmarkBlockingReason, isBenchmarkRunning, resumeBenchmarkJob, useBenchmarkProgress, useBenchmarkRunning, usePausedBenchmarkProgress, type BenchmarkState, type BenchmarkTarget } from "../benchmark/benchmarkRunner";
 import { formalTaskState, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
+import { loadGameLlamaParameters, normalizeGameLlamaParameters, saveGameLlamaParameters, type GameLlamaParameters } from "../gameLlamaParameters";
 
 export type GameFlowStep = {
   id: string;
@@ -29,9 +30,12 @@ export type GameFlowStep = {
   clear?: () => void;
 };
 type ConcurrencyEdit = { role: string; model: string; count: number };
+type LlamaEdit = { role: string; model: string; parameters: GameLlamaParameters };
 export const GameConcurrencyDraft = createContext<{
   value: (role: string, model: string) => number | undefined;
   update: (edit: ConcurrencyEdit) => void;
+  llama: (role: string, model: string) => GameLlamaParameters;
+  updateLlama: (edit: LlamaEdit) => void;
   filter: (role: string) => ModelFilter;
   updateFilter: (role: string, filter: ModelFilter) => void;
 } | null>(null);
@@ -462,6 +466,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   const pendingSave = useRef<Promise<boolean> | null>(null);
   const [configurationError, setConfigurationError] = useState("");
   const [concurrencyDrafts, setConcurrencyDrafts] = useState<Record<string, ConcurrencyEdit[]>>({});
+  const [llamaDrafts, setLlamaDrafts] = useState<Record<string, LlamaEdit[]>>({});
   const [filterDrafts, setFilterDrafts] = useState<Record<string, Record<string, ModelFilter>>>({});
   const promptScope = promptContext?.scope || "game";
   const configurationSteps = (step: string) => imageFlow && step === "translate"
@@ -488,6 +493,16 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         if (edit.count !== modelConcurrency(promptScope, edit.role, edit.model)) next.push(edit);
         return { ...previous, [owner]: next };
       }),
+      llama: (role: string, model: string) => llamaDrafts[draftStep(role)]?.find(item => item.role === role && item.model === model)?.parameters
+        ?? loadGameLlamaParameters(promptScope, role, model),
+      updateLlama: (edit: LlamaEdit) => setLlamaDrafts(previous => {
+        const owner = draftStep(edit.role);
+        const entries = (previous[owner] || []).filter(item => item.role !== edit.role || item.model !== edit.model);
+        const stored = normalizeGameLlamaParameters(loadGameLlamaParameters(promptScope, edit.role, edit.model));
+        const parameters = normalizeGameLlamaParameters(edit.parameters);
+        if (JSON.stringify(parameters) !== JSON.stringify(stored)) entries.push({ ...edit, parameters });
+        return { ...previous, [owner]: entries };
+      }),
     };
   };
   const snapshot = {
@@ -498,12 +513,13 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
   if (saved.scope !== configurationScope || saved.revision !== configurationRevision) {
     setSaved(snapshot);
     setConcurrencyDrafts({});
+    setLlamaDrafts({});
     setFilterDrafts({});
     setConfigurationError("");
   }
   const optionsChanged = (step: string) => configuration[step] !== (appliedConfiguration ?? saved.values)[step];
   const changed = (step: string) => !!configurationScope && saved.scope === configurationScope &&
-    (optionsChanged(step) || !!concurrencyDrafts[step]?.length || !!Object.keys(filterDrafts[step] || {}).length);
+    (optionsChanged(step) || !!concurrencyDrafts[step]?.length || !!llamaDrafts[step]?.length || !!Object.keys(filterDrafts[step] || {}).length);
   const formalStep = activity?.state === "running" ? activity.step : undefined;
   const configurationLocked = testing || formalStep !== undefined;
   const withConfiguration = async (action?: () => void, stepId?: string, announce = false) => {
@@ -520,8 +536,10 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         for (const step of draftSteps) {
           for (const [role, filter] of Object.entries(filterDrafts[step] || {})) saveModelFilter(promptScope + ":" + role, filter);
           for (const { role, model, count } of concurrencyDrafts[step] || []) saveModelConcurrency(promptScope, role, model, count);
+          for (const { role, model, parameters } of llamaDrafts[step] || []) saveGameLlamaParameters(promptScope, role, model, parameters);
         }
         setConcurrencyDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([step]) => !draftSteps.includes(step))));
+        setLlamaDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([step]) => !draftSteps.includes(step))));
         setFilterDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([step]) => !draftSteps.includes(step))));
         const committed = <T,>(prior: Record<string, T>, latest: Record<string, T>) =>
           { const next = { ...prior }; for (const step of draftSteps) next[step] = latest[step]; return next; };
@@ -551,6 +569,12 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         const activeModel = step.models?.find(model => model.role === edit.role)?.id;
         if (role && roles[role] && (roles[role]?.model || activeModel) === edit.model) roles[role] = { ...roles[role]!, concurrency: edit.count };
       }
+      for (const edit of llamaDrafts[step.id] || []) {
+        const role = Object.keys(roles).find(key => key === edit.role) as keyof typeof roles | undefined;
+        const activeModel = step.models?.find(model => model.role === edit.role)?.id;
+        if (role && roles[role] && (roles[role]?.model || activeModel) === edit.model)
+          roles[role] = { ...roles[role]!, llamaParameters: edit.parameters };
+      }
     }
     return value;
   };
@@ -573,6 +597,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
     }
     setFilterDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !selectedSteps.includes(id))));
     setConcurrencyDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !selectedSteps.includes(id))));
+    setLlamaDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !selectedSteps.includes(id))));
     setConfigurationError("");
   };
   const expansion = useGameFlowExpansion();

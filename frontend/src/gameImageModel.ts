@@ -453,7 +453,8 @@ export async function renderGameImage(settings: Settings, model: string, blob: B
   const prompt = imageLayoutPrompt(selected, gameTaskPrompt("layout", selection, variables));
   let result: unknown;
   try {
-    result = await requestGameModelJson(settings, model, prompt, signal, undefined, "game-images", report, { selection, role: "layout" });
+    result = await requestGameModelJson(settings, model, prompt, signal, undefined, "game-images", report,
+      { selection, role: "layout", outputItems: selected.length });
   } catch (error) {
     signal.throwIfAborted();
     const code = (error as { code?: string } | null)?.code;

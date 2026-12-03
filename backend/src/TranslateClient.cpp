@@ -2265,7 +2265,8 @@ TranslateResult TranslateClient::translateWithLlm(
     const std::string& customPrompt,
     const std::string& glossaryJson,
     const std::string& contextJson,
-    bool ollamaReasoningOff, int maxOutputTokens, bool nativeOllama, int ollamaContextLength, bool gameTranslation, LlmHttpTrace* httpTrace)
+    bool ollamaReasoningOff, int maxOutputTokens, bool nativeOllama, int ollamaContextLength, bool gameTranslation,
+    LlmHttpTrace* httpTrace, const nlohmann::json& generationOptions)
 {
     TranslateResult result;
     result.provider = "llm";
@@ -2442,6 +2443,7 @@ TranslateResult TranslateClient::translateWithLlm(
     req.ollamaRawChat = gameTranslation && nativeOllama && lowerModel.find("sakura-14b-qwen3-v1.5") != std::string::npos;
     if (maxOutputTokens > 0 && maxOutputTokens <= 1048576) req.options["max_tokens"] = maxOutputTokens;
     if (ollamaReasoningOff) req.options["reasoning_effort"] = "none";
+    req.options.update(generationOptions);
 
     const LlmResponse llm = LlmClient::chat(req);
     result.externalCall = llm.externalCall;

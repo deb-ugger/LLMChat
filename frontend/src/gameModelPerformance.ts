@@ -5,8 +5,10 @@ import type { BenchmarkParameter } from "./benchmark/benchmarkParameters";
 import { startSystemPerformanceRun, stopSystemPerformanceRun } from "./systemPerformance";
 import { gameTranslationDefaultConcurrency, gameVisionDefaultConcurrency } from "./gameModelDefaults";
 import { loadLocalModelProfiles } from "./modelPresets";
+import { gameLlamaExecution, type GameLlamaParameters } from "./gameLlamaParameters";
 
-type Execution = { llmConcurrency?: number; performanceConcurrency?: number; performanceScope: string; performanceStep: string };
+type Execution = { llmConcurrency?: number; performanceConcurrency?: number; performanceScope: string; performanceStep: string;
+  gameRole?: string; llamaCpp?: boolean; llamaParameters?: GameLlamaParameters };
 export type ModelServiceTiming = { totalMs: number; loadMs: number; promptMs: number; generationMs: number };
 type ServiceTimingTotals = ModelServiceTiming & { requests: number; outsideMs: number };
 type TokenUsage = Partial<Record<"promptTokens" | "completionTokens" | "totalTokens" | "cacheReadTokens" | "cacheWriteTokens", number>>;
@@ -103,8 +105,8 @@ const checkpoints = new Map<string, ReturnType<typeof setInterval>>();
 const scopes = new Map<string, Record<string, StepPerformance>>();
 const selectionScopes = new WeakMap<object, string>();
 const concurrencyPrefix = "llmchat-game-model-concurrency:";
-const imageRoles = new Set(["screen", "refine", "recognize", "image", "review", "layout"]);
-const steps: Record<string, string> = { textScreen: "screen", textReview: "translate", text: "translate", dialogue: "translate", names: "translate", line: "translate", screen: "filter", refine: "refine", recognize: "recognize", image: "translate", review: "review", layout: "render" };
+const imageRoles = new Set(["screen", "refine", "recognize", "image", "review", "layout", "redrawClassify"]);
+const steps: Record<string, string> = { textScreen: "screen", textReview: "translate", text: "translate", dialogue: "translate", names: "translate", line: "translate", screen: "filter", refine: "refine", recognize: "recognize", image: "translate", review: "review", layout: "render", redrawClassify: "redraw" };
 export function rememberPromptSelection(selection: object, scope: string) { selectionScopes.set(selection, scope); }
 export function modelConcurrency(scope: string, role: string, model: string) {
   const translationRole = role === "text" || role === "dialogue" || role === "names" || role === "image";
@@ -146,10 +148,12 @@ export function gameStepSelections(scope: string, step: string) {
 
 export function gameModelExecution(selection: object | undefined, role: string, model: string): Partial<Execution> {
   const benchmark = selection && benchmarkExecutions.get(selection);
-  if (benchmark) return benchmark;
   const scope = selection && selectionScopes.get(selection);
-  if (!scope) return {};
-  return { llmConcurrency: modelConcurrency(scope, role, model), performanceScope: scope + (imageRoles.has(role) ? ":images" : ":text"), performanceStep: steps[role] };
+  const connection = { gameRole: role, ...(model ? gameLlamaExecution(scope, role, model) : {}) };
+  if (benchmark) return { ...benchmark, ...connection };
+  if (!scope) return connection;
+  return { ...connection, llmConcurrency: modelConcurrency(scope, role, model),
+    performanceScope: scope + (imageRoles.has(role) ? ":images" : ":text"), performanceStep: steps[role] };
 }
 function records(scope: string) {
   if (!scopes.has(scope)) {

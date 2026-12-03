@@ -11,12 +11,13 @@ import { loadUnityEngines, normalizeUnityEngines, UNITY_ENGINE_CHOICES_KEY, type
 import type { UnityLineMode } from "./unityLineLayout";
 import { GAME_IMAGE_SCREENING_LANES } from "./gameImageScreening";
 import type { GameOcrInputBudget } from "./gameImageRecognitionInput";
-import { gameLlamaLayoutModel, gameLlamaReviewer, type GameLlamaImageModels } from "./gameLlamaReview";
+import { gameLlamaLayoutModel, gameLlamaReviewer, isLlamaCppProfile, type GameLlamaImageModels } from "./gameLlamaReview";
+import { defaultGameLlamaParameters, loadGameLlamaParameters, saveGameLlamaParameters, type GameLlamaParameters } from "./gameLlamaParameters";
 
 const defaultReviewModel = "qwen3.5:latest";
 const imageLayoutModel = "qwen3.5:4b";
 
-export type GameTestRole = { model?: string; prompt: string; concurrency: number };
+export type GameTestRole = { model?: string; prompt: string; concurrency: number; llamaParameters?: GameLlamaParameters };
 export type GameTestRoles = Partial<Record<GamePromptScene, GameTestRole>>;
 export type GameTestPart<T> = { options: T; roles: GameTestRoles };
 export type GameTestTextOptions = Omit<GameTextOptions, "model" | "screeningModel" | "dialogueModel" | "nameModel" | "reviewModel"> & {
@@ -91,20 +92,25 @@ export function saveGameWorkflowEngines(scope: string, engines: UnityEngineChoic
 
 export function captureGameTestRoles(models: Partial<Record<GamePromptScene, string | undefined>>, prompts: { scope: string; selection: GamePromptSelection }, effectiveModels = models) {
   const roles: GameTestRoles = {};
+  const profiles = loadLocalModelProfiles();
   for (const scene of Object.keys(models) as GamePromptScene[]) {
+    const model = effectiveModels[scene] || "";
     roles[scene] = { model: models[scene], prompt: prompts.selection[scene] || "builtin:" + scene,
-      concurrency: modelConcurrency(prompts.scope, scene, effectiveModels[scene] || "") };
+      concurrency: modelConcurrency(prompts.scope, scene, model),
+      ...(model && isLlamaCppProfile(model, profiles[model]) ? { llamaParameters: loadGameLlamaParameters(prompts.scope, scene, model) } : {}) };
   }
   return roles;
 }
 
 export function applyGameTestRoles(roles: GameTestRoles, prompts: { scope: string; select: (scene: GamePromptScene, id: string) => void }, effectiveModels: Partial<Record<GamePromptScene, string>> = {}) {
+  const profiles = loadLocalModelProfiles();
   for (const scene of Object.keys(roles) as GamePromptScene[]) {
     const role = roles[scene];
     if (!role) continue;
     prompts.select(scene, role.prompt);
     const model = effectiveModels[scene] ?? role.model;
     if (model) saveModelConcurrency(prompts.scope, scene, model, role.concurrency);
+    if (model && isLlamaCppProfile(model, profiles[model])) saveGameLlamaParameters(prompts.scope, scene, model, role.llamaParameters);
   }
 }
 
@@ -183,8 +189,11 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   const review = models.review ?? defaultReviewModel;
   const vision = models.vision ?? gameDefaultOcrModel.id;
   const translationConcurrency = gameTranslationDefaultConcurrency(normal);
+  const profiles = loadLocalModelProfiles();
   const setRole = (roles: GameTestRoles, scene: GamePromptScene, model?: string, concurrency = 1) => {
-    roles[scene] = { model, concurrency, prompt: "builtin:" + scene };
+    const llama = model && (model === gameLlamaLayoutModel || model === gameLlamaReviewer.model || isLlamaCppProfile(model, profiles[model]))
+      ? defaultGameLlamaParameters(scene, model) : undefined;
+    roles[scene] = { model, concurrency, prompt: "builtin:" + scene, ...(llama ? { llamaParameters: llama } : {}) };
   };
   const text = value.text;
   Object.assign(text.options, gameJapaneseTextDefaults(text.options.source, text.options.target, value.detectedSource));

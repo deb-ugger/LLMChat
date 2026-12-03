@@ -33,8 +33,10 @@ assert.equal(new Set(all.map(row => row.id)).size, 3);
 for (const availability of [{ review: true, layout: true }, { review: false, layout: true }, { review: true, layout: false }]) {
   for (const [index, preset] of presets.builtinGameTestConfigurations(current, [], availability).entries()) {
     const expected = structuredClone(all[index]);
-    if (availability.review) expected.value.images.roles.review.model = gameLlamaReviewer.model;
-    if (availability.layout) expected.value.images.roles.layout.model = gameLlamaLayoutModel;
+    if (availability.review) Object.assign(expected.value.images.roles.review, { model: gameLlamaReviewer.model,
+      llamaParameters: { reasoning_budget_tokens: 128 } });
+    if (availability.layout) Object.assign(expected.value.images.roles.layout, { model: gameLlamaLayoutModel,
+      llamaParameters: { reasoning_effort: "none" } });
     assert.deepEqual(preset, expected, "each ready llama.cpp model only changes its assigned image role");
   }
 }
