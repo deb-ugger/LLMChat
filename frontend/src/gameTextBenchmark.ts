@@ -178,6 +178,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   const reviewPrompts = { ...config.prompts };
   rememberBenchmarkExecution(reviewPrompts, scope, "translate", 1);
   let pendingReview = 0;
+  let reviewBlocked = false;
   const glossary = mergeGameGlossary(settings.textGlossary, config.glossary || [], config.target);
   measureGameWork(scope, "processingMs", () => preserveTargetGameText(rows, config.target, config.source, config.skipTarget));
   const references = rows; // Reuse only content produced in this sample.
@@ -254,10 +255,13 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     textTiming.bodyMs = performance.now() - bodyStarted;
     const bodyFailures = new Set(rows.filter(entry => entry.error || !entry.translation).map(entry => entry.source));
     textTiming.bodyPassed = entries.filter(entry => entry.selected && !bodyFailures.has(entry.source)).length;
-    if (!pool && config.semanticReview !== false) {
+    const reviewRows = config.semanticReview === false ? rows.filter(entry => entry.sceneContextPending) : rows;
+    const reviewEnabled = !pool && (config.semanticReview !== false || config.sceneAware !== false) && reviewRows.length > 0;
+    reviewBlocked = reviewEnabled && bodyFailures.size > 0;
+    if (reviewEnabled && !reviewBlocked) {
       const reviewStarted = performance.now();
       const reviewModel = config.reviewModel || models.names.model || models.text.model || "";
-      pendingReview = (await reviewGameText(rows, { target: config.target, terms: config.glossary || [], signal, includeFailures: true,
+      pendingReview = (await reviewGameText(reviewRows, { target: config.target, terms: config.glossary || [], signal,
       buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
         config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
       request: (items, prompt) => archive.review(items, reviewModel,
@@ -272,12 +276,14 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   signal.throwIfAborted();
   const failedSources = new Set(rows.filter(entry => {
     if (entry.error || !entry.translation) return true;
-    const issues = !pool && config.semanticReview !== false ? outstandingGameSemanticIssues(entry, config.target, config.glossary) : [];
+    const issues = textTiming.reviewMs !== undefined && (config.semanticReview !== false || entry.sceneContextPending)
+      ? outstandingGameSemanticIssues(entry, config.target, config.glossary) : [];
     archive.issues(entry, issues);
     return issues.length > 0;
   }).map(entry => entry.source));
   const failed = entries.filter(entry => entry.selected && failedSources.has(entry.source)).length;
-  return { failed, translated: workload.selectedIds.size - failed, textTiming, ...(pendingReview ? { summary: `语义复核有 ${pendingReview} 处待确认` } : {}) };
+  const summary = reviewBlocked ? "正文存在未通过校验的译文，语义复核未执行" : pendingReview ? `语义复核有 ${pendingReview} 处待确认` : undefined;
+  return { failed, translated: workload.selectedIds.size - failed, textTiming, ...(summary ? { summary } : {}) };
 }
 
 export type BenchmarkStepRunner = (config: BenchmarkConfig, settings: Settings, scope: string, record?: RecordImageBenchmarkOutcome, runId?: string,

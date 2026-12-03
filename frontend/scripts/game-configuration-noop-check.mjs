@@ -41,7 +41,7 @@ const textEnvironment = {
   configurationSignature: api.configurationSignature, captureGameTestRoles: api.captureGameTestRoles, normalizeUnityEngines: api.normalizeUnityEngines,
   latestOptions: { current: { source: "ja", target: "zh-CN", kind: "llm", model: "before", includeContext: true, joinLines: true, wrapMode: "natural", lineMode: "local" } },
   settings: { model: "default" }, engines: api.normalizeUnityEngines([]), promptState: { scope: "fixture", selection: {}, select(scene, id) { this.selection[scene] = id; } },
-  handle: { current: {} }, screenComplete: true, textReady: true, configurationChangesRef: { current: {} },
+  handle: { current: {} }, screenComplete: true, bodyComplete: true, bodyReady: true, pendingQuality: 0, configurationChangesRef: { current: {} },
   saveConfiguration: async () => writes.push("save"), setOptions: options => { textEnvironment.latestOptions.current = options; },
   setEngines: value => { textEnvironment.engines = value; }, saveGameWorkflowEngines() {},
   setDraft() {}, setEngineDraft() {}, setPromptDraft() {},
@@ -57,6 +57,19 @@ assert.ok(writes.includes("save"));
 writes.length = 0;
 await applyText(reorder(preset));
 assert.deepEqual(writes, [], "reapplying the same built-in must not save, reset progress, change flags or increment the revision");
+const reviewOnly = structuredClone(preset);
+reviewOnly.roles.textReview = { model: "different-reviewer", prompt: "custom-review", concurrency: 1 };
+const existingTranslationNotice = textEnvironment.configurationChangesRef.current.translate;
+await applyText(reviewOnly);
+assert.ok(writes.includes("save"));
+assert.ok(!writes.includes("reset-screen"));
+assert.equal(textEnvironment.latestOptions.current.reviewModel, "different-reviewer");
+assert.equal(textEnvironment.promptState.selection.textReview, "custom-review");
+assert.equal(textEnvironment.configurationChangesRef.current.review, true);
+assert.equal(textEnvironment.configurationChangesRef.current.translate, existingTranslationNotice, "applying a reviewer change must not flag the body translation settings");
+writes.length = 0;
+await applyText(reorder(reviewOnly));
+assert.deepEqual(writes, [], "reapplying an unchanged review configuration is a no-op");
 const translatedModel = structuredClone(preset); translatedModel.roles.text.model = "different";
 await applyText(translatedModel);
 assert.ok(writes.includes("save")); assert.ok(!writes.includes("reset-screen"), "translation-only model changes do not invalidate screening");
@@ -68,7 +81,7 @@ const workspace = await readFile(src + "components/GameTextWorkspace.tsx", "utf8
 const helpers = workspace.slice(workspace.indexOf("const textPromptRoles"), workspace.indexOf("function createTextRunErrors"));
 const compiled = await transform(helpers, { loader: "ts", target: "es2022" });
 const textHelpers = new Function("configurationSignature", compiled.code +
-  "\nreturn { textPromptRoles, textLanguageOptions, textConfigurationKeys }")(api.configurationSignature);
+  "\nreturn { textPromptRoles, textLanguageOptions, textReviewOptions, textConfigurationKeys }")(api.configurationSignature);
 const savedOptions = { kind: "llm", model: "fixture", source: "ja", target: "zh-CN", joinLines: true };
 const savedPrompts = {};
 const engineOptions = api.normalizeUnityEngines([]);
@@ -79,6 +92,8 @@ assert.notEqual(keys({ ...savedOptions, lineMode: "ratio" }).translate, original
 const modelLine = { ...savedOptions, lineMode: "model" };
 assert.equal(keys({ ...modelLine, lineModel: "default" }).translate, keys(modelLine).translate);
 assert.notEqual(keys(modelLine, { line: "custom-lines" }).translate, keys(modelLine).translate);
+assert.equal(keys({ ...savedOptions, reviewModel: "other-review" }).translate, originalKeys.translate);
+assert.notEqual(keys({ ...savedOptions, reviewModel: "other-review" }).review, originalKeys.review);
 
 const commits = [];
 const editor = {
@@ -106,7 +121,7 @@ editor.configuration = keys(editor.draftOptions, editor.draftSelection);
 assert.equal(editor.options.target, "zh-CN");
 assert.deepEqual(commits, [], "working changes do not commit or reset screening");
 await commitDraft();
-assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined }, true],
+assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined, reviewModel: undefined, semanticReview: undefined }, true],
   ["prompt", "text", "draft-prompt"], ["reset"]]);
 assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
 assert.equal(editor.draftOptions.screeningModel, "screen-draft", "saving translation keeps the screening model draft");

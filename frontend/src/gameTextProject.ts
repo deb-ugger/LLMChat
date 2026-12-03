@@ -27,7 +27,7 @@ export function acceptGameTextTranslation(entry: GameTextEntry, target: string, 
   return { ...entry, translationTarget: target, error: "", importPartial: undefined,
     translationResult: { translation: entry.translation, target } };
 }
-export type GameTextProject = { dialoguePages?: import("./gameTranslationContext").GameDialoguePage[]; glossary?: GameProjectTerm[]; sceneTranslations?: GameSceneTranslation[]; entries: GameTextEntry[]; sourcePath: string; translationPath: string; options: Partial<GameTextOptions>; workflow?: { screened: boolean; screenedIds?: string[]; skippedIds?: string[]; supplementalIds?: string[]; version?: number; freshTerms?: boolean; configurationChanges?: {screen?: boolean; translate?: boolean} }; messageCore?: boolean; positionRepairs?: number };
+export type GameTextProject = { dialoguePages?: import("./gameTranslationContext").GameDialoguePage[]; glossary?: GameProjectTerm[]; sceneTranslations?: GameSceneTranslation[]; entries: GameTextEntry[]; sourcePath: string; translationPath: string; options: Partial<GameTextOptions>; workflow?: { screened: boolean; screenedIds?: string[]; skippedIds?: string[]; supplementalIds?: string[]; version?: number; freshTerms?: boolean; configurationChanges?: {screen?: boolean; translate?: boolean; review?: boolean} }; messageCore?: boolean; positionRepairs?: number };
 
 export const gameTextScreeningVersion = 2;
 

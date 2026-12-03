@@ -45,3 +45,17 @@ const termBenchmark=await runSample({...benchmarkConfig,glossary:[{src:'回復�
 assert.equal(termBenchmark.translated,1);assert.equal(termArchive.results(false)[0].finalTranslation,'恢复药');
 assert.equal(primary,2);assert.equal(reviewed,1);
 console.log('PASS exact project glossary entries in the translation benchmark resolve without a model request');
+
+const blockedWorkload = { entries: [{ ...row, source: '大丈夫ですか？' }, { ...row, id: 'bad', source: '別の説明', dialoguePositions: undefined }],
+  dialoguePages: project.dialoguePages.map(page => ({ ...page, lines: page.lines.map(line => line === row.source ? '大丈夫ですか？' : line) })),
+  selectedIds: new Set(['1', 'bad']) };
+const previousTranslate = runtime.translateGameWithOllama;
+runtime.translateGameWithOllama = async (input, init, config) => input === '別の説明'
+  ? { ok: false, error: '测试初译失败' } : previousTranslate(input, init, config);
+const blockedArchive = scenes.createBenchmarkTextArchive(blockedWorkload.entries.map(entry => ({ id: entry.id, entryId: entry.id, source: entry.source })));
+const blocked = await runSample(benchmarkConfig, blockedWorkload, {}, 'fixture', new AbortController().signal, () => {}, () => {}, blockedArchive);
+assert.equal(blocked.failed, 1);
+assert.equal(blocked.textTiming.reviewMs, undefined);
+assert.equal(reviewed, 1, 'the review model must not run while any selected benchmark translation failed');
+assert.match(blocked.summary, /语义复核未执行/u);
+console.log('PASS benchmark translation failures block review without counting successful body translations as failed');

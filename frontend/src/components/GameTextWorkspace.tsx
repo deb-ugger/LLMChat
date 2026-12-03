@@ -256,7 +256,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const textReady = bodyComplete && !pendingQuality;
   const reviewEnabled = options.kind !== "engine" && (options.semanticReview !== false || options.sceneAware !== false);
   const screenComplete = screened || configurationChanges.screen === true;
-  const configurationChanged = configurationChanges.screen !== undefined || configurationChanges.translate !== undefined;
+  const configurationChanged = configurationChanges.screen !== undefined || configurationChanges.translate !== undefined || configurationChanges.review !== undefined;
 
   useEffect(() => { callbacks.current.onInfo({ configurationChanged, ready: textReady, count: entries.length, selected: selected.length, sourcePath: project?.sourcePath || "", done: stats.coverageCompleted, changed: writableChanged, dirty, running, state, translationPath: project?.translationPath || "", loadResult, messageCore, target: options.target, positionRepairs: project?.positionRepairs }); }, [configurationChanged, textReady, entries.length, selected.length, project?.sourcePath, stats.coverageCompleted, writableChanged, dirty, running, state, project?.translationPath, loadResult, messageCore, options.target, project?.positionRepairs]);
   useEffect(() => {
@@ -333,17 +333,26 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         value.roles.textScreen,
       ]);
       const screenChanged = screeningKey(before) !== screeningKey(preset);
-      const configurationKey = (value: GameTestConfiguration["text"]) => configurationSignature({ ...value,
-        roles: Object.fromEntries(Object.entries(value.roles).map(([scene, role]) => [scene,
-          role && { ...role, model: scene === "textScreen" ? role.model : role.model || undefined }])),
-      });
-      const translateChanged = configurationKey(before) !== configurationKey(preset);
-      if (!translateChanged) return;
+      const translateKey = (value: GameTestConfiguration["text"]) => {
+        const { semanticReview: _review, ...options } = value.options;
+        const { textScreen: _screen, textReview: _reviewRole, ...roles } = value.roles;
+        return configurationSignature({ options, roles: Object.fromEntries(Object.entries(roles).map(([scene, role]) =>
+          [scene, role && { ...role, model: role.model || undefined }])) });
+      };
+      const reviewKey = (value: GameTestConfiguration["text"]) => {
+        const role = value.roles.textReview;
+        return configurationSignature([value.options.semanticReview !== false, { prompt: role?.prompt ?? "builtin:textReview",
+          concurrency: role?.concurrency ?? 1, model: role?.model || undefined, llamaParameters: role?.llamaParameters }]);
+      };
+      const translateChanged = translateKey(before) !== translateKey(preset);
+      const reviewChanged = reviewKey(before) !== reviewKey(preset);
+      if (!screenChanged && !translateChanged && !reviewChanged) return;
       const reset = screenChanged;
       const changes = {
         ...configurationChangesRef.current,
         ...(screenChanged && screenComplete ? { screen: true } : {}),
-        ...(translateChanged && textReady ? { translate: true } : {}),
+        ...(translateChanged && bodyComplete ? { translate: true } : {}),
+        ...(reviewChanged && bodyReady && !pendingQuality ? { review: true } : {}),
       };
       await saveConfiguration(next, reset, changes);
       setConfigurationChanges(changes);
@@ -564,7 +573,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const errors = createTextRunErrors(reviewing ? "语义复核" : "翻译正文", report);
     let fatalError = "";
     const segmenter = new UnitySegmentation();
-    if (!reviewing) setConfigurationChanges(previous => previous.translate === undefined ? previous : { ...previous, translate: false });
+    setConfigurationChanges(previous => previous[phase] === undefined ? previous : { ...previous, [phase]: false });
     const abort = new AbortController(); controller.current = abort; beginGameStep(promptState.scope + ":text", phase); setTextPhase(phase); setRunning(true); setState("running"); setProgressFailure(""); setProgress(null);
     publish(next); setDirty(false);
     let pool: ReturnType<typeof createUnityEnginePool> | undefined;
@@ -776,7 +785,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         const pending = qualityPending(next);
         const completed = !abort.signal.aborted && !failed.length && (reviewing ? !pending : bodyReadyFor(next));
         const previousChanges = configurationChangesRef.current;
-        if (completed && !reviewing) setConfigurationChanges(previous => ({ ...previous, translate: undefined }));
+        if (completed) setConfigurationChanges(previous => ({ ...previous, [phase]: undefined }));
         try { await persist(next, true); }
         catch (error) { setConfigurationChanges(previousChanges); checkpointFailed = true; throw error; }
         publish({ ...next, entries: [...next.entries] }); setDirty(false);
@@ -1068,6 +1077,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         runDisabled: busy || !selected.length || options.kind !== "engine" && !models.includes(options.model),
         clear: !busy && textCleanupAvailable ? () => void resetTranslation(true) : undefined },
       ...(options.kind !== "engine" ? [{ id: "review", title: "语义复核", groupedParameters: true,
+        configurationNotice: configurationChanges.review !== undefined ? "复核配置已修改，下次复核使用新配置。" : undefined,
         models: [{ role: "textReview", id: reviewer }], summary: bodyReady ? reviewer.split("/").pop() : "正文全部通过校验后可复核",
         state: !reviewEnabled ? "done" as const : !bodyReady ? "waiting" as const : pendingQuality ? "current" as const : "done" as const,
         stateLabel: !reviewEnabled ? "已关闭" : bodyReady && pendingQuality ? "待复核" : undefined,

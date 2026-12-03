@@ -854,7 +854,7 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
   const mosaicStep = isMosaicStep(step) ? step : undefined;
   const imageStep = !mosaicStep && step !== "screen" && step !== "translate" && step !== "jasna" ? step as ImageBenchmarkStep : undefined;
   const mainRole = imageStep ? imageBenchmarkSteps[imageStep].role : "textScreen";
-  const roles = step === "translate" ? benchmarkRoles : ["text"] as const;
+  const roles = step === "translate" ? ["names", "text", "dialogue"] as const : ["text"] as const;
   const requiresModel = step === "review";
   const localLabel = step === "translate" || step === "imageTranslate" ? "翻译引擎" : step === "render" ? "本地原位排版" : step === "recognize" ? "本地 OCR" : "本地筛选";
   const [refineModelFilter, setRefineModelFilter] = refineFilter;
@@ -1082,8 +1082,22 @@ function BenchmarkConfigCards({ step, configs, setConfigs, readOnly, started, co
           {["translate", "imageTranslate", "review", "screen"].includes(step) && <label>跳过目标语言<input type="checkbox" checked={config.skipTarget} onChange={event => update(config.id, previous => ({ ...previous, skipTarget: event.target.checked }))}/></label>}</>}
           {step === "translate" && <><label>换行处理<select value={config.wrap} onChange={event => update(config.id, previous => ({ ...previous, wrap: event.target.value as BenchmarkConfig["wrap"] }))}>
             <option value="keep">保留换行</option><option value="join">合并后恢复换行</option><option value="natural">大模型自然断行</option>
-          </select></label><label>附带上下文<input type="checkbox" checked={config.includeContext} onChange={event => update(config.id, previous => ({ ...previous, includeContext: event.target.checked }))}/></label>{config.models.text.id && <><label>风险语义复核<input type="checkbox" checked={config.semanticReview !== false} onChange={event => update(config.id, previous => ({ ...previous, semanticReview: event.target.checked }))} /></label><label>区分重复场景<input type="checkbox" checked={config.sceneAware !== false} onChange={event => update(config.id, previous => ({ ...previous, sceneAware: event.target.checked }))} /></label><label>复核模型<select value={config.reviewModel || ""} onChange={event => update(config.id, previous => ({ ...previous, reviewModel: event.target.value }))}><option value="">跟随术语模型</option>{models.map(model => <option key={model} value={model}>{model}</option>)}</select></label><label>复核提示词<select value={config.prompts.textReview || "builtin:textReview"} onChange={event => update(config.id, previous => ({ ...previous, prompts: { ...previous.prompts, textReview: event.target.value } }))}>{gamePromptCatalog().filter(entry => entry.scene === "textReview").map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label></>}</>}
+          </select></label><label>附带上下文<input type="checkbox" checked={config.includeContext} onChange={event => update(config.id, previous => ({ ...previous, includeContext: event.target.checked }))}/></label>
+          {config.models.text.id && <label>区分重复场景<input type="checkbox" checked={config.sceneAware !== false} onChange={event => update(config.id, previous => ({ ...previous, sceneAware: event.target.checked }))} /></label>}</>}
         </div>}
+        {step === "translate" && config.models.text.id && <fieldset className="game-test-group game-benchmark-model">
+          <legend>语义复核</legend>
+          <label>风险语义复核<input type="checkbox" checked={config.semanticReview !== false}
+            onChange={event => update(config.id, previous => ({ ...previous, semanticReview: event.target.checked }))} /></label>
+          <label>复核模型<select value={config.reviewModel || ""} onChange={event => update(config.id, previous => ({ ...previous, reviewModel: event.target.value }))}>
+            <option value="">跟随术语模型或常规模型</option>
+            {[...new Set([...models, config.reviewModel].filter(Boolean))].map(model => <option key={model} value={model}>{model}</option>)}
+          </select></label>
+          <label>复核提示词<select value={config.prompts.textReview || "builtin:textReview"}
+            onChange={event => update(config.id, previous => ({ ...previous, prompts: { ...previous.prompts, textReview: event.target.value } }))}>
+            {gamePromptCatalog().filter(entry => entry.scene === "textReview").map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select></label>
+        </fieldset>}
         </fieldset>
         {samplePreview?.[config.id] && <p style={{ padding: "0 12px 8px" }}>
           共 {samplePreview?.[config.id].selected} 条 · 正文候选 {samplePreview?.[config.id].text} · 对白候选 {samplePreview?.[config.id].dialogue} · 原样保留 {samplePreview?.[config.id].retained}

@@ -127,7 +127,7 @@ export async function prepareGameTestModels(value: GameTestConfiguration, availa
   if (text) {
     roles.push(text.roles.textScreen);
     if (text.options.kind !== "engine") roles.push(text.roles.text, text.roles.dialogue, text.roles.names);
-    if (text.options.kind !== "engine" && text.options.semanticReview !== false) roles.push(text.roles.textReview);
+    if (text.options.kind !== "engine" && (text.options.semanticReview !== false || text.options.sceneAware !== false)) roles.push(text.roles.textReview);
     if (text.options.joinLines && text.options.wrapMode !== "natural" && text.options.lineMode === "model") roles.push(text.roles.line);
   }
   if (images) {

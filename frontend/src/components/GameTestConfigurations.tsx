@@ -26,6 +26,7 @@ const languageChoices = [{ value: "auto", label: "自动检测" }, ...UNITY_LANG
 const ocrChoices = GAME_OCR_MODE_OPTIONS.map(mode => ({ value: mode.id, label: `${mode.title} · ${mode.recognitionModel}` }));
 const lanes = [1, 2, 3, 4, 6, 8];
 const translationChoices = [{ value: "llm", label: "大模型" }, { value: "engine", label: "翻译引擎" }] as const;
+const defaultReviewRole: GameTestRole = { prompt: "builtin:textReview", concurrency: 1 };
 
 function Select<T extends string>({ label, accessibleLabel, value, choices, change }: {
   label: string; accessibleLabel?: string; value: T; choices: readonly Choice<T>[]; change: (value: T) => void;
@@ -115,6 +116,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const updateValue = (next: NonNullable<typeof value>) => setDraft(previous =>
     presets.some(preset => preset.id === previous.id) ? newConfiguration(next) : { ...previous, value: next });
   const text = value?.text, images = value?.images;
+  const supportsTextReview = !!setup.current.text.roles.textReview;
   const updateText = (patch: Partial<GameTestTextOptions>) => { if (value && text) updateValue({ ...value, text: { ...text, options: { ...text.options, ...patch } } }); };
   const updateImages = (patch: Partial<NonNullable<typeof images>["options"]>) => { if (value && images) updateValue({ ...value, images: { ...images, options: { ...images.options, ...patch } } }); };
   const mosaic = images && normalizeMosaicSettings(images.options.mosaic);
@@ -124,11 +126,11 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   };
   const updateRole = (where: "text" | "images", scene: GamePromptScene, patch: Partial<GameTestRole>) => {
     const current = value?.[where];
-    const role = current?.roles[scene];
+    const role = current?.roles[scene] ?? (where === "text" && scene === "textReview" ? defaultReviewRole : undefined);
     if (value && current && role) updateValue({ ...value, [where]: { ...current, roles: { ...current.roles, [scene]: { ...role, ...patch } } } });
   };
   const roleFields = (where: "text" | "images", scene: GamePromptScene, label: string, follow = "请选择模型", method?: ReactNode) => {
-    const role = value?.[where]?.roles[scene];
+    const role = value?.[where]?.roles[scene] ?? (where === "text" && scene === "textReview" ? defaultReviewRole : undefined);
     const eligible = scene === "recognize" ? models : models.filter(model => !isLocalHunyuanOcr(model, localProfiles[model]));
     const selected = role?.model;
     return role && <div className={method ? "game-test-role has-method" : "game-test-role"}>
@@ -167,9 +169,12 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const duplicateName = !builtIn && rows.some(row => row.id !== draft.id && row.name === draft.name.trim());
   const named = draft.name.trim() && !duplicateName ? { ...draft, name: draft.name.trim() } : undefined;
   const apply = (section?: GameTestConfigurationPart) => named && void run(async () => {
-    const application = images && mosaic ? { ...named, value: { ...named.value,
-      images: { ...images, options: { ...images.options, mosaic } },
-    } } : named;
+    const currentText = named.value.text;
+    const appliedText = supportsTextReview && !currentText.roles.textReview && (!section || section === "text")
+      ? { ...currentText, roles: { ...currentText.roles, textReview: defaultReviewRole } } : currentText;
+    const application = { ...named, value: { ...named.value, text: appliedText,
+      ...(images && mosaic ? { images: { ...images, options: { ...images.options, mosaic } } } : {}),
+    } };
     setApplyError("");
     const plan = await checkApply(application, section);
     if (plan.blocked.length) {
@@ -237,12 +242,13 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
           {textOptions.kind === "engine" && <Engines value={textOptions.engines} change={engines => updateText({ engines })} />}
         </Group>
         <Group title="筛选文本">{toggleModel("text", "textScreen", "筛选方式", "按语言规则筛选")}</Group>
+        {textOptions.kind !== "engine" && <Group title="术语">{roleFields("text", "names", "术语模型", "跟随常规模型")}</Group>}
         <Group title="翻译正文">
           {textOptions.kind !== "engine" && <>
             {roleFields("text", "text", "常规模型")}
             {roleFields("text", "dialogue", "对白模型", "跟随常规模型")}
-            {roleFields("text", "names", "术语模型", "跟随常规模型")}
             <Flag label="附带上下文" value={!!textOptions.includeContext} change={includeContext => updateText({ includeContext })} />
+            {supportsTextReview && <Flag label="区分重复场景" value={textOptions.sceneAware !== false} change={sceneAware => updateText({ sceneAware })} />}
           </>}
           <Select label="换行处理" value={textOptions.wrapMode || (textOptions.joinLines ? "join" : "keep")}
             choices={[{ value: "join", label: "合并翻译后恢复换行" }, { value: "keep", label: "保留换行翻译" }, ...(textOptions.kind === "engine" ? [] : [{ value: "natural", label: "大模型自然断行" }] as const)]}
@@ -252,6 +258,10 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             {textOptions.lineMode === "model" && roleFields("text", "line", GAME_PROMPT_SCENES.line, "跟随通用模型")}
           </>}
         </Group>
+        {supportsTextReview && textOptions.kind !== "engine" && <Group title="语义复核">
+          <Flag label="风险语义复核" value={textOptions.semanticReview !== false} change={semanticReview => updateText({ semanticReview })} />
+          {roleFields("text", "textReview", "复核模型", "跟随术语模型或常规模型")}
+        </Group>}
       </>}
       {part === "images" && imageOptions && <>
         {imageOptions.strategy && <Group title="筛选图片">
