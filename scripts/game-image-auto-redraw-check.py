@@ -6,7 +6,7 @@ import runpy
 from pathlib import Path
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 worker_file = Path(__file__).resolve().parents[1] / "frontend/src-tauri/src/style_redraw.py"
 worker = runpy.run_path(str(worker_file))["run"]
@@ -58,6 +58,18 @@ def main():
     assert output.getpixel((7, 2)) == (255, 0, 0, 255), "overlap still follows the original paste order"
     assert output.getpixel((16, 6)) == (255, 0, 0, 255)
     assert output.crop((0, 8, 18, 12)).tobytes() == source.crop((0, 8, 18, 12)).tobytes()
+    transparent = Image.new("RGBA", (18, 12))
+    ImageDraw.Draw(transparent).rectangle((2, 1, 12, 6), fill="white")
+    payload["image"] = base64.b64encode(worker.__globals__["png"](transparent)).decode("ascii")
+    calls.clear()
+    with patch.dict(worker.__globals__, {"ready": ready, "render": render, "emit": emit, "program_layer": draft}):
+        try:
+            asyncio.run(worker(payload))
+        except ValueError as error:
+            assert "截断了透明图" in str(error)
+        else:
+            raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
+    assert not calls, calls
     print("PASS grouped Turbo and 2511 redraw, per-region sampling, overlap order and untouched pixels")
 
 

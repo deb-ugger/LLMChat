@@ -1440,6 +1440,27 @@ def nearby_opaque_ink(original, box, occupied):
 
 
 
+def transparent_box_cuts_ink(alpha, box):
+    left, top, right, bottom = box
+    if not np.any(alpha[top:bottom, left:right] <= 16):
+        return False
+    height, width = alpha.shape
+    opaque = alpha > 128
+    edges = (
+        opaque[top:bottom, left - 1] & opaque[top:bottom, left] if left else (),
+        opaque[top:bottom, right - 1] & opaque[top:bottom, right] if right < width else (),
+        opaque[top - 1, left:right] & opaque[top, left:right] if top else (),
+        opaque[bottom - 1, left:right] & opaque[bottom, left:right] if bottom < height else (),
+    )
+    # Ignore scattered antialiasing pixels. A continuous stroke crossing the box
+    # indicates that replacing the rectangle would cut visible artwork.
+    minimum_run = 6
+    for edge in edges:
+        if len(edge) >= minimum_run and np.any(np.convolve(edge, np.ones(minimum_run, dtype=np.uint8), "valid") == minimum_run):
+            return True
+    return False
+
+
 def program_layer(crop, translation, font_path, protected, writing_mode="auto"):
     from PIL import ImageDraw, ImageFont
     rgba = np.asarray(crop)
@@ -2502,7 +2523,10 @@ async def run(data):
     automatic = data["mode"] == "model" and profile.get("kind") == "auto"
     if automatic:
         workflows = {}
-        for region in regions:
+        alpha = np.asarray(original.getchannel("A"))
+        for index, region in enumerate(regions, 1):
+            if transparent_box_cuts_ink(alpha, region["box"]):
+                raise ValueError(f"区域 {index}：选框截断了透明图中的笔画或装饰，请将说明文字与按钮或底图分开框选")
             name = region.get("workflow")
             options = profile["workflows"].get(name)
             if name not in {"turbo", "2511"} or not options or options.get("kind") != name or not 1 <= options.get("steps", 0) <= 100:

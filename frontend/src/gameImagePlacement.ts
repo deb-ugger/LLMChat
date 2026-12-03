@@ -324,7 +324,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       if (choices) report(image.name + ` · Turbo ${choices.filter(kind => kind === "turbo").length} 区 · 2511 ${choices.filter(kind => kind === "2511").length} 区`, "info");
       // Identical built-in tasks must submit the same seed as well as the same input.
       const key = await gameImageDigest(new TextEncoder().encode(JSON.stringify([
-        "style-redraw-v2", directory, profileId, profile, steps, target, digest, regions,
+        profileId === "auto" ? "style-redraw-v3" : "style-redraw-v2", directory, profileId, profile, steps, target, digest, regions,
       ])));
       let blob = await readImageCheckpoint("redraw", key);
       signal.throwIfAborted();
