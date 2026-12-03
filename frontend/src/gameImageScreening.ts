@@ -7,6 +7,7 @@ import type { UnityImage, UnityProject } from "./unityOffline";
 import { gameImageAlreadyTarget } from "./gameDisplayText";
 export { gameImageMatchesSource, gameImageAlreadyTarget, gameImageRegionLanguageFilter } from "./gameDisplayText";
 import { blobSha256Hex } from "./fileFingerprint";
+import { gameImageUsesRedrawOnly } from "./gameImageSelection";
 
 export const GAME_IMAGE_SCREENING_LANES = 4;
 
@@ -26,6 +27,7 @@ export type ImageScreening = {
   manualGroup?: boolean;
   reviewSelected?: boolean;
   redrawSelected?: boolean;
+  redrawOnly?: boolean;
   redrawError?: string;
   redrawResultHash?: string;
   presence?: ImagePresence;
@@ -94,7 +96,7 @@ export function needsGameImageRefinement(image: UnityImage, key: string) {
   const changed = !imageRefinementKeyMatches(screening?.refineKey, key);
   const previousAutomaticReview = !!screening?.refineKey && !!screening.beforeRefine && changed;
   const missed = state === "no-text" || state === "not-needed" && /^粗筛跳过 /.test(screening?.beforeRefine?.reason ?? screening?.reason ?? "");
-  return !!image.sourceFile && !image.completed && !image.ocrCompleted && !imageManuallyExcluded(image) && !screening?.manualGroup &&
+  return !!image.sourceFile && !image.completed && !image.ocrCompleted && !imageManuallyExcluded(image) && !gameImageUsesRedrawOnly(image) && !screening?.manualGroup &&
     (selectedScreeningState(state) || missed) && (screening?.state !== "review" || screening.reviewSelected !== false || previousAutomaticReview) &&
     (changed || !!screening?.refineFailed);
 }
@@ -140,7 +142,7 @@ export function gameImageTranslationReadiness(recognitionReady: boolean, initial
 }
 
 export const imageManuallyExcluded = (image: UnityImage) => image.selectionManual === true && !image.selected;
-export const needsGameImageScreening = (image: UnityImage) => !!image.sourceFile && !image.completed && !imageManuallyExcluded(image) &&
+export const needsGameImageScreening = (image: UnityImage) => !!image.sourceFile && !image.completed && !imageManuallyExcluded(image) && !gameImageUsesRedrawOnly(image) &&
   (!image.screening || image.screening.state === "failed");
 const selectedScreeningState = (state: ImageScreening["state"] | undefined) => state === "candidate" || state === "review";
 const inactiveScreeningState = (state: ImageScreening["state"]) => state === "no-text" || state === "not-needed";
@@ -148,10 +150,11 @@ const inactiveScreeningState = (state: ImageScreening["state"]) => state === "no
 export type ManualImageGroup = Exclude<ImageScreening["state"], "failed">;
 
 export function moveScreenedImageToGroup(image: UnityImage, state: ManualImageGroup): UnityImage {
-  if (!image.sourceFile || !image.screening || image.completed && !image.ocrCompleted) return image;
+  if (!image.sourceFile || image.completed && !image.ocrCompleted) return image;
   const hasRecognizedText = image.regions.some(region => !!region.text.trim());
   if (state === "candidate" && image.ocrCompleted && !hasRecognizedText) return image;
-  const { beforeRefine, refineKey, refineFailed, presence, sourceSkip, reviewSelected, redrawSelected, redrawError, redrawResultHash, ...screening } = image.screening;
+  const original = image.screening ?? { version: 1 as const, sourceHash: image.sourceHash, source: "", target: "", boxes: image.regions.length, state, reason: "" };
+  const { beforeRefine, refineKey, refineFailed, presence, sourceSkip, reviewSelected, redrawSelected, redrawOnly, redrawError, redrawResultHash, ...screening } = original;
   const reactivating = selectedScreeningState(state) && !!image.noTranslationNeeded;
   return { ...image, selected: selectedScreeningState(state) && (!image.ocrCompleted || hasRecognizedText), selectionManual: true,
     ...(reactivating ? { noTranslationNeeded: false, completed: false } : {}),
@@ -240,7 +243,7 @@ export async function screenGameImages(project:UnityProject,signal:AbortSignal,o
   recognize:(image:Blob,stage:(value:string)=>void,worker?:number)=>Promise<Recognition>;
   persist:(images:UnityImage[])=>Promise<void>;
 },progress:(value:{completed:number;total:number;detail:string;etaMs?:number})=>void) {
-  const images=(project.images||[]).filter(image=>image.sourceFile&&!image.completed&&!imageManuallyExcluded(image)),strategy=options.strategy||"full";
+  const images=(project.images||[]).filter(image=>image.sourceFile&&!image.completed&&!imageManuallyExcluded(image)&&!gameImageUsesRedrawOnly(image)),strategy=options.strategy||"full";
   const pending:UnityImage[]=[];let completed=0,writeQueue=Promise.resolve(),next=0,deepDone=0,lastWrite=performance.now();
   const counts={candidate:0,"no-text":0,review:0,"not-needed":0,failed:0},work:UnityImage[]=[];
   const flush=()=>{if(pending.length){const rows=pending.splice(0);lastWrite=performance.now();writeQueue=writeQueue.then(()=>services.persist(rows));}return writeQueue;};

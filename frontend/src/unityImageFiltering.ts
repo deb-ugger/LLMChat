@@ -5,6 +5,7 @@ import { classifyImageText, createLocalImageRefiner, imageManuallyExcluded, need
 import type { OllamaOutput } from "./gameOllama";
 import type { GamePromptSelection } from "./gamePrompts";
 import { applyImageTextRules, IMAGE_TEXT_RULE_VERSION, usesUnityImageTextEvidence, type GameOcrLine } from "./imageTextRules";
+import { gameImageUsesRedrawOnly } from "./gameImageSelection";
 import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
 import type { UnityImage, UnityImageRegion, UnityProject } from "./unityOffline";
 
@@ -25,7 +26,7 @@ type ImageServices = {
 type ScreenOptions = { source: string; target: string; concurrency: number; timingScope?: string; strategy?: "staged" | "full"; model?: string };
 
 export function needsUnityImageScreening(image: UnityImage, source: string, target: string, options = defaultUnityImageScreening) {
-  if (imageManuallyExcluded(image) || !usesUnityImageTextEvidence(image) || !image.sourceFile || image.renderedFile || image.noTranslationNeeded ||
+  if (imageManuallyExcluded(image) || gameImageUsesRedrawOnly(image) || !usesUnityImageTextEvidence(image) || !image.sourceFile || image.renderedFile || image.noTranslationNeeded ||
       image.screening?.manualGroup || image.regions.some(region => region.manualSelected && region.selected)) return false;
   const old = image.screening;
   return !old || old.sourceHash !== image.sourceHash || old.source !== source || old.target !== target || old.state === "failed" ||
@@ -126,7 +127,7 @@ export async function screenUnityImages(project: UnityProject, signal: AbortSign
 }
 
 export function isUnityImageReviewable(image: UnityImage) {
-  if (!usesUnityImageTextEvidence(image) || image.renderedFile || image.completed || !image.sourceFile || image.screening?.manualGroup ||
+  if (gameImageUsesRedrawOnly(image) || !usesUnityImageTextEvidence(image) || image.renderedFile || image.completed || !image.sourceFile || image.screening?.manualGroup ||
       image.regions.some(region => region.selected && region.manualSelected)) return false;
   return image.screening?.state === "review" && !image.ocrCompleted &&
     (!image.screening.refineKey || image.screening.refineFailed === true);

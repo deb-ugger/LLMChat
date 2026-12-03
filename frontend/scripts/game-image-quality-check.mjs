@@ -114,7 +114,7 @@ async function translate(images, extra = {}, mode = "translate-only") {
   }, "render");
   assert.equal(retry.calls, 0);
   assert.equal(retry.result.images[0].renderedFile, "rendered/retry.png");
-  const queued = { ...failed, screening: { ...failed.screening, redrawSelected: true } };
+  const queued = { ...failed, screening: { ...failed.screening, redrawOnly: true, redrawSelected: true } };
   const ordinary = { ...translatedImage, id: "ordinary-output" };
   const normalWrites = [];
   const unchecked = { ...ordinary, id: "unchecked-output", selected: false, selectionManual: true };
@@ -128,6 +128,19 @@ async function translate(images, extra = {}, mode = "translate-only") {
   assert.equal(splitOutput.result.images[0].regions[0].error, layoutError);
   assert.equal(splitOutput.result.images[0].screening.redrawSelected, true);
   assert.deepEqual(splitOutput.result.images[2], unchecked);
+  for (const mode of ["recognize", "translate-only"]) {
+    const protectedOutput = await translate([queued], {
+      read: async () => assert.fail("a redraw-only image must not enter ordinary processing"),
+      translate: async () => assert.fail("a redraw-only image must keep its saved translation"),
+    }, mode);
+    assert.deepEqual(protectedOutput.result.images, [queued]);
+    assert.equal(protectedOutput.outcomes.length, 0);
+  }
+  assert.deepEqual(gameImageBatchErrors([queued], true), []);
+  const movedBack = screening.moveScreenedImageToGroup(queued, "candidate");
+  assert.equal(movedBack.screening.redrawOnly, undefined);
+  assert.equal(movedBack.screening.redrawSelected, undefined);
+  assert.equal(movedBack.regions[0].translation, "打开");
 
   const noInk = "选区没有足够的可见笔画，请调整范围";
   const service = { render: async () => { throw new UnityImageLayoutError([{ index: 0, message: noInk }]); } };
@@ -349,7 +362,7 @@ assert.match(sheet, /33\.33/);
   const pictures = ["good", "failed", "unpicked-rendered", "unselected-original"].map(id => ({ id, name: id, width: 100, height: 40,
     selected: id === "failed", ocrCompleted: true, renderedFile: id === "unselected-original" ? "" : "old-" + id,
     renderedInput: "old-render-input", error: layoutError, noTranslationNeeded: false, regions: [region],
-    screening: { state: "candidate", redrawSelected: id !== "unpicked-rendered" } }));
+    screening: { state: "candidate", redrawOnly: id === "good" ? true : undefined, redrawSelected: id !== "unpicked-rendered" } }));
   const source = new Blob(["the same input"]);
   const canvasContext = {
     drawImage() {}, getImageData: () => ({ data: Uint8ClampedArray.from([24,26,30,255]) }),
@@ -394,6 +407,7 @@ assert.match(sheet, /33\.33/);
     assert.deepEqual(text, ["开始"]);
     assert.equal(persisted[0].renderedFile, "new-good");
     assert.equal(persisted[0].selected, false);
+    assert.equal(persisted[0].screening.redrawOnly, true);
     assert.equal(persisted[0].renderedInput, undefined);
     assert.equal(persisted[0].regions[0].error, "");
     assert.equal(persisted[0].regions[0].translation, "开始");

@@ -2,7 +2,7 @@ import { useRef, type RefObject } from "react";
 import type { Settings, OcrMode } from "../../api";
 import type { OutputLevel } from "../../appOutput";
 import { isBenchmarkRunning } from "../../benchmark/benchmarkRunner";
-import { gameImageRedrawSelected } from "../../gameImagePlacement";
+import { gameImageRedrawSelected, gameImageSelectedForTranslation } from "../../gameImageSelection";
 import { defaultUnityImageScreening, needsUnityImageScreening, unityImageRefinementPending } from "../../unityImageFiltering";
 import { beginGameStep, completeGameStep, finishGameStep, reportGameStepItems, stepPerformance } from "../../gameModelPerformance";
 import { screenGameText } from "../../gameTextScreening";
@@ -263,7 +263,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
                   await runImagePasses(unityImagePhases.slice(firstPhase), job.signal, {
                     hasRedrawTargets: () => !!(latest.current || current).images?.some(gameImageRedrawSelected),
                     hasRenderTargets: () => !!(latest.current || current).images?.some(image =>
-                      image.selected && !image.noTranslationNeeded && !gameImageRedrawSelected(image)),
+                      gameImageSelectedForTranslation(image) && !image.noTranslationNeeded),
                     beginPhase: phase => { run.imageTask = phase; imageTask.current = phase; remember(run); },
                     commitConfiguration: phase => imageConfigurationCommit.current?.(phase),
                     executePhase: () => {

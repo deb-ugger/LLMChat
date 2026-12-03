@@ -1,6 +1,7 @@
 import type { UnityEntry, UnityProject, UnityImage } from "./unityOffline";
 import { isTranslationRefusal, unityTranslationTokens } from "./unityTokens";
 import { gameImageJapaneseTextIssue, gameTextMatchesSource } from "./gameDisplayText";
+import { gameImageRedrawSelected } from "./gameImageSelection";
 import { beginGameStep, finishGameStep, reportGameStepItems, stepPerformance, type StepPerformance } from "./gameModelPerformance";
 
 const deploymentStages = ["scan", "scanImages", "mosaic", "generate", "generateImages", "generateMosaic", "apply", "applyImages", "applyMosaic"] as const;
@@ -58,7 +59,7 @@ export const unityImageHasUntranslatedJapanese = (image: UnityImage, target?: st
 export const imageTranslationMatchesTarget = (image: UnityImage, target?: string) =>
   !target || !image.renderedTarget || image.renderedTarget === target || image.renderedKind === "imported";
 export const unityImageReadyForTarget = (image: UnityImage, target?: string) =>
-  unityImageResultReady(image) && imageTranslationMatchesTarget(image, target) && !unityImageHasUntranslatedJapanese(image, target);
+  !gameImageRedrawSelected(image) && unityImageResultReady(image) && imageTranslationMatchesTarget(image, target) && !unityImageHasUntranslatedJapanese(image, target);
 export const unityImageWorkDone = (image: UnityImage, target?: string) =>
   unityImageReadyForTarget(image, target) || !!image.noTranslationNeeded && image.completed && !image.error && imageTranslationMatchesTarget(image, target);
 export const unityImagesReady = (project: UnityProject | null, target?: string) => !!project && (!!project.imagesSkipped || !(project.images || []).some(i => i.selected) || (project.scanRevision || 0) >= 5 && (project.images || []).filter(i => i.selected).every(image => unityImageWorkDone(image, target)));

@@ -8,7 +8,8 @@ import { LocalMangaOcr } from "./ocr/mangaOcr";
 import { NativeGameOcr } from "./ocr/nativeGameOcr";
 import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
-import { gameImageRedrawSelected, imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
+import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
+import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "./gameImageSelection";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
 import { rpgIconAtlasReason, skipRpgIconAtlas } from "./gameImageScreening";
@@ -226,6 +227,7 @@ export async function renderUnityImage(source: Blob, regions: UnityImageRegion[]
 
 /** Explicit single-image translation always replaces selected translations. */
 export async function translateCurrentUnityImage(image:UnityImage,signal:AbortSignal,translate:(text:string)=>Promise<string>,validate:(source:string,translation:string)=>string,threshold=50,concurrency=1,includeRegion?:(text:string)=>boolean,targetLanguage?:string,review:ImageSemanticReview={},regionIndex?: number):Promise<UnityImage>{
+  if (gameImageUsesRedrawOnly(image)) throw new Error("请先将图片移出 AI 风格重绘分组");
   if (!image.selected) throw new Error("请先勾选当前图片");
   const next={...image,regions:unityImageTranslationRegions(image.regions,threshold,image).map(region=>({...region})),completed:false,renderedFile:"",renderedHash:"",error:""};
   const cache=new Map<string,Promise<string>>();let failures=0;
@@ -304,6 +306,7 @@ export function canSelectUnityImage(image: UnityImage, group = unityImageResultG
       !unityImageTranslationRegions(image.regions, 50, image).some(region => region.selected));
 }
 export function normalizeUnityImageSelection(image: UnityImage): UnityImage {
+  if (gameImageUsesRedrawOnly(image)) return image;
   const atlas = skipRpgIconAtlas(image);
   if (atlas.screening?.reason === rpgIconAtlasReason) return atlas;
   const regions = image.ocrCompleted && !image.renderedFile && usesUnityImageTextEvidence(image)
@@ -328,12 +331,12 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   if (!Number.isFinite(confidenceThreshold) || confidenceThreshold < 0 || confidenceThreshold > 100) throw new Error("翻译置信度阈值必须在 0% 到 100% 之间");
   // This lane only changes images; retain the read-only text/resource collections.
   const next = { ...project, images: (project.images || []).map(original => {
-    if (!original.selected) return original;
+    if (!gameImageSelectedForTranslation(original)) return original;
     const image = normalizeUnityImageSelection(original);
     return image.selected && (mode !== "recognize" || !imageDone(image)) ? structuredClone(image) : image;
   }), imagesSkipped: false };
-  const images = (next.images || []).filter(image => image.selected && canSelectUnityImage(image) && unityImageParticipates(image) &&
-    (mode !== "translate" || image.ocrCompleted) && (mode !== "render" || !gameImageRedrawSelected(image)));
+  const images = (next.images || []).filter(image => gameImageSelectedForTranslation(image) && canSelectUnityImage(image) && unityImageParticipates(image) &&
+    (mode !== "translate" || image.ocrCompleted));
   let recognitionGroups = [images];
   if (mode === "recognize" && services.recognitionGroup) {
     const groups = new Map<string, UnityImage[]>();

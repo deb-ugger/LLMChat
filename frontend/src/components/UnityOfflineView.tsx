@@ -65,6 +65,7 @@ import { engineReady, parseEngineKeys } from "../translateEngines";
 import { gameLocalModelConnection, type GameTranslationKind, buildUnityTranslateOptions, sameUnityGamePath, UNITY_LANGUAGES } from "../unityTranslation";
 import { legacyUnityOutputDirectory, mergeUnityProject, UnityPaused, unityRun, unityTranslationError, type UnityEntry, type UnityPatch, type UnityProgress, type UnityProject, type UnityWorkspace, type UnityInspection, type UnityFontPlan, type UnityImage } from "../unityOffline";
 import { explainUnityFailure, explainUnityWarning } from "../unityOfflineFeedback";
+import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
 import { UNITY_STAGE_TABS, unityImageWorkDone, unityImageReadyForTarget, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, UNITY_STEPS, unityLanguageScope, unityStageState, unityEntryLanguage, unityLanguageLabel, unityScanUpdate, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { unityTranslationStats, unityTranslationContextKey, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { type UnityLineMode } from "../unityLineLayout";
@@ -962,7 +963,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     finally{pool?.dispose();imageEditorAbort.current=null;}
   });
   const recognizeImage = (image: UnityImage, mode: OcrMode) => imageOperation("重新识别图片", async () => {
-    if (!image.selected) throw new Error("请先勾选当前图片");
+    if (!gameImageSelectedForTranslation(image)) throw new Error("请勾选参与图片翻译的图片");
     if (image.regions.some(region => region.translation) && !await confirm("重新识别会替换这张图片的识别区域和译文，是否继续？", { title: "重新识别", okLabel: "重新识别", cancelLabel: "取消" })) return;
     const controller = new AbortController(); imageEditorAbort.current = controller;
     const ocr = createUnityImageOcr(mode);
@@ -986,7 +987,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const updateImagePreview = (image: UnityImage, imported = false,importSource?:GameImportSource, modelCandidate = false) => imageOperation(imported ? "替换译图" : "生成译图", async () => {
     const base=latest.current;if(!base)return;
     if ((!imported || modelCandidate) && !image.selected) throw new Error("请先勾选当前图片");
-    if (!imported && gameImageRedrawSelected(image)) throw new Error("当前图片已加入 AI 风格重绘队列");
+    if (!imported && gameImageUsesRedrawOnly(image)) throw new Error("当前图片已加入 AI 风格重绘队列");
     let blob: Blob;
     let input: string | undefined;
     if (imported) { const selected = importSource||await open({ filters: [{ name: "静态图片", extensions: ["png","jpg","jpeg","webp","bmp"] }] }); if (!selected) return; blob = await imageImportPng(selected,image); }
@@ -1109,7 +1110,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const textReady = scanReady && readiness.textReady;
   const imageRedrawCount = (project?.images || []).filter(gameImageRedrawSelected).length;
   const ordinaryRenderPending = (project?.images || []).some(image =>
-    image.selected && !gameImageRedrawSelected(image) && !unityImageWorkDone(image, picture.target));
+    gameImageSelectedForTranslation(image) && !unityImageWorkDone(image, picture.target));
   const imageRenderReady = scanReady && readiness.imagesReady && (project?.imagesSkipped || !(project?.images || []).some(image =>
     needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions) || unityImageRefinementPending(image, imageScreeningOptions.refine)));
   const imagesReady = imageRenderReady && (!!project?.imagesSkipped || imageRedrawCount === 0);
@@ -1630,9 +1631,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const imageRefineModel = imageRefine.method === "llm" ? imageRefine.model ?? defaultGameImageVision(gameModels) : undefined;
   const imagesNeedScreen = (project?.images || []).some(image => needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions));
   const imagesNeedRefine = (project?.images || []).some(image => unityImageRefinementPending(image, imageRefine));
-  const imagesNeedRecognition = (project?.images || []).some(image => image.selected && !image.ocrCompleted);
+  const imagesNeedRecognition = (project?.images || []).some(image => gameImageSelectedForTranslation(image) && !image.ocrCompleted);
   const includeImageRegion = gameImageRegionLanguageFilter(picture.source, picture.target, picture.onlySourceLanguage !== false, picture.skipTargetLanguage !== false);
-  const pendingImageRegions = (project?.images || []).flatMap(image => image.selected && image.ocrCompleted ?
+  const pendingImageRegions = (project?.images || []).flatMap(image => gameImageSelectedForTranslation(image) && image.ocrCompleted ?
     image.regions.filter(region => region.selected && includeImageRegion(region.text) &&
       (!region.translation || region.translationTarget && region.translationTarget !== picture.target ||
         region.error && !isImageRenderIssue(region.error) || !!gameImageTranslationProblem(region.text,region.translation,picture.target) || needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review"))) : []);
@@ -1640,7 +1641,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const { textDone: imageTextDone, reviewReady: imageReviewReady } = gameImageTranslationReadiness(recognitionReady,
     pendingImageRegions.some(region => !imageReviewModel || (!region.error || isImageRenderIssue(region.error)) && !needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review")), pendingImageRegions.length > 0, !!imageReviewModel);
   const screenComplete = textScreened || textReady;
-  const partHasWork = imagePart ? imagesNeedScreen || imagesNeedRefine || imageRedrawCount > 0 || (project?.images || []).some(image => image.selected && (!image.ocrCompleted || !unityImageWorkDone(image, target))) : selected.length > 0 && !textReady;
+  const partHasWork = imagePart ? imagesNeedScreen || imagesNeedRefine || imageRedrawCount > 0 || (project?.images || []).some(image => gameImageSelectedForTranslation(image) && (!image.ocrCompleted || !unityImageWorkDone(image, target))) : selected.length > 0 && !textReady;
   const partActionDisabled = restoring || saving || !scanReady || (!partRunning && !textScreening && (!!busy && !translationJobs.current || !partHasWork || (!imagePart && textScreened || imagePart && !imagesNeedRecognition && !imageRenderReady) && !connectionReady));
   const saveFeedback = saveComplete && <div className="unity-save-feedback" role="status"><strong>保存成功</strong>{savedChanges.length > 0 && <ul>{savedChanges.slice(0, 5).map((change, index) => <li key={index}>{change}</li>)}</ul>}{savedChanges.length > 5 && <small>另有 {savedChanges.length - 5} 项修改已保存</small>}</div>;
   const runningFlowStep = imagePart ? imageTask.current : textScreening || currentParts?.text.textStage === "screening" || !screenComplete ? "screen" : "translate";
@@ -2287,9 +2288,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               runDisabled: restoring || saving || !scanReady || !!busy,
               clear: canClearImageStep && imageRenderAttempted ? () => void restartStage(2, true, "render") : undefined },
             { id: "redraw", title: "AI 风格重绘", summary: gameImageRedrawLabels[imageRedrawProfile],
-              state: !imageTextDone ? "waiting" : imageRedrawCount && !project?.imagesSkipped ? "current" : "done",
+              state: imageRedrawCount && !project?.imagesSkipped ? "current" : !imageTextDone ? "waiting" : "done",
               stateLabel: project?.imagesSkipped ? "已跳过" : imageTextDone && !imageRedrawCount && !stepPerformance(promptState.scope + ":images", "redraw")?.elapsedMs ? "未勾选图片" : undefined,
-              run: imageTextDone && imageRedrawCount && !project?.imagesSkipped ? () => startTranslationPart("images", "redraw") : undefined,
+              run: imageRedrawCount && !project?.imagesSkipped ? () => startTranslationPart("images", "redraw") : undefined,
               stop: partRunning && imageTask.current === "redraw" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping, runDisabled: restoring || saving || !scanReady || !!busy },
           ] : [

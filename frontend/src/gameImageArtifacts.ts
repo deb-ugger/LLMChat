@@ -9,6 +9,8 @@ import type { UnityImage, UnityImageRegion, UnityProject } from "./unityOffline"
 import { unityImageWorkDone } from "./unityWorkflow";
 import { gameModelExecution } from "./gameModelPerformance";
 import { gameLlamaInputKey } from "./gameLlamaParameters";
+import { gameImageSelectedForTranslation } from "./gameImageSelection";
+export { gameImageRedrawSelected } from "./gameImageSelection";
 
 const digest = (values: unknown) => sha256Hex(new TextEncoder().encode(JSON.stringify(values)).buffer);
 
@@ -45,7 +47,7 @@ export function gameImageRenderInputs(settings: Settings, model: string, selecti
 export async function hasStaleImageTranslation(images: readonly UnityImage[], input: (text: string) => Promise<string>,
   includeRegion: (text: string) => boolean, signal: AbortSignal) {
   for (const image of images) {
-    if (!image.selected || isAdoptedImageRender(image)) continue;
+    if (!gameImageSelectedForTranslation(image) || isAdoptedImageRender(image)) continue;
     for (const region of image.regions) {
       signal.throwIfAborted();
       if (region.selected && !region.translationManual && region.translationInput && includeRegion(region.text) &&
@@ -59,17 +61,11 @@ export function isAdoptedImageRender(image: UnityImage) {
   return image.renderedKind === "imported" || !!image.renderedHash && image.screening?.redrawResultHash === image.renderedHash;
 }
 
-export function gameImageRedrawSelected(image: UnityImage) {
-  const screening = image.screening;
-  return image.ocrCompleted && !image.noTranslationNeeded && !!screening?.redrawSelected && !screening.sourceSkip &&
-    (!!image.renderedFile || image.selected && screening.state === "candidate");
-}
-
 export async function needsGameImageRender(project: UnityProject, target: string,
   input: ReturnType<typeof gameImageRenderInputs>, regions: (image: UnityImage) => UnityImageRegion[], signal: AbortSignal) {
   for (const image of project.images || []) {
     signal.throwIfAborted();
-    if (!image.selected || image.noTranslationNeeded || gameImageRedrawSelected(image)) continue;
+    if (!gameImageSelectedForTranslation(image) || image.noTranslationNeeded) continue;
     if (!unityImageWorkDone(image, target)) return true;
     if (!isAdoptedImageRender(image) && image.renderedInput !== image.renderedHash + ":" + await input(image, regions(image))) return true;
     if (!await imageRenderFileExists(project, image)) return true;

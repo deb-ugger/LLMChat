@@ -61,6 +61,12 @@
 }
 .unity-image-result-group[data-image-group="failed"] > summary :is(.game-image-list-title, .game-image-list-count) { color: var(--danger); }
 .unity-image-result-group[data-image-group="failed"] > summary .game-image-list-count { background: var(--danger-soft); }
+.unity-image-list .unity-image-result-group > summary:focus-visible {
+  outline: none;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.unity-image-list .unity-image-result-group[data-image-group="failed"] > summary:focus-visible { box-shadow: inset 3px 0 var(--danger); }
+.game-image-move-submenu { inline-size: 205px; }
 .unity-image-change-counts,
 .game-image-list-progress {
   display: inline-flex;
@@ -76,7 +82,6 @@
 .unity-image-group-check,
 .unity-image-item > input[type="checkbox"] { margin: 0; flex: none; }
 .unity-image-group-check:enabled { cursor: pointer; }
-.unity-image-redraw-check { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: var(--space-2); font-size: var(--fs-caption); }
 
 .game-image-list-children {
   margin: 4px 0 0 13px;
@@ -115,6 +120,11 @@
   background: var(--bg-muted);
   box-shadow: inset 2px 0 var(--accent);
 }
+.unity-image-item:has(> button:focus-visible) {
+  background: var(--bg-muted);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.unity-image-list .unity-image-item > button:focus-visible { outline: none; }
 .unity-image-item > button {
   flex: 1;
   min-inline-size: 0;
