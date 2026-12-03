@@ -443,11 +443,11 @@ function ImageErrorGroup({ title, issues, names, selected, onSelect, onMenu }: {
     </div>}
   </details>;
 }
-export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, leaveGuard,onImportArchive,onArchiveMessage }: {
+export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
   project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;
   patchIssues?: readonly ImageIndexIssue[];
   confirmationNotice?: (image: UnityImage) => ReactNode;
-  initialScreeningComplete: boolean; redrawingId?: string;
+  initialScreeningComplete: boolean; redrawingId?: string; automaticRedraw?: boolean;
   onChange: (image: UnityImage) => void; onChangeMany?: (images: UnityImage[]) => void; onRender: (image: UnityImage) => void;
   onRedrawFailure: (image: UnityImage, reason: string) => Promise<void>;
   onImportArchive:(items:ImageArchiveReplacement[])=>Promise<boolean>;onArchiveMessage:(text:string,error?:boolean)=>void;
@@ -957,6 +957,14 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                         onChange={event => edit(index, { text: event.target.value, translation: "" })} /></label>
                       <label>译文<SearchTextarea query={deferredSearch} value={region.translation} rows={2} readOnly={disabled || !!archiveBusy}
                         onChange={event => edit(index, { translation: event.target.value })} /></label>
+                      {automaticRedraw && <label>重绘工作流<select value={region.redrawWorkflow ?? "auto"} disabled={disabled || !!archiveBusy}
+                        aria-label={`区域 ${index + 1} 重绘工作流`} onChange={event => {
+                          const value = event.target.value;
+                          const redrawWorkflow = value === "turbo" || value === "2511" ? value : undefined;
+                          onChange({ ...image, regions: image.regions.map((item, row) => row === index ? { ...item, redrawWorkflow } : item) });
+                        }}>
+                        <option value="auto">自动</option><option value="turbo">Turbo</option><option value="2511">2511</option>
+                      </select></label>}
                       <div className="unity-image-coordinates" role="group" aria-label={`区域 ${index + 1} 的位置`}>
                         {(["x0", "y0", "x1", "y1"] as const).map(key => <label key={key}>{({ x0: "左", y0: "上", x1: "右", y1: "下" })[key]}
                           <input aria-label={`区域 ${index + 1} ${({ x0: "左边界", y0: "上边界", x1: "右边界", y1: "下边界" })[key]}`}

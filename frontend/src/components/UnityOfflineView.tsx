@@ -157,7 +157,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [imageVisionModel,setImageVisionModel] = useState<string|undefined>(() => defaultGameImageVision(gameAvailableModels(settings))), [imageLayoutModel,setImageLayoutModel] = useState<string|undefined>(undefined);
   const [imageOcrBudget, setImageOcrBudget] = useState<GameOcrInputBudget>("original");
   const { redrawingId, setRedrawingId, imageTask } = useImageOrchestration();
-  const [imageRedrawProfile, setImageRedrawProfile] = useState<GameImageRedrawProfileId>("turbo");
+  const [imageRedrawProfile, setImageRedrawProfile] = useState<GameImageRedrawProfileId>("auto");
   const [imageOcrMode, setImageOcrMode] = useState<OcrMode>("fast");
   const [imageConcurrency,setImageConcurrency]=useState(() => navigator.hardwareConcurrency >= 4 ? GAME_IMAGE_SCREENING_LANES : 1);
   const [imageConfidenceThreshold, setImageConfidenceThreshold] = useState(50);
@@ -374,7 +374,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         setPreparingRescan(prepared);
         if (!value.finished && value.progress.state !== "error" && !prepared) value.progress.state = "stopped";
         remember(value);
-        setActiveStep(value.step); setImagePart(!!value.imageOnly); setImageVisionModel(value.imageVisionModel); setImageLayoutModel(value.imageLayoutModel); setImageRedrawProfile(value.imageRedrawProfile ?? "turbo"); setImageOcrMode(value.imageOcrMode || "fast"); imageTask.current = value.imageTask || "filter";
+        setActiveStep(value.step); setImagePart(!!value.imageOnly); setImageVisionModel(value.imageVisionModel); setImageLayoutModel(value.imageLayoutModel); setImageRedrawProfile(value.imageRedrawProfile ?? "auto"); setImageOcrMode(value.imageOcrMode || "fast"); imageTask.current = value.imageTask || "filter";
         setImageOcrBudget(normalizeGameOcrInputBudget(value.imageOcrBudget));
         setImageConcurrency(value.imageConcurrency??2);setImageConfidenceThreshold(value.imageConfidenceThreshold ?? 50);
         setImageScreeningOptions(value.imageScreeningOptions ?? defaultUnityImageScreening);
@@ -2469,7 +2469,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           {imagePart && flowConfig === "redraw" && <div className="unity-offline-fields">
             <label>模型工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
               {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select></label><span>勾选「识别到文字」中的图片即可批量重绘。</span>
+            </select></label><span>{imageRedrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</span>
           </div>}
         </div>
   ) : undefined;
@@ -2511,7 +2511,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           : undefined,
       } : undefined}
       image={{ visible: activeStep === 2 && imagePart && !mosaicPage, revision: imageResetRevision, workbench: {
-        redrawingId, initialScreeningComplete: !imagesNeedScreen,
+        automaticRedraw: imageRedrawProfile === "auto", redrawingId, initialScreeningComplete: !imagesNeedScreen,
         onRedrawFailure: async (image, reason) => {
       const current = latest.current;
       const row = current?.images?.find(item => item.id === image.id);

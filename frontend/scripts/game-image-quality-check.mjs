@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -326,4 +326,17 @@ assert.match(sheet, /33\.33/);
     delete window.__TAURI_INTERNALS__;
   }
 }
-console.log("PASS negative rescue, scoped reuse, semantic review/resume, OCR and reference scoring, Jasna redraw, full-box delivery coverage and Excel export");
+{
+  const asset = { file: "assets/unknown.png", width: 1000, height: 500 };
+  const first = { text: "はじめから", translation: "开始新游戏", x0: 20, x1: 135, y0: 100, y1: 121 };
+  const next = { text: "つづきから", translation: "继续游戏", x0: 21, x1: 113, y0: 145, y1: 165 };
+  const art = { text: "タイトル", translation: "旅行记", x0: 236, x1: 740, y0: 5, y1: 146 };
+  assert.equal(redrawWorkflowFromLayout(asset, first, [first]), undefined, "a short line alone is insufficient to choose Turbo");
+  assert.equal(redrawWorkflowFromLayout(asset, first, [first, next, art]), "turbo");
+  assert.equal(redrawWorkflowFromLayout({ ...asset, file: "assets/ui/menu-01.png" }, first, [first]), "turbo");
+  assert.equal(redrawWorkflowFromLayout({ ...asset, file: "logo_main.png" }, art, [art]), "2511");
+  const forced = { ...first, redrawWorkflow: "2511" };
+  assert.equal(redrawWorkflowFromLayout(asset, forced, [forced, next]), "2511");
+  assert.match(gameImageRedrawLabels.auto, /自动/);
+}
+console.log("PASS negative rescue, scoped reuse, semantic review/resume, OCR and reference scoring, automatic and Jasna redraw, full-box delivery coverage and Excel export");

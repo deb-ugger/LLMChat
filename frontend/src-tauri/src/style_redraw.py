@@ -2430,6 +2430,16 @@ async def run(data):
         result=render_game_layout(original,regions,data["profile"],font)
         emit("result",{"image":base64.b64encode(png(result)).decode("ascii")})
         return
+    profile = data["profile"]
+    automatic = data["mode"] == "model" and profile.get("kind") == "auto"
+    if automatic:
+        workflows = {}
+        for region in regions:
+            name = region.get("workflow")
+            options = profile["workflows"].get(name)
+            if name not in {"turbo", "2511"} or not options or options.get("kind") != name or not 1 <= options.get("steps", 0) <= 100:
+                raise ValueError("重绘区域的工作流配置无效")
+            workflows[name] = {**options, "seed": profile["seed"]}
     relocated = []
     occupied = [tuple(region["box"]) for region in regions]
     for index, region in enumerate(regions, 1):
@@ -2452,6 +2462,8 @@ async def run(data):
                 except InsufficientInk:
                     corrected = None
             if corrected is None:
+                if automatic:
+                    raise InsufficientInk(f"区域 {index} / {len(regions)} · {exc}")
                 emit("status", f"区域 {index} / {len(regions)} · {exc}，已保留原图")
                 continue
             emit("status", f"区域 {index} / {len(regions)} · 已校正选区 {box} → {corrected}")
@@ -2467,22 +2479,34 @@ async def run(data):
     if data["mode"] == "program":
         emit("result", {"image": base64.b64encode(png(composed)).decode("ascii"), "layer": base64.b64encode(png(lettering_canvas)).decode("ascii")})
         return
-    profile = data["profile"]
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
         gpu_config = data.get("gpuScheduling")
         await ready(session, Path(data["directory"]), None, False, gpu_config)
         gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
-        for i, box, translation, crop, draft, lettering, protected, transparent in drafts:
+        # Group requests by model, then paste in the original region order.
+        work = sorted(drafts, key=lambda draft: regions[draft[0]-1]["workflow"] != "turbo") if automatic else drafts
+        layers = {}
+        for i, box, translation, crop, draft, lettering, protected, transparent in work:
             label = f"区域 {i} / {len(regions)}"
+            chosen = workflows[regions[i-1]["workflow"]] if automatic else profile
+            region_steps = chosen["steps"] if automatic else steps
+            if automatic:
+                label += " · " + ("Turbo" if chosen["kind"] == "turbo" else "2511")
             try:
-                layer = await render(session, crop, lettering if transparent else draft, translation, steps, label, profile,
+                layer = await render(session, crop, lettering if transparent else draft, translation, region_steps, label, chosen,
                                      workflow_times, gpu_endpoint)
                 if transparent:
                     layer = refine_transparent_lettering(draft, layer, protected)
                 layer.paste(crop, (0,0), Image.fromarray(protected))
             except Exception as exc:
                 raise RuntimeError(f"{label}：{exc}") from exc
-            composed.paste(layer, box)
+            if automatic:
+                layers[i] = layer
+            else:
+                composed.paste(layer, box)
+        if automatic:
+            for i, box, *_ in drafts:
+                composed.paste(layers[i], box)
     emit("result", {"image": base64.b64encode(png(composed)).decode("ascii"),
                     **({"workflowMs": sum(workflow_times)} if workflow_times else {})})
 

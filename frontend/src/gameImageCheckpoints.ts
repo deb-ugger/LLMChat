@@ -4,17 +4,20 @@ import { logRuntimeError } from "./runtimeLog";
 type Data = {
   ocr: { lines: [number, PaddleOcrLine][]; checked: number[] };
   redraw: Blob;
+  "redraw-routing": Record<number, "turbo" | "2511">;
 };
 type CacheEntry<T> = { key: string; value: T; savedAt: number; bytes: number };
-const limits = { ocr: { entries: 128, bytes: 2 * 1024 ** 2 }, redraw: { entries: 32, bytes: 64 * 1024 ** 2 } };
+const limits = { ocr: { entries: 128, bytes: 2 * 1024 ** 2 }, redraw: { entries: 32, bytes: 64 * 1024 ** 2 },
+  "redraw-routing": { entries: 128, bytes: 1024 ** 2 } };
 
 async function storage<T>(kind: keyof Data, mode: IDBTransactionMode, run: (store: IDBObjectStore) => Promise<T>) {
   let db: IDBDatabase | undefined;
   try {
-    const request = indexedDB.open("llmchat-game-image-checkpoints", 1);
+    const request = indexedDB.open("llmchat-game-image-checkpoints", 2);
     request.onupgradeneeded = () => {
-      for (const name of ["ocr", "redraw"])
-        request.result.createObjectStore(name, { keyPath: "key" }).createIndex("age", ["savedAt", "bytes"]);
+      for (const name of Object.keys(limits))
+        if (!request.result.objectStoreNames.contains(name))
+          request.result.createObjectStore(name, { keyPath: "key" }).createIndex("age", ["savedAt", "bytes"]);
     };
     db = await result(request);
     const transaction = db.transaction(kind, mode);

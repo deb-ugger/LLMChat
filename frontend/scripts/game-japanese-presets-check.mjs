@@ -292,8 +292,8 @@ assert.equal(presets.defaultGameTestConfiguration({...current,images:{...current
 console.log("PASS mosaic-only model readiness excludes unrelated translators and preserves the chosen restoration engine");
 
 for(const row of presets.builtinGameTestConfigurations({...current,images:{...current.images,options:{...current.images.options,redrawProfile:"turbo"}}}))
-  assert.equal(row.value.images.options.redrawProfile,"2511");
-console.log("PASS all three built-ins share quality models, full filtering, local zoom, two-lane OCR and full image-edit workflow");
+  assert.equal(row.value.images.options.redrawProfile,"auto");
+console.log("PASS all three built-ins share quality models, full filtering, local zoom, two-lane OCR and automatic style redraw");
 
 for (const row of presets.builtinGameTestConfigurations(current)) {
   const mosaic = row.value.images.options.mosaic;

@@ -150,9 +150,10 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     const include = gameImageRegionLanguageFilter(run.source, run.target, run.onlySourceLanguage !== false, run.skipTargetLanguage !== false);
     let next = p;
     try {
-      const result = await redrawGameImages(images, run.imageRedrawProfile ?? "turbo", run.target, controller.signal, {
+      const result = await redrawGameImages(images, run.imageRedrawProfile ?? "auto", run.target, controller.signal, {
         onStart: setRedrawingId,
         timingScope: scope,
+        classification: { settings, model: run.imageVisionModel, selection: promptState.selection },
         regions: image => unityImageTranslationRegions(image.regions, run.imageConfidenceThreshold ?? imageConfidenceThreshold, image)
           .filter(region => include(region.text)),
         read: image => readUnitySourceImage(p, image, controller.signal),

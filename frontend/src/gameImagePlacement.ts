@@ -7,11 +7,12 @@ import type { GameOcrLine } from "./imageTextRules";
 import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
+import { resolveAutomaticRedraw, type AutomaticRedrawWorkflow, type RedrawClassification } from "./gameImageRedrawRouting";
 export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
 
 type Box = [number, number, number, number];
 export type StyleRedrawProfileId = "2511" | "turbo" | "custom";
-export type GameImageRedrawProfileId = StyleRedrawProfileId | "jasna";
+export type GameImageRedrawProfileId = StyleRedrawProfileId | "jasna" | "auto";
 type StyleRedrawProfile = { model: string; clip: string; vae: string; graph?: string; output?: string };
 export const styleRedrawProfilesKey = "llmchat-redraw-profiles";
 export const styleRedrawDirectoryKey = "llmchat-comfy-directory";
@@ -19,7 +20,7 @@ export const styleRedrawLabels: Record<StyleRedrawProfileId, string> = {
   "2511": "Qwen Image Edit 2511", turbo: "Qwen Image 2.1 Turbo · INT8 ConvRot", custom: "自定义 API 工作流",
 };
 export const gameImageRedrawLabels: Record<GameImageRedrawProfileId, string> = {
-  ...styleRedrawLabels, jasna: "Jasna · 修复文字背景",
+  auto: "自动选择工作流", ...styleRedrawLabels, jasna: "Jasna · 修复文字背景",
 };
 export function loadStyleRedrawProfiles(): Record<StyleRedrawProfileId, StyleRedrawProfile> {
   const defaults = {
@@ -100,7 +101,7 @@ function redrawProgramDirectory() {
 }
 
 async function runProgram<T>(blob: Blob, mode: "layout" | "ocr-prepare" | "model", profile: object,
-  regions: { box: Box; text?: string; translation: string }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
+  regions: { box: Box; text?: string; translation: string; workflow?: AutomaticRedrawWorkflow }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
   directory?: string): Promise<T | undefined> {
   if (!isTauri()) return undefined;
   const programDirectory = directory ?? await redrawProgramDirectory();
@@ -172,6 +173,7 @@ export function gameImageRedrawSummary(progress: Partial<Pick<UnityProgress, "co
 type ImageRedrawIO = {
   onStart?: (id: string) => void;
   timingScope?: string;
+  classification?: RedrawClassification;
   regions: (image: UnityImage) => UnityImageRegion[];
   read: (image: UnityImage) => Promise<Blob>;
   write: (image: UnityImage, blob: Blob) => Promise<{ path: string; hash: string }>;
@@ -288,19 +290,27 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     return { total: queue.length, failed };
   }
 
-  const profile = loadStyleRedrawProfiles()[profileId];
-  if (profileId === "custom" && !profile.graph) throw new Error("请先在 AI 风格重绘中配置自定义 API 工作流");
+  const profiles = loadStyleRedrawProfiles();
+  if (profileId === "custom" && !profiles.custom.graph) throw new Error("请先在 AI 风格重绘中配置自定义 API 工作流");
   const steps = profileId === "turbo" ? 8 : 20;
   for (const image of queue) {
     signal.throwIfAborted();
     start(image);
     await finish(image, async () => {
-      const regions = imageRedrawRegions(image, io.regions(image), target)
-        .map(({ x0, y0, x1, y1, translation }) => ({ box: [x0, y0, x1, y1] as Box, translation }));
+      const selected = imageRedrawRegions(image, io.regions(image), target);
       const directory = isTauri() && await redrawProgramDirectory();
       if (!directory) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
       const input = await io.read(image);
       const digest = await gameImageDigest(await input.arrayBuffer());
+      const choices = profileId === "auto"
+        ? await resolveAutomaticRedraw(image, selected, input, digest, io.classification, signal, report) : undefined;
+      const regions = selected.map(({ x0, y0, x1, y1, translation }, index) => ({
+        box: [x0, y0, x1, y1] as Box, translation, ...(choices ? { workflow: choices[index] } : {}),
+      }));
+      const profile = profileId === "auto"
+        ? { workflows: Object.fromEntries([...new Set(choices)].map(kind => [kind, { ...profiles[kind], kind, steps: kind === "turbo" ? 8 : 20 }])) }
+        : profiles[profileId];
+      if (choices) report(image.name + ` · Turbo ${choices.filter(kind => kind === "turbo").length} 区 · 2511 ${choices.filter(kind => kind === "2511").length} 区`, "info");
       // Identical built-in tasks must submit the same seed as well as the same input.
       const key = await gameImageDigest(new TextEncoder().encode(JSON.stringify([
         "style-redraw-v1", directory, profileId, profile, steps, target, digest, regions,

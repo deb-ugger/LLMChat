@@ -208,7 +208,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
     model: "jasna", steps: jasnaOptions.steps, jasna: { options: jasnaOptions, config: images.options.mosaic?.jasna?.config },
     scope: "all", refine: true, refineConcurrency: 1,
     screening: { ...defaultMosaicSettings.screening, ...images.options.mosaic?.screening, localZoom: true } };
-  if (images.options.redrawProfile) images.options.redrawProfile = "2511";
+  if (images.options.redrawProfile) images.options.redrawProfile = "auto";
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";

@@ -146,7 +146,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const [redrawingId, setRedrawingId] = useState<string>();
   const confidence = Number(stageModels.confidence ?? 50);
   const imageOcrBudget = normalizeGameOcrInputBudget(stageModels.imageOcrBudget);
-  const redrawProfile = (stageModels.redraw || "turbo") as GameImageRedrawProfileId;
+  const redrawProfile = (stageModels.redraw || "auto") as GameImageRedrawProfileId;
   const [reviewModel, setReviewModel] = useState(() => savedOptions.reviewModel ?? task.task?.options?.reviewModel ?? defaultGameImageReview(models) ?? "");
   useEffect(()=>{
     try {
@@ -851,6 +851,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     const result = await redrawGameImages(current.current?.images || [], redrawProfile, target, controller.signal, {
       onStart: setRedrawingId,
       timingScope: promptState.scope + ":images",
+      classification: { settings, model: stageModels.recognize, selection: promptState.selection },
       regions: translationRegions,
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob) => measureGameAsync(promptState.scope + ":images", "saveMs", () => write(image, blob,
@@ -1133,12 +1134,12 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       {configured === "redraw" && <GameFlowParameterGroup kind="models">
         <label>模型工作流<select value={redrawProfile} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, redraw: event.target.value }))}>
           {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label><p className="hint">勾选「识别到文字」中的图片即可批量重绘。</p>
+        </select></label><p className="hint">{redrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
       </GameFlowParameterGroup>}
       </div></GameFlowSequence></GamePromptContext.Provider></div>
     </>;
   const readMosaicSource=useCallback((image:UnityImage,signal:AbortSignal)=>readImage(image,false,false,signal),[readImage]);
-  const resultContent=<>    {project?.images?.length ? <ImagePreviewReaderContext.Provider value={readImage}><UnityImageWorkbench redrawingId={redrawingId} confidenceThreshold={confidence} initialScreeningComplete={complete.filter} onRedrawFailure={async (image, reason) => {
+  const resultContent=<>    {project?.images?.length ? <ImagePreviewReaderContext.Provider value={readImage}><UnityImageWorkbench automaticRedraw={redrawProfile === "auto"} redrawingId={redrawingId} confidenceThreshold={confidence} initialScreeningComplete={complete.filter} onRedrawFailure={async (image, reason) => {
       const row = current.current?.images?.find(item => item.id === image.id);
       if (row) await persist({ ...row, error: reason });
       onMessage(reason, "error");
