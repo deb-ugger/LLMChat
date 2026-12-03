@@ -12,6 +12,7 @@ import { controlBenchmarkQueue } from "./benchmarkQueueControl";
 import { createBenchmarkQueueApi, QueueError } from "./benchmarkQueueApi";
 import { ollamaRequestContext } from "../ollamaContext";
 import type { BenchmarkRequest } from "./benchmarkRunner";
+import { benchmarkLocalEndpoint } from "./benchmarkLocalEndpoint";
 
 const loopback=(raw:string)=>{
   try{const url=new URL(raw);return ["http:","https:"].includes(url.protocol)&&["localhost","127.0.0.1","[::1]"].includes(url.hostname);}
@@ -32,6 +33,14 @@ export async function validateLocalModels(requests:readonly BenchmarkRequest[]) 
     if(request.step==="jasna")continue;
     for(const config of [...request.configs,...Object.values(request.roundConfigs??{}).flat()]) {
       if(!config.models.text.id&&["translate","review","imageTranslate"].includes(request.step))throw new QueueError("MODEL_NOT_CONFIGURED","本机测试需要显式本地模型");
+      if(config.localApiUrl) {
+        if(request.step!=="translate"||config.localOllama)throw new QueueError("INVALID_PLAN","测试地址覆盖仅用于已配置模型的正文翻译及初译复核");
+        benchmarkLocalEndpoint(config.localApiUrl);
+        for(const model of new Set([config.models.text.id,config.models.dialogue.id,config.models.names.id,config.reviewModel].filter((id):id is string=>!!id))) {
+          if(!resolveFeatureLlm(settings,model).apiUrl?.trim())throw new QueueError("MODEL_UNAVAILABLE","测试模型尚未配置："+model);
+        }
+        continue;
+      }
       if(request.step==="translate"&&config.semanticReview!==false&&(config.semanticReview||config.reviewModel)) {
         const model=config.reviewModel;
         if(!model)throw new QueueError("MODEL_NOT_CONFIGURED","语义复核需要显式复核模型");

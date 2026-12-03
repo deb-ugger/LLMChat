@@ -33,6 +33,7 @@ import { gameSystemMessageContext } from "./gameTextParameters";
 import { ollamaRequestContext } from "./ollamaContext";
 import { outstandingGameSemanticIssues, type GameSemanticEntry } from "./gameTextSemantics";
 import { redactRuntimeMessage } from "./runtimeLog";
+import { runBenchmarkTextReview, type BenchmarkReviewSample } from "./benchmark/benchmarkTextReview";
 
 export const benchmarkRoles = ["text", "dialogue", "names"] as const;
 type Role = typeof benchmarkRoles[number];
@@ -45,6 +46,7 @@ export type BenchmarkConfig = {
   prompts: GamePromptSelection; wrap: GameWrapMode; includeContext: boolean; skipTarget: boolean;
   glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string;
   localOllama?: boolean;
+  localApiUrl?: string;
 };
 type TextBenchmarkTiming = { termsMs: number; bodyMs: number; bodyPassed: number; reviewMs?: number };
 
@@ -159,12 +161,14 @@ export function inspectBenchmarkSample(entries: UnityEntry[], configs: Benchmark
   }));
 }
 
-type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; selectedIds: ReadonlySet<string>; fixedTextSamples?: boolean };
+type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; selectedIds: ReadonlySet<string>; fixedTextSamples?: boolean; reviewInputs?: ReadonlyMap<string, BenchmarkReviewSample> };
 type Reporter = Parameters<typeof translateGameWithOllama>[3];
 
 async function runSample(config: BenchmarkConfig, workload: Workload, settings: Settings, scope: string,
   signal: AbortSignal, report: Reporter, progress: (value: UnityProgress) => void, archive: ReturnType<typeof createBenchmarkTextArchive>,
   onSample?: (sample: string) => void) {
+  if (workload.reviewInputs) return runBenchmarkTextReview(config, workload.entries, workload.selectedIds, workload.reviewInputs,
+    settings, scope, signal, report, progress, archive);
   const entries: GameSemanticEntry[] = workload.entries.map(entry => workload.selectedIds.has(entry.id)
     ? { ...entry, selected: true, translation: "", error: "", semanticReview: undefined, layoutDraft: undefined, screeningDraft: undefined }
     : { ...entry, selected: false });
@@ -184,7 +188,8 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     const ollama = config.localOllama ? benchmarkOllamaConnection(selected.id) : undefined;
     const resolved = buildUnityTranslateOptions(ollama ?? settings, "llm", config.source, config.target, selected.id, config.wrap !== "keep",
       !ollama && !!profiles[selected.id], gameTaskPrompt(role, config.prompts, {source:config.source,target:config.target}), config.wrap);
-    return [role, { ...resolved, ...ollama, glossary, llmConcurrency: selected.lanes, performanceScope: scope, performanceStep: "translate" }];
+    return [role, { ...resolved, ...ollama, ...(config.localApiUrl ? { apiUrl: config.localApiUrl, apiKey: "", localModel: true, ollamaNative: false } : {}),
+      glossary, llmConcurrency: selected.lanes, performanceScope: scope, performanceStep: "translate" }];
   })) as Record<Role, ReturnType<typeof buildUnityTranslateOptions>>;
   const enabledEngines = config.models.text.id ? [] : (config.engines || []).filter(engine => engine.enabled && engineReady(parseEngineKeys(settings.translateEngineKeys), engine.id));
   if (!config.models.text.id && !enabledEngines.length) throw new Error("请启用可用的文本翻译引擎");
@@ -210,7 +215,8 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       if (pool) return pool.translate(prepared, undefined, observe);
       const started = observe ? performance.now() : 0;
       try {
-        const result = await translateGameWithOllama(prepared, { signal },
+        const translate = config.localApiUrl ? api.translate : translateGameWithOllama;
+        const result = await translate(prepared, { signal },
           { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason), ollamaReasoningOff: !!nameContext && canDisableOllamaNameThinking(model) }, report);
         if (!result.ok) throw new Error(result.error || result.code || "翻译请求失败");
         observe?.(model.model || "", performance.now() - started, result.translation);
@@ -255,7 +261,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
         config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
       request: (items, prompt) => archive.review(items, reviewModel,
-        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview" }), signal),
+        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview", localApiUrl: config.localApiUrl }), signal),
       validate: gameTextProblem, format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? wrapGameTextToSource : undefined,
       persist: async changes => { plan.merge(changes); }, progress: (completed,total,detail) => progress({ completed,total,detail }),
       })).unresolved;
@@ -326,10 +332,10 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
   let modelsReady = false;
   const step = target?.step || "translate";
   const mosaic = Object.hasOwn(mosaicBenchmarkSteps, step);
-  const activeRoles = target ? ["text"] as const : benchmarkRoles;
+  const activeRoles = target || workload.reviewInputs ? ["text"] as const : benchmarkRoles;
   const local = loadLocalModelProfiles();
   const prepareModels = (settings: Settings) => prepareGameOllamaModels(baseConfigs.concat(...Object.values(roundConfigs ?? {}))
-    .flatMap(config => (target || config.models.text.id ? activeRoles : []).flatMap(role => {
+    .flatMap(config => (config.localApiUrl ? [] : target || config.models.text.id ? activeRoles : []).flatMap(role => {
       const model = config.models[role];
       if (!model.id || (!config.localOllama && !local[model.id])) return [];
       const connection = config.localOllama ? benchmarkOllamaConnection(model.id) : { ...resolveFeatureLlm(settings, model.id), localModel: true };
@@ -337,7 +343,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
     })), signal, report);
   const samples = target?.imageSamples;
   const index = samples ? new Map(samples.map((sample, number) => [sample.id,number])) : undefined;
-  const textSamples = !target ? await benchmarkTextSamples(workload.entries, workload.selectedIds, workload.fixedTextSamples, signal) : undefined;
+  const textSamples = !target ? await benchmarkTextSamples(workload.entries, workload.selectedIds, workload.fixedTextSamples, signal, workload.reviewInputs) : undefined;
   let savedSamples = false;
   for (let round = Math.floor(resumeAt / baseConfigs.length) + 1; round <= rounds; round++) {
     signal.throwIfAborted();
@@ -374,6 +380,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
       }
       const metadata = { queueId, round, rounds, configCount: configs.length, sampleLimit, unobservedModels, sampleSetPath, referenceSampleSetPath, batchPlan, batchIndex: mosaic || step === "jasna" ? batchIndex : undefined,
         fixedTextSamples: workload.fixedTextSamples || undefined,
+        reviewOnly: !!workload.reviewInputs || undefined,
         scoreFreeze: target?.scoreFreeze, scoreTiming, reusedImages,
         label: config.label, selected, config, translated: 0, failed: 0, status: "运行中",
         detail: undefined as string | undefined, summary: undefined as string | undefined, imageDetails: false, textDetails: undefined as true | undefined };

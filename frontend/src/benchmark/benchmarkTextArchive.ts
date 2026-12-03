@@ -5,8 +5,9 @@ import type { GameSemanticEntry, GameSemanticIssue } from "../gameTextSemantics"
 import type { GameDialoguePage } from "../gameTranslationContext";
 import { redactRuntimeMessage } from "../runtimeLog";
 import type { UnityEntry } from "../unityOffline";
+import type { BenchmarkReviewSample } from "./benchmarkTextReview";
 
-type Sample = { id: string; entryId: string; source: string; file?: string };
+type Sample = { id: string; entryId: string; source: string; file?: string; initialTranslation?: string; context?: BenchmarkReviewSample["context"] };
 type Attempt = {
   stage: "body" | "review";
   model: string;
@@ -27,6 +28,7 @@ type Attempt = {
 };
 type Variant = {
   id: string;
+  reviewPending?: boolean;
   scene?: GameSceneLocation;
   attempts: Attempt[];
   bodyMs?: number;
@@ -43,7 +45,8 @@ type Outcome = {
 type TextDetail = Sample & Outcome & { variants: (Variant & Outcome)[] };
 type TextDetailPage = { offset: number; total: number; items: TextDetail[]; nextOffset?: number };
 
-export async function benchmarkTextSamples(entries: readonly UnityEntry[], selected: ReadonlySet<string>, fixed?: boolean, signal?: AbortSignal) {
+export async function benchmarkTextSamples(entries: readonly UnityEntry[], selected: ReadonlySet<string>, fixed?: boolean, signal?: AbortSignal,
+  reviewInputs?: ReadonlyMap<string, BenchmarkReviewSample>) {
   const occurrences = new Map<string, number>(), encoder = new TextEncoder();
   const samples: Sample[] = [];
   // Hash once per workload, with bounded concurrency even for a large project.
@@ -56,7 +59,9 @@ export async function benchmarkTextSamples(entries: readonly UnityEntry[], selec
     chunk.forEach((entry, i) => {
       const key = keys[i], occurrence = (occurrences.get(key) ?? 0) + 1;
       occurrences.set(key, occurrence);
-      samples.push({ id: `text-v1-${key}-${occurrence}`, entryId: entry.id, source: entry.source, file: fixed ? undefined : entry.file });
+      const review = reviewInputs?.get(entry.id);
+      samples.push({ id: `text-v1-${key}-${occurrence}`, entryId: entry.id, source: entry.source, file: fixed ? undefined : entry.file,
+        ...(review ? { initialTranslation: review.translation, context: review.context } : {}) });
     });
   }
   return samples;
@@ -70,7 +75,7 @@ export function createBenchmarkTextArchive(samples: readonly Sample[]) {
   const parents = new Map<string, { entry: GameSemanticEntry; variants: (Variant & { entry: GameSemanticEntry })[] }>();
   let lastBatch = 0;
   return {
-    attach(entries: readonly GameSemanticEntry[], rows: readonly GameSemanticEntry[], pages?: readonly GameDialoguePage[]) {
+    attach(entries: readonly GameSemanticEntry[], rows: readonly GameSemanticEntry[], pages?: readonly GameDialoguePage[], pendingReview?: ReadonlySet<string>) {
       for (const entry of entries) if (byEntry.has(entry.id)) parents.set(entry.id, { entry, variants: [] });
       for (const entry of rows) {
         const sample = byEntry.get(entry.id) ?? byEntry.get(entry.id.slice(0, entry.id.lastIndexOf("@")));
@@ -82,7 +87,7 @@ export function createBenchmarkTextArchive(samples: readonly Sample[]) {
         const suffix = entry.id === sample.entryId ? "" : scene
           ? "#" + JSON.stringify([scene.file, scene.event, scene.page, scene.command, scene.slot])
           : "#" + entry.id.slice(sample.entryId.length + 1);
-        const variant = { id: sample.id + suffix, entry, scene, attempts: [] };
+        const variant = { id: sample.id + suffix, entry, scene, attempts: [], reviewPending: pendingReview?.has(entry.id) };
         byRow.set(entry.id, variant);
         parents.get(sample.entryId)?.variants.push(variant);
       }
@@ -146,12 +151,12 @@ export function createBenchmarkTextArchive(samples: readonly Sample[]) {
     results(interrupted: boolean, runError?: string): TextDetail[] {
       return samples.map(sample => {
         const parent = parents.get(sample.entryId);
-        const variants = parent?.variants.map(({ entry, cancelled: bodyCancelled, ...variant }) => {
+        const variants = parent?.variants.map(({ entry, cancelled: bodyCancelled, reviewPending, ...variant }) => {
           const semantic = entry.semanticReview;
           const error = entry.error || (semantic?.state === "failed" || semantic?.state === "uncertain" ? semantic.reason : "") ||
             variant.issues?.map(issue => issue.detail).join("；");
           const cancelled = bodyCancelled || variant.attempts.some(attempt => attempt.cancelled);
-          const status = cancelled ? "cancelled" : error ? "failed" : entry.translation.trim() ? "completed"
+          const status = cancelled ? "cancelled" : reviewPending && !semantic ? interrupted ? "pending" : "failed" : error ? "failed" : entry.translation.trim() ? "completed"
             : interrupted && !variant.attempts.length && variant.bodyMs === undefined ? "pending" : interrupted ? "cancelled" : "failed";
           return { ...variant, status, finalTranslation: entry.translation || undefined,
             error: error ? errorText(error) : status === "failed" ? errorText(runError || "未生成译文") : undefined } satisfies Variant & Outcome;

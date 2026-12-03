@@ -36,9 +36,9 @@ globalThis.reviewForArchive = async prompt => {
 };
 const modules = new Map([
   [/^@tauri-apps\/api\/core$/, 'export const isTauri=()=>false;export const invoke=()=>{throw Error("Unexpected Tauri invoke")};export class Channel{}'],
-  [/^(\.\/|\.\.\/)api$/, 'export const API_BASE="";export const api={getSettings:async()=>({}),listOllamaModels:async()=>["model-fixture"]};'],
+  [/^(\.\/|\.\.\/)api$/, 'export const API_BASE="";export const api={getSettings:async()=>({}),listOllamaModels:async()=>["model-fixture"],translate:(text,init,options)=>globalThis.translateForArchive(text,options)};'],
   [/\/gameOllama$/, 'export const prepareGameOllamaModels=async()=>{};export const canDisableOllamaNameThinking=()=>false;export const translateGameWithOllama=text=>globalThis.translateForArchive(text);'],
-  [/\/gameModelRequest$/, 'export const requestGameModelJson=(settings,model,prompt)=>{globalThis.recordArchiveReviewModel(model);return globalThis.reviewForArchive(prompt)};'],
+  [/\/gameModelRequest$/, 'export const requestGameModelJson=(settings,model,prompt,signal,image,endpoint,report,execution)=>{globalThis.recordArchiveReviewModel(model);return globalThis.reviewForArchive(prompt,model,execution)};'],
   [/\/gameMosaicBenchmark$/, 'export const mosaicBenchmarkSteps={};export const mosaicBenchmarkScoreSummary=()=>"";export const archivedMosaicSamples=()=>{},captureMosaicBenchmark=()=>{},readEmbeddedBenchmarkImage=()=>{},runMosaicBenchmark=()=>{};'],
   [/\/gameMosaicRefine$/, 'export const clearMosaicReviews=()=>{};'],
   [/\/imageBenchmarkHistory$/, 'export const saveImageBenchmarkDetails=()=>{};export const readImageBenchmarkDetails=()=>({samples:[],results:{}});export const benchmarkImageInput=()=>{};'],
@@ -219,6 +219,8 @@ const queueInput = { scope: "queue-fixture", current: { ...current, modelIds: {}
 const queueApi = lib.createBenchmarkQueueApi({ runner, getInput: () => queueInput, validateModels: lib.validateLocalModels,
   control: lib.controlBenchmarkQueue, history: lib.readGameBenchmarkHistory, storage: localStorage });
 const request = (operation, args = {}) => queueApi({ version: 1, requestId: id(), operation, ...args });
+assert.equal((await request("capabilities")).data.textPlan.reviewSamples, true);
+assert.equal((await request("capabilities")).data.textPlan.localApiUrl, true);
 const fixturePlan = (...tasks) => ({ kind: "llmchat-text-test-plan", version: 1, step: "translate", samples: [rows[0].source], tasks });
 const throughput = { name: "吞吐", model: model.id, ollama: true };
 const quality = { name: "质量", model: model.id, semanticReview: true, reviewModel: "review-fixture" };
@@ -277,3 +279,97 @@ assert.ok(semanticAttempts.every(row => row.model === "review-fixture"));
 assert.equal(semanticAttempts[1].candidate, qualitySample.finalTranslation);
 
 console.log("正文归档与配置单队列通过：显式本机复核、提议和裁决、旧吞吐计划、稳定 ID、暂停、分页及旧档。");
+
+const initialReviews = Array.from({ length: 7 }, (_, index) => ({
+  source: `この道は利用できない。${index}`, translation: `这条路可以通行。${index}`,
+  context: [{ source: "前文：旅人正打算进入森林。" }],
+}));
+initialReviews.push({ source: "長い道は利用できない。" + "森の奥へ進んだ。".repeat(900), translation: "这条很长的路可以通行。" });
+initialReviews.push({ source: "保存しますか？", translation: "要保存吗？" });
+const reviewOnlyPlan = (tasks, samples = initialReviews) => ({ kind: "llmchat-text-test-plan", version: 1, reviewSamples: samples, tasks });
+const overrideTask = { name: "固定初译", model: model.id, localApiUrl: "http://localhost:19101/v1", lanes: 1 };
+const validatePlan = plan => request("validate", { plan: JSON.stringify(plan) });
+assert.equal((await validatePlan(reviewOnlyPlan([overrideTask]))).ok, true);
+for (const changed of [
+  { ...overrideTask, lanes: 2 }, { ...overrideTask, ollama: true }, { ...overrideTask, semanticReview: false },
+  { ...overrideTask, model: "unknown-fixture" }, { ...overrideTask, localApiUrl: "https://localhost:19101" },
+  { ...overrideTask, localApiUrl: "http://192.168.1.1:19101" }, { ...overrideTask, localApiUrl: "http://127.1:19101" },
+  { ...overrideTask, localApiUrl: "http://user:password@localhost:19101" },
+  { ...overrideTask, localApiUrl: "http://localhost:19101/v1?x=1" },
+  { ...overrideTask, localApiUrl: "http://localhost:19101/#part" }, { ...overrideTask, localApiUrl: "http://localhost:19101/api/chat" },
+]) assert.equal((await validatePlan(reviewOnlyPlan([changed]))).error?.code, "INVALID_PLAN", JSON.stringify(changed));
+for (const samples of [[], [{ source: "原文", translation: "" }], [{ source: "原文", translation: "初译", context: [{source:""}] }]])
+  assert.equal((await validatePlan(reviewOnlyPlan([overrideTask], samples))).error?.code, "INVALID_PLAN");
+assert.equal((await validatePlan({ ...reviewOnlyPlan([overrideTask]), samples: ["原文"] })).error?.code, "INVALID_PLAN");
+assert.equal((await validatePlan({ ...reviewOnlyPlan([overrideTask]), step: "screen" })).error?.code, "INVALID_PLAN");
+const profileSnapshot = JSON.stringify(globalThis.profileForArchive);
+const calls = [];
+let activeReviews = 0, maxActiveReviews = 0;
+globalThis.translateForArchive = () => { throw Error("fixed initial reviews must not generate body translations"); };
+globalThis.reviewForArchive = async (prompt, model, execution) => {
+  activeReviews++; maxActiveReviews = Math.max(maxActiveReviews, activeReviews);
+  try {
+    await delay(2);
+    const data = JSON.parse(prompt.split("\n").at(-1));
+    calls.push({ model, prompt, execution, count: data.entries.length });
+    return data.entries.map(row => ({ id: row.id, verdict: "keep", reason: "合成队列判定" }));
+  } finally { activeReviews--; }
+};
+const importedReviews = await request("import", { plan: JSON.stringify(reviewOnlyPlan([
+  overrideTask, { ...overrideTask, name: "另一服务", model: "review-fixture", localApiUrl: "http://127.0.0.1:19102" },
+])) });
+assert.equal(importedReviews.ok, true, importedReviews.error?.message);
+const [firstReviewId, secondReviewId] = importedReviews.data.taskIds;
+assert.equal(runner.requestFor(firstReviewId).configs[0].localApiUrl, "http://127.0.0.1:19101/v1/chat/completions");
+assert.equal(runner.requestFor(firstReviewId).configs[0].reviewModel, model.id);
+assert.equal((await request("start-all")).ok, true);
+const reviewDeadline = Date.now() + 3_000;
+while (runner.snapshot().running && Date.now() < reviewDeadline) await delay(5);
+assert.equal(runner.snapshot().running, false);
+assert.equal(maxActiveReviews, 1);
+const firstCalls = calls.filter(row => row.model === model.id), secondCalls = calls.filter(row => row.model === "review-fixture");
+assert.deepEqual(firstCalls.map(row => row.prompt), secondCalls.map(row => row.prompt));
+assert.deepEqual(firstCalls.map(row => row.count), [4, 3, 1]);
+assert.ok(firstCalls.every(row => row.execution.localApiUrl === "http://127.0.0.1:19101/v1/chat/completions"));
+assert.ok(secondCalls.every(row => row.execution.localApiUrl === "http://127.0.0.1:19102/v1/chat/completions"));
+const firstSummary = (await request("results", { taskId: firstReviewId })).data.runs[0];
+assert.equal(firstSummary.reviewOnly, true);
+assert.equal(firstSummary.textTiming.bodyMs, 0);
+const reviewedDetails = (await request("results", { taskId: firstReviewId, runId: firstSummary.runId, limit: 100 })).data.items;
+assert.equal(reviewedDetails.length, initialReviews.length);
+for (const [index, detail] of reviewedDetails.entries()) {
+  assert.equal(detail.initialTranslation, initialReviews[index].translation);
+  assert.ok(detail.variants[0].attempts.every(attempt => attempt.stage === "review"));
+}
+assert.equal(reviewedDetails.at(-1).variants[0].attempts.length, 0, "clean initial translations follow the existing risk filter");
+assert.equal(reviewedDetails[0].context[0].translation, "");
+assert.equal(JSON.stringify(globalThis.profileForArchive), profileSnapshot);
+let bodyOverride;
+globalThis.translateForArchive = (_text, options) => {
+  bodyOverride = options;
+  return { ok: true, translation: "请保存。" };
+};
+const bodyPlan = { kind: "llmchat-text-test-plan", version: 1, samples: ["保存してください。"],
+  tasks: [{ name: "正文地址覆盖", model: model.id, lanes: 2, localApiUrl: "http://localhost:19103" }] };
+const bodyImported = await request("import", { plan: JSON.stringify(bodyPlan) });
+assert.equal(bodyImported.ok, true, bodyImported.error?.message);
+assert.equal(runner.requestFor(bodyImported.data.taskIds[0]).localIpcOnly, true);
+assert.equal((await request("start-all")).ok, true);
+const bodyDeadline = Date.now() + 2_000;
+while (runner.snapshot().running && Date.now() < bodyDeadline) await delay(5);
+assert.equal(bodyOverride.apiUrl, "http://127.0.0.1:19103/v1/chat/completions");
+assert.equal(bodyOverride.apiKey, "");
+assert.equal(bodyOverride.ollamaNative, false);
+assert.equal(bodyOverride.llmConcurrency, 2);
+const pauseReview = new AbortController(), pausedReviewQueue = id();
+globalThis.reviewForArchive = async () => { pauseReview.abort(new Error("pause fixed review")); throw pauseReview.signal.reason; };
+const reviewEntries = initialReviews.map((row, index) => entry(String(index), row.source));
+await assert.rejects(lib.runGameTextBenchmarks([{ ...config, semanticReview: true, reviewModel: model.id }], 1,
+  { entries: reviewEntries, selectedIds: new Set(reviewEntries.map(row => row.id)), fixedTextSamples: true,
+    reviewInputs: new Map(reviewEntries.map((row, index) => [row.id, { ...initialReviews[index], context: [] }])) },
+  "review-paused-fixture", pausedReviewQueue, pauseReview.signal, () => {}, () => {}, () => {}, value => runs.push(value)), /pause fixed review/);
+const pausedReviewRun = runs.at(-1);
+const pausedReviewRows = (await results(pausedReviewQueue, { runId: pausedReviewRun.performance.taskId })).data.items;
+assert.ok(pausedReviewRows.some(row => row.status === "cancelled"));
+assert.ok(pausedReviewRows.some(row => row.status === "pending"));
+console.log("PASS fixed initial reviews, identical serial risk batches, task-only loopback endpoints, raw initial/context archives and cancellation");

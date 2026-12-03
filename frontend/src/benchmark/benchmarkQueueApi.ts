@@ -52,6 +52,7 @@ export function exportBenchmarkQueueRuns(runs:readonly BenchmarkResult[],id:stri
     const config = benchmark?.config as BenchmarkConfig | undefined;
     return {
       runId:run.performance.taskId,imageDetails:benchmark?.imageDetails===true,textDetails:benchmark?.textDetails===true,
+      ...(benchmark?.reviewOnly ? { reviewOnly: true, textTiming: numeric(benchmark.textTiming) } : {}),
       imageOcrBudget:run.performance.step==="recognize" && config?.models?.text?.id
         ? normalizeGameOcrInputBudget(config.imageOcrBudget) : undefined,
       round:run.round,label:run.label,status:run.status,selected:run.selected,
@@ -90,6 +91,8 @@ async function parsePlan(raw:string,input:BenchmarkInput,choice:Request["selecti
   if(file?.kind==="llmchat-text-test-plan"){
     if(file.version!==1)fail("UNSUPPORTED_PLAN_VERSION","只支持正文配置单版本1");
     const requests=readTextTaskPlan(raw,input.scope,input.current,input.models);
+    if(file.reviewSamples!==undefined&&file.step!==undefined&&file.step!=="translate")fail("INVALID_PLAN","初译复核仅用于正文翻译测试");
+    if(requests.some(request=>request.configs.some(config=>config.localApiUrl))&&file.step!==undefined&&file.step!=="translate")fail("INVALID_PLAN","测试地址覆盖仅用于正文翻译及初译复核");
     if(file.step===undefined||file.step==="translate")return requests;
     if(file.step!=="screen")fail("UNSUPPORTED_STEP","文本计划仅支持screen及translate");
     if(requests.some(request=>request.configs.some(config=>config.localOllama)))fail("INVALID_PLAN","文本筛选使用工程中配置的本地模型");
@@ -182,7 +185,7 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
   };
   async function execute(r:Request) {
     if(r.operation==="capabilities")return {version:1,maxBytes:benchmarkQueueMaxBytes,
-      operations,textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true},
+      operations,textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true,reviewSamples:true,localApiUrl:true},
       otherTypes:{jasna:{format:"llmchat-jasna-presets",selection:["keep","replace"]},mosaic:{versions:[1,2,3,4],redraw:"llmchat-mosaic-redraw-test-plan"},images:{kind:"llmchat-image-test-plan",steps:Object.keys(imageBenchmarkSteps)}},
       persistence:"应用原队列快照；导入请求回执按requestId持久化",
       results:"已归档运行结果、性能、有记录的逐条正文或逐图详情，不含配置凭证或任意文件读取"};

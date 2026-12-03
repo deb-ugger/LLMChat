@@ -23,6 +23,16 @@ $task = $receipt.data.taskIds[0]
 {"kind":"llmchat-text-test-plan","version":1,"samples":["保存しますか？"],"tasks":[{"name":"本地日译中","model":"qwen3.5:4b","lanes":1,"rounds":1,"ollama":true}]}
 ~~~
 
+固定初译复核使用 `reviewSamples`，每条提供 `source` 和 `translation`。导入前检查 `capabilities.textPlan.reviewSamples` 与 `localApiUrl` 能力是否可用。它与 `samples` 互斥，原文及初译各最多 16000 字符。模型直接接收这些初译，沿用正式风险筛选、串行批次、候选择优与失败处理。无风险条目会跳过请求，归档仍保留初译。每条可提供最多 8 条 `context`，其中 `translation` 可省略；每项原文或译文最多 1600 字符，实际提示沿用每条共 1600 字符的上下文预算。
+
+~~~json
+{"kind":"llmchat-text-test-plan","version":1,"reviewSamples":[{"source":"この道は利用できない。","translation":"这条路可以通行。","context":[{"source":"前文：旅人正打算进入森林。"}]}],"tasks":[{"name":"固定初译复核","model":"qwen3.5:latest","lanes":1,"rounds":1,"localApiUrl":"http://127.0.0.1:19101/v1"}]}
+~~~
+
+初译复核仅接受已配置的本机模型 ID，使用 `task.model` 复核，`lanes` 固定为 1。服务端槽位由启动服务的调用方配置。计划使用日语到简体中文并限制在当前本机工程的测试队列。暂停后重跑会从相同初译重新执行该轮，逐条归档保留 `initialTranslation`、显式上下文与所有复核尝试，尚未请求的风险条目标为 `pending`。
+
+正文和初译复核任务均可提供 `localApiUrl`。只接受 HTTP `127.0.0.1` 或 `localhost`，根路径、`/v1`、`/v1/chat/completions` 会统一为 `http://127.0.0.1:端口/v1/chat/completions`。地址不能含凭证、查询参数或片段，模型 ID 须已配置。覆盖保存在任务快照，凭证为空，两端统一走 OpenAI 兼容请求，服务由调用方预先启动。该路径跳过 Ollama 原生服务查看及自动启动。省略该字段时使用原有模型配置和请求方式。
+
 | 操作 | 结果 |
 |---|---|
 | capabilities | 协议版本、输入上限、计划类型、可用操作 |
