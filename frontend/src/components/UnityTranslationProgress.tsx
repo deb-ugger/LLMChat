@@ -7,13 +7,13 @@ const activityLabels = { translating: "翻译正文", reusing: "复用译文", f
 
 type LatestTranslation = NonNullable<UnityProgress["translation"]>["last"];
 
-function translationStages(progress: UnityProgress | null | undefined, showIdle = false) {
-  const active = progress?.translation?.active ?? [];
-  if (progress?.textStage) return <div className="game-text-progress-stages">
+function translationStages(progress: UnityProgress) {
+  const active = progress.translation?.active ?? [];
+  if (progress.textStage) return <div className="game-text-progress-stages">
     <span>{gameTextStageLabels[progress.textStage]}{progress.total ? ` · ${progress.completed} / ${progress.total}` : ""}</span>
     {progress.model && <span data-tooltip={progress.model}>{progress.model}</span>}
   </div>;
-  if (!progress?.translation && !showIdle) return null;
+  if (!progress.translation) return null;
   return <ol className="game-text-progress-stages" aria-label="正文处理步骤">
     {Object.entries(activityLabels).map(([phase, label]) => {
       const count = active.filter(item => item.phase === phase).length;
@@ -32,12 +32,6 @@ function latestTranslation(last: LatestTranslation, onLocate: (id: string) => vo
       定位条目 <span aria-hidden="true">›</span>
     </button>
   </div>;
-}
-
-export function UnityTranslationOverview({ progress, last, onLocate }: {
-  progress?: UnityProgress | null; last: LatestTranslation; onLocate: (id: string) => void;
-}) {
-  return <>{translationStages(progress, !!last)}{latestTranslation(last, onLocate)}</>;
 }
 
 export function UnityTranslationProgress({ progress, running, failure, onLocate, showOverview = true }: {
@@ -75,6 +69,6 @@ export function UnityTranslationProgress({ progress, running, failure, onLocate,
     {showOverview && latestTranslation(progress.translation?.last, onLocate)}
     {failure
       ? <p className="game-text-progress-failure" role="alert">{failure}</p>
-      : (running || progress.textStage) && progress.detail && <p className="unity-task-detail">{progress.detail.replace(/\s*·\s*失败\s*\d+\s*条\s*$/, "")}</p>}
+      : showOverview && (running || progress.textStage) && progress.detail && <p className="unity-task-detail">{progress.detail.replace(/\s*·\s*失败\s*\d+\s*条\s*$/, "")}</p>}
   </div>;
 }

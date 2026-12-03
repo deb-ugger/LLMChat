@@ -14,13 +14,13 @@ const performance = { name: "card-performance-format", setup(builder) {
   }));
 } };
 const output = await build({
-  stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard'; export {UnityTranslationOverview} from './components/UnityTranslationProgress';", resolveDir: src, loader: "tsx" },
+  stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard'; export {UnityTranslationProgress} from './components/UnityTranslationProgress';", resolveDir: src, loader: "tsx" },
   jsx: "automatic", bundle: true, write: false, platform: "node", format: "esm", packages: "external", plugins: [performance],
   loader: { ".css": "empty" },
 });
 const code = output.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?)"/g,
   (_, name) => `from ${JSON.stringify(import.meta.resolve(name))}`);
-const { GameFlowCard, UnityTranslationOverview } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+const { GameFlowCard, UnityTranslationProgress } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 const first = "qwen3-vl:2b-instruct", second = "qwen3.5:4b", file = "Dungeon_C.png";
 const meter = model => ({ model, concurrency: 2, tokens: 100, requestMs: 1000, generationTokens: 100, generationMs: 500, requests: 1 });
 const measured = { elapsedMs: 10000, models: { first: meter(first), second: meter(second) } };
@@ -51,19 +51,40 @@ check(active(render({ stepMeasurement: { ...measured, models: { first: meter(fir
 for (const state of ["done", "stopped", "error"]) for (const expanded of [false, true]) {
   check(render({ state, disclosure: { expanded, toggle() {} } }).includes("game-flow-elapsed"), `${state} retains elapsed time when expanded=${expanded}`);
 }
-for (const state of ["running", "error", "done"]) {
-  const body = render({ title: "翻译正文", textTranslation: true, state,
-    overview: createElement(UnityTranslationOverview, { last: { id: "4528@809:0", failed: state === "error" }, onLocate() {} }),
-    progress: { ...base.progress, details: "进度样本" },
-    configuration: "正文配置样本", performance: "模型性能样本", disclosure: { expanded: true, toggle() {} } });
-  const start = body.indexOf("最近已处理");
-  check(body.includes("is-text-translation") && start > body.indexOf("</header>") &&
-    start < body.indexOf("模型性能样本") && body.indexOf("模型性能样本") < body.indexOf("正文配置样本"),
-  `${state} keeps recent activity, performance and configuration in one article in that order`);
-  check(body.indexOf("正文配置样本") < body.indexOf("</article>") && body.indexOf("最近已处理", start + 1) < 0,
-    `${state} has a single recent activity row and does not split off the settings`);
-  if (state === "running") check(start < body.indexOf("进度样本"), "recent activity precedes variable running detail");
+const bodyCard = (expanded, patch = {}) => render({ title: "翻译正文", textTranslation: true,
+  progress: { current: 10, total: 22, unit: "条", sample: "内部步骤样本" }, statusLine: "内部步骤样本",
+  foldedSummary: { completed: 8, failed: 2, models: [first, second], concurrency: 2 },
+  configuration: "正文配置样本", performance: "模型性能样本", disclosure: { expanded, toggle() {} }, ...patch });
+for (const expanded of [false, true]) {
+  const body = bodyCard(expanded);
+  const start = body.indexOf('class="game-flow-text-progress"');
+  const detail = body.indexOf("<div id=", body.indexOf("</header>"));
+  check(start >= 0 && body.lastIndexOf('class="game-flow-text-progress"') === start &&
+    body.includes('role="progressbar"') && body.includes("45.5%") && body.includes("10 / 22") && body.includes("失败 2 条"),
+    `translation renders one progress bar with processed and failed counts when expanded=${expanded}`);
+  check(!body.includes("内部步骤样本") && !body.includes("game-flow-fold-model-row") && !body.includes('class="game-flow-progress"'),
+    `translation keeps internal steps and generic progress layouts out when expanded=${expanded}`);
+  if (expanded) check(detail < start && start < body.indexOf("模型性能样本") &&
+    body.indexOf("模型性能样本") < body.indexOf("正文配置样本") && body.indexOf("正文配置样本") < body.indexOf("</article>"),
+    "expanded progress, performance and configuration stay together in that order");
+  else check(start < detail && /<div id="[^"]+" hidden="">/.test(body) && !body.includes("正文配置样本"),
+    "folded progress stays visible above the hidden details");
 }
+for (const state of ["error", "stopped", "done"]) {
+  const body = bodyCard(false, { state, progress: { current: 19, total: 22, unit: "条" },
+    foldedSummary: { completed: 2, failed: 17, models: [first, second], concurrency: 2 } });
+  check(body.includes("已处理 19 / 22 条") && body.includes("失败 17 条") && !body.includes("并发") &&
+    !body.includes("game-flow-text-progress") && !body.includes(first) && !body.includes(second),
+    `${state} translation keeps only the processed and failed counts in the folded summary`);
+}
+const engineDetail = renderToStaticMarkup(createElement(UnityTranslationProgress, {
+  progress: { detail: "内部步骤样本", translation: { last: { id: "4528@809:0", failed: true } },
+    engineStats: [{ id: "bing", characters: 27 }] },
+  running: true, failure: "正文翻译错误样本", showOverview: false, onLocate() {},
+}));
+check(engineDetail.includes("27 字符") && engineDetail.includes("正文翻译错误样本") &&
+  !/最近已处理|正文处理步骤|内部步骤样本/.test(engineDetail),
+  "body progress still exposes engine statistics and errors");
 
 const meterBundle = await build({
   stdin: { contents: 'export * from "./gameModelPerformance";', resolveDir: src, loader: "ts" },

@@ -18,7 +18,6 @@ export type GameFlowStep = {
   groupedParameters?: boolean;
   configurationNotice?: string;
   summary?: string;
-  overview?: ReactNode;
   models?: { role: string; id?: string }[];
   state: "done" | "current" | "waiting";
   stateLabel?: string;
@@ -669,7 +668,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
         const textTranslation = !imageFlow && step.id === "translate";
         const liveRates = textTranslation ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? emptyLiveRates : undefined;
         return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
-          textTranslation={textTranslation} overview={step.overview}
+          textTranslation={textTranslation}
           groupedParameters={step.groupedParameters} headerSummary={step.summary} stepMeasurement={measured}
           disclosure={{ expanded, toggle: expanded ? () => expansion.setExpanded(expansionId(step), false) : openConfiguration }}
           onConfigure={openConfiguration}
