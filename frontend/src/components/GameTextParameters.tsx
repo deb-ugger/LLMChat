@@ -12,7 +12,8 @@ export function GameTextParameters({ step, method, languages, models, modelTitle
       {models}
     </GameFlowParameterGroup>}
     {step === "translate" && <GameFlowParameterGroup kind="scope" title="语言与换行">
-      {languages}{wrapping}
+      <div className="game-flow-field-wide game-flow-group-fields game-step-field-pair">{languages}</div>
+      {wrapping}
     </GameFlowParameterGroup>}
     <GameFlowParameterGroup kind="runtime"><div className="game-flow-group-fields"><div className="game-flow-chip-row">{switches}</div></div></GameFlowParameterGroup>
     {help && <GameFlowParameterGroup kind="help">{help}</GameFlowParameterGroup>}
