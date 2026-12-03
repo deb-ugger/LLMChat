@@ -102,7 +102,7 @@ check(scan.includes('class="game-flow-inline-progress"') && scan.includes("45 / 
   "non-translation cards reuse the compact bar and retain the sample and remaining time");
 
 const meterBundle = await build({
-  stdin: { contents: 'export * from "./gameModelPerformance";', resolveDir: src, loader: "ts" },
+  stdin: { contents: 'export * from "./gameModelPerformance"; export { runModelRequest } from "./llmRuntime";', resolveDir: src, loader: "ts" },
   bundle: true, write: false, format: "esm", platform: "node",
   define: { "import.meta.env.VITE_API_BASE": '""' },
   plugins: [{ name: "isolated-live-rate", setup(builder) {
@@ -141,6 +141,60 @@ try {
   finishOther("cancelled");
 } finally { tracker.finishGameStep(scope, true); }
 assert.equal(tracker.liveGameModelRates(scope, step), undefined);
+
+const roleScope = "role-fixture:unity:images";
+const modelFor = (gameRole, performanceStep = "translate") => ({
+  performanceScope: roleScope, performanceStep, gameRole, model: first, llmConcurrency: 1, apiUrl: "http://127.0.0.1:11521",
+});
+const roleActive = role => tracker.isGameModelRoleActive(roleScope, "translate", role, first);
+tracker.beginGameStep(roleScope, "translate", {});
+try {
+  let resolveFirst, enterFirst, enterSecond;
+  const firstEntered = new Promise(resolve => { enterFirst = resolve; });
+  const secondEntered = new Promise(resolve => { enterSecond = resolve; });
+  const firstResult = new Promise(resolve => { resolveFirst = resolve; });
+  const firstRequest = tracker.runModelRequest(modelFor("image"), undefined, () => {
+    enterFirst();
+    return firstResult;
+  });
+  await firstEntered;
+  const secondRequest = tracker.runModelRequest(modelFor("layout", "render"), undefined, async () => {
+    enterSecond();
+    assert.equal(roleActive("image"), false);
+    assert.equal(roleActive("layout"), true);
+    assert.equal(tracker.isGameModelRoleActive(roleScope, "render", "layout", first), false);
+    return { ok: false };
+  });
+  assert.equal(roleActive("image"), true);
+  assert.equal(roleActive("layout"), false, "a queued request must not activate its model controls");
+  resolveFirst({ ok: true });
+  await firstRequest;
+  await secondEntered;
+  await secondRequest;
+  assert.equal(roleActive("layout"), false, "a failed request must clear its model controls");
+
+  let events = 0;
+  const countEvent = () => { events++; };
+  window.addEventListener("llmchat-game-performance", countEvent);
+  const finishImage = tracker.trackGameModel(modelFor("image"), first);
+  const finishLayout = tracker.trackGameModel(modelFor("layout", "render"), first);
+  assert.equal(events, 2, "a second role using the same model and concurrency must still publish its start");
+  finishImage("succeeded");
+  assert.equal(events, 3, "a role must publish its end while another role uses the same model");
+  assert.equal(roleActive("image"), false);
+  assert.equal(roleActive("layout"), true);
+  window.removeEventListener("llmchat-game-performance", countEvent);
+
+  tracker.finishGameStep(roleScope);
+  assert.equal(roleActive("layout"), false);
+  tracker.beginGameStep(roleScope, "translate", {});
+  const finishNewLayout = tracker.trackGameModel(modelFor("layout", "render"), first);
+  finishLayout("cancelled");
+  assert.equal(roleActive("layout"), true, "a completion from before a stop must not clear a resumed request");
+  finishNewLayout("cancelled");
+  assert.equal(roleActive("layout"), false);
+} finally { tracker.finishGameStep(roleScope, true); }
+
 check(!render({ state: "pending", benchmark: { state: "paused", elapsedMs: 120000, sample: file, sampleCurrent: 18, sampleTotal: 663 } })
   .includes("game-flow-folded-compact"), "paused tests must not retain a running compact progress display");
 check(!active(render({ stepMeasurement: { elapsedMs: 10000, models: { second: { model: second, tokens: 100, requestMs: 1000 } } } }))

@@ -336,6 +336,7 @@ function stopMeter(meter: StepPerformance) {
   meter.modelWallTiming = snapshot.modelWallTiming;
   timingWindows.delete(meter);
   modelTimingWindows.delete(meter);
+  inFlightRoles.delete(meter);
   latestModelRates.delete(meter);
   delete meter.started;
 }
@@ -410,6 +411,7 @@ export function modelServiceTimingLines(timing: ServiceTimingTotals, requests: n
 }
 
 const inFlight = new WeakMap<StepPerformance, Map<string, number>>();
+const inFlightRoles = new WeakMap<StepPerformance, Map<string, number>>();
 const latestModelRates = new WeakMap<StepPerformance, Map<string, number>>();
 
 /** The last observed output rate per model while that model has requests in flight. */
@@ -438,13 +440,20 @@ export function trackGameModel(execution: Partial<Execution>, model: string, ser
   if (service) stats.service = service;
   const previous = models.get(key) || 0;
   models.set(key, previous + 1);
+  const roleKey = execution.gameRole && JSON.stringify([execution.gameRole, model]);
+  const roles = inFlightRoles.get(meter) ?? new Map<string, number>();
+  const firstRoleRequest = !!roleKey && !roles.has(roleKey);
+  if (roleKey) {
+    roles.set(roleKey, (roles.get(roleKey) ?? 0) + 1);
+    inFlightRoles.set(meter, roles);
+  }
 
   const timings = modelTimingWindows.get(meter) ?? new Map<string, TimingWindow>();
   modelTimingWindows.set(meter, timings);
   const interval = timings.get(model) ?? { started: performance.now(), count: 0 };
   timings.set(model, interval);
   interval.count++;
-  if (!previous) window.dispatchEvent(new Event("llmchat-game-performance"));
+  if (!previous || firstRoleRequest) window.dispatchEvent(new Event("llmchat-game-performance"));
   return (outcome?: RequestOutcome) => {
     if (outcome) {
       stats.outcomes ??= { succeeded: 0, failed: 0, cancelled: 0 };
@@ -459,17 +468,28 @@ export function trackGameModel(execution: Partial<Execution>, model: string, ser
       }
     }
     const remaining = (models.get(key) || 1) - 1;
-    if (remaining) models.set(key, remaining);
-    else {
-      models.delete(key);
-      window.dispatchEvent(new Event("llmchat-game-performance"));
+    if (remaining) models.set(key, remaining); else models.delete(key);
+    let lastRoleRequest = false;
+    if (roleKey && inFlightRoles.get(meter) === roles) {
+      const remainingForRole = (roles.get(roleKey) ?? 1) - 1;
+      if (remainingForRole) roles.set(roleKey, remainingForRole);
+      else {
+        roles.delete(roleKey);
+        lastRoleRequest = true;
+      }
     }
+    if (!remaining || lastRoleRequest) window.dispatchEvent(new Event("llmchat-game-performance"));
   };
 }
 
 export function isGameModelActive(scope: string, step: string, model: string, concurrency: number) {
   const meter = records(scope)[step];
   return meter?.started !== undefined && !!inFlight.get(meter)?.get(JSON.stringify([model, concurrency]));
+}
+
+export function isGameModelRoleActive(scope: string, step: string, role: string, model: string) {
+  const meter = records(scope)[step];
+  return meter?.started !== undefined && !!inFlightRoles.get(meter)?.has(JSON.stringify([role, model]));
 }
 
 export function sumModelServiceTiming(first?: ServiceTimingTotals, second?: ServiceTimingTotals): ServiceTimingTotals | undefined {

@@ -4,7 +4,7 @@ import { modelConcurrency } from "../gameModelPerformance";
 import { recommendedGameModels } from "../gameModelPreset";
 import { ModelFilterSelect, readModelFilter } from "./ModelFilterSelect";
 import { GamePromptContext, useGamePromptCatalog, type GamePromptScene } from "../gamePrompts";
-import { useContext, useEffect, useId } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { currentEffectivePresets, loadLocalModelProfiles, loadVendorProfiles, resolveFeatureLlm } from "../modelPresets";
 import type { Settings } from "../api";
 import type { GameTranslationKind } from "../unityTranslation";
@@ -75,6 +75,41 @@ export function gameAvailableModels(settings: Settings) {
   });
 }
 
+const modelRequestTrail = [[22, .08], [18, .13], [14, .19], [10, .24], [7, .29], [4.6, .38], [2.5, .5]] as const;
+
+function GameModelRequestHighlight() {
+  const ref = useRef<SVGSVGElement>(null);
+  useLayoutEffect(() => {
+    const frame = ref.current;
+    const row = frame?.parentElement;
+    if (!frame || !row) return;
+    const fields = row.querySelectorAll<HTMLElement>(
+      ":scope > .game-model-column :is(.game-model-head, .game-model-filter, .game-flow-chip, .game-model-concurrency-control), :scope > label",
+    );
+    const update = () => {
+      const bounds = row.getBoundingClientRect();
+      if (!bounds.width) return;
+      const controls = Array.from(fields, field => field.getBoundingClientRect());
+      const top = Math.min(...controls.map(control => control.top)) - bounds.top - 4;
+      const bottom = Math.max(...controls.map(control => control.bottom)) - bounds.top + 4;
+      frame.style.insetBlockStart = top + "px";
+      frame.style.blockSize = bottom - top + "px";
+      frame.setAttribute("viewBox", `0 0 ${bounds.width + 8} ${bottom - top}`);
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(row);
+    fields.forEach(field => observer.observe(field));
+    update();
+    return () => observer.disconnect();
+  }, []);
+  return <svg ref={ref} className="game-model-request-highlight" aria-hidden="true">
+    <rect className="game-model-request-frame" />
+    {modelRequestTrail.map(([length, opacity]) => <rect key={length} pathLength="100"
+      className="game-model-request-trace" strokeDasharray={`${length} ${100 - length}`}
+      style={{ opacity, "--game-model-trace-start": (length - 22) * .74 + "px" } as CSSProperties} />)}
+  </svg>;
+}
+
 export function GameModelSelect({ label, value, models, disabled, onChange, optional = false, autoSelect = true, promptKey = "text", compactLabel }: {
   label: string; value: string; models: string[]; disabled: boolean; onChange: (model: string) => void; optional?: boolean; promptKey?: GamePromptScene; compactLabel?: string;
   autoSelect?: boolean;
@@ -85,6 +120,7 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
   const context = useContext(GamePromptContext);
   const drafts = useContext(GameConcurrencyDraft);
   const grouped = useContext(GameFlowGroupedParameters);
+  const running = !!value && !!drafts?.isModelRunning(promptKey, value);
   const concurrency = drafts?.value(promptKey, value) ?? modelConcurrency(context?.scope || "game", promptKey, value);
   const promptId = context?.selection[promptKey] || "builtin:" + promptKey;
   useEffect(()=>{if(!autoSelect||value||optional||disabled)return;const preset=recommendedGameModels(),candidate=promptKey==="recognize"||promptKey==="screen"?preset?.vision||models.find(model=>/^qwen3-vl:4b-instruct$/i.test(model)):promptKey==="review"?preset?.review:promptKey==="names"?preset?.names:promptKey==="dialogue"?preset?.dialogue:preset?.text;if(candidate&&models.includes(candidate))onChange(candidate);},[autoSelect,value,optional,disabled,models,promptKey,onChange]);
@@ -92,10 +128,10 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
   const profiles = loadLocalModelProfiles();
   const llama = !!value && isLlamaCppProfile(value, profiles[value]);
   const eligibleModels = promptKey === "recognize" ? models : models.filter(model => !isLocalHunyuanOcr(model, profiles[model]));
-  return <div className="game-model-prompt-row">
+  return <div className="game-model-prompt-row" data-model-running={running || undefined}>
     <div className="game-model-column">
       <div className="game-model-head">
-        <span>{compactLabel || label}</span>
+        <span title={running ? "模型正在处理请求" : undefined}>{compactLabel || label}</span>
         {!grouped && <label htmlFor={concurrencyId}>并发</label>}
       </div>
       <div className="game-model-controls">
@@ -124,6 +160,7 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
       {prompts.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
     </SearchableSelect>
   </label>
+    {running && <GameModelRequestHighlight />}
     {promptKey === "recognize" && isLocalHunyuanOcr(value, profiles[value]) &&
       <small className="game-llama-model-hint">HunyuanOCR 返回未评分结果，核对后纳入翻译。</small>}
     {llama && <GameLlamaParametersEditor key={promptKey + ":" + value} modelLabel={label} modelId={value} role={promptKey} apiUrl={profiles[value]?.apiUrl}

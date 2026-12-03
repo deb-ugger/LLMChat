@@ -2328,6 +2328,44 @@ body.ocr-image-resizing * {
 @keyframes game-model-unavailable { 50% { box-shadow: 0 0 0 3px #d7404050; } }
 
 .game-model-prompt-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-3); min-width:0; grid-column:1 / -1; }
+.game-model-prompt-row[data-model-running] {
+  --game-model-role-accent: var(--success);
+  position: relative;
+  isolation: isolate;
+}
+.game-model-request-highlight {
+  position: absolute;
+  inset-inline: -4px;
+  inline-size: calc(100% + 8px);
+  block-size: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.game-model-request-highlight > rect {
+  x: 1px;
+  y: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  rx: 7px;
+}
+.game-model-request-frame {
+  fill: color-mix(in srgb, var(--success) 7%, transparent);
+  stroke: color-mix(in srgb, var(--success) 46%, var(--flow-parameter-border, var(--border)));
+}
+.game-model-request-trace {
+  fill: none;
+  stroke: var(--success);
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  animation: game-model-request-shine 4.2s linear infinite;
+}
+@keyframes game-model-request-shine {
+  from { stroke-dashoffset: var(--game-model-trace-start); }
+  to { stroke-dashoffset: calc(var(--game-model-trace-start) - 100px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-model-request-trace { display: none; animation: none; }
+}
 .game-model-prompt-row > :is(label,.game-model-column) { display:flex; flex-direction:column; gap:6px; min-width:0; margin:0; }
 .game-model-prompt-row .searchable-select { min-width:0; width:100%; }
 .game-model-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
@@ -4719,7 +4757,7 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 }
 .game-text-parameters[data-text-step="translate"] .game-model-head > span::before,
 .game-step-parameters[data-image-step="translate"] .game-model-head > span::before {
-  content:"";inline-size:2px;block-size:11px;border-radius:2px;background:var(--info);flex:none;
+  content:"";inline-size:2px;block-size:11px;border-radius:2px;background:var(--game-model-role-accent,var(--info));flex:none;
 }
 .game-text-parameters .game-model-filter { grid-column:2;grid-row:1;min-inline-size:0; }
 .game-text-parameters .game-model-prompt-row .game-flow-chip { display:grid;grid-template-columns:72px 54px;gap:8px;grid-column:1/-1;grid-row:2;align-items:center;justify-content:start;color:var(--text-muted); }

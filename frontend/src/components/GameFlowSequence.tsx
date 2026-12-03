@@ -1,7 +1,7 @@
 import { createContext, useLayoutEffect, useRef, useState, useContext, useEffect, type ReactNode, type RefObject } from "react";
 import { GamePromptContext } from "../gamePrompts";
 import { deriveFlowMetrics, type FlowMetricInput } from "../gameFlowMetrics";
-import { stepPerformance, gameDuration, saveModelConcurrency, modelConcurrency, sumModelServiceTiming, modelServiceTimingLines, liveGameModelRates, type StepPerformance } from "../gameModelPerformance";
+import { stepPerformance, gameDuration, saveModelConcurrency, modelConcurrency, sumModelServiceTiming, modelServiceTimingLines, liveGameModelRates, isGameModelRoleActive, type StepPerformance } from "../gameModelPerformance";
 import { readModelFilter, saveModelFilter, type ModelFilter } from "./ModelFilterSelect";
 import { showAppNotice } from "./AppNotice";
 import type { GameTestConfigurationAccess } from "../gameModelPreset";
@@ -33,6 +33,7 @@ type ConcurrencyEdit = { role: string; model: string; count: number };
 type LlamaEdit = { role: string; model: string; parameters: GameLlamaParameters };
 export const GameConcurrencyDraft = createContext<{
   value: (role: string, model: string) => number | undefined;
+  isModelRunning: (role: string, model: string) => boolean;
   update: (edit: ConcurrencyEdit) => void;
   llama: (role: string, model: string) => GameLlamaParameters;
   updateLlama: (edit: LlamaEdit) => void;
@@ -483,11 +484,12 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
   const promptScope = promptContext?.scope || "game";
   const configurationSteps = (step: string) => imageFlow && step === "translate"
     ? [step, "recognize", "render"] : [step];
-  const draftForStep = (step: string) => {
+  const draftForStep = (step: string, testMetrics: boolean) => {
     const draftStep = (role: string) => imageFlow && step === "translate"
       ? role === "recognize" ? "recognize" : role === "layout" ? "render" : step
       : step;
     return {
+      isModelRunning: (role: string, model: string) => !testMetrics && isGameModelRoleActive(performanceScope, step, role, model),
       filter: (role: string) => filterDrafts[draftStep(role)]?.[role] ?? readModelFilter(promptScope + ":" + role),
       updateFilter: (role: string, filter: ModelFilter) => setFilterDrafts(previous => {
         const owner = draftStep(role);
@@ -692,7 +694,7 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
           } : undefined}
           configurationActions={stepConfiguration ? configurationActions?.(step.id) : undefined}
           configuration={stepConfiguration ? <div className="game-flow-field-wide game-flow-config-content">
-            <GameConcurrencyDraft.Provider value={draftForStep(step.id)}>{stepConfiguration}</GameConcurrencyDraft.Provider>
+            <GameConcurrencyDraft.Provider value={draftForStep(step.id, testMetrics)}>{stepConfiguration}</GameConcurrencyDraft.Provider>
           </div> : undefined} /></li>;
       })}</ol>
     </div>
