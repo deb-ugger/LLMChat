@@ -151,7 +151,7 @@ function FailureGroup({ title, rows, onLocate }: { title: string; rows: FailedRo
   </GameFailureGroup>;
 }
 
-function BatchPagination({ title, page, pages, onPage }: { title: string; page: number; pages: number; onPage: (page: number) => void }) {
+export function BatchPagination({ title, page, pages, onPage }: { title: string; page: number; pages: number; onPage: (page: number) => void }) {
   return <div className="game-batch-page-controls" role="group" aria-label={title + "翻页"}>
     <button type="button" aria-label="上一页" data-tooltip="上一页" disabled={page === 0} onClick={() => onPage(page - 1)}>
       <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m12 5-5 5 5 5" /></svg>

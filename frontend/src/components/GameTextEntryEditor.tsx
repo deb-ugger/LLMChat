@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { GameDialog } from "./GameActionConfirm";
-import { currentGameSemanticReview, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
+import { currentGameSemanticReview, gameSemanticReviewReason, outstandingGameSemanticIssues, type GameSemanticEntry } from "../gameTextSemantics";
 import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, type GameSceneTranslation } from "../gameTextScenes";
 import { createGameTextValidator, gameTextImportPartial, type GameTextEntry, type GameTextProject } from "../gameTextProject";
 import { gameLegacyTermVariantMarks, gameTextFailureMarks } from "../gameTextDiagnostics";
@@ -18,15 +18,18 @@ function highlighted(text: string, spans: readonly TranslationSpan[] = []): Reac
   return <>{parts}{text.slice(cursor)}</>;
 }
 
-export function GameTextEntryEditor({ project, entry, target, disabled, onChange, onSceneChange }: {
+export function GameTextEntryEditor({ project, entry, target, disabled, onChange, onSceneChange, requestedReview, manualReviewInList = false }: {
   project: GameTextProject; entry: GameTextEntry; target: string; disabled: boolean;
   onChange: (patch: Partial<GameSemanticEntry>) => void;
   onSceneChange: (scene: GameSceneTranslation) => void;
+  requestedReview?: { sceneKey?: string; onClose: () => void };
+  manualReviewInList?: boolean;
 }) {
-  const [opened, setOpened] = useState(false), [position, setPosition] = useState(0);
+  const locations = gameEntrySceneLocations(project, entry), scenes = gameEntrySceneTranslations(project, entry, target);
+  const [opened, setOpened] = useState(!!requestedReview);
+  const [position, setPosition] = useState(() => Math.max(0, locations.findIndex(({ location }) => gameSceneKey(location) === requestedReview?.sceneKey)));
   const [correction, setCorrection] = useState<string>();
   const [legacyTerms, setLegacyTerms] = useState<{ candidate: string; marks: TranslationMarks }>();
-  const locations = gameEntrySceneLocations(project, entry), scenes = gameEntrySceneTranslations(project, entry, target);
   const failed = !!entry.error;
   const issues = !failed && entry.translation.trim() ? outstandingGameSemanticIssues(entry, target, project.glossary) : [];
   const review = !failed && entry.translation.trim() ? currentGameSemanticReview(entry, target) : undefined;
@@ -68,7 +71,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
       : unresolvedMarker && candidate ? "旧记录报告保护标记不一致，当前候选里未发现原文参数缺失" : error;
   const hasValidTranslation = !!text.trim() && !error;
   const activeReview = hasValidTranslation && !editingRejected ? currentGameSemanticReview(shown, target) : undefined;
-  const reviewReason = activeReview?.reason.replace(/^(?:需人工确认|候选待确认|待确认)[：:]\s*/u, "");
+  const reviewReason = activeReview && gameSemanticReviewReason(activeReview.reason);
   const issueDetails = hasValidTranslation && !editingRejected ? [...new Set(outstandingGameSemanticIssues(shown, target, project.glossary)
     .map(issue => issue.detail).filter(detail => detail !== reviewReason && detail !== activeReview?.reason))] : [];
   const patch = (value: Partial<GameSemanticEntry>) => {
@@ -81,9 +84,14 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
     patch({ translation: text, semanticReview: { translation: text, target, state: "checked", reason: "人工确认当前译文", issues: [] } });
     setCorrection(undefined);
   };
+  const closeEditor = () => {
+    if (requestedReview) requestedReview.onClose();
+    else setOpened(false);
+  };
   if (!opened && locations.length <= 1 && !failed && !entry.rejectedTranslation && !issues.length && !review && !partial) return null;
-  return <div className="game-text-entry-quality"><button type="button" className="unity-btn" aria-haspopup="dialog" disabled={disabled} onClick={openEditor}>{locations.length > 1 ? `${locations.length} 处场景` : failed || entry.rejectedTranslation ? "失败详情" : review?.state === "uncertain" ? "待确认" : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button>
-    {opened && <GameDialog className="game-text-scene-editor" title={`第 ${entry.id} 条 · ${error ? "翻译失败" : "场景与复核"}`} description={editingRejected || shown.error ? "修正译文后先确认，再到文本页保存。" : "修改后使用文本页的保存按钮保存到文件。"} onCancel={() => setOpened(false)} details={<>
+  const showButton = !requestedReview && (!manualReviewInList || locations.length > 1 || review?.state !== "uncertain");
+  return <>{showButton && <div className="game-text-entry-quality"><button type="button" className="unity-btn" aria-haspopup="dialog" disabled={disabled} onClick={openEditor}>{locations.length > 1 ? `${locations.length} 处场景` : failed || entry.rejectedTranslation ? "失败详情" : review?.state === "uncertain" ? "待确认" : issues.length || partial ? "待复核" : review?.state === "changed" ? "复核已修订" : "复核记录"}</button></div>}
+    {opened && <GameDialog className="game-text-scene-editor" title={`第 ${entry.id} 条 · ${error ? "翻译失败" : "场景与复核"}`} description={editingRejected || shown.error ? "修正译文后先确认，再到文本页保存。" : "修改后使用文本页的保存按钮保存到文件。"} onCancel={closeEditor} details={<>
       {locations.length > 1 && <label>场景<select value={position} onChange={e => { setPosition(Number(e.target.value)); setCorrection(undefined); }}>{locations.map(({ location }, index) => <option key={gameSceneKey(location)} value={index}>{gameSceneLabel(location)}</option>)}</select></label>}
       {location && locations.length <= 1 && <small>{gameSceneLabel(location)}</small>}
       {locations[position] && project.dialoguePages && <div className="game-scene-context">{[-1, 1].map(offset => {
@@ -103,6 +111,6 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
       {!!issueDetails.length && <p role="status">{issueDetails.join("；")}</p>}
       {activeReview && <div><p>{activeReview.state === "uncertain" ? "待确认" : activeReview.state === "failed" ? "复核未完成" : "复核结论"}：{reviewReason}</p>{activeReview.previous !== undefined && <><label>修订前<pre>{activeReview.previous}</pre></label><button className="unity-btn" disabled={disabled} onClick={() => patch({ translation: activeReview.previous! })}>恢复修订前译文</button></>}</div>}
       {hasValidTranslation && <button className="unity-btn" disabled={disabled} onClick={confirmTranslation}>确认当前译文</button>}
-    </>}><button className="game-confirm-cancel" onClick={() => setOpened(false)}>关闭</button></GameDialog>}
-  </div>;
+    </>}><button className="game-confirm-cancel" onClick={closeEditor}>关闭</button></GameDialog>}
+  </>;
 }

@@ -228,7 +228,12 @@ retryReview.semanticReview = { translation: retryReview.translation, target: "zh
 const freshReview = row("fresh-review", "こちらを見ている。", "正看着我。");
 const queue = semantics.gameTextReviewQueue({ entries: [manualReview, retryReview, freshReview] }, { kind: "llm", target: "zh-CN" });
 assert.deepEqual([queue.unreviewed, queue.retry, queue.manual], [1, 1, 1]);
-assert.deepEqual([...queue.manualIds], ["manual-review"]);
+assert.deepEqual(queue.manualEntries.map(item => [item.entryId, item.reason]), [["manual-review", "请核对叙述视角"]]);
+const positiveReview = row("positive-review", "回避+13%の装備。", "回避提升13%的装备。");
+positiveReview.semanticReview = { translation: positiveReview.translation, target: "zh-CN", state: "uncertain",
+  reason: "候选待确认：需要对照数值", issues: [{ code: "numbers", detail: "需要核对数值" }] };
+const numericalQueue = semantics.gameTextReviewQueue({ entries: [positiveReview] }, { kind: "llm", target: "zh-CN" });
+assert.match(numericalQueue.manualEntries[0].issues[0].detail, /原文 \+13%，译文 13%/u);
 const attemptedReview = [], summaryProgress = [];
 await review.reviewGameText([manualReview, retryReview, freshReview], { target: "zh-CN", terms: [], signal: new AbortController().signal,
   leaveUncertainForManualReview: true,

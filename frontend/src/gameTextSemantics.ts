@@ -1,10 +1,12 @@
 import type { UnityEntry } from "./unityOffline";
 import type { GameTextOptions, GameTextProject } from "./gameTextProject";
+import type { GameSceneLocation } from "./gameTextScenes";
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
 
 export type GameSemanticIssue = { code: string; detail: string };
 export type GameSemanticReview = { translation: string; target: string; state: "checked" | "changed" | "uncertain" | "failed"; reason: string; previous?: string; issues: GameSemanticIssue[] };
+export type GameTextManualReviewItem = { entryId: string; scene?: GameSceneLocation; reason: string; issues: readonly GameSemanticIssue[] };
 export type GameSemanticEntry = UnityEntry & {
   dialoguePositions?: { page: number; line: number }[];
   semanticReview?: GameSemanticReview;
@@ -21,6 +23,18 @@ export function currentGameSemanticReview(entry: ReviewedText, target: string) {
 export function gameTextManuallyConfirmed(entry: ReviewedText, target: string) {
   const review = currentGameSemanticReview(entry, target);
   return review?.state === "checked" && review.reason === "人工确认当前译文";
+}
+
+export function gameSemanticReviewReason(reason: string) {
+  return reason.trim().replace(/^(?:需人工确认|候选待确认|待确认)[：:]\s*/u, "");
+}
+
+function numberIssue(source: string, translation: string) {
+  const numbers = (value: string) => (value.replace(gameFormatTokens(), "").normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
+  const original = numbers(source), translated = numbers(translation);
+  return JSON.stringify(original) === JSON.stringify(translated) ? undefined : {
+    code: "numbers", detail: `数值写法需要核对（原文 ${original.join("、") || "无"}，译文 ${translated.join("、") || "无"}）`,
+  };
 }
 
 export function gameTextTermIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[]) {
@@ -42,8 +56,8 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   const source = entry.source.replace(gameFormatTokens(), ""), text = entry.translation.replace(gameFormatTokens(), "");
   if (/\\(?:P|N)\[\d+\][他她它我你您]/i.test(entry.translation)) issues.push({ code: "subject", detail: "人物姓名参数后又补了代词，可能重复主语或猜错性别" });
   if (/こちら/.test(source) && /我|你/.test(text) && !/私|僕|俺|わたし|あなた|君|お前/.test(source)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
-  const numbers = (value: string) => (value.normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
-  if (JSON.stringify(numbers(source)) !== JSON.stringify(numbers(text))) issues.push({ code: "numbers", detail: "正文中的数字、正负号或百分比与原文不同，需要核对数量和参数含义" });
+  const number = numberIssue(entry.source, entry.translation);
+  if (number) issues.push(number);
   if (/(?:できない|できません|禁止|無効|必要ない|ならない)/.test(source) && !/不|没|无|禁|免|别/.test(text)) issues.push({ code: "negative", detail: "原文含否定或限制条件，译文可能遗漏了否定关系" });
   const repetition = /([\p{Script=Han}]{5,20})\1/u.exec(text);
   if (repetition && !source.includes(repetition[1] + repetition[1])) issues.push({ code: "repetition", detail: "译文有原文没有的连续重复片段" });
@@ -69,15 +83,20 @@ export function pendingFormalGameTextReview(entry: GameSemanticEntry, target: st
 
 export function gameTextReviewQueue(value: Pick<GameTextProject, "entries" | "sceneTranslations" | "glossary"> | null,
   options: Pick<GameTextOptions, "kind" | "target" | "semanticReview" | "sceneAware">) {
-  const queue = { unreviewed: 0, retry: 0, manual: 0, manualIds: new Set<string>() };
+  const queue = { unreviewed: 0, retry: 0, manual: 0, manualEntries: [] as GameTextManualReviewItem[] };
   if (!value || options.kind === "engine") return queue;
   const parents = new Map(value.entries.filter(entry => entry.selected).map(entry => [entry.source, entry]));
-  const count = (entry: GameSemanticEntry, id: string) => {
+  const count = (entry: GameSemanticEntry, id: string, scene?: GameSceneLocation) => {
     if (options.semanticReview === false && !entry.sceneContextPending) return;
     const pending = pendingFormalGameTextReview(entry, options.target, value.glossary);
     if (!pending) return;
     queue[pending.kind]++;
-    if (pending.kind === "manual") queue.manualIds.add(id);
+    if (pending.kind === "manual") {
+      queue.manualEntries.push({ entryId: id, scene,
+        reason: gameSemanticReviewReason(currentGameSemanticReview(entry, options.target)?.reason ?? ""),
+        issues: pending.issues.map(issue => issue.code === "numbers" ? numberIssue(entry.source, entry.translation) ?? issue : issue),
+      });
+    }
   };
   const scoped = new Set<string>();
   if (options.sceneAware !== false) for (const scene of value.sceneTranslations ?? []) {
@@ -85,7 +104,8 @@ export function gameTextReviewQueue(value: Pick<GameTextProject, "entries" | "sc
     if (!parent || scene.target !== options.target) continue;
     scoped.add(scene.source);
     count({ ...parent, translation: scene.translation, translationTarget: scene.target, error: scene.error,
-      semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, parent.id);
+      semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, parent.id,
+    { file: scene.file, event: scene.event, page: scene.page, command: scene.command, slot: scene.slot });
   }
   for (const entry of parents.values()) if (!scoped.has(entry.source))
     count({ ...entry, sceneContextPending: options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 }, entry.id);
