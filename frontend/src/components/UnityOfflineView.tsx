@@ -28,7 +28,7 @@ import { type GameWrapMode } from "../gameTextLayout";
 import { useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { GamePageNumber } from "./GamePageNumber";
 import { gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "../gameImageModel";
-import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, styleRedrawLabels, type StyleRedrawProfileId } from "../gameImagePlacement";
+import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
 import { gameImageRenderInputs, hasStaleImageTranslation, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
@@ -157,7 +157,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [imageVisionModel,setImageVisionModel] = useState<string|undefined>(() => defaultGameImageVision(gameAvailableModels(settings))), [imageLayoutModel,setImageLayoutModel] = useState<string|undefined>(undefined);
   const [imageOcrBudget, setImageOcrBudget] = useState<GameOcrInputBudget>("original");
   const { redrawingId, setRedrawingId, imageTask } = useImageOrchestration();
-  const [imageRedrawProfile, setImageRedrawProfile] = useState<StyleRedrawProfileId>("turbo");
+  const [imageRedrawProfile, setImageRedrawProfile] = useState<GameImageRedrawProfileId>("turbo");
   const [imageOcrMode, setImageOcrMode] = useState<OcrMode>("fast");
   const [imageConcurrency,setImageConcurrency]=useState(() => navigator.hardwareConcurrency >= 4 ? GAME_IMAGE_SCREENING_LANES : 1);
   const [imageConfidenceThreshold, setImageConfidenceThreshold] = useState(50);
@@ -2258,7 +2258,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               stopDisabled: partStopping,
               runDisabled: restoring || saving || !scanReady || !!busy,
               clear: canClearImageStep && imageRenderAttempted ? () => void restartStage(2, true, "render") : undefined },
-            { id: "redraw", title: "AI 风格重绘", summary: styleRedrawLabels[imageRedrawProfile],
+            { id: "redraw", title: "AI 风格重绘", summary: gameImageRedrawLabels[imageRedrawProfile],
               state: !imageRenderReady ? "waiting" : imageRedrawCount && !project?.imagesSkipped ? "current" : "done",
               stateLabel: project?.imagesSkipped ? "已跳过" : imageRenderReady && !imageRedrawCount && !stepPerformance(promptState.scope + ":images", "redraw")?.elapsedMs ? "未勾选图片" : undefined,
               run: imageRenderReady && imageRedrawCount && !project?.imagesSkipped ? () => startTranslationPart("images", "redraw") : undefined,
@@ -2467,8 +2467,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           </>}
           {imagePart && flowConfig === "render" && <GameFlowParameterGroup kind="models"><GameProcessingTabs {...imageLayoutMethod}>{imageLayoutModelField}</GameProcessingTabs></GameFlowParameterGroup>}
           {imagePart && flowConfig === "redraw" && <div className="unity-offline-fields">
-            <label>模型工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as StyleRedrawProfileId)}>
-              {Object.entries(styleRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            <label>模型工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
+              {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
             </select></label><span>勾选「识别到文字」中的图片即可批量重绘。</span>
           </div>}
         </div>

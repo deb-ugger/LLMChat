@@ -148,8 +148,7 @@ export class UnityImageLayoutError extends Error {
     super(failures.map(failure => `区域 ${failure.index + 1}：${failure.message}`).join("；"));
   }
 }
-/** Pure-color replacement is explicit; never claim it reconstructs a complex background. */
-export async function renderUnityImage(source: Blob, regions: UnityImageRegion[]): Promise<Blob> {
+export async function renderUnityImage(source: Blob, regions: UnityImageRegion[], backgroundPrepared = false): Promise<Blob> {
   const bitmap = await createImageBitmap(source);
   try {
     const canvas = document.createElement("canvas"); canvas.width = bitmap.width; canvas.height = bitmap.height;
@@ -170,8 +169,8 @@ export async function renderUnityImage(source: Blob, regions: UnityImageRegion[]
       const color = samples.map(values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]);
       return [{ region, index, x, y, width, height, color }];
     });
-    // Clear all original text before painting any translations, so overlapping boxes do not erase freshly painted text.
-    for (const box of boxes) {
+    // Prepare the boxes before painting any translations so overlapping boxes retain the painted text.
+    for (const box of backgroundPrepared ? [] : boxes) {
       context.clearRect(box.x, box.y, box.width, box.height);
       if (box.color[3] > 16) { context.fillStyle = `rgba(${box.color[0]},${box.color[1]},${box.color[2]},${box.color[3] / 255})`; context.fillRect(box.x, box.y, box.width, box.height); }
     }

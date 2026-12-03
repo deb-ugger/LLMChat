@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, mergeUnityOcrLines, processUnityImages, translateCurrentUnityImage, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -265,4 +265,65 @@ const zip = await Zip.loadAsync(await workbook.arrayBuffer());
 const sheet = await zip.file("xl/worksheets/sheet1.xml").async("string");
 assert.match(sheet, /人工框全覆盖图片比例/);
 assert.match(sheet, /33\.33/);
-console.log("PASS negative rescue, scoped reuse, semantic review/resume, OCR and reference scoring, full-box delivery coverage and Excel export");
+{
+  assert.match(gameImageRedrawLabels.jasna, /Jasna/);
+  const calls = [], writes = [], persisted = [], text = [], activity = [];
+  const region = { text: "開始", translation: "开始", selected: true, x0: 1, y0: 1, x1: 81, y1: 33 };
+  const pictures = ["good", "failed"].map(id => ({ id, name: id, width: 100, height: 40, ocrCompleted: true, renderedFile: "old-" + id,
+    noTranslationNeeded: false, regions: [region], screening: { state: "candidate", redrawSelected: true } }));
+  const source = new Blob(["the same input"]);
+  const canvasContext = {
+    drawImage() {}, getImageData: () => ({ data: Uint8ClampedArray.from([24,26,30,255]) }),
+    clearRect: () => assert.fail("typesetting must keep the Jasna background"),
+    fillRect: () => assert.fail("typesetting must keep the Jasna background"),
+    save() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
+    measureText: value => ({ width: value.length * 8 }),
+    fillText: value => text.push(value),
+  };
+  globalThis.isTauri = true;
+  globalThis.createImageBitmap = async () => ({ width: 100, height: 40, close() {} });
+  globalThis.document = { createElement: () => ({ getContext: () => canvasContext, toBlob: callback => callback(new Blob(["typeset"])) }) };
+  window.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
+    if (command === "write_file_bytes") { calls.push("upload"); return; }
+    assert.equal(command, "run_style_redraw");
+    if (args.mode === "scheme-environments") {
+      return { environments: { jasna: { executable: "E:/Jasna/jasna.exe", python: "E:/Python/python.exe" } }, softwareDirectory: "E:/App" };
+    }
+    assert.equal(args.profile.engine, "jasna");
+    assert.equal(args.profile.operation, "scheme-image-batch");
+    assert.equal(args.profile.detectionMode, "mask-repair");
+    assert.equal(args.profile.textBackground, true);
+    assert.equal(args.profile.jobs.length, 2);
+    assert.equal(args.profile.jobs[0].input, args.profile.jobs[1].input);
+    assert.deepEqual(args.profile.jobs.map(job => job.regions), [[{ box: [1, 1, 81, 33] }], [{ box: [1, 1, 81, 33] }]]);
+    calls.push("batch");
+    const send = data => args.progress.onmessage("JASNA_SCHEME_ITEM " + JSON.stringify(data));
+    send({ id: "good", running: true });
+    send({ id: "good", result: { image: "aW1hZ2U=" } });
+    send({ id: "failed", result: { error: "未命中文字框" } });
+    return { items: [{ id: "good" }, { id: "failed", error: "未命中文字框" }] };
+  } };
+  try {
+    const result = await redrawGameImages(pictures, "jasna", "zh-CN", signal, {
+      regions: image => image.regions, read: async () => source,
+      write: async (image, blob) => { writes.push([image.id, await blob.text()]); return { path: "new-" + image.id, hash: "hash-" + image.id }; },
+      persist: async image => { persisted.push(image); },
+    }, progress => activity.push(progress.completed), () => {});
+    assert.deepEqual(result, { total: 2, failed: 1 });
+    assert.deepEqual(calls, ["upload", "batch"]);
+    assert.deepEqual(writes, [["good", "typeset"]]);
+    assert.deepEqual(text, ["开始"]);
+    assert.equal(persisted[0].renderedFile, "new-good");
+    assert.equal(persisted[0].screening.redrawSelected, false);
+    assert.equal(persisted[1].renderedFile, "old-failed");
+    assert.equal(persisted[1].screening.redrawSelected, true);
+    assert.match(persisted[1].screening.redrawError, /未命中文字框/);
+    assert.equal(activity.at(-1), 2);
+  } finally {
+    delete globalThis.createImageBitmap;
+    delete globalThis.document;
+    delete globalThis.isTauri;
+    delete window.__TAURI_INTERNALS__;
+  }
+}
+console.log("PASS negative rescue, scoped reuse, semantic review/resume, OCR and reference scoring, Jasna redraw, full-box delivery coverage and Excel export");

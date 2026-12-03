@@ -869,6 +869,53 @@ class JasnaBatchContracts(unittest.TestCase):
             with patch.object(worker,"run_jasna_command") as process: cached=worker.jasna_scheme_image_batch(profile)
             process.assert_not_called();self.assertTrue(all("error" not in item for item in cached["items"]))
 
+    def test_text_background_batch_requires_successful_repair_in_every_selected_box(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = self.scheme_profile(root)
+            profile.update(detectionMode="mask-repair", textBackground=True)
+            unchanged = root / "state/scheme-uploads/unchanged.bin"
+            Image.new("RGBA", (12, 8), (55, 66, 77, 255)).save(unchanged, "PNG")
+            profile["jobs"].append({"id": "unchanged", "input": str(unchanged), "regions": [{"box": [2, 1, 7, 6]}]})
+            originals = {job["id"]: np.array(Image.open(job["input"]).convert("RGBA")) for job in profile["jobs"]}
+
+            def batch(value, *, on_item):
+                self.assertEqual(len(value["jobs"]), 3)
+                for job in value["jobs"]:
+                    output = Path(job["outputDirectory"]) / (job["id"] + ".png")
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    color = (55, 66, 77) if job["id"] == "unchanged" else (77, 88, 99)
+                    Image.new("RGB", (12, 8), color).save(output)
+                    on_item({"id": job["id"], "result": {"path": str(output),
+                        "detection": {"boxes": job["imageRegions"], "matchedTargets": int(job["id"] != "scheme-1")}}})
+
+            with patch.object(worker, "jasna_batch", side_effect=batch) as native:
+                report = worker.jasna_scheme_image_batch(profile)
+            native.assert_called_once()
+            first, missing, unchanged = report["items"]
+            self.assertNotIn("error", first)
+            self.assertIn("未命中全部", missing["error"])
+            self.assertIn("未修复第 1 个文字框", unchanged["error"])
+            event = next(json.loads(call.args[1].split(" ", 1)[1]) for call in self.events.call_args_list
+                         if "JASNA_SCHEME_ITEM " in call.args[1] and first["id"] in call.args[1])
+            pixels = np.asarray(Image.open(io.BytesIO(worker.base64.b64decode(event["result"]["image"]))))
+            expected = originals[first["id"]]
+            expected[1:6, 2:7, :3] = (77, 88, 99)
+            np.testing.assert_array_equal(pixels, expected)
+
+    def test_discard_scheme_uploads_removes_only_the_matching_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state"
+            uploads = state / "scheme-uploads"; uploads.mkdir(parents=True)
+            identifier = "0f3f340a-28d2-497d-ad48-1551904d47ac"
+            owned = uploads / (identifier + "-" + "a" * 64 + ".bin")
+            others = [uploads / ("b" * 64 + ".bin"), uploads / (identifier + "-other.bin")]
+            for path in [owned, *others]:
+                path.write_bytes(b"image")
+            self.assertEqual(worker.jasna_discard_scheme_uploads({"stateDirectory": str(state), "uploadId": identifier}), {"removed": 1})
+            self.assertFalse(owned.exists())
+            self.assertTrue(all(path.is_file() for path in others))
+
     def test_scheme_queue_accepts_images_without_manual_masks(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);profile=self.scheme_profile(root)

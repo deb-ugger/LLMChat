@@ -6,7 +6,7 @@ import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gam
 import { gameImageTranslationProblem, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
-import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, type redrawGameImages, type StyleRedrawProfileId } from "../../gameImagePlacement";
+import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
 import { translateNamedImageText, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
 import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../../gameImageScreening";
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
@@ -33,7 +33,7 @@ type ImageTranslationOptions = ReturnType<typeof buildUnityTranslateOptions> & {
 };
 type ImageRun = { source: string; target: string; onlySourceLanguage?: boolean; skipTargetLanguage?: boolean;
   translationKind: GameTranslationKind; engines?: UnityEngineChoice[]; imageTask?: UnityImagePhase;
-  imageOcrMode?: OcrMode; imageOcrBudgetSnapshot?: GameOcrInputBudget; imageVisionModel?: string; imageLayoutModel?: string; imageRedrawProfile?: StyleRedrawProfileId;
+  imageOcrMode?: OcrMode; imageOcrBudgetSnapshot?: GameOcrInputBudget; imageVisionModel?: string; imageLayoutModel?: string; imageRedrawProfile?: GameImageRedrawProfileId;
   imageConfidenceThreshold?: number; imageConcurrency?: number; imageScreeningOptions?: UnityImageScreeningOptions };
 type ImageRequestPorts = { translateGameWithOllama: typeof translateGameWithOllama; imageLog: ImageLog };
 type ImageBatchPorts<T extends ImageRun> = ImageRequestPorts & {

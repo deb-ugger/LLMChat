@@ -13,7 +13,7 @@ import { GamePromptContext, useGamePromptSelection, gameTaskPrompt } from "../ga
 import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageFieldLines, recognizeGameImage, renderGameImage } from "../gameImageModel";
 import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameImageRecognitionInput";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
-import { createGameImageOcrReuse, savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, styleRedrawLabels, type StyleRedrawProfileId } from "../gameImagePlacement";
+import { createGameImageOcrReuse, savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { readRpgGameImageNames, translateNamedImageText, type ImageNameMemory } from "../gameImageNames";
 import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameFlowNumberChip, GameFlowParameterGroup } from "./GameFlowCard";
@@ -146,7 +146,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const [redrawingId, setRedrawingId] = useState<string>();
   const confidence = Number(stageModels.confidence ?? 50);
   const imageOcrBudget = normalizeGameOcrInputBudget(stageModels.imageOcrBudget);
-  const redrawProfile = (stageModels.redraw || "turbo") as StyleRedrawProfileId;
+  const redrawProfile = (stageModels.redraw || "turbo") as GameImageRedrawProfileId;
   const [reviewModel, setReviewModel] = useState(() => savedOptions.reviewModel ?? task.task?.options?.reviewModel ?? defaultGameImageReview(models) ?? "");
   useEffect(()=>{
     try {
@@ -912,7 +912,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     { id: "render", title: "生成译图", models: [{role:"layout",id:stageModels.render}], summary: stageModels.render!==undefined ? "大模型断行排版" : "保留底图排版", state: !textDone ? "waiting" : complete.translate ? "done" : "current",
       run: !flowBusy && textDone && !complete.translate ? () => void runStage("render") : undefined,
       clear: !flowBusy && (hasRendered || pendingKind === "render") ? () => void clearRendered() : undefined },
-    { id: "redraw", title: "AI 风格重绘", summary: styleRedrawLabels[redrawProfile],
+    { id: "redraw", title: "AI 风格重绘", summary: gameImageRedrawLabels[redrawProfile],
       state: !textDone || !complete.translate ? "waiting" : redrawCount ? "current" : "done",
       stateLabel: textDone && complete.translate && !redrawCount && operationStep.current !== "redraw" ? "未勾选图片" : undefined,
       run: !flowBusy && textDone && complete.translate && redrawCount ? () => void redraw() : undefined },
@@ -1132,7 +1132,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       </>}
       {configured === "redraw" && <GameFlowParameterGroup kind="models">
         <label>模型工作流<select value={redrawProfile} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, redraw: event.target.value }))}>
-          {Object.entries(styleRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select></label><p className="hint">勾选「识别到文字」中的图片即可批量重绘。</p>
       </GameFlowParameterGroup>}
       </div></GameFlowSequence></GamePromptContext.Provider></div>

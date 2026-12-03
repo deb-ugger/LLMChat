@@ -2109,13 +2109,16 @@ def jasna_scheme_source(original, profile):
     return source
 
 
-def jasna_scheme_result(source, generated):
-    with Image.open(source) as image:
-        original=image.convert("RGBA")
-    with Image.open(generated) as image:
-        # Preserve the native repair and source alpha; test masks must not crop its transitions.
-        result=paste_selected(original,image,np.asarray(original)[:,:,3]>0)
-    output=io.BytesIO();result.save(output,"PNG")
+def jasna_scheme_result(source, generated, text_boxes=None):
+    with Image.open(source) as image, image.convert("RGBA") as original:
+        mask = np.asarray(original)[:, :, 3] > 0 if text_boxes is None else selected_mask(original, [{"box": box} for box in text_boxes])
+        with Image.open(generated) as image, paste_selected(original, image, mask) as result:
+            if text_boxes is not None:
+                before, after = np.asarray(original), np.asarray(result)
+                for index, (left, top, right, bottom) in enumerate(text_boxes, 1):
+                    if np.array_equal(before[top:bottom, left:right], after[top:bottom, left:right]):
+                        raise ValueError(f"Jasna 未修复第 {index} 个文字框的背景，请检查选区")
+            output=io.BytesIO();result.save(output,"PNG")
     return {"image":base64.b64encode(output.getvalue()).decode("ascii")}
 
 
@@ -2148,6 +2151,9 @@ def jasna_scheme_image_batch(profile):
     if int(profile.get("cli",{}).get("--sd15-variants",1)) != 1:
         raise ValueError("方案测试每次比较一张结果，请将变体数量设为 1")
     uploads=(jasna_state_directory(profile)/"scheme-uploads").resolve()
+    text_background = profile.get("textBackground") is True
+    if text_background and profile.get("detectionMode") != "mask-repair":
+        raise ValueError("Jasna 文字背景修复需要蒙版优先修复模式")
     prepared, missing, outcomes, staged = {}, {}, {}, set()
     def event(identifier, **value):
         emit("status", "JASNA_SCHEME_ITEM " + json.dumps({"id":identifier,**value},ensure_ascii=True),sys.__stdout__)
@@ -2160,7 +2166,12 @@ def jasna_scheme_image_batch(profile):
                 (plan["root"]/("scheme-"+plan["key"]+".json")).write_text(json.dumps({"source":str(plan["source"].resolve()),"identity":plan["identity"].name}),encoding="utf-8")
             if error: raise RuntimeError(error)
             item=prepared[identifier];plan=item["plan"]
-            result=jasna_scheme_result(plan["source"],generated or plan["output"])
+            text_boxes = item["imageRegions"] if text_background else None
+            if text_background:
+                count = len(text_boxes)
+                if detection_only or not count or not detection or detection.get("matchedTargets") != count:
+                    raise ValueError("Jasna 未命中全部文字框，请检查所选区域")
+            result=jasna_scheme_result(plan["source"],generated or plan["output"],text_boxes)
             if detection:result.update(detection=detection,detected=detection["boxes"],detectionOnly=detection_only)
             if generated: Path(generated).replace(plan["output"])
             jasna_write_preview_index(plan)
@@ -2214,6 +2225,21 @@ def jasna_scheme_image_batch(profile):
             if len(jobs)>1: outcomes[identifier]["timingScope"]="batch"
     return {"items":[outcomes[job["id"]] for job in profile.get("jobs",[])]}
 
+def jasna_discard_scheme_uploads(profile):
+    upload_id = profile.get("uploadId", "")
+    if not isinstance(upload_id, str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", upload_id):
+        raise ValueError("Jasna 批次暂存标识无效")
+    root = jasna_state_directory(profile).resolve()
+    uploads = root / "scheme-uploads"
+    if uploads.resolve().parent != root:
+        raise ValueError("Jasna 批次暂存目录无效")
+    removed = 0
+    for path in uploads.glob(upload_id + "-*.bin"):
+        if re.fullmatch(re.escape(upload_id) + r"-[0-9a-f]{64}\.bin", path.name) and (path.is_file() or path.is_symlink()):
+            path.unlink(missing_ok=True)
+            removed += 1
+    return {"removed": removed}
+
 def jasna_delete_scheme_cache(profile):
     state=jasna_state_directory(profile)
     root=(state/"image-previews").resolve()
@@ -2250,6 +2276,8 @@ def run_unmeasured(data):
     if data.get("jasnaSchema"): JASNA_SCHEMA = json.loads(data["jasnaSchema"])
     if profile.get("engine")=="jasna" and profile.get("operation")=="delete-scheme-cache":
         emit("result",jasna_delete_scheme_cache(profile));return
+    if profile.get("engine")=="jasna" and profile.get("operation")=="discard-scheme-uploads":
+        emit("result",jasna_discard_scheme_uploads(profile));return
     sys.path.insert(0, str(Path.cwd()))
     if profile.get("packages"):
         import site

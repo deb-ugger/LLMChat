@@ -4,16 +4,22 @@ import type { OllamaOutput } from "./gameOllama";
 import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerformance";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import type { GameOcrLine } from "./imageTextRules";
-import { UnityImageLayoutError } from "./unityImages";
+import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
+import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
+import { runJasnaImageBatch } from "./jasnaImageBatch";
 export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
 
 type Box = [number, number, number, number];
 export type StyleRedrawProfileId = "2511" | "turbo" | "custom";
+export type GameImageRedrawProfileId = StyleRedrawProfileId | "jasna";
 type StyleRedrawProfile = { model: string; clip: string; vae: string; graph?: string; output?: string };
 export const styleRedrawProfilesKey = "llmchat-redraw-profiles";
 export const styleRedrawDirectoryKey = "llmchat-comfy-directory";
 export const styleRedrawLabels: Record<StyleRedrawProfileId, string> = {
   "2511": "Qwen Image Edit 2511", turbo: "Qwen Image 2.1 Turbo · INT8 ConvRot", custom: "自定义 API 工作流",
+};
+export const gameImageRedrawLabels: Record<GameImageRedrawProfileId, string> = {
+  ...styleRedrawLabels, jasna: "Jasna · 修复文字背景",
 };
 export function loadStyleRedrawProfiles(): Record<StyleRedrawProfileId, StyleRedrawProfile> {
   const defaults = {
@@ -163,36 +169,134 @@ export function gameImageRedrawSummary(progress: Partial<Pick<UnityProgress, "co
   };
 }
 
-export async function redrawGameImages(images: UnityImage[], profileId: StyleRedrawProfileId, target: string,
-  signal: AbortSignal, io: {
-    onStart?: (id: string) => void;
-    timingScope?: string;
-    regions: (image: UnityImage) => UnityImageRegion[];
-    read: (image: UnityImage) => Promise<Blob>;
-    write: (image: UnityImage, blob: Blob) => Promise<{ path: string; hash: string }>;
-    persist: (image: UnityImage) => Promise<void>;
-  }, progress: (value: UnityProgress) => void, report: OllamaOutput) {
+type ImageRedrawIO = {
+  onStart?: (id: string) => void;
+  timingScope?: string;
+  regions: (image: UnityImage) => UnityImageRegion[];
+  read: (image: UnityImage) => Promise<Blob>;
+  write: (image: UnityImage, blob: Blob) => Promise<{ path: string; hash: string }>;
+  persist: (image: UnityImage) => Promise<void>;
+};
+
+function imageRedrawRegions(image: UnityImage, regions: UnityImageRegion[], target: string) {
+  const selected = regions.filter(region => region.selected && !region.error && region.translation.trim() &&
+    (!region.translationTarget || region.translationTarget === target)).map(region => ({
+    ...region, translation: region.translation.trim(),
+    x0: Math.max(0, Math.round(region.x0)), y0: Math.max(0, Math.round(region.y0)),
+    x1: Math.min(image.width, Math.round(region.x1)), y1: Math.min(image.height, Math.round(region.y1)),
+  }));
+  if (!selected.length) throw new Error("没有可用的已翻译文字区域");
+  if (selected.some(({ x0, y0, x1, y1 }) => ![x0, y0, x1, y1].every(Number.isFinite) || x0 >= x1 || y0 >= y1))
+    throw new Error("请检查重绘文字区域的范围");
+  return selected;
+}
+
+async function checkedRedrawSize(image: UnityImage, blob: Blob) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    if (bitmap.width !== image.width || bitmap.height !== image.height) throw new Error("重绘译图与原图尺寸不一致");
+  } finally { bitmap.close(); }
+  return blob;
+}
+
+export async function redrawGameImages(images: UnityImage[], profileId: GameImageRedrawProfileId, target: string,
+  signal: AbortSignal, io: ImageRedrawIO, progress: (value: UnityProgress) => void, report: OllamaOutput) {
   const queue = images.filter(gameImageRedrawSelected);
-  let failed = 0;
-  const update = (completed: number, detail: string) => progress({ completed, total: queue.length, detail, redrawFailed: failed });
-  update(0, "正在准备重绘");
+  let failed = 0, completed = 0;
+  const update = (detail: string) => progress({ completed, total: queue.length, detail, redrawFailed: failed });
+  const start = (image: UnityImage) => { io.onStart?.(image.id); update(image.name); };
+  const fail = async (image: UnityImage, error: unknown) => {
+    signal.throwIfAborted();
+    const reason = error instanceof Error ? error.message : String(error);
+    await io.persist({ ...image, screening: { ...image.screening!, redrawError: reason } });
+    report(image.name + " · " + reason, "error");
+    failed++;
+    completed++;
+    update(image.name);
+  };
+  const finish = async (image: UnityImage, generate: () => Promise<Blob>) => {
+    let saved: { path: string; hash: string };
+    try {
+      signal.throwIfAborted();
+      const blob = await generate();
+      signal.throwIfAborted();
+      saved = await io.write(image, blob);
+    } catch (error) {
+      await fail(image, error);
+      return;
+    }
+    await io.persist({ ...image, renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated",
+      renderedTarget: target, noTranslationNeeded: false, completed: true, error: "",
+      screening: savedGameImageRedraw(image, saved.hash) });
+    completed++;
+    update(image.name);
+  };
+  update("正在准备重绘");
+  if (!queue.length) return { total: 0, failed };
+  if (profileId === "jasna") {
+    if (!isTauri()) throw new Error("Jasna 文字背景重绘需要桌面端");
+    const config = await loadJasnaConfig();
+    const options = jasnaMaskOptions("mask-repair");
+    const pending = new Map<string, { image: UnityImage; regions: UnityImageRegion[] }>();
+    const jobs: { id: string; source: () => Promise<Blob>; boxes: Box[] }[] = [];
+    for (const image of queue) {
+      signal.throwIfAborted();
+      try {
+        const regions = imageRedrawRegions(image, io.regions(image), target);
+        const boxes = regions.map(({ x0, y0, x1, y1 }): Box => [x0, y0, x1, y1]);
+        jobs.push({ id: image.id, source: () => io.read(image), boxes: [...new Map(boxes.map(box => [box.join(","), box])).values()] });
+        pending.set(image.id, { image, regions });
+      } catch (error) { await fail(image, error); }
+    }
+    signal.throwIfAborted();
+    if (!jobs.length) return { total: queue.length, failed };
+    let writes = Promise.resolve();
+    let persistError: unknown;
+    const enqueue = (work: () => Promise<void>) => {
+      writes = writes.then(async () => {
+        if (!signal.aborted && !persistError) {
+          try { await work(); } catch (error) { persistError = error; }
+        }
+      });
+    };
+    const promptId = crypto.randomUUID();
+    const cancel = () => { void cancelJasna(promptId).catch(console.error); };
+    signal.addEventListener("abort", cancel, { once: true });
+    let failure: unknown;
+    try {
+      await runJasnaImageBatch({ config, options, jobs, seed: options.seed, promptId, signal, textBackground: true,
+        progress: message => report(message, "info"),
+        onItem: ({ id, running, result }) => {
+          const job = pending.get(id);
+          if (!job) return;
+          if (running) start(job.image);
+          if (result?.blob || result?.error) {
+            pending.delete(id);
+            const { blob, error } = result;
+            enqueue(() => blob
+              ? finish(job.image, async () => checkedRedrawSize(job.image, await renderUnityImage(blob, job.regions, true)))
+              : fail(job.image, error));
+          }
+        },
+      });
+    } catch (error) { failure = error; }
+    finally { signal.removeEventListener("abort", cancel); }
+    for (const { image } of pending.values()) enqueue(() => fail(image, failure || "未收到 Jasna 文字背景修复结果"));
+    await writes;
+    if (persistError) throw persistError;
+    signal.throwIfAborted();
+    return { total: queue.length, failed };
+  }
+
   const profile = loadStyleRedrawProfiles()[profileId];
   if (profileId === "custom" && !profile.graph) throw new Error("请先在 AI 风格重绘中配置自定义 API 工作流");
   const steps = profileId === "turbo" ? 8 : 20;
-  for (const [index, image] of queue.entries()) {
+  for (const image of queue) {
     signal.throwIfAborted();
-    io.onStart?.(image.id);
-    update(index, image.name);
-    let saved: { path: string; hash: string };
-    try {
-      const regions = io.regions(image).filter(region => region.selected && !region.error && region.translation.trim() &&
-        (!region.translationTarget || region.translationTarget === target)).map(region => ({
-        box: [Math.max(0, Math.round(region.x0)), Math.max(0, Math.round(region.y0)),
-          Math.min(image.width, Math.round(region.x1)), Math.min(image.height, Math.round(region.y1))] as Box,
-        translation: region.translation.trim(),
-      }));
-      if (!regions.length) throw new Error("没有可用的已翻译文字区域");
-      if (regions.some(({ box }) => box[0] >= box[2] || box[1] >= box[3])) throw new Error("请检查重绘文字区域的范围");
+    start(image);
+    await finish(image, async () => {
+      const regions = imageRedrawRegions(image, io.regions(image), target)
+        .map(({ x0, y0, x1, y1, translation }) => ({ box: [x0, y0, x1, y1] as Box, translation }));
       const directory = isTauri() && await redrawProgramDirectory();
       if (!directory) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
       const input = await io.read(image);
@@ -213,28 +317,11 @@ export async function redrawGameImages(images: UnityImage[], profileId: StyleRed
         if (!result) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
         recordGameWorkflowTiming(io.timingScope, result.workflowMs);
         const bytes = Uint8Array.from(atob(result.image), char => char.charCodeAt(0));
-        blob = new Blob([bytes], { type: "image/png" });
-        const bitmap = await createImageBitmap(blob);
-        try {
-          if (bitmap.width !== image.width || bitmap.height !== image.height) throw new Error("重绘译图与原图尺寸不一致");
-        } finally { bitmap.close(); }
+        blob = await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" }));
         await saveImageCheckpoint("redraw", key, blob);
       }
-      signal.throwIfAborted();
-      saved = await io.write(image, blob);
-    } catch (error) {
-      signal.throwIfAborted();
-      const reason = error instanceof Error ? error.message : String(error);
-      await io.persist({ ...image, screening: { ...image.screening!, redrawError: reason } });
-      report(image.name + " · " + reason, "error");
-      failed++;
-      update(index + 1, image.name);
-      continue;
-    }
-    await io.persist({ ...image, renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated",
-      renderedTarget: target, noTranslationNeeded: false, completed: true, error: "",
-      screening: savedGameImageRedraw(image, saved.hash) });
-    update(index + 1, image.name);
+      return blob;
+    });
   }
   return { total: queue.length, failed };
 }

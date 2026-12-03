@@ -24,7 +24,7 @@ export type GameTestTextOptions = Omit<GameTextOptions, "model" | "screeningMode
 };
 export type GameTestImageOptions = {
   mosaic?: import("./gameMosaic").MosaicSettings;
-  redrawProfile?: import("./gameImagePlacement").StyleRedrawProfileId;
+  redrawProfile?: import("./gameImagePlacement").GameImageRedrawProfileId;
   mode: OcrMode; concurrency: number; confidence?: number; strategy?: "staged" | "full"; imageOcrBudget?: GameOcrInputBudget;
   refine?: { method: "local" | "llm" | "off"; mode: Exclude<OcrMode, "manga" | "native">; concurrency: number; confidence: number };
   translation?: Pick<GameTextOptions, "source" | "target" | "onlySourceLanguage" | "skipTargetLanguage" | "kind"> & {

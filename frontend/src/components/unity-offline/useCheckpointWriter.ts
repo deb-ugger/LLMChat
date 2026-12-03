@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { OcrMode, TranslateProvider } from "../../api";
 import type { GameWrapMode } from "../../gameTextLayout";
-import type { StyleRedrawProfileId } from "../../gameImagePlacement";
+import type { GameImageRedrawProfileId } from "../../gameImagePlacement";
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import type { UnityEngineChoice } from "../../unityEnginePool";
 import type { UnityImageScreeningOptions } from "../../unityImageFiltering";
@@ -20,7 +20,7 @@ export type RunCheckpoint = {
   projectFolder: string; scanFolder: string; patchFolder: string; patch: DeploymentPatch | null;
   previousProjectFolder?: string; scopeVersion?: number; translationFailure?: string; scanElapsedMs?: number;
   translationRuns?: Record<UnityTranslationPart, GenerationProgress>;
-  imageOnly?: boolean; imageVisionModel?:string; imageLayoutModel?:string; imageRedrawProfile?: StyleRedrawProfileId; imageOcrMode?: OcrMode; imageConcurrency?:number; imageConfidenceThreshold?: number; imageTask?: UnityImagePhase;
+  imageOnly?: boolean; imageVisionModel?:string; imageLayoutModel?:string; imageRedrawProfile?: GameImageRedrawProfileId; imageOcrMode?: OcrMode; imageConcurrency?:number; imageConfidenceThreshold?: number; imageTask?: UnityImagePhase;
   imageOcrBudget?: GameOcrInputBudget; imageOcrBudgetSnapshot?: GameOcrInputBudget;
   imageScreeningOptions?: UnityImageScreeningOptions;
   imageChain?: boolean;

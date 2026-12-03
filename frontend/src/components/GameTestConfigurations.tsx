@@ -9,6 +9,7 @@ import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfiguratio
   type GameTestConfiguration, type GameTestConfigurationPart, type GameTestRole, type GameTestTextOptions, type SavedGameTestConfiguration } from "../gameModelPreset";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
+import { gameImageRedrawLabels, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
@@ -273,7 +274,8 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             <small className="hint">llama.cpp 的内置复核档位未就绪，当前使用上方模型。</small>}
         </Group>}
         {imageOptions.redrawProfile && <Group title="AI 风格重绘"><Select label="模型工作流" value={imageOptions.redrawProfile}
-          choices={[{value:"turbo",label:"Qwen Image 2.1 Turbo"},{value:"2511",label:"Qwen Image Edit 2511"},{value:"custom",label:"自定义工作流"}]} change={redrawProfile => updateImages({redrawProfile})}/></Group>}
+          choices={Object.entries(gameImageRedrawLabels).map(([value, label]) => ({ value: value as GameImageRedrawProfileId, label }))}
+          change={redrawProfile => updateImages({redrawProfile})}/></Group>}
         <Group title="生成译图">{toggleModel("images", "layout", "排版方式", "本地原位排版")}</Group>
       </>}
       {part === "mosaic" && images && <>
