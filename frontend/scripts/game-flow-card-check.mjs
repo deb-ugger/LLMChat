@@ -14,13 +14,13 @@ const performance = { name: "card-performance-format", setup(builder) {
   }));
 } };
 const output = await build({
-  stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard';", resolveDir: src, loader: "tsx" },
+  stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard'; export {UnityTranslationOverview} from './components/UnityTranslationProgress';", resolveDir: src, loader: "tsx" },
   jsx: "automatic", bundle: true, write: false, platform: "node", format: "esm", packages: "external", plugins: [performance],
   loader: { ".css": "empty" },
 });
 const code = output.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?)"/g,
   (_, name) => `from ${JSON.stringify(import.meta.resolve(name))}`);
-const { GameFlowCard } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+const { GameFlowCard, UnityTranslationOverview } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 const first = "qwen3-vl:2b-instruct", second = "qwen3.5:4b", file = "Dungeon_C.png";
 const meter = model => ({ model, concurrency: 2, tokens: 100, requestMs: 1000, generationTokens: 100, generationMs: 500, requests: 1 });
 const measured = { elapsedMs: 10000, models: { first: meter(first), second: meter(second) } };
@@ -51,6 +51,60 @@ check(active(render({ stepMeasurement: { ...measured, models: { first: meter(fir
 for (const state of ["done", "stopped", "error"]) for (const expanded of [false, true]) {
   check(render({ state, disclosure: { expanded, toggle() {} } }).includes("game-flow-elapsed"), `${state} retains elapsed time when expanded=${expanded}`);
 }
+for (const state of ["running", "error", "done"]) {
+  const body = render({ title: "翻译正文", textTranslation: true, state,
+    overview: createElement(UnityTranslationOverview, { last: { id: "4528@809:0", failed: state === "error" }, onLocate() {} }),
+    progress: { ...base.progress, details: "进度样本" },
+    configuration: "正文配置样本", performance: "模型性能样本", disclosure: { expanded: true, toggle() {} } });
+  const start = body.indexOf("最近已处理");
+  check(body.includes("is-text-translation") && start > body.indexOf("</header>") &&
+    start < body.indexOf("模型性能样本") && body.indexOf("模型性能样本") < body.indexOf("正文配置样本"),
+  `${state} keeps recent activity, performance and configuration in one article in that order`);
+  check(body.indexOf("正文配置样本") < body.indexOf("</article>") && body.indexOf("最近已处理", start + 1) < 0,
+    `${state} has a single recent activity row and does not split off the settings`);
+  if (state === "running") check(start < body.indexOf("进度样本"), "recent activity precedes variable running detail");
+}
+
+const meterBundle = await build({
+  stdin: { contents: 'export * from "./gameModelPerformance";', resolveDir: src, loader: "ts" },
+  bundle: true, write: false, format: "esm", platform: "node",
+  define: { "import.meta.env.VITE_API_BASE": '""' },
+  plugins: [{ name: "isolated-live-rate", setup(builder) {
+    const replacements = {
+      "@tauri-apps/api/core": 'export const isTauri=()=>false;export const invoke=async()=>{};',
+      "./gameBenchmarkWindow": 'export const isGameBenchmarkWindow=false;',
+      "./runtimeLog": 'export const logRuntimeError=()=>{};',
+      "./systemPerformance": 'export const startSystemPerformanceRun=async()=>{};export const stopSystemPerformanceRun=async()=>{};',
+    };
+    builder.onResolve({ filter: /.*/ }, ({ path }) => Object.hasOwn(replacements, path) ? { path, namespace: "live-rate-fixture" } : undefined);
+    builder.onLoad({ filter: /.*/, namespace: "live-rate-fixture" }, ({ path }) => ({ contents: replacements[path] }));
+  } }],
+});
+const history = new Map();
+globalThis.localStorage = { getItem: key => history.get(key) ?? null, setItem: (key, value) => history.set(key, value),
+  removeItem: key => history.delete(key), key: i => [...history.keys()][i], get length() { return history.size; } };
+globalThis.window = new EventTarget();
+const tracker = await import("data:text/javascript;base64," + Buffer.from(meterBundle.outputFiles[0].text).toString("base64"));
+const scope = "live-rate-fixture", step = "translate";
+const request = { performanceScope: scope, performanceStep: step, llmConcurrency: 2 };
+tracker.beginGameStep(scope, step, {});
+try {
+  const finishFirst = tracker.trackGameModel(request, first);
+  const finishSecond = tracker.trackGameModel(request, first);
+  const finishOther = tracker.trackGameModel(request, second);
+  const rates = () => tracker.liveGameModelRates(scope, step);
+  assert.equal(rates()?.get(first), undefined);
+  tracker.recordGameRequest(request, first, 80, 2000);
+  finishFirst("succeeded");
+  assert.equal(rates()?.get(first), 40);
+  assert.equal(rates()?.get(second), undefined);
+  tracker.recordGameRequest(request, first, 20, 2000, undefined, undefined, undefined, false);
+  assert.equal(rates()?.get(first), 40);
+  finishSecond("failed");
+  assert.equal(rates()?.get(first), undefined);
+  finishOther("cancelled");
+} finally { tracker.finishGameStep(scope, true); }
+assert.equal(tracker.liveGameModelRates(scope, step), undefined);
 check(!render({ state: "pending", benchmark: { state: "paused", elapsedMs: 120000, sample: file, sampleCurrent: 18, sampleTotal: 663 } })
   .includes("game-flow-folded-compact"), "paused tests must not retain a running compact progress display");
 check(!active(render({ stepMeasurement: { elapsedMs: 10000, models: { second: { model: second, tokens: 100, requestMs: 1000 } } } }))

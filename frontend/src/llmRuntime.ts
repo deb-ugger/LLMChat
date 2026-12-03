@@ -21,8 +21,9 @@ export async function runModelRequest<T extends { ok?: boolean; promptTokens?: n
     let outcome: "succeeded" | "failed" | "cancelled" = "failed";
     try {
       const result = await measureGameAsync(connection, "modelRequestMs", () => request(combined));
-      recordGameRequest(connection, model, result.completionTokens || 0, performance.now() - started, result.generationTokensPerSecond, result.serviceTiming, result);
       outcome = signal?.aborted ? "cancelled" : result.ok === false ? "failed" : "succeeded";
+      recordGameRequest(connection, model, result.completionTokens || 0, performance.now() - started, result.generationTokensPerSecond,
+        result.serviceTiming, result, outcome === "succeeded" && !combined.aborted);
       return result;
     } finally {
       stopTracking?.(signal?.aborted ? "cancelled" : outcome);

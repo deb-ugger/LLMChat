@@ -336,6 +336,7 @@ function stopMeter(meter: StepPerformance) {
   meter.modelWallTiming = snapshot.modelWallTiming;
   timingWindows.delete(meter);
   modelTimingWindows.delete(meter);
+  latestModelRates.delete(meter);
   delete meter.started;
 }
 
@@ -409,6 +410,17 @@ export function modelServiceTimingLines(timing: ServiceTimingTotals, requests: n
 }
 
 const inFlight = new WeakMap<StepPerformance, Map<string, number>>();
+const latestModelRates = new WeakMap<StepPerformance, Map<string, number>>();
+
+/** The last observed output rate per model while that model has requests in flight. */
+export function liveGameModelRates(scope: string, step: string) {
+  const meter = records(scope)[step];
+  if (meter?.started === undefined) return;
+  const rates = latestModelRates.get(meter);
+  const active = modelTimingWindows.get(meter);
+  if (!rates || !active) return;
+  return new Map([...rates].filter(([model]) => active.has(model)));
+}
 
 function modelStats(meter: StepPerformance, key: string, model: string, concurrency: number) {
   return meter.models[key] ??= { model, concurrency, tokens: 0, requestMs: 0, generationTokens: 0, generationMs: 0, requests: 0 };
@@ -472,7 +484,7 @@ export function sumModelServiceTiming(first?: ServiceTimingTotals, second?: Serv
   };
 }
 
-export function recordGameRequest(execution: Partial<Execution>, model: string, tokens: number, requestMs: number, generationRate?: number, serviceTiming?: ModelServiceTiming, usage?: TokenUsage) {
+export function recordGameRequest(execution: Partial<Execution>, model: string, tokens: number, requestMs: number, generationRate?: number, serviceTiming?: ModelServiceTiming, usage?: TokenUsage, succeeded = true) {
   const scope = execution.performanceScope;
   if (!scope) return;
   const meter = requestMeter(execution);
@@ -491,6 +503,11 @@ export function recordGameRequest(execution: Partial<Execution>, model: string, 
     }
   }
   if (generationRate && generationRate > 0 && tokens > 0) { stats.generationTokens += tokens; stats.generationMs += tokens / generationRate * 1000; }
+  if (succeeded && Number.isFinite(tokens) && tokens > 0 && Number.isFinite(requestMs) && requestMs > 0) {
+    const rates = latestModelRates.get(meter) ?? new Map<string, number>();
+    rates.set(model, tokens * 1000 / requestMs);
+    latestModelRates.set(meter, rates);
+  }
   if (serviceTiming) stats.serviceTiming = sumModelServiceTiming(stats.serviceTiming, {
     ...serviceTiming, requests: 1, outsideMs: Math.max(0, requestMs - serviceTiming.totalMs),
   });

@@ -311,6 +311,8 @@ type CardProps = GameFlowActivity & {
   headerSummary?: ReactNode;
   benchmark?: BenchmarkState;
   performance?: ReactNode;
+  overview?: ReactNode;
+  textTranslation?: boolean;
   onConfigure?: () => void;
   body?: ReactNode;
   resultLine?: string;
@@ -332,7 +334,7 @@ export function StandaloneGameFlowCard({ stepId, ...props }: Omit<CardProps, "di
   return <GameFlowCard {...props} disclosure={{ expanded, toggle: () => expansion.setExpanded(stepId, !expanded) }} />;
 }
 
-export function GameFlowCard({ title, state, current, benchmark, label, elapsed, progress, details, statusLine, performance,
+export function GameFlowCard({ title, state, current, benchmark, label, elapsed, progress, details, statusLine, performance, overview, textTranslation,
   actions, onConfigure, body, resultLine, configurationNotice, configuration, configurationActions, runningParameters, information, foldedSummary,
   parametersLocked, saveConfiguration, disclosure, groupedParameters = false, headerSummary, stepMeasurement }: CardProps) {
   const detailsId = useId();
@@ -485,7 +487,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
       </span>
     </div>
   </div>;
-  return <article className={`game-flow-item is-${state}${benchmark ? " is-benchmark" : ""}${benchmark?.state === "running" ? " is-benchmark-running" : ""}${current ? " is-current-step" : ""}${configured ? " is-configured" : ""}${groupedParameters ? " has-grouped-parameters" : ""}${showFoldedCompact ? " has-folded-progress" : ""}`} data-benchmark={benchmark?.state}>
+  return <article className={`game-flow-item is-${state}${benchmark ? " is-benchmark" : ""}${benchmark?.state === "running" ? " is-benchmark-running" : ""}${current ? " is-current-step" : ""}${configured ? " is-configured" : ""}${groupedParameters ? " has-grouped-parameters" : ""}${showFoldedCompact ? " has-folded-progress" : ""}${textTranslation ? " is-text-translation" : ""}`} data-benchmark={benchmark?.state}>
     <div className={"game-flow-step" + (showFoldedCompact ? " is-folded-compact" : "")}>
       <header className={"game-flow-head" + (disclosure ? " is-collapsible" : "") + (expanded ? "" : " is-folded")}>
         {disclosure && <button type="button" className="game-flow-head-toggle" onClick={disclosure.toggle}
@@ -502,6 +504,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
           <div className="game-flow-header-operations">{showHeaderTiming ? headerTiming : elapsedDisplay}{actionDisplay}</div>
         </> : <>{elapsedDisplay}{actionDisplay}</>}
       </header>
+      {overview && <div className="game-flow-step-overview">{overview}</div>}
       {configurationNotice && <div className="game-flow-configuration-row">
         {groupedParameters && headerSummary && <span className="game-flow-header-summary">{headerSummary}</span>}
         <span className="game-flow-configuration-note" role="status">

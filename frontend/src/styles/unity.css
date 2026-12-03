@@ -2725,9 +2725,83 @@ body.ocr-image-resizing * {
   .game-test-role:not(.has-method) > :first-child { grid-column: 1 / -1; }
 }
 
-.game-text-progress-stages { display: flex; flex-wrap: wrap; gap: 5px var(--space-2); margin-block: 7px; }
-.game-text-progress-stages > span { max-width: 100%; padding: 3px 7px; border-radius: var(--radius-sm); color: var(--text-muted); background: var(--bg-muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
-.game-text-progress-stages > span[data-active="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.game-text-progress-stages { display: flex; flex-wrap: wrap; gap: 5px var(--space-2); margin: 7px 0; padding: 0; list-style: none; }
+.game-text-progress-stages > :is(span, li) { max-width: 100%; padding: 3px 7px; border-radius: var(--radius-sm); color: var(--text-muted); background: var(--bg-muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.game-text-progress-stages > [data-active="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.game-flow-step-overview { display: grid; gap: 8px; margin-block: 11px 8px; }
+.game-flow-step-overview .game-text-progress-stages { margin: 0; gap: 4px 12px; }
+.game-flow-step-overview .game-text-progress-stages > li {
+  position: relative;
+  padding: 4px 8px;
+  background: transparent;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.game-flow-step-overview .game-text-progress-stages > li + li::before {
+  position: absolute;
+  inset-inline-start: -10px;
+  content: "›";
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.game-flow-step-overview .game-text-progress-stages > li[data-active="true"] {
+  color: var(--flow-color);
+  background: color-mix(in srgb, var(--flow-color) 12%, transparent);
+}
+.game-text-latest {
+  display: grid;
+  grid-template-columns: max-content minmax(0, max-content) 1fr max-content;
+  align-items: center;
+  gap: 4px 10px;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  min-block-size: 34px;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-muted) 62%, transparent);
+  font-size: var(--fs-caption);
+}
+.game-text-latest-label { color: var(--text-muted); }
+.game-text-latest-id {
+  overflow: hidden;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--border);
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.game-text-latest-result {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--success);
+  white-space: nowrap;
+}
+.game-text-latest[data-failed="true"] .game-text-latest-result { color: var(--danger); }
+.game-text-latest-result::before {
+  flex: none;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
+.game-text-latest-locate {
+  padding: 3px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.game-text-latest-locate:hover { background: var(--bg-hover); }
+.game-text-latest-locate:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.game-text-latest-locate > span { margin-inline-start: 3px; }
 .game-text-progress-failure { margin: 6px 0; color: var(--danger, #a3231a); overflow-wrap: anywhere; }
 
 /* Independent benchmark window. Native window controls handle position and size. */
@@ -3847,6 +3921,59 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
 .game-flow-performance.is-step-card .game-flow-performance-wide :is(thead th:not(:first-child),td){text-align:end}
 .game-flow-performance.is-step-card .game-flow-performance-compact > li{padding-block:3px}
 .game-flow-performance.is-step-card .game-flow-model-speed{margin-block-start:2px}
+.is-text-translation .game-flow-performance.is-step-card {
+  margin-block-start: 10px;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+.is-text-translation .game-flow-performance > .game-step-metrics-label {
+  margin-block-end: 5px;
+  font-size: var(--fs-body);
+}
+.is-text-translation .game-flow-performance.is-step-card :is(.game-flow-performance-wide, .game-flow-performance-compact) {
+  font-size: var(--fs-body);
+  line-height: 1.4;
+}
+.is-text-translation .game-flow-performance.is-step-card .game-flow-performance-wide :is(th, td) {
+  padding: 5px 8px;
+  vertical-align: middle;
+}
+.is-text-translation .game-flow-performance-wide thead th {
+  background: color-mix(in srgb, var(--bg-muted) 76%, transparent);
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+.is-text-translation .game-flow-performance-wide thead th:first-child { border-start-start-radius: var(--radius-sm); }
+.is-text-translation .game-flow-performance-wide thead th:last-child { border-start-end-radius: var(--radius-sm); }
+.is-text-translation .game-flow-performance-wide td { white-space: nowrap; }
+.is-text-translation .game-flow-performance-wide tbody th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.is-text-translation .game-flow-performance-wide .game-flow-live-heading,
+.game-flow-live-rate[data-active="true"] { color: var(--success); font-weight: 600; }
+.game-flow-live-rate[data-active="false"] { color: var(--text-muted); }
+.is-text-translation .game-flow-timing-summary { gap: 7px 0; }
+.is-text-translation .game-flow-timing-summary > div { padding-inline: 8px; }
+.is-text-translation .game-flow-timing-summary > div + div { border-inline-start: 1px solid var(--border); }
+.is-text-translation .game-flow-timing-summary dd { margin-block-start: 2px; font-weight: 600; }
+.is-text-translation .unity-translation-progress:empty { display: none; }
+.is-text-translation .game-flow-performance + .game-flow-editable:not([hidden]) {
+  margin-block-start: 10px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--flow-parameter-divider);
+}
+@container game-flow-performance (max-width: 520px) {
+  .is-text-translation .game-flow-performance-wide { display: none; }
+  .is-text-translation .game-flow-performance-compact { display: block; }
+  .is-text-translation .game-flow-model-speed { flex-wrap: wrap; font-size: var(--fs-caption); }
+}
+@container game-flow-card (max-width: 415px) {
+  .game-flow-step-overview .game-text-latest { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  .game-flow-step-overview .game-text-latest-result { grid-column: 2; grid-row: 2; }
+  .game-flow-step-overview .game-text-latest-locate { grid-column: 3; grid-row: 1 / 3; }
+}
 .game-flow-timing-summary{
   margin:10px 0 0;color:var(--text-muted);font-size:var(--fs-caption);line-height:1.45;
   display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 16px

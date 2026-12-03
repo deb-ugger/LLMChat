@@ -44,7 +44,7 @@ import { createUnityEnginePool, normalizeUnityEngines } from "../unityEnginePool
 import { engineReady, parseEngineKeys } from "../translateEngines";
 import type { UnityEntry, UnityProgress, UnityEngineProgress } from "../unityOffline";
 import { UnityEngineList } from "./UnityEngineList";
-import { UnityTranslationProgress } from "./UnityTranslationProgress";
+import { UnityTranslationOverview, UnityTranslationProgress } from "./UnityTranslationProgress";
 import { SearchHighlight } from "./SearchHighlight";
 import { useGameFileDrop } from "../hooks/useGameFileDrop";
 import type { GameImportSource } from "../gameImageImport";
@@ -166,6 +166,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   useEffect(() => { setImportIssues([]); setImportReport(undefined); }, [gamePath, sourcePath]);
   const [progressFailure, setProgressFailure] = useState("");
   const [state, setState] = useState("idle"), [progress, setProgress] = useState<UnityProgress | null>(null);
+  const [lastBodyResult, setLastBodyResult] = useState<NonNullable<UnityProgress["translation"]>["last"]>();
   const [search, setSearch] = useState(""), [filter, setFilter] = useState("all"), [page, setPage] = useState(0), [importMode, setImportMode] = useState<"fill" | "replace">("fill");
   const [pendingLeave, setPendingLeave] = useState<((choice: "save" | "discard" | "cancel") => void) | null>(null);
   const queue = useRef<import("../unityTranslationSession").UnityTranslationQueue | null>(null);
@@ -189,7 +190,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     writes.current=job.then(()=>{},()=>{});await job;
   };
   const report = (text: string, level: "info" | "warning" | "error" | "success" = "info") => callbacks.current.onMessage(text, level);
-  useEffect(() => { let alive = true; setLoading(true); setLoadResult(undefined); setConfigurationChanges({}); current.current = null; setProject(null); baseline.current = null; setProgress(null); setProgressFailure("");
+  useEffect(() => { let alive = true; setLoading(true); setLoadResult(undefined); setConfigurationChanges({}); current.current = null; setProject(null); baseline.current = null; setProgress(null); setLastBodyResult(undefined); setProgressFailure("");
     setDraft(null); setEngineDraft(null); setPromptDraft({});
     setEngines(loadGameWorkflowEngines(promptState.scope));
     void gameTextRequest<GameTextProject>("load", { gamePath, sourcePath }).then(value => {
@@ -537,6 +538,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       await persist(next, true); publish(next); setDirty(false);
       report(`清理完成：译文 ${counts.text} 条，排版草稿 ${counts.drafts} 条，错误记录 ${counts.errors} 条，工程术语缓存已清理；原文保留`, "success");
       clearGamePerformance(promptState.scope + ":text", ["translate", "review"]);
+      setLastBodyResult(undefined);
       setScreened(screened || forTranslation); setProgress(null); setState(screened || forTranslation ? "screened" : "idle");
       if (!screened && !forTranslation) setScreenStarted(false);
       report(forTranslation ? "所选译文已清除" : "所选译文已清除，点击开始筛选继续");
@@ -631,6 +633,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             reportGameStepItems(promptState.scope + ":text", "translate", value.translation.processed, value.translation.failed);
           if (value.translation?.failed) errors.notify();
           if (performance.now() - last > 120 || value.completed === value.total) {
+            if (value.translation?.last) setLastBodyResult(value.translation.last);
             setProgress({ ...value, engineStats }); publish({ ...next, entries: [...next.entries] }); last = performance.now();
           }
         };
@@ -954,6 +957,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       setScreened(false); setScreenStarted(false); setProgress(null); setState("idle");
       setImportIssues([]); setImportReport(undefined);
       clearGamePerformance(promptState.scope + ":text", ["screen", "translate", "review"]);
+      setLastBodyResult(undefined);
       report("筛选及后续译文、排版草稿、工程术语缓存已清理", "success");
     } catch(error) { setState("error"); report(String(error), "error"); }
     finally { setSaving(false); }
@@ -1041,9 +1045,12 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const progressState = loading || state === "clearing" || state === "screening" || running ? "running"
     : state === "screen-stopped" || state === "stopped" ? "stopped"
     : state === "error" ? "error" : activeComplete ? "done" : "pending";
+  const bodyProgress = currentPhase === "translate" ? progress : undefined;
+  const bodyOverview = (bodyProgress?.translation || bodyProgress?.textStage || lastBodyResult) &&
+    <UnityTranslationOverview progress={bodyProgress} last={lastBodyResult} onLocate={locateEntry} />;
   const progressDetails = <>
     {state === "clearing" && <p className="unity-task-detail">{progress?.detail}</p>}
-    {progress && (!screeningProgress || progress.textStage === "screening") && <UnityTranslationProgress progress={progress} running={running || state === "screening"} failure={state === "error" ? progressFailure : undefined} onLocate={locateEntry} />}
+    {progress && (!screeningProgress || progress.textStage === "screening") && <UnityTranslationProgress progress={progress} running={running || state === "screening"} showOverview={currentPhase !== "translate"} failure={state === "error" ? progressFailure : undefined} onLocate={locateEntry} />}
     {!progress && state === "error" && progressFailure && <p className="game-text-progress-failure" role="alert">{progressFailure}</p>}
   </>;
   return <>{active && visible && loading && openedGame.current !== gamePath && <UnityProjectLoading project={gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "游戏工程"} path={gamePath} detail="正在读取文本、译文和处理进度…"/>}{confirmation.dialog}{closingPhase&&<ClosingProgress phase={closingPhase}/>}{drop.overlay}{controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[
@@ -1066,7 +1073,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         stop: state === "screening" ? () => controller.current?.abort() : undefined,
         runLabel: state === "screen-stopped" ? "继续" : screenComplete ? "重新筛选" : "开始", runDisabled: busy && state !== "screening",
         clear: !busy && (screenStarted || screenComplete) ? () => void clearScreen() : undefined },
-      { id: "translate", title: "翻译正文", configurationNotice: configurationChanges.translate !== undefined ? "翻译配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true,
+      { id: "translate", title: "翻译正文", overview: bodyOverview, configurationNotice: configurationChanges.translate !== undefined ? "翻译配置已修改，下次运行使用新配置。" : undefined, groupedParameters: true,
         models: options.kind === "engine" ? [] : [
         {role:"names",id:options.nameModel || options.model}, {role:"text",id:options.model}, {role:"dialogue",id:options.dialogueModel || options.model},
       ], summary: options.kind === "engine" ? "翻译引擎" : options.model.split("/").pop(),

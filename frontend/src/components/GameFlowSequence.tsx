@@ -1,7 +1,7 @@
 import { createContext, useLayoutEffect, useRef, useState, useContext, useEffect, type ReactNode, type RefObject } from "react";
 import { GamePromptContext } from "../gamePrompts";
 import { deriveFlowMetrics, type FlowMetricInput } from "../gameFlowMetrics";
-import { stepPerformance, gameDuration, saveModelConcurrency, modelConcurrency, sumModelServiceTiming, modelServiceTimingLines, type StepPerformance } from "../gameModelPerformance";
+import { stepPerformance, gameDuration, saveModelConcurrency, modelConcurrency, sumModelServiceTiming, modelServiceTimingLines, liveGameModelRates, type StepPerformance } from "../gameModelPerformance";
 import { readModelFilter, saveModelFilter, type ModelFilter } from "./ModelFilterSelect";
 import { showAppNotice } from "./AppNotice";
 import type { GameTestConfigurationAccess } from "../gameModelPreset";
@@ -18,6 +18,7 @@ export type GameFlowStep = {
   groupedParameters?: boolean;
   configurationNotice?: string;
   summary?: string;
+  overview?: ReactNode;
   models?: { role: string; id?: string }[];
   state: "done" | "current" | "waiting";
   stateLabel?: string;
@@ -162,6 +163,7 @@ function GameModelServiceTiming({ timing, requests }: {
 }
 
 const emptyPerformance: StepPerformance = { elapsedMs: 0, models: {} };
+const emptyLiveRates: ReadonlyMap<string, number> = new Map();
 const textBenchmarkTargets = ["screen", "translate"] as const;
 const imageBenchmarkTargets: readonly BenchmarkTarget[] = ["filter", "refine", "recognize", "imageTranslate", "review", "render"];
 
@@ -177,23 +179,28 @@ function MetricsValues({ values }: { values: readonly { label: string; value: Re
   )}</div>;
 }
 
-export function GameFlowPerformance({ measured = emptyPerformance, models = [], queue = false }: {
+export function GameFlowPerformance({ measured = emptyPerformance, models = [], queue = false, liveRates }: {
   measured?: StepPerformance;
   models?: ConfiguredModel[];
   queue?: boolean;
+  liveRates?: ReadonlyMap<string, number>;
 }) {
+  const liveRateLabel = "实时 tok/s";
   const rateColumns = [
     { key: "generationRate", label: "纯生成" },
     { key: "requestRate", label: "请求平均" },
   ] as const;
+  const liveRateHint = "有在途请求时显示该模型最近一次成功回包的输出 token 数除以请求耗时。首次回包前或没有在途请求时显示 -。";
   const rows = groupModels(measured, models).map(row => {
     const generationMs = Object.values(measured.models).filter(model => model.model === row.model)
       .reduce((total, model) => total + model.generationMs, 0);
     const rates = tokenMetrics({ ...row, generationMs });
+    const live = liveRates?.get(row.model);
     return {
       model: row.model,
       name: row.model.split("/").at(-1),
       requests: row.requests,
+      liveRate: live === undefined ? "-" : live.toFixed(1) + "\u00a0tok/s",
       rates: rateColumns.map(column => {
         const rate = rates.find(metric => metric.key === column.key);
         return { ...column, value: rate ? rate.value + "\u00a0tok/s" : "—" };
@@ -215,11 +222,14 @@ export function GameFlowPerformance({ measured = emptyPerformance, models = [], 
     {rows.length > 0 && <>
       <div className="game-benchmark-compare-table game-flow-performance-wide">
         <table style={{ tableLayout: "fixed" }}>
-          <thead><tr><th scope="col" style={{ width: "40%" }}>模型</th><th scope="col">请求</th>
+          <thead><tr><th scope="col" style={{ width: "40%" }}>模型</th>
+            {liveRates && <th scope="col" className="game-flow-live-heading" data-tooltip={liveRateHint}>{liveRateLabel}</th>}
+            <th scope="col">请求</th>
             {rateColumns.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}
           </tr></thead>
           <tbody>{rows.map(row => <tr key={row.model} data-model-row={row.model}>
             <th scope="row"><span className="game-step-metric-model" data-tooltip={row.model}>{row.name}</span></th>
+            {liveRates && <td className="game-flow-live-rate" data-active={row.liveRate !== "-"} data-tooltip={liveRateHint}>{row.liveRate}</td>}
             <td>{row.requests} 次</td>
             {row.rates.map(({ key, value }) => <td key={key} data-tooltip={metricDetails[key]}>{value}</td>)}
           </tr>)}</tbody>
@@ -232,6 +242,9 @@ export function GameFlowPerformance({ measured = emptyPerformance, models = [], 
             <span>请求 <b>{row.requests} 次</b></span>
           </div>
           <dl className="game-flow-model-speed">
+            {liveRates && <div data-tooltip={liveRateHint}>
+              <dt>{liveRateLabel}</dt><dd className="game-flow-live-rate" data-active={row.liveRate !== "-"}>{row.liveRate}</dd>
+            </div>}
             {row.rates.map(({ key, label, value }) => <div key={key} data-tooltip={metricDetails[key]}>
               <dt>{label}</dt><dd>{value}</dd>
             </div>)}
@@ -653,7 +666,10 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
           ? gameDuration(measured.elapsedMs) : undefined);
         const stepDetails = !testMetrics && (liveActivity?.details ?? (!step.groupedParameters && !Object.keys(measured.models).length && !configuredModels.length && step.summary &&
           <small className="game-flow-model-rates">{step.summary}</small>));
+        const textTranslation = !imageFlow && step.id === "translate";
+        const liveRates = textTranslation ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? emptyLiveRates : undefined;
         return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
+          textTranslation={textTranslation} overview={step.overview}
           groupedParameters={step.groupedParameters} headerSummary={step.summary} stepMeasurement={measured}
           disclosure={{ expanded, toggle: expanded ? () => expansion.setExpanded(expansionId(step), false) : openConfiguration }}
           onConfigure={openConfiguration}
@@ -669,7 +685,7 @@ export function GameFlowSequence({ configurationCommit, steps, configured, onCon
           details={stepDetails}
           configurationNotice={step.configurationNotice}
           performance={(expanded || state === "running" || formalPaused || testMetrics) &&
-            <GameFlowPerformance measured={measured} models={configuredModels} />}
+            <GameFlowPerformance measured={measured} models={configuredModels} liveRates={liveRates} />}
           actions={<>
               {liveActivity?.actions}
               {(step.run || step.stop) && <button type="button" className="unity-btn unity-btn-primary game-flow-start"
