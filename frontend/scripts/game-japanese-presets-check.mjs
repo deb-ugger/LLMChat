@@ -11,12 +11,12 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,hasBoundedGameImageReviewer,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,availableGameLlamaImageModels,gameLlamaLayoutModel,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
     export {readMosaicSettings,saveMosaicSettings} from './gameMosaic';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, hasBoundedGameImageReviewer, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
+const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, availableGameLlamaImageModels, gameLlamaLayoutModel, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
   readMosaicSettings, saveMosaicSettings } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
@@ -30,11 +30,13 @@ const original = JSON.stringify(current);
 const all = presets.builtinGameTestConfigurations(current);
 assert.equal(all.length, 3);
 assert.equal(new Set(all.map(row => row.id)).size, 3);
-const boundedPresets = presets.builtinGameTestConfigurations(current, [], true);
-for (const [index, preset] of boundedPresets.entries()) {
-  const expected = structuredClone(all[index]);
-  expected.value.images.roles.review.model = gameLlamaReviewer.model;
-  assert.deepEqual(preset, expected, "the ready bounded reviewer only changes the image review role");
+for (const availability of [{ review: true, layout: true }, { review: false, layout: true }, { review: true, layout: false }]) {
+  for (const [index, preset] of presets.builtinGameTestConfigurations(current, [], availability).entries()) {
+    const expected = structuredClone(all[index]);
+    if (availability.review) expected.value.images.roles.review.model = gameLlamaReviewer.model;
+    if (availability.layout) expected.value.images.roles.layout.model = gameLlamaLayoutModel;
+    assert.deepEqual(preset, expected, "each ready llama.cpp model only changes its assigned image role");
+  }
 }
 for (const preset of all) {
   assert.equal(preset.value.text.options.wrapMode, "natural");
@@ -333,21 +335,28 @@ try {
   assert.equal(loadLlamaCppUrl(), llamaUrl);
   assert.deepEqual(loadLocalModelProfiles(), { "qwen3.5:latest": ollamaProfile, [reviewer]: llamaProfile, "local-gguf": llamaProfile });
   globalThis.isTauri = true;
-  let serviceStatus = { managed: true, running: true, gameImageReviewerReady: true };
+  const importedProfiles = loadLocalModelProfiles();
+  saveLocalModelProfiles({ ...importedProfiles, [gameLlamaLayoutModel]: llamaProfile });
+  let serviceStatus = { running: true, gameImageReviewerReady: true, gameImageLayoutReady: true };
+  let serviceChecks = 0;
   window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
     assert.equal(command, "llama_cpp_status");
     assert.equal(args.port, 17814);
+    serviceChecks++;
     return serviceStatus;
   } };
   try {
-    assert.equal(await hasBoundedGameImageReviewer(), true);
-    serviceStatus = { managed: false, running: true, gameImageReviewerReady: true };
-    assert.equal(await hasBoundedGameImageReviewer(), true, "a verified external router supports the same bounded reviewer");
-    serviceStatus = { managed: true, running: false, gameImageReviewerReady: true };
-    assert.equal(await hasBoundedGameImageReviewer(), false);
-    serviceStatus = { managed: true, running: true, gameImageReviewerReady: false };
-    assert.equal(await hasBoundedGameImageReviewer(), false);
+    assert.deepEqual(await availableGameLlamaImageModels(), { review: true, layout: true });
+    assert.equal(serviceChecks, 1, "the native status of a shared port is queried once");
+    serviceStatus.gameImageReviewerReady = false;
+    assert.deepEqual(await availableGameLlamaImageModels(), { review: false, layout: true });
+    serviceStatus.running = false;
+    assert.deepEqual(await availableGameLlamaImageModels(), { review: false, layout: false });
+    serviceStatus = { running: true, gameImageReviewerReady: true, gameImageLayoutReady: true };
+    saveLocalModelProfiles(importedProfiles);
+    assert.deepEqual(await availableGameLlamaImageModels(), { review: true, layout: false }, "an advertised but unregistered model is not selected");
   } finally {
+    saveLocalModelProfiles(importedProfiles);
     delete globalThis.isTauri;
     delete window.__TAURI_INTERNALS__;
   }

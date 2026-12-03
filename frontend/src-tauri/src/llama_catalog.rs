@@ -4,6 +4,7 @@ use std::{fs, io::Read, path::{Path, PathBuf}};
 
 const GAME_REVIEW_MODEL: &str = "qwen3.5-llama-review";
 const GAME_REVIEW_BUDGET: u32 = 128;
+const GAME_LAYOUT_MODEL: &str = "llama-local-qwen3.5_3a4b";
 
 #[derive(Debug, Serialize)]
 pub struct LlamaModel {
@@ -137,9 +138,16 @@ pub fn router_preset(catalog: &LlamaCatalog) -> Result<String, String> {
     Ok(preset)
 }
 
+fn router_model<'a>(models: &'a Value, id: &str) -> Option<&'a Value> {
+    models["data"].as_array()?.iter().find(|entry| entry["id"].as_str() == Some(id))
+}
+
+pub fn game_layout_model_available(models: &Value) -> bool {
+    router_model(models, GAME_LAYOUT_MODEL).is_some()
+}
+
 pub fn game_reviewer_has_current_budget(models: &Value) -> bool {
-    let Some(args) = models["data"].as_array()
-        .and_then(|entries| entries.iter().find(|entry| entry["id"].as_str() == Some(GAME_REVIEW_MODEL)))
+    let Some(args) = router_model(models, GAME_REVIEW_MODEL)
         .and_then(|entry| entry["status"]["args"].as_array()) else { return false; };
     let value = |flag| args.windows(2).rfind(|pair| pair[0].as_str() == Some(flag))
         .and_then(|pair| pair[1].as_str());
@@ -249,5 +257,8 @@ mod tests {
         assert_eq!(ids.len(), known.len() + extra.len());
         assert!(ids.iter().all(|id| !id.contains(['/', ':'])));
         assert!(first.iter().all(|id| ids.contains(id)));
+        assert_eq!(super::router_id("qwen3.5:4b"), GAME_LAYOUT_MODEL);
+        assert!(game_layout_model_available(&serde_json::json!({"data":[{"id":GAME_LAYOUT_MODEL,"status":{"value":"unloaded"}}]})));
+        assert!(!game_layout_model_available(&serde_json::json!({"data":[{"id":GAME_REVIEW_MODEL}]})));
     }
 }

@@ -14,7 +14,7 @@ import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { classicEngines, getEngineInfo } from "../translateEngines";
 import type { UnityEngineChoice } from "../unityEnginePool";
 import { showAppNotice } from "./AppNotice";
-import { gameLlamaReviewer, modelProviderLabel } from "../gameLlamaReview";
+import { gameLlamaLayoutModel, gameLlamaReviewer, modelProviderLabel } from "../gameLlamaReview";
 import { labelForModelId, loadLocalModelProfiles } from "../modelPresets";
 import { SearchableSelect } from "./SearchableSelect";
 
@@ -71,7 +71,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const [rows, setRows] = useState(() => readGameTestConfigurations(setup.scope));
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const models = useMemo(() => [...new Set([...setup.models, ...ollamaModels])].sort(), [setup.models, ollamaModels]);
-  const presets = useMemo(() => builtinGameTestConfigurations(setup.current, models, setup.boundedImageReview), [setup.current, models, setup.boundedImageReview]);
+  const presets = useMemo(() => builtinGameTestConfigurations(setup.current, models, setup.llamaImages), [setup.current, models, setup.llamaImages]);
   const [savedDraft, setDraft] = useState(() => presets[0]);
   const draft = presets.find(preset => preset.id === savedDraft.id) ?? savedDraft;
   const [configurationSession, setConfigurationSession] = useState(0);
@@ -204,7 +204,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
       </select></label>
       <button type="button" className="unity-btn" disabled={working} onClick={create}>新增配置单</button>
       <button type="button" className="unity-btn" disabled={working} onClick={() => void run(async () => { const installed = await listGameTestOllamaModels(); setOllamaModels(installed); showAppNotice(`已读取 ${installed.length} 个 Ollama 模型`); })}>读取 Ollama 模型</button>
-      {!builtIn && <button type="button" className="unity-btn" disabled={working} onClick={() => updateValue(defaultGameTestConfiguration(value, models, setup.boundedImageReview))}>填入默认配置</button>}
+      {!builtIn && <button type="button" className="unity-btn" disabled={working} onClick={() => updateValue(defaultGameTestConfiguration(value, models, setup.llamaImages))}>填入默认配置</button>}
       {!builtIn && <label>名称<input value={draft.name} disabled={working} maxLength={80} aria-invalid={duplicateName}
         onChange={event => setDraft({ ...draft, name: event.target.value })} />{duplicateName && <small role="alert">已存在同名配置单</small>}</label>}
     </div>
@@ -270,13 +270,17 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
         </Group>
         {(imageTranslation || textOptions.kind !== "engine") && <Group title="复核与重译">
           {roleFields("images", "review", "校验失败重译模型", "关闭")}
-          {builtIn && !setup.boundedImageReview && localProfiles[gameLlamaReviewer.model] &&
+          {builtIn && !setup.llamaImages?.review && localProfiles[gameLlamaReviewer.model] &&
             <small className="hint">llama.cpp 的内置复核档位未就绪，当前使用上方模型。</small>}
         </Group>}
         {imageOptions.redrawProfile && <Group title="AI 风格重绘"><Select label="模型工作流" value={imageOptions.redrawProfile}
           choices={Object.entries(gameImageRedrawLabels).map(([value, label]) => ({ value: value as GameImageRedrawProfileId, label }))}
           change={redrawProfile => updateImages({redrawProfile})}/></Group>}
-        <Group title="生成译图">{toggleModel("images", "layout", "排版方式", "本地原位排版")}</Group>
+        <Group title="生成译图">
+          {toggleModel("images", "layout", "排版方式", "本地原位排版")}
+          {builtIn && !setup.llamaImages?.layout && localProfiles[gameLlamaLayoutModel] &&
+            <small className="hint">llama.cpp 排版模型未就绪，当前使用上方模型。</small>}
+        </Group>
       </>}
       {part === "mosaic" && images && <>
         {mosaic && <>

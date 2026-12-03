@@ -43,6 +43,7 @@ pub struct ServiceStatus {
     config: Option<ServiceConfig>,
     runtime: Option<WorkerStatus>,
     game_image_reviewer_ready: bool,
+    game_image_layout_ready: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -242,8 +243,9 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
         let models = props.as_ref().filter(|props| props["role"] == "router")
             .and_then(|_| service_json(port, "/models").ok().flatten());
         let game_image_reviewer_ready = models.as_ref().is_some_and(llama_catalog::game_reviewer_has_current_budget);
+        let game_image_layout_ready = models.as_ref().is_some_and(llama_catalog::game_layout_model_available);
         let runtime = props.as_ref().and_then(|props| read_worker_status(port, props, models.as_ref(), managed));
-        Ok(ServiceStatus { running, managed, config, runtime, game_image_reviewer_ready })
+        Ok(ServiceStatus { running, managed, config, runtime, game_image_reviewer_ready, game_image_layout_ready })
     }).await.map_err(|e| e.to_string())?
 }
 

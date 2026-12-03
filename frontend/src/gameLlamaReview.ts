@@ -6,6 +6,8 @@ export const gameLlamaReviewer = {
   model: "qwen3.5-llama-review",
   apiUrl: "http://127.0.0.1:17814/v1/chat/completions",
 } as const;
+export const gameLlamaLayoutModel = "llama-local-qwen3.5_3a4b";
+export type GameLlamaImageModels = { review: boolean; layout: boolean };
 
 const llamaCppUrlKey = "llmchat-llama-cpp-url";
 export const llamaCppDirectoryKey = "llmchat-llama-cpp-directory";
@@ -48,18 +50,26 @@ export function localLlamaCppUrl(value: string) {
   return url.origin + "/v1/chat/completions";
 }
 
-export async function hasBoundedGameImageReviewer() {
-  const profile = loadLocalModelProfiles()[gameLlamaReviewer.model];
-  if (!isTauri() || !profile?.apiUrl || !isLlamaCppProfile(gameLlamaReviewer.model, profile)) return false;
-  try {
-    const apiUrl = localLlamaCppUrl(profile.apiUrl);
-    const { running, gameImageReviewerReady } = await invoke<{ running: boolean; gameImageReviewerReady: boolean }>("llama_cpp_status", {
-      port: Number(new URL(apiUrl).port),
-    });
-    return running && gameImageReviewerReady === true;
-  } catch {
-    return false;
-  }
+export async function availableGameLlamaImageModels(): Promise<GameLlamaImageModels> {
+  if (!isTauri()) return { review: false, layout: false };
+  const profiles = loadLocalModelProfiles();
+  type Status = { running: boolean; gameImageReviewerReady: boolean; gameImageLayoutReady: boolean };
+  const probes = new Map<number, Promise<Status | undefined>>();
+  const read = (model: string) => {
+    const profile = profiles[model];
+    if (!profile?.apiUrl || !isLlamaCppProfile(model, profile)) return;
+    try {
+      const port = Number(new URL(localLlamaCppUrl(profile.apiUrl)).port);
+      const known = probes.get(port);
+      if (known) return known;
+      const result = invoke<Status>("llama_cpp_status", { port }).catch(() => undefined);
+      probes.set(port, result);
+      return result;
+    } catch { return; }
+  };
+  const [review, layout] = await Promise.all([read(gameLlamaReviewer.model), read(gameLlamaLayoutModel)]);
+  return { review: review?.running === true && review.gameImageReviewerReady === true,
+    layout: layout?.running === true && layout.gameImageLayoutReady === true };
 }
 
 export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog, restart?: (apiUrl: string) => Promise<boolean>) {

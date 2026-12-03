@@ -11,7 +11,7 @@ import { loadUnityEngines, normalizeUnityEngines, UNITY_ENGINE_CHOICES_KEY, type
 import type { UnityLineMode } from "./unityLineLayout";
 import { GAME_IMAGE_SCREENING_LANES } from "./gameImageScreening";
 import type { GameOcrInputBudget } from "./gameImageRecognitionInput";
-import { gameLlamaReviewer } from "./gameLlamaReview";
+import { gameLlamaLayoutModel, gameLlamaReviewer, type GameLlamaImageModels } from "./gameLlamaReview";
 
 const defaultReviewModel = "qwen3.5:latest";
 const imageLayoutModel = "qwen3.5:4b";
@@ -172,7 +172,11 @@ export function fallbackGameTestReviewModel(available?: readonly string[]) {
   return recommendedGameModels(available).review ?? defaultReviewModel;
 }
 
-export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[], boundedImageReview = false): GameTestConfiguration {
+export function fallbackGameTestLayoutModel(available?: readonly string[]) {
+  return recommendedGameModels(available).layout ?? defaultReviewModel;
+}
+
+export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[], llamaImages?: GameLlamaImageModels): GameTestConfiguration {
   const value = structuredClone(current);
   const models = recommendedGameModels(available);
   const normal = models.text ?? gameDefaultTextModel.id;
@@ -217,15 +221,15 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   if (hasScreeningStep || images.options.refine) images.options.refine = { method: "local", mode: "precise", concurrency: 2, confidence: 50 };
   if (images.options.translation) Object.assign(images.options.translation, { kind: "llm", provider: "llm" });
   setRole(images.roles, "screen"); setRole(images.roles, "refine");
-  setRole(images.roles, "layout", models.layout ?? defaultReviewModel);
+  setRole(images.roles, "layout", llamaImages?.layout ? gameLlamaLayoutModel : models.layout ?? defaultReviewModel);
   setRole(images.roles, "recognize", hasScreeningStep ? vision : undefined, hasScreeningStep ? gameVisionDefaultConcurrency(vision) : 1);
   setRole(images.roles, "image", normal, translationConcurrency);
-  setRole(images.roles, "review", boundedImageReview ? gameLlamaReviewer.model : review);
+  setRole(images.roles, "review", llamaImages?.review ? gameLlamaReviewer.model : review);
   return value;
 }
 
-export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false, available?: readonly string[], boundedImageReview = false): GameTestConfiguration {
-  const value = defaultGameTestConfiguration(current, available, boundedImageReview);
+export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false, available?: readonly string[], llamaImages?: GameLlamaImageModels): GameTestConfiguration {
+  const value = defaultGameTestConfiguration(current, available, llamaImages);
   const language = { source: "ja", target: "zh-CN" };
   Object.assign(value.text.options, language, gameJapaneseTextDefaults(language.source, language.target));
   if (value.images?.options.translation) Object.assign(value.images.options.translation, language, { onlySourceLanguage: true, skipTargetLanguage: true });
@@ -341,11 +345,11 @@ export function refreshSavedGameTestConfigurations() {
   localStorage.setItem(revision, String(refreshed));
 }
 
-export function builtinGameTestConfigurations(current: GameTestConfiguration, available?: readonly string[], boundedImageReview = false): SavedGameTestConfiguration[] {
-  const value = defaultGameTestConfiguration(current, available, boundedImageReview);
+export function builtinGameTestConfigurations(current: GameTestConfiguration, available?: readonly string[], llamaImages?: GameLlamaImageModels): SavedGameTestConfiguration[] {
+  const value = defaultGameTestConfiguration(current, available, llamaImages);
   return [
     { id: DEFAULT_GAME_TEST_CONFIGURATION_ID, name: "默认配置", value },
-    { id: JAPANESE_GAME_TEST_CONFIGURATION_ID, name: "日语配置", value: japaneseGameTestConfiguration(current, false, available, boundedImageReview) },
-    { id: JAPANESE_R18_GAME_TEST_CONFIGURATION_ID, name: "日语 R18 配置", value: japaneseGameTestConfiguration(current, true, available, boundedImageReview) },
+    { id: JAPANESE_GAME_TEST_CONFIGURATION_ID, name: "日语配置", value: japaneseGameTestConfiguration(current, false, available, llamaImages) },
+    { id: JAPANESE_R18_GAME_TEST_CONFIGURATION_ID, name: "日语 R18 配置", value: japaneseGameTestConfiguration(current, true, available, llamaImages) },
   ];
 }

@@ -2,8 +2,8 @@ import { useEffect } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { gameAuxChannel, gameAuxOpenEvent, gameTestSource,
   type GameAuxKind, type GameAuxOpenSetup, type GameAuxRequest, type GameAuxSetup } from "../gameAuxWindows";
-import { fallbackGameTestReviewModel, gameTestPartLabels, isBuiltinGameTestConfiguration, planGameTestApply, prepareGameTestModels } from "../gameModelPreset";
-import { gameLlamaReviewer, hasBoundedGameImageReviewer } from "../gameLlamaReview";
+import { fallbackGameTestLayoutModel, fallbackGameTestReviewModel, gameTestPartLabels, isBuiltinGameTestConfiguration, planGameTestApply, prepareGameTestModels } from "../gameModelPreset";
+import { availableGameLlamaImageModels, gameLlamaLayoutModel, gameLlamaReviewer } from "../gameLlamaReview";
 import { labelForModelId } from "../modelPresets";
 import { showAppNotice } from "./AppNotice";
 import { openBrowserAuxiliaryWindow } from "../auxiliaryWindows";
@@ -65,7 +65,7 @@ export function GameAuxiliaryHost() {
         const setup = sessions[request.kind];
         if (!setup) throw new Error("请从原游戏工程打开此窗口");
         if (setup.kind === "configuration" && setup.current.images)
-          return { ...setup, boundedImageReview: await hasBoundedGameImageReviewer() };
+          return { ...setup, llamaImages: await availableGameLlamaImageModels() };
         return setup;
       }
       const setup = sessions.configuration;
@@ -84,11 +84,18 @@ export function GameAuxiliaryHost() {
         const { value } = request.row;
         const images = value.images;
         const review = images?.roles.review;
-        const fallback = parts.includes("images") && isBuiltinGameTestConfiguration(request.row.id) &&
-          review?.model === gameLlamaReviewer.model && !(await hasBoundedGameImageReviewer())
-          ? fallbackGameTestReviewModel(source.models) : undefined;
-        const effective = images && review && fallback
-          ? { ...value, images: { ...images, roles: { ...images.roles, review: { ...review, model: fallback } } } }
+        const layout = images?.roles.layout;
+        const wantsReview = review?.model === gameLlamaReviewer.model;
+        const wantsLayout = layout?.model === gameLlamaLayoutModel;
+        const available = parts.includes("images") && isBuiltinGameTestConfiguration(request.row.id) && (wantsReview || wantsLayout)
+          ? await availableGameLlamaImageModels() : undefined;
+        const reviewFallback = available && wantsReview && !available.review ? fallbackGameTestReviewModel(source.models) : undefined;
+        const layoutFallback = available && wantsLayout && !available.layout ? fallbackGameTestLayoutModel(source.models) : undefined;
+        const effective = images && (reviewFallback || layoutFallback)
+          ? { ...value, images: { ...images, roles: { ...images.roles,
+            ...(review && reviewFallback ? { review: { ...review, model: reviewFallback } } : {}),
+            ...(layout && layoutFallback ? { layout: { ...layout, model: layoutFallback } } : {}),
+          } } }
           : value;
         for (const part of parts) {
           if (!plan.allowed.includes(part)) throw new Error("应用范围无效");
@@ -100,8 +107,12 @@ export function GameAuxiliaryHost() {
         const changed = currentPlan.blocked.filter(item => parts.includes(item.part));
         if (changed.length) throw new Error("任务状态已变化，请重新检查配置：" + changed.map(item => gameTestPartLabels[item.part] + "：" + item.reason).join("；"));
         await latest.apply(effective, request.part, parts);
+        const replacements = [
+          reviewFallback && "图片复核使用 " + labelForModelId(reviewFallback),
+          layoutFallback && "图片排版使用 " + labelForModelId(layoutFallback),
+        ].filter(Boolean);
         showAppNotice("已应用「" + request.row.name + "」的" + parts.map(part => gameTestPartLabels[part]).join("、") + "配置" +
-          (fallback ? "。llama.cpp 复核配置当前不可用，图片复核使用 " + labelForModelId(fallback) : ""));
+          (replacements.length ? "。llama.cpp 部分模型当前不可用，" + replacements.join("、") : ""));
       } finally { applying = false; }
     };
     channel.onmessage = async event => {

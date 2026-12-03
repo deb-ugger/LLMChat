@@ -8,11 +8,12 @@ globalThis.localStorage = { getItem: () => null };
 globalThis.window = { location: { hostname: "localhost" } };
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const bundle = await build({
-  stdin: { contents: 'export {planGameTestApply,gameTestPartLabels,isBuiltinGameTestConfiguration} from "./gameModelPreset"; export {gameLlamaReviewer} from "./gameLlamaReview";', resolveDir: src, loader: "ts" },
+  stdin: { contents: 'export {planGameTestApply,gameTestPartLabels,isBuiltinGameTestConfiguration,fallbackGameTestReviewModel,fallbackGameTestLayoutModel} from "./gameModelPreset"; export {gameLlamaLayoutModel,gameLlamaReviewer} from "./gameLlamaReview";', resolveDir: src, loader: "ts" },
   bundle: true, write: false, platform: "node", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { planGameTestApply, gameTestPartLabels, isBuiltinGameTestConfiguration, gameLlamaReviewer } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { planGameTestApply, gameTestPartLabels, isBuiltinGameTestConfiguration, gameLlamaReviewer, gameLlamaLayoutModel,
+  fallbackGameTestReviewModel, fallbackGameTestLayoutModel } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const value = { text: { options: {}, roles: {} }, images: { options: { mosaic: { model: "illustrious" } }, roles: {} } };
 const blocked = { text: "正文正在运行", mosaic: "图片去码尚未加载" };
 assert.deepEqual(planGameTestApply(value, blocked), {
@@ -72,16 +73,16 @@ findHandler(hostParsed);
 assert.ok(handler);
 const hostCompiled = await transform("(" + handler.getText(hostParsed) + ")", { loader: "ts", target: "es2022" });
 let activeBlocked = { ...blocked }, interrupt = false;
-let boundedAvailable = false, effectiveReviewer;
+let availability = { review: false, layout: false }, effectiveRoles;
 const hostCalls = [];
 const source = { models: [], blockedParts: () => activeBlocked, apply: async (configuration, _part, parts) => {
-  effectiveReviewer = configuration.images?.roles.review?.model;
+  effectiveRoles = configuration.images?.roles;
   hostCalls.push(["apply", ...parts]);
 } };
 const hostEnvironment = {
   sessions: { configuration: { kind: "configuration", session: "fixture", scope: "fixture" } }, applying: false,
-  gameTestSource: () => source, planGameTestApply, gameTestPartLabels, isBuiltinGameTestConfiguration, gameLlamaReviewer,
-  hasBoundedGameImageReviewer: async () => boundedAvailable, fallbackGameTestReviewModel: () => "qwen3.5:latest",
+  gameTestSource: () => source, planGameTestApply, gameTestPartLabels, isBuiltinGameTestConfiguration, gameLlamaReviewer, gameLlamaLayoutModel,
+  availableGameLlamaImageModels: async () => availability, fallbackGameTestReviewModel, fallbackGameTestLayoutModel,
   labelForModelId: id => id,
   prepareGameTestModels: async (_value, _models, part) => {
     hostCalls.push(["models", part]);
@@ -107,14 +108,21 @@ activeBlocked = {};
 const preset = structuredClone(request);
 preset.row.id = "builtin:japanese";
 preset.row.value.images.roles.review = { model: gameLlamaReviewer.model, concurrency: 1, prompt: "builtin:review" };
+preset.row.value.images.roles.layout = { model: gameLlamaLayoutModel, concurrency: 1, prompt: "builtin:layout" };
 await handle({ ...preset, action: "apply", parts: ["images"] });
-assert.equal(effectiveReviewer, "qwen3.5:latest", "the applied built-in keeps a usable review model if the managed service stopped");
+assert.equal(effectiveRoles.review.model, "qwen3.5:latest");
+assert.equal(effectiveRoles.layout.model, "qwen3.5:4b", "the applied built-in keeps both roles usable if the service stopped");
 assert.equal(preset.row.value.images.roles.review.model, gameLlamaReviewer.model);
-boundedAvailable = true;
+assert.equal(preset.row.value.images.roles.layout.model, gameLlamaLayoutModel);
+availability = { review: true, layout: false };
 await handle({ ...preset, action: "apply", parts: ["images"] });
-assert.equal(effectiveReviewer, gameLlamaReviewer.model);
-boundedAvailable = false;
+assert.equal(effectiveRoles.review.model, gameLlamaReviewer.model);
+assert.equal(effectiveRoles.layout.model, "qwen3.5:4b", "only the unavailable role falls back");
+availability = { review: true, layout: true };
+await handle({ ...preset, action: "apply", parts: ["images"] });
+assert.deepEqual(effectiveRoles, preset.row.value.images.roles);
+availability = { review: false, layout: false };
 preset.row.id = "custom-preset";
 await handle({ ...preset, action: "apply", parts: ["images"] });
-assert.equal(effectiveReviewer, gameLlamaReviewer.model, "an explicitly saved model choice is retained");
+assert.deepEqual(effectiveRoles, preset.row.value.images.roles, "explicitly saved model choices are retained");
 console.log("PASS apply planning, unavailable sections, confirmed subsets, read-only preflight and runtime races");

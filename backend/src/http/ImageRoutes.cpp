@@ -215,6 +215,10 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     }}}})schema"));
             }
             if ((request.nativeOllama || llamaReview) && image.empty() && body.value("imageLayout", false)) {
+                if (llamaReview && request.model == "llama-local-qwen3.5_3a4b") {
+                    request.options["reasoning_effort"] = "none";
+                    request.options["temperature"] = 0;
+                }
                 setReviewFormat("game_image_layout", json::parse(R"schema({
                     "type":"object","required":["regions"],"additionalProperties":false,
                     "properties":{"regions":{"type":"array","items":{
