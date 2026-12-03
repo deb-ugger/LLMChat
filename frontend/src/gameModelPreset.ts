@@ -148,7 +148,8 @@ export function recommendedGameModels(available: readonly string[] = []) {
   const text = defaultGameImageTranslation(models);
   const review = defaultGameImageReview(models);
   const vision = defaultGameImageVision(models);
-  return { text, dialogue: text, names: review, review, vision };
+  const layout = !models.length || models.includes(imageLayoutModel) ? imageLayoutModel : review;
+  return { text, dialogue: text, names: review, review, vision, layout };
 }
 
 export function gameTextProjectOptions(saved: Partial<GameTextOptions>, detectedSource: string, available: readonly string[]): GameTextOptions {
@@ -207,7 +208,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   if (hasScreeningStep || images.options.refine) images.options.refine = { method: "local", mode: "precise", concurrency: 2, confidence: 50 };
   if (images.options.translation) Object.assign(images.options.translation, { kind: "llm", provider: "llm" });
   setRole(images.roles, "screen"); setRole(images.roles, "refine");
-  setRole(images.roles, "layout", review);
+  setRole(images.roles, "layout", models.layout ?? defaultReviewModel);
   setRole(images.roles, "recognize", hasScreeningStep ? vision : undefined, hasScreeningStep ? gameVisionDefaultConcurrency(vision) : 1);
   setRole(images.roles, "image", normal, translationConcurrency);
   setRole(images.roles, "review", review);

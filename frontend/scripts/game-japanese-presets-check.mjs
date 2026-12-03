@@ -35,7 +35,7 @@ for (const preset of all) {
   assert.equal(preset.value.text.options.joinLines, true);
   assert.equal(preset.value.text.options.lineMode, "local");
   assert.equal(preset.value.text.options.lineModel, undefined);
-  assert.equal(preset.value.images.roles.layout.model, "qwen3.5:latest");
+  assert.equal(preset.value.images.roles.layout.model, "qwen3.5:4b");
   assert.equal(preset.value.images.roles.layout.concurrency, 1);
   assert.equal(preset.value.images.options.strategy,"full");
   assert.equal(preset.value.images.options.imageOcrBudget,"adaptive");
@@ -55,6 +55,20 @@ const localImages = { ...current, images: { ...current.images, options: { ...cur
 assert.ok(presets.builtinGameTestConfigurations(localImages).every(preset =>
   preset.value.images.options.imageOcrBudget === "original" && !preset.value.images.roles.recognize.model));
 const q8 = "hf.co/tencent/Hy-MT2-7B-GGUF:Q8_0";
+for (const [models, expectedLayout] of [
+  [["qwen3.5:9b", "qwen3.5:4b"], "qwen3.5:4b"],
+  [["qwen3.5:9b"], "qwen3.5:9b"],
+]) {
+  for (const { value } of presets.builtinGameTestConfigurations(current, models)) {
+    assert.equal(value.images.roles.layout.model, expectedLayout);
+    assert.equal(value.images.roles.layout.concurrency, 1);
+    assert.equal(value.images.roles.review.model, "qwen3.5:9b");
+    assert.equal(value.text.roles.names.model, "qwen3.5:9b");
+  }
+}
+saveLocalModelProfiles({ "qwen3.5:4b": { apiUrl: "http://127.0.0.1:11434/v1/chat/completions", apiKey: "" } });
+assert.equal(presets.defaultGameTestConfiguration(current, ["qwen3.5:latest"]).images.roles.layout.model, "qwen3.5:4b");
+saveLocalModelProfiles({});
 const ocr8b = "qwen3-vl:8b-instruct";
 const fallback = presets.builtinGameTestConfigurations(current, [q8, ocr8b])[0].value;
 assert.equal(fallback.text.roles.text.model, q8);
