@@ -127,7 +127,7 @@ pub fn router_preset(catalog: &LlamaCatalog) -> Result<String, String> {
             let path = projector.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("视觉投影路径无效")?;
             preset.push_str(&format!("mmproj = {path}\n"));
         }
-        if model.id == "qwen3.5-llama-review" { preset.push_str("reasoning = on\nreasoning-budget = 256\n"); }
+        if model.id == "qwen3.5-llama-review" { preset.push_str("reasoning = on\nreasoning-budget = 128\n"); }
     }
     Ok(preset)
 }
@@ -193,6 +193,19 @@ mod tests {
         assert_eq!(catalog.models.len(), 2);
         assert!(catalog.skipped.is_empty());
         assert!(catalog.models.iter().any(|model| model.source == "new:14b"));
+    }
+
+    #[test]
+    fn limits_thinking_on_the_qwen_review_profile() {
+        let fixture = Fixture::new();
+        let model = fixture.blob('e', b"GGUF");
+        let value = serde_json::json!({"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":model,"size":4}]});
+        fixture.manifest("manifests/registry.ollama.ai/library/qwen3.5/latest", &value);
+        fixture.manifest("manifests/registry.ollama.ai/library/qwen3.5/4b", &value);
+        let preset = router_preset(&scan(&fixture.0).unwrap()).unwrap();
+        let review = preset.split("\n\n").find(|section| section.starts_with("[qwen3.5-llama-review]")).unwrap();
+        assert!(review.ends_with("reasoning = on\nreasoning-budget = 128\n"));
+        assert_eq!(preset.matches("reasoning-budget = ").count(), 1);
     }
 
     #[test]

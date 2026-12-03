@@ -3,7 +3,7 @@ param(
     [string]$RuntimeDirectory = (Join-Path $PSScriptRoot '../dist-portable/llama-review'),
     [string]$OllamaModels = $env:OLLAMA_MODELS,
     [ValidateSet('latest','4b')][string]$ModelTag = 'latest',
-    [ValidateRange(1, 32768)][int]$ReasoningBudget = 256,
+    [ValidateRange(1, 32768)][int]$ReasoningBudget = $(if ($ModelTag -eq 'latest') { 128 } else { 256 }),
     [ValidateRange(1024, 131072)][int]$ContextSize = 8192,
     [ValidateRange(1024, 65535)][int]$Port = 17814
 )
