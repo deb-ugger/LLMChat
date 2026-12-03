@@ -155,6 +155,8 @@ console.log("PASS service errors remain visible and retain selection");
 
 const requestConfig = { ...base, models: { text: { id: base.model, lanes: 1 } } };
 const testRows = Array.from({ length: 34 }, (_, index) => row(String(index), `説明${index}`));
+testRows[0].selected = false;
+testRows[33].selected = false;
 globalThis.screeningRequest = async (_settings, _model, prompt) => {
   const items = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
   return items[0].text === "説明0" ? [] : items.map(item => ({ id: item.id, keep: false }));
@@ -164,4 +166,5 @@ assert.equal(result.failed, 32);
 assert.equal(result.translated, 2, "valid keep=false decisions count as completed screening");
 assert.match(result.summary, /缺少编号/);
 assert.ok(testRows.every(entry => !entry.error), "benchmark failures remain isolated from the project samples");
+assert.equal(testRows[0].selected, false, "restored samples run even if their current project selection has changed");
 console.log("PASS queue archives failed screening decisions and includes the first failure reason");

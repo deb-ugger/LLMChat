@@ -308,7 +308,7 @@ export function benchmarkResultLines(result: BenchmarkResult) {
 
 export async function runGameTextScreenSample(config: BenchmarkConfig, selected: UnityEntry[], settings: Settings, scope: string,
   signal: AbortSignal, report: Reporter, progress: (value: UnityProgress) => void, onSample?: (sample: string) => void) {
-  const rows = selected.map(entry => ({ ...entry, translation: "", error: "", layoutDraft: undefined, screeningDraft: undefined }));
+  const rows = selected.map(entry => ({ ...entry, selected: true, translation: "", error: "", layoutDraft: undefined, screeningDraft: undefined }));
   const prompts = { ...config.prompts };
   rememberBenchmarkExecution(prompts, scope, "screen", config.models.text.lanes);
   if (rows[0]) onSample?.(rows[0].source);
