@@ -36,8 +36,10 @@ inline nlohmann::json gameLlamaParameters(const nlohmann::json& request, bool lo
             (!value.is_number_integer() || value <= 0 || value > 1048576))
             throw std::invalid_argument("llama.cpp Token 上限无效：" + key);
     }
-    if (options.contains("reasoning_budget_tokens") && options.value("reasoning_effort", "") != "none")
+    if (options.contains("reasoning_budget_tokens") && options.value("reasoning_effort", "") != "none") {
+        if (!options.contains("reasoning_effort")) options["reasoning_effort"] = "";
         options["chat_template_kwargs"]["enable_thinking"] = true;
+    }
     return options;
 }
 
