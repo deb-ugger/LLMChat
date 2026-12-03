@@ -96,6 +96,35 @@ export function formatOutputMessage({ level, text }: OutputRow) {
   return label ? `[${label}] ${text}` : text;
 }
 
+const imageTranslationPath = /^\[游戏翻译\](?:\[[^\]\r\n]+\])+\[图片翻译\]:/;
+const imageFitNotice = /^(?:区域\s+\d+\s*[：:]\s*)?译文无法以可读字号放入区域（\d+\s*×\s*\d+\s*像素），请扩大选区或使用较短的译文$/;
+
+function withoutImageFitNotices(text: string) {
+  if (!text.includes("请扩大选区或使用较短的译文")) return text;
+  const original = text.split(/\r?\n/);
+  const lines = original.map(line => {
+    const path = imageTranslationPath.exec(line)?.[0];
+    if (!path) return line;
+    const message = line.slice(path.length);
+    const asset = /^(?!\s*区域\s+\d+)[^；]+?(?:[：:]| · )\s*(?=区域\s+\d+\s*[：:]|译文无法以可读字号)/.exec(message)?.[0] || "";
+    const reasons = message.slice(asset.length).split(/；(?=\s*区域\s+\d+\s*[：:])/);
+    const visible = reasons.filter(reason => !imageFitNotice.test(reason.trim()));
+    return visible.length ? path + asset + visible.join("；") : "";
+  });
+  return lines.filter((line, index) => {
+    if (!line) return false;
+    const path = imageTranslationPath.exec(line)?.[0];
+    if (!path || !/.+[：:]\s*$/.test(line.slice(path.length))) return true;
+    // Drop a file heading only when all of its indented region messages were suppressed.
+    let next = index + 1;
+    while (original[next]?.startsWith(path) && /^\s+区域\s+\d+\s*[：:]/.test(original[next].slice(path.length))) {
+      if (lines[next]) return true;
+      next++;
+    }
+    return next === index + 1;
+  }).join("\n");
+}
+
 function readRecords(text: string) {
   const records: OutputRow[] = [];
   let incomplete = false;
@@ -103,8 +132,10 @@ function readRecords(text: string) {
     if (!line.trim()) continue;
     try {
       const row: OutputRow = JSON.parse(line);
-      if (row && typeof row.text === "string" && typeof row.id === "string") records.push(row);
-      else incomplete = true;
+      if (row && typeof row.text === "string" && typeof row.id === "string") {
+        const visible = withoutImageFitNotices(row.text);
+        if (visible) records.push({ ...row, text: visible });
+      } else incomplete = true;
     } catch { incomplete = true; }
   }
   return { records, incomplete };
@@ -133,7 +164,7 @@ function append(row: OutputRow) {
 
 export function writeOutput(path: readonly string[], message: string, level: OutputLevel = "info", important = isIssueLevel(level) || level === "warning", _task?: string) {
   const prefix = path.map(label => `[${label}]`).join("") + ":";
-  const text = message.split(/\r?\n/).filter(line => line.trim()).map(line => prefix + line).join("\n");
+  const text = withoutImageFitNotices(message.split(/\r?\n/).filter(line => line.trim()).map(line => prefix + line).join("\n"));
   if (!text) return;
   append({ id: crypto.randomUUID(), time: new Date().toISOString(), level, text, important });
 }
