@@ -6,6 +6,7 @@ const storage = new Map();
 globalThis.localStorage = {
   getItem: key => storage.get(key) ?? null,
   setItem: (key, value) => storage.set(key, String(value)),
+  removeItem: key => storage.delete(key),
   key: index => [...storage.keys()][index] ?? null,
   get length() { return storage.size; },
 };
@@ -49,6 +50,7 @@ for (const preset of all) {
   assert.equal(preset.value.images.roles.layout.concurrency, 1);
   assert.equal(preset.value.images.options.strategy,"full");
   assert.equal(preset.value.images.options.imageOcrBudget,"adaptive");
+  assert.equal(preset.value.images.options.redrawProfile, "auto");
   assert.equal(preset.value.images.options.concurrency, 2);
   assert.equal(preset.value.images.options.confidence, 50);
   assert.deepEqual(preset.value.images.options.refine, { method: "local", mode: "precise", concurrency: 2, confidence: 50 });
@@ -197,6 +199,7 @@ const english = { id: "en-custom", name: "英语配置", value: structuredClone(
 presets.saveGameTestConfigurations("project", [user, adult, english]);
 const expectedEnglish = structuredClone(english);
 expectedEnglish.value.images.roles.layout = { model: "qwen3.5:4b", concurrency: 1, prompt: "builtin:layout" };
+expectedEnglish.value.images.options.redrawProfile = "auto";
 const snapshot = JSON.stringify(expectedEnglish);
 presets.refreshSavedGameTestConfigurations();
 const migrated = presets.readGameTestConfigurations("project");
@@ -248,17 +251,53 @@ older.value.images.roles.layout = { model: "qwen3.5:latest", prompt: "custom:lay
 const textOnly = { id: "text-only", name: "仅文本", value: { text: structuredClone(current.text) } };
 presets.saveGameTestConfigurations("another-game", [older, textOnly]);
 const beforeRefresh = presets.readGameTestConfigurations("another-game")[0];
-beforeRefresh.value.images.roles.layout = { model: "qwen3.5:4b", prompt: "custom:layout", concurrency: 1 };
 presets.refreshSavedGameTestConfigurations();
 const layouts = presets.readGameTestConfigurations("another-game");
-assert.deepEqual(layouts, [beforeRefresh, textOnly], "existing scopes update only the image layout role");
+assert.deepEqual(layouts, [beforeRefresh, textOnly], "the compatibility migration preserves an explicit layout model, prompt and concurrency");
 assert.ok(presets.readGameTestConfigurations("project").every(row => row.value.images.roles.layout.model === "qwen3.5:4b"));
 const manuallyAdjusted = structuredClone(layouts);
 manuallyAdjusted[0].value.images.roles.layout.model = "my-layout-model";
 presets.saveGameTestConfigurations("another-game", manuallyAdjusted);
 presets.refreshSavedGameTestConfigurations();
 assert.deepEqual(presets.readGameTestConfigurations("another-game"), manuallyAdjusted, "one-time refresh preserves subsequent edits");
-console.log("PASS all saved image configurations use the measured 4B layout model with single concurrency");
+console.log("PASS old sheets gain missing layout defaults while explicit layout settings are retained");
+
+storage.delete("llmchat-game-test-config-adaptive-redraw-v1");
+const legacySheet = structuredClone(user);
+legacySheet.value.images.options.redrawProfile = "2511";
+legacySheet.value.images.roles.review = { model: gameLlamaReviewer.model, prompt: "custom:review", concurrency: 2 };
+legacySheet.value.images.roles.layout = { model: gameLlamaLayoutModel, prompt: "custom:layout", concurrency: 3, llamaParameters: { max_tokens: 1200 } };
+const pinnedSheet = structuredClone(legacySheet);
+pinnedSheet.value.images.options.redrawProfile = "turbo";
+pinnedSheet.value.images.roles.review.llamaParameters = {};
+const textLlama = structuredClone(textOnly);
+const localLine = "line-fixture";
+textLlama.value.text.roles.line = { model: localLine, prompt: "custom:line", concurrency: 4 };
+const previousProfiles = loadLocalModelProfiles();
+saveLocalModelProfiles({ ...previousProfiles, [localLine]: { apiUrl: "http://127.0.0.1:17814/v1/chat/completions", apiKey: "", runtime: "llama.cpp" } });
+presets.saveGameTestConfigurations("legacy-images", [legacySheet, pinnedSheet]);
+presets.saveGameTestConfigurations("legacy-text", [textLlama]);
+presets.refreshSavedGameTestConfigurations();
+const [legacyUpdated, pinnedUnchanged] = presets.readGameTestConfigurations("legacy-images");
+const expectedLegacy = JSON.parse(JSON.stringify(legacySheet));
+expectedLegacy.value.images.options.redrawProfile = "auto";
+expectedLegacy.value.images.roles.review.llamaParameters = { reasoning_budget_tokens: 128 };
+assert.deepEqual(legacyUpdated, expectedLegacy);
+assert.deepEqual(pinnedUnchanged, JSON.parse(JSON.stringify(pinnedSheet)));
+const expectedText = structuredClone(textLlama);
+expectedText.value.text.roles.line.llamaParameters = { reasoning_effort: "none" };
+assert.deepEqual(presets.readGameTestConfigurations("legacy-text"), [expectedText]);
+legacyUpdated.value.images.options.redrawProfile = "2511";
+presets.saveGameTestConfigurations("legacy-images", [legacyUpdated, pinnedUnchanged]);
+presets.refreshSavedGameTestConfigurations();
+assert.deepEqual(presets.readGameTestConfigurations("legacy-images"), [legacyUpdated, pinnedUnchanged], "a later workflow choice stays saved");
+
+presets.applyGameTestRoles({ line: { ...textLlama.value.text.roles.line, llamaParameters: { max_tokens: 300 } } }, { scope: "line-workspace", select() {} });
+presets.applyGameTestRoles(textLlama.value.text.roles, { scope: "line-workspace", select() {} });
+assert.deepEqual(presets.captureGameTestRoles({ line: localLine }, { scope: "line-workspace", selection: {} }).line.llamaParameters,
+  { max_tokens: 300 }, "a legacy sheet without llama parameters does not clear the workspace settings");
+saveLocalModelProfiles(previousProfiles);
+console.log("PASS automatic redraw and measured llama defaults migrate once across project scopes while preserving explicit settings");
 
 assert.equal(screening.defaultMosaicScreening.localZoom, true);
 assert.equal(screening.normalizeMosaicScreening().localZoom, true);

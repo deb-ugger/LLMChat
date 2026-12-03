@@ -110,7 +110,8 @@ export function applyGameTestRoles(roles: GameTestRoles, prompts: { scope: strin
     prompts.select(scene, role.prompt);
     const model = effectiveModels[scene] ?? role.model;
     if (model) saveModelConcurrency(prompts.scope, scene, model, role.concurrency);
-    if (model && isLlamaCppProfile(model, profiles[model])) saveGameLlamaParameters(prompts.scope, scene, model, role.llamaParameters);
+    if (model && role.llamaParameters !== undefined && isLlamaCppProfile(model, profiles[model]))
+      saveGameLlamaParameters(prompts.scope, scene, model, role.llamaParameters);
   }
 }
 
@@ -217,7 +218,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
     model: "jasna", steps: jasnaOptions.steps, jasna: { options: jasnaOptions, config: images.options.mosaic?.jasna?.config },
     scope: "all", refine: true, refineConcurrency: 1,
     screening: { ...defaultMosaicSettings.screening, ...images.options.mosaic?.screening, localZoom: true } };
-  if (images.options.redrawProfile) images.options.redrawProfile = "auto";
+  images.options.redrawProfile = "auto";
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";
@@ -250,10 +251,10 @@ export function japaneseGameTestConfiguration(current: GameTestConfiguration, r1
   return value;
 }
 
-function refreshSavedImageLayoutConfigurations() {
-  const revision = "llmchat-game-test-config-image-layout-v1";
+function refreshSavedConfigurationsOnce(revision: string, update: (value: GameTestConfiguration) => GameTestConfiguration) {
   if (localStorage.getItem(revision) !== null) return;
   const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+  let refreshed = 0;
   for (const key of keys) {
     if (!key?.startsWith(configurationsPrefix)) continue;
     let rows: SavedGameTestConfiguration[];
@@ -262,18 +263,57 @@ function refreshSavedImageLayoutConfigurations() {
     if (!Array.isArray(rows)) continue;
     let changed = false;
     const next = rows.map(row => {
-      const images = row?.value?.images;
-      if (!row?.id || !row.name || !images?.roles) return row;
-      const role = images.roles.layout;
-      if (role?.model === imageLayoutModel && role.concurrency === 1) return row;
+      if (!row?.id || !row.name || !row.value?.text?.options || !row.value.text.roles) return row;
+      const value = update(row.value);
+      if (value === row.value) return row;
       changed = true;
-      return { ...row, value: { ...row.value, images: { ...images, roles: { ...images.roles,
-        layout: { model: imageLayoutModel, concurrency: 1, prompt: role?.prompt || "builtin:layout" },
-      } } } };
+      refreshed++;
+      return { ...row, value };
     });
     if (changed) localStorage.setItem(key, JSON.stringify(next));
   }
-  localStorage.setItem(revision, "1");
+  localStorage.setItem(revision, String(refreshed));
+}
+
+function refreshSavedImageLayoutConfigurations() {
+  refreshSavedConfigurationsOnce("llmchat-game-test-config-image-layout-v1", value => {
+    const images = value.images;
+    if (!images?.roles || images.roles.layout) return value;
+    return { ...value, images: { ...images, roles: { ...images.roles,
+      layout: { model: imageLayoutModel, concurrency: 1, prompt: "builtin:layout" },
+    } } };
+  });
+}
+
+function refreshSavedAdaptiveConfigurations() {
+  if (localStorage.getItem("llmchat-game-test-config-adaptive-redraw-v1") !== null) return;
+  const profiles = loadLocalModelProfiles();
+  const addLlamaDefaults = (roles: GameTestRoles) => {
+    let updated = roles;
+    for (const scene of Object.keys(roles) as GamePromptScene[]) {
+      const role = roles[scene];
+      if (!role?.model || role.llamaParameters !== undefined) continue;
+      const model = role.model;
+      if (model !== gameLlamaLayoutModel && model !== gameLlamaReviewer.model && !isLlamaCppProfile(model, profiles[model])) continue;
+      const llamaParameters = defaultGameLlamaParameters(scene, model);
+      if (Object.keys(llamaParameters).length)
+        updated = { ...updated, [scene]: { ...role, llamaParameters } };
+    }
+    return updated;
+  };
+  refreshSavedConfigurationsOnce("llmchat-game-test-config-adaptive-redraw-v1", value => {
+    const textRoles = addLlamaDefaults(value.text.roles);
+    let updated = textRoles === value.text.roles ? value : { ...value, text: { ...value.text, roles: textRoles } };
+    const images = value.images;
+    if (!images?.options || !images.roles) return updated;
+    const imageRoles = addLlamaDefaults(images.roles);
+    const redraw = images.options.redrawProfile;
+    const imageOptions = redraw === undefined || redraw === "2511"
+      ? { ...images.options, redrawProfile: "auto" as const } : images.options;
+    if (imageOptions !== images.options || imageRoles !== images.roles)
+      updated = { ...updated, images: { ...images, options: imageOptions, roles: imageRoles } };
+    return updated;
+  });
 }
 
 function refreshSavedMosaicQualityConfigurations() {
@@ -312,6 +352,7 @@ function refreshSavedMosaicQualityConfigurations() {
 export function refreshSavedGameTestConfigurations() {
   refreshSavedMosaicQualityConfigurations();
   refreshSavedImageLayoutConfigurations();
+  refreshSavedAdaptiveConfigurations();
   const revision = "llmchat-game-test-config-semantics-v1";
   if (localStorage.getItem(revision) !== null) return;
   const updateCustomPrompts = localStorage.getItem("llmchat-game-test-config-japanese-prompts-v2") === null;
