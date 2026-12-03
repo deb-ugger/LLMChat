@@ -591,7 +591,7 @@
 .unity-offline-empty { padding: 40px var(--space-3); color: var(--text-muted); }
 .unity-scan-resources h3 { margin:0 0 6px; font:inherit; font-weight:650; }
 .unity-scan-resources, .unity-step-batch { margin:8px 14px 0; padding:10px 0; border-top:1px solid var(--border); min-width:0; overflow-wrap:anywhere; }
-.unity-step-batch:has(> .game-batch-results > .game-failure-panel) {
+.unity-step-batch:has(> .game-failure-panel, > .game-batch-results > .game-failure-panel) {
   margin-inline: calc(0px - var(--unity-step-inline-padding, 0px));
   padding-block: 0;
 }
@@ -633,6 +633,19 @@
 .unity-image-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
 .unity-image-actions strong { flex: 1; min-width: 100px; overflow-wrap: anywhere; }
 .unity-image-previews { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 12px 0; }
+.unity-image-failure-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px var(--space-2);
+  margin-block-start: var(--space-2);
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-caption);
+}
 .unity-image-workbench .unity-image-previews { --image-preview-height: max(140px, 56cqh); }
 .unity-image-previews figure { margin: 0; min-width: 0; padding: 6px; border: 1px solid var(--border,#dcd6c6); border-radius: var(--radius-md); }
 .unity-image-previews figure[data-game-image-preview-pane]:focus-within {
@@ -921,12 +934,16 @@
 .game-batch-page-controls button:disabled { opacity: .45; cursor: not-allowed; }
 .game-batch-page-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-sm); }
 .game-failure-panel {
+  --game-failure-color: var(--danger);
+  --game-failure-bg: var(--danger-soft);
   container: game-failures / inline-size;
   min-inline-size: 0;
   background: var(--bg-panel);
 }
-.unity-image-list > .game-failure-panel,
-.unity-image-result-group + .game-failure-panel { margin-block-start: var(--space-2); }
+.game-failure-panel[data-tone="warning"] {
+  --game-failure-color: var(--warning);
+  --game-failure-bg: color-mix(in srgb, var(--warning) 14%, var(--bg-panel));
+}
 .game-failure-group > .game-failure-summary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -971,8 +988,8 @@
   inline-size: 24px;
   block-size: 24px;
   border-radius: var(--radius-md);
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--game-failure-bg);
+  color: var(--game-failure-color);
 }
 .game-failure-heading { min-inline-size: 0; overflow-wrap: anywhere; font-weight: 650; }
 .game-failure-panel-toggle .game-failure-heading { font-weight: 700; }
@@ -1009,8 +1026,8 @@
   align-items: stretch;
   min-block-size: 28px;
   border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  color: var(--danger);
+  background: var(--game-failure-bg);
+  color: var(--game-failure-color);
   font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1018,7 +1035,7 @@
 .game-failure-panel-status > :is(span, button) { display: inline-flex; align-items: center; padding: 0 8px; }
 .game-failure-retry {
   border: 0;
-  border-inline-start: 1px solid color-mix(in srgb, var(--danger) 23%, transparent);
+  border-inline-start: 1px solid color-mix(in srgb, var(--game-failure-color) 23%, transparent);
   border-start-end-radius: var(--radius-sm);
   border-end-end-radius: var(--radius-sm);
   background: transparent;
@@ -1027,7 +1044,7 @@
   font-weight: 650;
   cursor: pointer;
 }
-.game-failure-retry:hover { background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.game-failure-retry:hover { background: color-mix(in srgb, var(--game-failure-color) 9%, transparent); }
 .game-failure-group { border-block-start: 1px solid var(--border); }
 .game-failure-group[open] {
   background: color-mix(in srgb, var(--bg-muted) 44%, var(--bg-panel));
@@ -1108,6 +1125,13 @@
 .game-batch-failure-details dt { font-weight: 650; }
 .game-batch-failure-details dd { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .game-batch-failure-details mark { color: var(--danger); background: var(--danger-soft); }
+.game-batch-failure-details .game-failure-region-details > div + div {
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--border);
+}
+.game-failure-region-details dt { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); }
+.game-failure-region-details dt small { color: var(--text-muted); font-size: var(--fs-caption); font-weight: normal; }
 .game-failure-content .game-batch-index-list { padding: 0 12px; margin: 0; list-style: none; }
 .game-failure-content > .game-batch-page-controls { padding-inline: 12px; }
 .game-failure-content .game-batch-index-list button {

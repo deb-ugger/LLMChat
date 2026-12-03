@@ -37,8 +37,10 @@ const termFailure = /^确定译名「([^\r\n]+?)」失败[：:]\s*([\s\S]*)$/u;
 const termConflict = /^术语「([^\r\n]+?)」有多个译名[，。:：]\s*([\s\S]*)$/u;
 const sceneFailure = /^(\d+) 处场景译文失败[：:]\s*([\s\S]*)$/u;
 const controlRetryFailure = /重译未保留(?:原文)?(?:参数或)?控制符(?:标记)?/u;
+const semanticUncertain = /^译文语义待确认(?:[：:]\s*|$)/u;
 
 export function batchFailureType(detail: string) {
+  if (semanticUncertain.test(detail.trimStart())) return "译文语义待确认";
   if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return imagePresenceConflictGroup;
   if (termFailure.test(detail) || termConflict.test(detail)) return "姓名或术语问题";
   if (controlRetryFailure.test(detail)) return "译文格式校验失败";
@@ -66,13 +68,34 @@ export function batchFailureType(detail: string) {
 }
 
 type FailureFields = { columns: [string, string]; values: [string, string]; compare?: boolean };
-type FailureMessage = { title: string; detail: string; fields?: FailureFields; note?: string };
+type RegionFailure = { numbers: number[]; title: string; reason: string };
+type FailureMessage = { title: string; detail: string; fields?: FailureFields; note?: string; regions?: RegionFailure[] };
 const comparison = /^(?:译文括号或引用类型、数量或嵌套与原文不一致|游戏特殊字形符号发生变化)[：:]\s*(?:应为|应保留)「([\s\S]*?)」，当前为「([\s\S]*)」$/u;
 const tokenChanges = /^占位符、转义或富文本标签发生变化[：:]\s*(?:缺少 ([^；]+))?(?:；)?(?:新增 ([\s\S]+))?$/u;
+const regionFailure = /^区域\s+(\d+)[：:]\s*([\s\S]+)$/u;
+
+function groupedRegionFailures(message: string) {
+  if (!regionFailure.test(message)) return [];
+  const groups = new Map<string, RegionFailure>();
+  for (const block of message.split(/(?:\r?\n|[；;])[ \t]*(?=区域\s+\d+[：:])/u)) {
+    const match = regionFailure.exec(block.trim());
+    if (!match) continue;
+    const [, number, diagnosis] = match;
+    const group = groups.get(diagnosis) ?? { numbers: [], title: batchFailureType(diagnosis), reason: diagnosis.replace(semanticUncertain, "") };
+    if (!group.numbers.includes(Number(number))) group.numbers.push(Number(number));
+    groups.set(diagnosis, group);
+  }
+  return [...groups.values()];
+}
 
 export function batchFailureMessage(detail: string, source?: { source: string; translation: string }): FailureMessage {
-  if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return { title: imagePresenceConflictGroup, detail: IMAGE_PRESENCE_CONFLICT, note: IMAGE_PRESENCE_REVIEW_HINT };
   const message = detail.trim();
+  const regions = !source ? groupedRegionFailures(message) : [];
+  if (regions.length) {
+    const titles = new Set(regions.map(region => region.title));
+    return { title: titles.size === 1 ? regions[0].title : "图片区域处理失败", detail: message, regions };
+  }
+  if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return { title: imagePresenceConflictGroup, detail: IMAGE_PRESENCE_CONFLICT, note: IMAGE_PRESENCE_REVIEW_HINT };
   const scene = sceneFailure.exec(message);
   if (scene) return { title: "场景译文失败", detail: message, fields: { columns: ["失败场景", "原因"], values: [scene[1] + " 处", scene[2]] } };
   const term = termFailure.exec(message);
@@ -91,8 +114,6 @@ export function batchFailureMessage(detail: string, source?: { source: string; t
   if (source && (source.source || source.translation)) {
     return { title, detail: message, fields: { columns: ["原文", "当前译文"], values: [source.source, source.translation] } };
   }
-  const region = /^区域 (\d+)[：:]\s*([^\r\n]+)$/u.exec(message);
-  if (region) return { title, detail: message, fields: { columns: ["区域", "原因"], values: [region[1], region[2]] } };
   if (controlRetryFailure.test(message)) return { title, detail: message, note: message };
   return { title, detail: message };
 }
@@ -114,6 +135,7 @@ function comparisonValues(fields: FailureFields) {
 }
 
 export function batchFailureSummary(message: FailureMessage) {
+  if (message.regions) return `${message.title} · ${new Set(message.regions.flatMap(region => region.numbers)).size} 个区域`;
   if (message.title === "场景译文失败" && message.fields) return `${message.fields.values[0]}场景失败`;
   if (controlRetryFailure.test(message.detail)) return "参数或控制符未保留";
   if (/未保留固定译名/u.test(message.detail)) return "固定译名不一致";
@@ -122,17 +144,20 @@ export function batchFailureSummary(message: FailureMessage) {
 }
 
 export function BatchFailureDetails({ name, message, onClose, onLocate, locateLabel = "定位条目" }: {
-  name: string; message: FailureMessage; onClose: () => void; onLocate: () => void; locateLabel?: string;
+  name: string; message: FailureMessage; onClose: () => void; onLocate?: () => void; locateLabel?: string;
 }) {
   const fields = message.fields;
   const values = fields && (fields.compare ? comparisonValues(fields) : fields.values);
-  return <GameDialog title={`${name} · 失败详情`} description={message.title} className="game-batch-failure-details" onCancel={onClose}
+  return <GameDialog title={`${name} · 失败详情`} description={message.regions ? batchFailureSummary(message) : message.title} className="game-batch-failure-details" onCancel={onClose}
     details={<>
-      {(!fields || fields.columns[0] === "原文") && <p className="game-failure-note">{message.detail}</p>}
+      {message.regions ? <dl className="game-failure-region-details" aria-label="失败区域">{message.regions.map(({ numbers, title, reason }, index) => <div key={index}>
+        <dt>区域 {numbers.join("、")}{title !== message.title && <small>{title}</small>}</dt>
+        {reason && <dd>{reason}</dd>}
+      </div>)}</dl> : (!fields || fields.columns[0] === "原文") && <p className="game-failure-note">{message.detail}</p>}
       {fields && values && <dl>{fields.columns.map((column, index) => <div key={column}><dt>{column}</dt><dd>{values[index]}</dd></div>)}</dl>}
       {message.note && message.note !== message.detail && <p className="game-failure-note">{message.note}</p>}
     </>}>
-    <button type="button" className="unity-btn" onClick={() => { onClose(); onLocate(); }}>{locateLabel}</button>
+    {onLocate && <button type="button" className="unity-btn" onClick={() => { onClose(); onLocate(); }}>{locateLabel}</button>}
     <button type="button" className="game-confirm-cancel" onClick={onClose}>关闭</button>
   </GameDialog>;
 }

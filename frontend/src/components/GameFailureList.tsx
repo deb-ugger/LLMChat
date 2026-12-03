@@ -1,11 +1,11 @@
 import { useId, useState, type ComponentPropsWithoutRef, type MouseEventHandler, type ReactNode } from "react";
 
-export function GameFailurePanel({ count, children, className, onRetry, title = "失败条目", initiallyExpanded = false }: {
-  count: number; children: ReactNode; className?: string; onRetry?: () => void; title?: string; initiallyExpanded?: boolean;
+export function GameFailurePanel({ count, children, tone = "danger", onRetry, title = "失败条目", initiallyExpanded = false }: {
+  count: number; children: ReactNode; tone?: "danger" | "warning"; onRetry?: () => void; title?: string; initiallyExpanded?: boolean;
 }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const id = useId(), countId = id + "-count";
-  return <div className={className ? "game-failure-panel " + className : "game-failure-panel"}>
+  return <div className="game-failure-panel" data-tone={tone}>
     <div className="game-failure-panel-header">
       <button type="button" className="game-failure-panel-toggle" aria-expanded={expanded} aria-controls={id}
         aria-describedby={countId} onClick={() => setExpanded(value => !value)}>

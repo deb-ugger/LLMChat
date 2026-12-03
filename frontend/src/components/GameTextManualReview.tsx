@@ -3,7 +3,6 @@ import { BatchPagination } from "./GameBatchResults";
 import { GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { gameSceneKey } from "../gameTextScenes";
 import { gameSemanticIssueLabel, type GameTextManualReviewItem } from "../gameTextSemantics";
-import "./GameTextManualReview.css";
 
 const pageSize = 30;
 const title = "待人工确认";
@@ -21,7 +20,7 @@ export function GameTextManualReview({ items, disabled, onOpen }: {
   if (!items.length) return null;
   const pages = Math.ceil(items.length / pageSize), current = Math.min(page, pages - 1);
   return <div className="game-batch-results">
-    <GameFailurePanel count={items.length} title={title} className="game-text-manual-review" initiallyExpanded>
+    <GameFailurePanel count={items.length} title={title} tone="warning" initiallyExpanded>
       <GameFailureTable title={title} itemLabel="条目" columns={["核对原因"]} rows={items.slice(current * pageSize, (current + 1) * pageSize).map(item => ({
           key: item.entryId + (item.scene ? gameSceneKey(item.scene) : ""), name: "#" + item.entryId,
           cells: [reviewSummary(item)],

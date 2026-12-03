@@ -1,4 +1,0 @@
-.game-text-manual-review {
-  --danger: var(--warning);
-  --danger-soft: color-mix(in srgb, var(--warning) 14%, var(--bg-panel));
-}
