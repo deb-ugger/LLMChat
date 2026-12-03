@@ -20,8 +20,15 @@ function OutputIcon({ name }: { name: keyof typeof icons }) {
 }
 
 export function OutputBadge() {
-  const count = useUnreadOutput();
-  return count ? <strong className="output-badge" aria-label={`${count} 条未读提醒`} role="status">{count}</strong> : null;
+  const unread = useUnreadOutput();
+  const badges = (["error", "warning"] as const).flatMap(level => unread[level] ? [{
+    level, count: unread[level], label: `${unread[level]} 条未读${level === "error" ? "错误" : "警告"}`,
+  }] : []);
+  return badges.length ? <span className="output-badges" role="status" aria-label={badges.map(badge => badge.label).join("，")}>
+    {badges.map(({ level, count, label }) => <strong className={`output-badge is-${level}`} data-tooltip={label} aria-hidden="true" key={level}>
+      {count > 99 ? "99+" : count}
+    </strong>)}
+  </span> : null;
 }
 
 const logPageSize = 500;

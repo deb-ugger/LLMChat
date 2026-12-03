@@ -801,8 +801,11 @@ select:not([hidden], [multiple], [size]):focus-visible {
 }
 
 .nav-item svg { flex: none; }
-.output-badge { position:absolute; top:2px; right:5px; box-sizing:border-box; min-width:17px; padding:0 var(--space-1); border-radius:var(--radius-lg); background:var(--nav-badge-bg); color:var(--nav-badge-fg); font:600 var(--fs-caption)/17px system-ui,sans-serif; text-align:center; font-variant-numeric:tabular-nums; }
-.nav-rail-toggle .output-badge { top:-9px; right:-6px; }
+.output-badges { position:absolute; inset:2px 5px auto; display:flex; justify-content:flex-end; gap:3px; }
+.nav-item .output-badges:has(.output-badge + .output-badge) { justify-content:space-between; }
+.output-badge { box-sizing:border-box; min-width:17px; padding:0 3px; border-radius:var(--radius-lg); background:var(--nav-badge-bg); color:var(--nav-badge-fg); font:600 var(--fs-caption)/17px system-ui,sans-serif; text-align:center; font-variant-numeric:tabular-nums; }
+.output-badge.is-warning { background:color-mix(in srgb, #f5c34d 80%, var(--warning)); color:#2d1e04; }
+.nav-rail-toggle .output-badges { inset:-9px auto auto 0; }
 .nav-item:hover { background: var(--nav-hover); color: var(--nav-fg-strong); }
 .nav-item.active { background: var(--nav-active); color: var(--nav-fg-strong); font-weight: 600; }
 .nav-item.active::before { content: ""; position: absolute; inset: 8px auto 8px 0; width: 2px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--nav-indicator); }

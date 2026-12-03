@@ -204,9 +204,10 @@ assert.equal(api.saveMosaicSettings("fixture", reorder(mosaic)), false);
 assert.equal(events.length, eventCount, "unchanged mosaic settings do not notify listeners");
 
 for (const level of ["info", "success", "step", "fail"]) api.writeOutput(["test"], "ordinary", level, true);
-const unread = () => Number(store.get("llmchat-output-unread-warning-error") || 0);
-assert.equal(unread(), 0);
+const unread = () => JSON.parse(store.get("llmchat-output-unread-by-level") || '{"error":0,"warning":0}');
+assert.deepEqual(unread(), { error: 0, warning: 0 });
 api.writeOutput(["test"], "summary\nimage A: timeout\nimage B: invalid response", "error");
-api.writeOutput(["test"], "warning", "warning"); assert.equal(unread(), 2, "a multiline error summary counts as one unread event");
-const stopViewing = api.viewAppOutput(); assert.equal(unread(), 0); stopViewing();
+api.writeOutput(["test"], "warning", "warning");
+assert.deepEqual(unread(), { error: 1, warning: 1 }, "a multiline error summary counts as one unread error");
+const stopViewing = api.viewAppOutput(); assert.deepEqual(unread(), { error: 0, warning: 0 }); stopViewing();
 console.log("PASS explicit text configuration save/cancel, repeated configuration application, and warning/error-only unread counts");

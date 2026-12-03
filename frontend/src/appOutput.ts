@@ -14,16 +14,26 @@ let initialization: Promise<void> | undefined;
 let warning = "";
 let historyWarning = "";
 let logPath = "";
-const unreadKey = "llmchat-output-unread-warning-error";
-export const outputCountsForBadge = (level: OutputLevel) => level === "error" || level === "warning";
-let notices: number | undefined;
+type BadgeLevel = "error" | "warning";
+type UnreadOutput = Readonly<Record<BadgeLevel, number>>;
+const unreadKey = "llmchat-output-unread-by-level";
+const noUnread: UnreadOutput = { error: 0, warning: 0 };
+export const outputCountsForBadge = (level: OutputLevel): level is BadgeLevel => level === "error" || level === "warning";
+let notices: UnreadOutput | undefined;
 let viewing = false;
-let snapshot = { rows, warning, logPath, unread: 0 };
+let snapshot = { rows, warning, logPath, unread: noUnread };
 const listeners = new Set<() => void>();
-const unreadNotices = () => notices ??= Math.max(0, Number(localStorage.getItem(unreadKey)) || 0);
-function setUnreadNotices(value: number) {
+function storedUnreadNotices(): UnreadOutput {
+  try {
+    const saved = JSON.parse(localStorage.getItem(unreadKey) || "null");
+    const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+    return { error: count(saved?.error), warning: count(saved?.warning) };
+  } catch { return noUnread; }
+}
+const unreadNotices = () => notices ??= storedUnreadNotices();
+function setUnreadNotices(value: UnreadOutput) {
   notices = value;
-  localStorage.setItem(unreadKey, String(value));
+  localStorage.setItem(unreadKey, JSON.stringify(value));
 }
 const publish = () => {
   snapshot = { rows, warning: warning || historyWarning, logPath, unread: unreadNotices() };
@@ -36,7 +46,7 @@ export const useUnreadOutput = () => useSyncExternalStore(subscribe, () => snaps
 
 export function viewAppOutput() {
   viewing = true;
-  setUnreadNotices(0);
+  setUnreadNotices(noUnread);
   publish();
   void flush();
   return () => {
@@ -109,7 +119,10 @@ function readLegacyRecords(text: string) {
 }
 
 function append(row: OutputRow) {
-  if (outputCountsForBadge(row.level) && !viewing) setUnreadNotices(unreadNotices() + 1);
+  if (outputCountsForBadge(row.level) && !viewing) {
+    const unread = unreadNotices();
+    setUnreadNotices({ ...unread, [row.level]: unread[row.level] + 1 });
+  }
   rows = rows.concat(row);
   if (!viewing && rows.length > limit) rows = rows.slice(-limit);
   pending.push(row);
