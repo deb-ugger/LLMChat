@@ -129,9 +129,13 @@ fn read_worker_status(port: u16, router: &Value, models: Option<&Value>, managed
     Some(WorkerStatus::new(Some(model), state, worker.as_ref().unwrap_or(&Value::Null)))
 }
 
-fn program() -> Result<PathBuf, String> {
+fn service_directory() -> Result<PathBuf, String> {
     let own = std::env::current_exe().map_err(|e| e.to_string())?;
-    let file = own.parent().ok_or("无法确定软件目录")?.join("llama-review/runtime/llama-server.exe");
+    Ok(own.parent().ok_or("无法确定软件目录")?.join("llama-review"))
+}
+
+fn program() -> Result<PathBuf, String> {
+    let file = service_directory()?.join("runtime/llama-server.exe");
     if !file.is_file() { return Err(format!("找不到 llama-server.exe：{}", file.display())); }
     Ok(file)
 }
@@ -222,7 +226,7 @@ fn stop_service(port: u16, owned: &mut Option<ManagedService>) -> Result<(), Str
 
 #[tauri::command]
 pub async fn llama_cpp_catalog(directory: String) -> Result<LlamaCatalog, String> {
-    tauri::async_runtime::spawn_blocking(move || llama_catalog::scan(Path::new(&directory)))
+    tauri::async_runtime::spawn_blocking(move || llama_catalog::scan_with_local(Path::new(&directory), &service_directory()?.join("models")))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -265,7 +269,7 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         }
         let exe = program()?;
         let shared_gpu = crate::local_gpu::llama_uses_device(&exe);
-        let catalog = llama_catalog::scan(Path::new(&directory))?;
+        let catalog = llama_catalog::scan_with_local(Path::new(&directory), &service_directory()?.join("models"))?;
         let preset = llama_catalog::router_preset(&catalog)?;
         let log_root = app.path().app_log_dir().map_err(|e| e.to_string())?;
         fs::create_dir_all(&log_root).map_err(|e| e.to_string())?;

@@ -32,15 +32,20 @@ fn blob_path(root: &Path, layer: &Value) -> Result<PathBuf, String> {
 
 fn model_blob(root: &Path, layer: &Value) -> Result<PathBuf, String> {
     let path = blob_path(root, layer)?;
+    check_gguf(&path, layer["size"].as_u64())?;
+    Ok(path)
+}
+
+fn check_gguf(path: &Path, expected_size: Option<u64>) -> Result<(), String> {
     let mut file = fs::File::open(&path).map_err(|_| "找不到模型权重")?;
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic).map_err(|_| "无法读取模型权重")?;
     if &magic != b"GGUF" { return Err("不是 GGUF 权重".into()); }
     let size = file.metadata().map_err(|e| e.to_string())?.len();
-    if layer["size"].as_u64().is_some_and(|expected| size != expected) {
+    if expected_size.is_some_and(|expected| size != expected) {
         return Err("GGUF 文件不完整".into());
     }
-    Ok(path)
+    Ok(())
 }
 
 fn router_id(source: &str) -> String {
@@ -121,6 +126,35 @@ pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
     Ok(result)
 }
 
+pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, String> {
+    let mut catalog = if directory.as_os_str().is_empty() {
+        LlamaCatalog { models: Vec::new(), skipped: Vec::new() }
+    } else { scan(directory)? };
+    if !local.is_dir() { return Ok(catalog); }
+    for entry in fs::read_dir(local).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() { continue; }
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))) else { continue; };
+        let folder = entry.path();
+        let model = folder.join("model.gguf");
+        let projector = folder.join("mmproj.gguf");
+        let id = router_id(name);
+        if catalog.models.iter().any(|entry| entry.id == id) { continue; }
+        if let Err(reason) = check_gguf(&model, None).and_then(|_| {
+            if projector.exists() { check_gguf(&projector, None) } else { Ok(()) }
+        }) {
+            catalog.skipped.push(format!("{name}：{reason}"));
+            continue;
+        }
+        let projector = projector.is_file().then_some(projector);
+        catalog.models.push(LlamaModel { id, source: name.into(), vision: projector.is_some(), model, projector });
+    }
+    catalog.models.sort_by(|a, b| a.id.cmp(&b.id));
+    catalog.skipped.sort();
+    Ok(catalog)
+}
+
 pub fn router_preset(catalog: &LlamaCatalog) -> Result<String, String> {
     if catalog.models.is_empty() { return Err("模型目录没有可复用的 GGUF".into()); }
     let mut preset = String::from("version = 1\n");
@@ -180,6 +214,20 @@ mod tests {
     }
     impl Drop for Fixture {
         fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn discovers_local_vision_weights_without_an_ollama_manifest() {
+        let fixture = Fixture::new();
+        let folder = fixture.0.join("models/HunyuanOCR-1.5-Q8");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("model.gguf"), b"GGUF").unwrap();
+        fs::write(folder.join("mmproj.gguf"), b"GGUF").unwrap();
+        let catalog = scan_with_local(Path::new(""), &fixture.0.join("models")).unwrap();
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(catalog.models[0].id, "llama-local-HunyuanOCR-1.5-Q8");
+        assert!(catalog.models[0].vision);
+        assert!(router_preset(&catalog).unwrap().contains("mmproj = "));
     }
 
     #[test]

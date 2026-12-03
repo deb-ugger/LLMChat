@@ -738,7 +738,7 @@ export function SettingsView({
   const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory ||
     llamaContext !== savedLlama.context || llamaSlots !== savedLlama.slots;
   const readLlamaCatalog = () => {
-    if (!llamaDirectory || !isTauri()) return;
+    if (!isTauri()) return;
     return invoke<LlamaCppCatalog>("llama_cpp_catalog", { directory: llamaDirectory });
   };
   const validatedLlamaContext = () => {

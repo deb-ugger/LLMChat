@@ -2,6 +2,8 @@
 
 在图片「识字与定位」现有的视觉模型控件中选择已登记的 HunyuanOCR-1.5。服务使用本机 llama.cpp，模型别名采用 `hunyuanocr-1.5-q8` 或带同一版本名称的 llama.cpp 别名，配置记录须含 `runtime: "llama.cpp"`。API 地址为 `http://127.0.0.1:端口/v1/chat/completions`，也支持 localhost。模型文件和服务由本机模型管理流程准备。
 
+软件目录中的 `llama-review/models/HunyuanOCR-1.5-Q8/` 可以放置 `model.gguf` 和 `mmproj.gguf`。托管 llama.cpp 的「更新模型列表」会将该模型与现有目录的模型一起登记；模型仍只在「识字与定位」可选，结果保留为待核对。
+
 适配只对上述本机模型的识字步骤生效。请求沿用图片 API、任务取消和计时，携带 `imageOcrProtocol: "hunyuan-1.5"`。后端验证本机 llama.cpp、模型名称与识字场景，选择只包含 box 和 text 的数组 schema。前端使用官方 spotting_json 提示，校验每个框的四个数值、0–1000 范围与正宽高。沿用原始或自适应图片输入及透明底裁区，结果映射回原图。Hunyuan 路径保留模型返回的文字行与顺序。官方任务定义见 [tasks.py](https://github.com/Tencent-Hunyuan/HunyuanOCR/blob/main/inference/utils/tasks.py)。
 
 主要实现位于 `frontend/src/gameHunyuanOcr.ts`、`frontend/src/gameImageModel.ts`、`frontend/src/gameModelRequest.ts` 和 `backend/src/http/ImageRoutes.cpp`。未评分状态由 `frontend/src/imageTextRules.ts`、`frontend/src/unityImages.ts` 及 `frontend/src/components/UnityImageWorkbench.tsx` 处理，Unity 存储类型位于 `tools/UnityOffline/ImageResources.cs`。
