@@ -365,9 +365,7 @@ function ImageGroupCheckbox({ label, eligible, checked, disabled, onChange }: {
     onClick={event => event.stopPropagation()} onChange={event => onChange(event.target.checked)} />;
 }
 
-function RenderedImageGroup({ images, selectedId, onSelect, onMenu, disabled, onQueueRedraw }: ImageIndexProps & {
-  disabled: boolean; onQueueRedraw: (images: UnityImage[], checked: boolean) => void;
-}) {
+function RenderedImageGroup({ images, selectedId, onSelect, onMenu }: ImageIndexProps) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(0);
   const rendered = useMemo(() => images.filter(image => !!image.renderedFile), [images]);
@@ -375,20 +373,14 @@ function RenderedImageGroup({ images, selectedId, onSelect, onMenu, disabled, on
   const current = Math.min(page, pages - 1);
   const start = current * imageListPageSize;
   if (!rendered.length) return null;
-  const eligible = rendered.filter(canQueueImageRedraw);
   return <details className="unity-image-result-group" data-output-index open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><GameImageGroupTitle label="已生成译图" count={rendered.length} />
-      <ImageGroupCheckbox label="重绘已生成译图" eligible={eligible.length} checked={eligible.filter(gameImageRedrawSelected).length}
-        disabled={disabled} onChange={checked => onQueueRedraw(eligible, checked)} />
-    </summary>
+    <summary><GameImageGroupTitle label="已生成译图" count={rendered.length} /></summary>
     {open && <div className="game-image-list-children">
       {rendered.slice(start, start + imageListPageSize).map(item => {
         const source = item.renderedHash && item.renderedHash === item.screening?.redrawResultHash ? "AI 风格重绘"
           : item.renderedKind === "imported" ? "导入译图" : item.renderedKind === "generated" ? "排版生成" : "已有译图";
         return <div key={item.id} className={item.id === selectedId ? "unity-image-item is-selected" : "unity-image-item"}
           onContextMenu={event => onMenu(event, item)}>
-          <input type="checkbox" aria-label={`加入 AI 重绘 ${item.name}`} checked={gameImageRedrawSelected(item)}
-            disabled={disabled || !canQueueImageRedraw(item)} onChange={event => onQueueRedraw([item], event.target.checked)} />
           <button type="button" data-tooltip={item.file} onClick={() => onSelect(item.id)}>
             <GameImageListName name={item.name} />
             <small className="game-image-list-note">{source}</small>
@@ -937,7 +929,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
           </div>}
         </details>;
       })}<RenderedImageGroup key={project.folder+":rendered"} images={filtered} selectedId={image?.id}
-        disabled={disabled || !!archiveBusy} onQueueRedraw={queueRedraw} onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={filtered} runningId={redrawingId} selectedId={image?.id}
+        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={filtered} runningId={redrawingId} selectedId={image?.id}
         onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /></>}>
       {!focusedDetail && !filtered.length && <div className="unity-offline-empty">没有符合筛选条件的图片。</div>}
       {image && <div className="unity-image-detail" tabIndex={0} data-game-image-preview-pane="" onPointerDown={focusGameImagePreview} aria-label="当前图片详情" onKeyDown={event => { if (event.key === "Escape") setRegionMenu(null); }} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setRegionMenu({...getFixedMenuPoint(event.clientX, event.clientY, 190, 90)});}}>
