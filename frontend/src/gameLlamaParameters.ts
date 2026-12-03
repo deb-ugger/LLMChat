@@ -18,27 +18,35 @@ export const llamaAdvancedFields: readonly NumericField[] = [
   { key: "xtc_probability", label: "XTC 概率", min: 0, max: 1, step: .01 },
   { key: "xtc_threshold", label: "XTC 阈值", min: 0, max: 1, step: .01 },
   { key: "repeat_penalty", label: "重复惩罚", min: 0, max: 10, step: .01 },
-  { key: "repeat_last_n", label: "重复检测窗口", min: -1, max: 2147483647, step: 1 },
+  { key: "repeat_last_n", label: "重复检测窗口", min: 0, max: 2147483647, step: 1 },
   { key: "presence_penalty", label: "存在惩罚", min: -10, max: 10, step: .01 },
   { key: "frequency_penalty", label: "频率惩罚", min: -10, max: 10, step: .01 },
   { key: "dry_multiplier", label: "DRY 强度", min: 0, max: 10, step: .01 },
-  { key: "dry_base", label: "DRY 基数", min: 0, max: 10, step: .01 },
+  { key: "dry_base", label: "DRY 基数", min: 1, max: 10, step: .01 },
   { key: "dry_allowed_length", label: "DRY 允许长度", min: 0, max: 2147483647, step: 1 },
-  { key: "dry_penalty_last_n", label: "DRY 检测窗口", min: -1, max: 2147483647, step: 1 },
+  { key: "dry_penalty_last_n", label: "DRY 检测窗口", min: 0, max: 2147483647, step: 1 },
   { key: "mirostat", label: "Mirostat 模式", min: 0, max: 2, step: 1 },
   { key: "mirostat_tau", label: "Mirostat 目标值", min: 0, max: 20, step: .01 },
   { key: "mirostat_eta", label: "Mirostat 学习率", min: 0, max: 1, step: .01 },
+  { key: "adaptive_target", label: "自适应采样目标", min: -1, max: 1, step: .01 },
+  { key: "adaptive_decay", label: "自适应采样衰减", min: 0, max: .99, step: .01 },
+  { key: "min_keep", label: "最少保留候选", min: 0, max: 2147483647, step: 1 },
   { key: "n_keep", label: "保留前缀 Token", min: -1, max: 2147483647, step: 1 },
   { key: "n_discard", label: "上下文移除 Token", min: 0, max: 2147483647, step: 1 },
   { key: "n_cache_reuse", label: "最小复用 Token", min: 0, max: 2147483647, step: 1 },
   { key: "n_probs", label: "返回候选数量", min: 0, max: 100, step: 1 },
+  { key: "n_indent", label: "最小行缩进", min: 0, max: 2147483647, step: 1 },
+  { key: "t_max_predict_ms", label: "生成时间上限（毫秒）", min: -1, max: Number.MAX_SAFE_INTEGER, step: 1 },
 ];
 export const llamaSwitchFields = [
   { key: "cache_prompt", label: "复用提示缓存" },
   { key: "ignore_eos", label: "忽略结束标记" },
   { key: "timings_per_token", label: "记录逐 Token 耗时" },
+  { key: "backend_sampling", label: "推理后端采样" },
+  { key: "post_sampling_probs", label: "返回采样后概率" },
+  { key: "return_tokens", label: "返回 Token 编号" },
 ] as const;
-export const llamaJsonFields = ["stop", "samplers", "logit_bias", "dry_sequence_breakers", "chat_template_kwargs",
+export const llamaJsonFields = ["stop", "samplers", "logit_bias", "lora", "dry_sequence_breakers", "chat_template_kwargs",
   "reasoning_format", "reasoning_budget_message", "reasoning_control"] as const;
 export const llamaThinkingBudget: NumericField = { key: "reasoning_budget_tokens", label: "思考上限 Token", min: 1, max: 1048576, step: 1 };
 const numbers = new Map([...llamaPrimaryFields, ...llamaAdvancedFields, llamaThinkingBudget].map(field => [field.key, field]));
@@ -55,7 +63,9 @@ function valid(key: string, value: unknown) {
   if (key === "reasoning_format") return ["none", "auto", "deepseek", "deepseek-legacy"].some(format => format === value);
   if (key === "reasoning_budget_message") return typeof value === "string";
   if (key === "stop" || key === "samplers") return typeof value === "string" || strings(value);
-  if (key === "dry_sequence_breakers") return strings(value);
+  if (key === "dry_sequence_breakers") return strings(value) && (value as string[]).length > 0;
+  if (key === "lora") return Array.isArray(value) && value.every(item => object(item) && Object.keys(item).length === 2 &&
+    typeof item.id === "number" && Number.isInteger(item.id) && item.id >= 0 && typeof item.scale === "number" && Number.isFinite(item.scale));
   if (key === "chat_template_kwargs") return object(value);
   if (key === "logit_bias") return object(value) && Object.values(value).every(bias => bias === false || typeof bias === "number" && Number.isFinite(bias));
   return false;

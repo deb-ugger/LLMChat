@@ -20,14 +20,16 @@ inline nlohmann::json gameLlamaParameters(const nlohmann::json& request, bool lo
             key == "repeat_penalty" || key == "repeat_last_n" || key == "presence_penalty" || key == "frequency_penalty" ||
             key == "dry_multiplier" || key == "dry_base" || key == "dry_allowed_length" || key == "dry_penalty_last_n" ||
             key == "mirostat" || key == "mirostat_tau" || key == "mirostat_eta" ||
-            key == "n_keep" || key == "n_discard" || key == "n_cache_reuse" || key == "n_probs" ||
+            key == "adaptive_target" || key == "adaptive_decay" || key == "min_keep" ||
+            key == "n_keep" || key == "n_discard" || key == "n_cache_reuse" || key == "n_probs" || key == "n_indent" || key == "t_max_predict_ms" ||
             key == "reasoning_budget_tokens";
-        const bool boolean = key == "cache_prompt" || key == "ignore_eos" || key == "timings_per_token" || key == "reasoning_control";
+        const bool boolean = key == "cache_prompt" || key == "ignore_eos" || key == "timings_per_token" || key == "reasoning_control" ||
+            key == "backend_sampling" || key == "post_sampling_probs" || key == "return_tokens";
         const bool string = key == "reasoning_effort" || key == "reasoning_format" || key == "reasoning_budget_message";
         const bool stringOrArray = key == "stop" || key == "samplers";
         const bool valid = (numeric && value.is_number()) || (boolean && value.is_boolean()) ||
             (string && value.is_string()) || (stringOrArray && (value.is_string() || value.is_array())) ||
-            (key == "dry_sequence_breakers" && value.is_array()) ||
+            ((key == "dry_sequence_breakers" || key == "lora") && value.is_array()) ||
             ((key == "chat_template_kwargs" || key == "logit_bias") && value.is_object());
         if (!valid) throw std::invalid_argument("llama.cpp 参数的名称或类型无效：" + key);
         if ((key == "max_tokens" || key == "reasoning_budget_tokens") &&

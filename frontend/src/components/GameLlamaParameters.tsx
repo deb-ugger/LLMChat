@@ -59,6 +59,13 @@ export function GameLlamaParametersEditor({ modelLabel, value, disabled, onChang
       <details className="game-llama-advanced">
         <summary>高级采样与缓存</summary>
         <div className="game-llama-fields">
+          {mode === "inherit" && <label data-tooltip="只对支持推理强度的模型模板生效。">推理强度
+            <select value={typeof value.reasoning_effort === "string" ? value.reasoning_effort : ""}
+              onChange={event => change("reasoning_effort", event.target.value)}>
+              <option value="">跟随服务</option>
+              {["minimal", "low", "medium", "high", "xhigh", "max"].map(level => <option value={level} key={level}>{level}</option>)}
+            </select>
+          </label>}
           {numbers(llamaAdvancedFields)}
           {llamaSwitchFields.map(({ key, label }) => <label key={key}>{label}<select
             value={value[key] === undefined ? "" : String(value[key])}

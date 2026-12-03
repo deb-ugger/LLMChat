@@ -32,6 +32,8 @@ assert.deepEqual(params.normalizeGameLlamaParameters({ model: "ignored", stream:
   cache_prompt: false, temperature: 0,
 });
 assert.throws(() => params.readAdvancedLlamaJson('{"messages":[]}'), /messages/);
+assert.throws(() => params.readAdvancedLlamaJson('{"dry_sequence_breakers":[]}'), /dry_sequence_breakers/);
+assert.deepEqual(params.readAdvancedLlamaJson('{"lora":[{"id":0,"scale":0.75}]}'), { lora: [{ id: 0, scale: 0.75 }] });
 assert.deepEqual(params.readAdvancedLlamaJson('{"stop":["END"],"samplers":["top_k","temperature"]}'), {
   stop: ["END"], samplers: ["top_k", "temperature"],
 });
