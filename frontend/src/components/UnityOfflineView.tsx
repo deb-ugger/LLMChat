@@ -2317,20 +2317,11 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       <div className="game-flow-chip-row">
         <GameFlowNumberChip label="识别并发" ariaLabel="Unity 图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
           value={imageConcurrency} disabled={recognitionConfigLocked} onChange={setImageConcurrency} />
-        <label className="game-flow-chip" data-tooltip="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。">翻译置信度阈值
-          <input className="game-flow-chip-value" aria-label="图片翻译置信度阈值" type="number" min={0} max={100} step={1}
-            value={imageConfidenceThreshold} disabled={recognitionConfigLocked}
-            onBlur={event => { event.currentTarget.value = String(imageConfidenceThreshold); }}
-            onChange={event => {
-              const value = Number(event.currentTarget.value);
-              const next = Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
-              event.currentTarget.value = String(next);
-              if (next !== imageConfidenceThreshold) setImageConfidenceThreshold(next);
-            }} />
-          <span className="game-flow-chip-unit">%</span>
-        </label>
       </div>
     </>;
+    const imageTranslationThreshold = <GameFlowNumberChip aligned label="翻译置信度阈值" unit="%" ariaLabel="图片翻译置信度阈值"
+      hint="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。"
+      min={0} max={100} value={imageConfidenceThreshold} disabled={recognitionConfigLocked} onChange={setImageConfidenceThreshold} />;
     const imageRecognitionBudget = imageVisionModel !== undefined && <GameOcrBudgetSelect value={imageOcrBudget}
       disabled={recognitionConfigLocked} onChange={setImageOcrBudget} />;
     const imageRecognitionBehavior = imageVisionModel !== undefined && <div className="game-flow-chip-row">
@@ -2445,12 +2436,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                     <div className="game-flow-chip-row">
                       <GameFlowNumberChip label="识别并发" ariaLabel="Unity 图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
                         value={imageConcurrency} disabled={flowConfigLocked} onChange={setImageConcurrency} />
-                      <GameFlowNumberChip label="翻译置信度阈值" unit="%" ariaLabel="图片翻译置信度阈值"
-                        hint="低于阈值的区域默认不自动翻译，可在图片结果中手动勾选后处理。"
-                        min={0} max={100} value={imageConfidenceThreshold} disabled={flowConfigLocked} onChange={setImageConfidenceThreshold} />
                     </div>
                   </>}
-                  {imageRecognitionBudget}{imageRecognitionBehavior}{imageRecognitionHelp}
+                  {imageRecognitionBudget}{imageTranslationThreshold}{imageRecognitionBehavior}{imageRecognitionHelp}
                 </GameFlowParameterGroup>
                 {translationConfigurationHelp}
               </>}
@@ -2502,7 +2490,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                 <GameProcessingMethod {...imageRecognitionMethod} segmented hideLabel />
                 {imageRecognitionModel && <GameFlowParameterGroup kind="models">{imageRecognitionModel}</GameFlowParameterGroup>}
                 <GameFlowParameterGroup kind="runtime" title="识别参数">
-                  {imageRecognitionRuntime}{imageRecognitionBudget}{imageRecognitionBehavior}{imageRecognitionHelp}
+                  {imageRecognitionRuntime}{imageRecognitionBudget}{imageTranslationThreshold}{imageRecognitionBehavior}{imageRecognitionHelp}
                 </GameFlowParameterGroup>
               </>}
               {flowConfig === "render" && <>

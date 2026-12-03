@@ -264,19 +264,18 @@ export function GameFlowParameterValue({ label, value }: { label: string; value:
   return <span className="game-flow-chip">{label}<span className="game-flow-chip-value">{value}</span></span>;
 }
 
-export function GameFlowNumberChip({ label, value, onChange, disabled, choices, min, max, step = 1, hint, unit, ariaLabel = label }: {
+export function GameFlowNumberChip({ label, value, onChange, disabled, choices, min, max, step = 1, hint, unit, aligned, ariaLabel = label }: {
   label: string; value: number; onChange: (value: number) => void; disabled?: boolean;
-  choices?: readonly number[]; min?: number; max?: number; step?: number; hint?: string; unit?: string; ariaLabel?: string;
+  choices?: readonly number[]; min?: number; max?: number; step?: number; hint?: string; unit?: string; aligned?: boolean; ariaLabel?: string;
 }) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => setDraft(String(value)), [value]);
   const allowed = choices ? "可选值 " + choices.join("、") : undefined;
-  return <span className="game-flow-chip" data-tooltip={[hint, allowed].filter(Boolean).join("。") || undefined}>
-    {label}
-    {choices ? <select className="game-flow-chip-value" aria-label={ariaLabel} disabled={disabled} value={value}
-      onChange={event => onChange(Number(event.target.value))}>
-      {choices.map(choice => <option key={choice} value={choice}>{choice}{unit ? " " + unit : ""}</option>)}
-    </select> : <>
+  const tooltip = [hint, allowed].filter(Boolean).join("。") || undefined;
+  const field = choices ? <select className="game-flow-chip-value" aria-label={ariaLabel} disabled={disabled} value={value}
+    onChange={event => onChange(Number(event.target.value))}>
+    {choices.map(choice => <option key={choice} value={choice}>{choice}{unit ? " " + unit : ""}</option>)}
+  </select> : <>
       <input type="number" className="game-flow-chip-value" aria-label={ariaLabel} disabled={disabled}
         value={draft} min={min} max={max} step={step} onChange={event => setDraft(event.target.value)}
         onBlur={event => {
@@ -300,8 +299,10 @@ export function GameFlowNumberChip({ label, value, onChange, disabled, choices, 
           event.currentTarget.blur();
         }} />
       {unit && <span className="game-flow-chip-unit">{unit}</span>}
-    </>}
-  </span>;
+    </>;
+  return aligned ? <label className="game-flow-number-field" data-tooltip={tooltip}>
+    <span>{label}</span><span className="game-flow-number-unit-field">{field}</span>
+  </label> : <span className="game-flow-chip" data-tooltip={tooltip}>{label}{field}</span>;
 }
 
 type CardProps = GameFlowActivity & {

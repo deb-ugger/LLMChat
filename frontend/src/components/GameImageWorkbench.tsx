@@ -1009,18 +1009,14 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const setConfidence = (value: number) => setStageModels(previous => ({ ...previous, confidence: String(value) }));
       return {
         method, modelField, ocrMode,
-        runtime: step === "recognize" && <div className="game-flow-chip-row">
-          {configured === "translate"
-            ? <GameFlowNumberChip label="翻译置信度阈值" unit="%" min={0} max={100} value={confidence} disabled={locked}
-                hint="低于阈值的文字默认不参与翻译" onChange={setConfidence} />
-            : <label className="game-flow-chip" data-tooltip="低于阈值的文字默认不参与翻译。">翻译置信度阈值
-                <input className="game-flow-chip-value" type="number" min={0} max={100} disabled={locked} value={confidence}
-                  onChange={event => setConfidence(Math.min(100, Math.max(0, Number(event.target.value))))} />
-                <span className="game-flow-chip-unit">%</span>
-              </label>}
-          {model === undefined && <GameFlowNumberChip label="识别并发" ariaLabel="图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
-            hint="分级快筛最多使用四个独立识别通道" value={concurrency} disabled={locked} onChange={setConcurrency} />}
-        </div>,
+        runtime: step === "recognize" && <>
+          <GameFlowNumberChip aligned label="翻译置信度阈值" unit="%" min={0} max={100} value={confidence} disabled={locked}
+            hint="低于阈值的文字默认不参与翻译" onChange={setConfidence} />
+          {model === undefined && <div className="game-flow-chip-row">
+            <GameFlowNumberChip label="识别并发" ariaLabel="图片识别并发" choices={[1, 2, 3, 4, 6, 8]}
+              hint="分级快筛最多使用四个独立识别通道" value={concurrency} disabled={locked} onChange={setConcurrency} />
+          </div>}
+        </>,
         strategy: step === "filter" && model === undefined && <label>筛选策略<UnityDescriptionSelect label="筛选策略" value={strategy}
           disabled={locked} onChange={value => setStrategy(value as typeof strategy)} choices={[
             { value: "staged", label: "分级快速筛选", description: "先按资源目录跳过常规动画、角色和瓦片素材，再用快速模型检测文字；疑似文字使用更高分辨率复核。", warning: "可能跳过含有文字的素材；可手动改选，或改用完整范围筛选。" },

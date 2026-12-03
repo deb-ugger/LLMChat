@@ -126,7 +126,7 @@ export function GameModelSelect({ label, value, models, disabled, onChange, opti
   </label>
     {promptKey === "recognize" && isLocalHunyuanOcr(value, profiles[value]) &&
       <small className="game-llama-model-hint">HunyuanOCR 返回未评分结果，核对后纳入翻译。</small>}
-    {llama && <GameLlamaParametersEditor key={promptKey + ":" + value} modelLabel={label}
+    {llama && <GameLlamaParametersEditor key={promptKey + ":" + value} modelLabel={label} modelId={value} role={promptKey} apiUrl={profiles[value]?.apiUrl}
       value={drafts?.llama(promptKey, value) ?? loadGameLlamaParameters(scope, promptKey, value)}
       disabled={disabled || !drafts}
       onChange={parameters => drafts?.updateLlama({ role: promptKey, model: value, parameters })} />}

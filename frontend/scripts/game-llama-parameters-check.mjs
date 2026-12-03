@@ -28,6 +28,13 @@ const header = await readFile(new URL("../../backend/src/http/GameLlamaParameter
 const appKeys = new Set([...params.llamaPrimaryFields, ...params.llamaAdvancedFields, ...params.llamaSwitchFields, params.llamaThinkingBudget]
   .map(field => field.key).concat(params.llamaJsonFields, "reasoning_effort"));
 assert.deepEqual(new Set([...header.matchAll(/key == "(\w+)"/g)].map(match => match[1])), appKeys);
+assert.deepEqual(params.llamaAdvancedGroups.flatMap(group => group.sections.flatMap(section => section.fields)).sort(),
+  [...params.llamaAdvancedFields, ...params.llamaSwitchFields].map(field => field.key).sort(), "every advanced parameter appears in one purpose group");
+assert.equal(params.llamaDefaultLabel("temperature", { temperature: 0.800000011920929 }), "0.8");
+assert.equal(params.llamaDefaultLabel("seed", { seed: 4294967295 }), "随机");
+assert.equal(params.llamaDefaultLabel("max_tokens", { n_predict: -1 }), "不限");
+assert.equal(params.llamaDefaultLabel("min_p", { min_p: 0 }), "0");
+assert.equal(params.llamaDefaultLabel("top_k", {}), undefined);
 assert.deepEqual(params.normalizeGameLlamaParameters({ model: "ignored", stream: true, temperature: 0, top_p: 2, cache_prompt: false }), {
   cache_prompt: false, temperature: 0,
 });
@@ -90,21 +97,72 @@ if (chrome) {
   const fixture = await build({
     stdin: { contents: `import React, { useState } from 'react'; import { createRoot } from 'react-dom/client';
       import { GameLlamaParametersEditor } from './components/GameLlamaParameters';
+      import { GameFlowNumberChip } from './components/GameFlowCard';
+      import { ModelFilterSelect, defaultModelFilter } from './components/ModelFilterSelect';
       import './styles/foundation.css'; import './styles/unity.css'; import './styles/controls.css';
-      function Fixture() {
-        const [value, change] = useState({ reasoning_budget_tokens:128, max_tokens:1024 });
-        return <section className="game-test-role"><label>重译模型<select><option>llama.cpp · Qwen 3.5</option></select></label>
-          <label>提示词<select><option>校验失败重译</option></select></label><label>并发<select><option>1</option></select></label>
-          <GameLlamaParametersEditor modelLabel="重译模型" value={value} onChange={change} /></section>;
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = { invoke: async (name, args) => name === 'llama_cpp_status' && args.port === 17814 ? {
+        runtime:{model:'loaded',generationDefaults:{temperature:0.800000011920929,top_p:0.95,cache_prompt:true,seed:4294967295}},
+      } : null };
+      function Fixture({ model }) {
+        const [value, change] = useState({ reasoning_effort:'none' });
+        const [modelFilter, setFilter] = useState(defaultModelFilter);
+        return <section className="game-flow-item has-grouped-parameters"><div className="game-flow-grouped-fields"><div className="game-step-parameters">
+          <ModelFilterSelect label="重译模型" models={['loaded','unloaded']} value={model} filter={modelFilter} setFilter={setFilter} onChange={()=>{}} />
+          <GameLlamaParametersEditor modelLabel="重译模型" modelId={model} apiUrl="http://127.0.0.1:17814" role="layout" value={value} onChange={change} />
+          <div className="game-step-field-pair"><label>原文语言<select><option>日语</option></select></label><label>目标语言<select><option>简体中文</option></select></label></div>
+          <GameFlowNumberChip aligned label="翻译置信度阈值" unit="%" value={50} min={0} max={100} onChange={()=>{}} />
+        </div></div></section>;
       }
-      createRoot(document.getElementById("root")).render(<><div className="fixture narrow"><Fixture /></div><div className="fixture wide"><Fixture /></div></>);
-      setTimeout(() => {
+      createRoot(document.getElementById("root")).render(<><div className="fixture narrow"><Fixture model="unloaded" /></div><div className="fixture wide"><Fixture model="loaded" /></div></>);
+      const wait = () => new Promise(resolve => setTimeout(resolve, 75));
+      setTimeout(async () => {
+        const ensure = (ok, reason) => { if (!ok) throw new Error(reason); };
+        try {
+        const wide = document.querySelector('.wide'), narrow = document.querySelector('.narrow');
+        const primary = wide.querySelector('.game-llama-parameters');
+        const advanced = wide.querySelector('.game-llama-advanced');
+        ensure(!primary.open && !advanced.open, 'initial folding');
+        document.querySelectorAll('.game-llama-parameters').forEach(node => node.open = true);
+        await wait();
+        const temperature = block => block.querySelector('input[aria-label="温度"]');
+        ensure(temperature(wide).value === '' && temperature(wide).placeholder === '0.8', 'loaded model default is only a placeholder');
+        ensure(temperature(narrow).placeholder === '未读取', 'do not reuse another model defaults');
+        ensure(wide.querySelector('input[aria-label="最大输出 Token"]').placeholder === '128 起', 'application output budget wins');
+        const temp = temperature(wide);
+        const setNumber = value => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(temp, value); temp.dispatchEvent(new Event('input', { bubbles:true })); };
+        setNumber('0.6');
+        await wait();
+        setNumber('');
+        await wait();
+        temp.dispatchEvent(new FocusEvent('focusout', { bubbles:true }));
+        await wait();
+        ensure(temp.value === '' && temp.placeholder === '0.8', 'clearing restores the default');
+        const [a,b] = advanced.querySelectorAll('.game-llama-subgroup');
+        advanced.open = true; a.open = true; b.open = true; advanced.open = false; advanced.open = true;
+        ensure(a.open && b.open, 'advanced groups fold independently');
+        ensure(wide.querySelector('.game-flow-number-unit-field').textContent.trim() === '%', 'unit is inside the threshold control');
+        const trigger = wide.querySelector('.model-filter-trigger'), dropdown = wide.querySelector('[role=combobox]');
+        const box = dropdown.getBoundingClientRect(), hit = trigger.getBoundingClientRect();
+        ensure(hit.left >= box.left && hit.right < box.right && hit.top >= box.top && hit.bottom <= box.bottom, 'filter shares the dropdown boundary');
+        trigger.click();
+        await wait();
+        ensure(trigger.getAttribute('aria-expanded') === 'true' && dropdown.getAttribute('aria-expanded') === 'false', 'filter click does not open the model list');
+        trigger.click();
+        await wait();
+        const number = wide.querySelector('input[aria-label="最大输出 Token"]').parentElement;
+        const language = wide.querySelector('.game-step-field-pair > label:nth-child(2) select');
+        ensure(Math.abs(number.getBoundingClientRect().left-language.getBoundingClientRect().left) <= 1,
+          'right controls share the same column: ' + [number.getBoundingClientRect().left, language.getBoundingClientRect().left].join(', '));
+        ensure(Math.abs(number.offsetHeight-wide.querySelector('.game-llama-select').offsetHeight) <= 1 &&
+          Math.abs(number.offsetHeight-wide.querySelector('.game-flow-number-unit-field').offsetHeight) <= 1, 'numeric and select controls share the same height');
         document.querySelectorAll('details').forEach(node => node.open = true);
-        const fits = [...document.querySelectorAll(".fixture")].every(container => {
+        ensure([...document.querySelectorAll('.fixture')].every(container => {
           const right = container.getBoundingClientRect().right + 1;
-          return [...container.querySelectorAll("label,input,select,textarea,summary")].every(node => node.getBoundingClientRect().right <= right);
-        });
-        document.body.dataset.layout = fits ? "pass" : "overflow";
+          return [...container.querySelectorAll('label,input,select,textarea,summary')].every(node => node.getBoundingClientRect().right <= right);
+        }), 'narrow and wide forms must fit');
+        document.body.dataset.layout = 'pass';
+        } catch (error) { document.body.dataset.layout = error.message; }
       }, 100);`, resolveDir: src, loader: "tsx" },
     jsx: "automatic", bundle: true, write: false, platform: "browser", format: "iife", outfile: "fixture.js",
     define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
@@ -121,6 +179,6 @@ if (chrome) {
   const args = ["--headless", "--disable-gpu", "--no-first-run", "--disable-default-apps",
     `--user-data-dir=${join(folder, "webview")}`, "--virtual-time-budget=1200", "--dump-dom", pathToFileURL(file).href];
   const { stdout } = await run(chrome, args, { windowsHide: true, timeout: 35000, maxBuffer: 8 * 1024 * 1024 });
-  assert.match(stdout, /data-layout="pass"/);
+  assert.equal(stdout.match(/data-layout="([^"]*)"/)?.[1], "pass");
 }
 console.log("PASS llama.cpp parameters persist through presets and route to both APIs, role limits and one truncation retry");

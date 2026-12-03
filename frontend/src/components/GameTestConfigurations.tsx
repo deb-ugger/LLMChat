@@ -149,7 +149,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
       {selected && scene === "recognize" && isLocalHunyuanOcr(selected, localProfiles[selected]) &&
         <small className="game-llama-model-hint">HunyuanOCR 返回未评分结果，核对后纳入翻译。</small>}
       {selected && (isLlamaCppProfile(selected, localProfiles[selected]) || role.llamaParameters) &&
-        <GameLlamaParametersEditor key={scene + ":" + selected} modelLabel={label}
+        <GameLlamaParametersEditor key={scene + ":" + selected} modelLabel={label} modelId={selected} role={scene} apiUrl={localProfiles[selected]?.apiUrl}
           value={role.llamaParameters ?? defaultGameLlamaParameters(scene, selected)} disabled={working}
           onChange={llamaParameters => updateRole(where, scene, { llamaParameters })} />}
     </div>;

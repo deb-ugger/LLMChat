@@ -49,6 +49,38 @@ export const llamaSwitchFields = [
 export const llamaJsonFields = ["stop", "samplers", "logit_bias", "lora", "dry_sequence_breakers", "chat_template_kwargs",
   "reasoning_format", "reasoning_budget_message", "reasoning_control"] as const;
 export const llamaThinkingBudget: NumericField = { key: "reasoning_budget_tokens", label: "思考上限 Token", min: 1, max: 1048576, step: 1 };
+export const llamaAdvancedGroups: readonly { title: string; hint: string; sections: readonly { title?: string; fields: readonly string[] }[] }[] = [
+  { title: "高级采样", hint: "候选筛选与采样方式", sections: [{ fields: [
+    "typical_p", "top_n_sigma", "dynatemp_range", "dynatemp_exponent", "xtc_probability", "xtc_threshold", "min_keep", "backend_sampling",
+  ] }] },
+  { title: "重复与惩罚", hint: "重复词和重复片段", sections: [
+    { title: "基础惩罚", fields: ["repeat_penalty", "repeat_last_n", "presence_penalty", "frequency_penalty"] },
+    { title: "DRY", fields: ["dry_multiplier", "dry_base", "dry_allowed_length", "dry_penalty_last_n"] },
+  ] },
+  { title: "自适应采样", hint: "Mirostat 与 Adaptive-P", sections: [
+    { title: "Mirostat", fields: ["mirostat", "mirostat_tau", "mirostat_eta"] },
+    { title: "Adaptive-P", fields: ["adaptive_target", "adaptive_decay"] },
+  ] },
+  { title: "缓存与上下文", hint: "提示缓存复用与上下文移位", sections: [
+    { title: "提示缓存", fields: ["cache_prompt", "n_cache_reuse"] },
+    { title: "上下文移位", fields: ["n_keep", "n_discard"] },
+  ] },
+  { title: "输出与停止", hint: "停止条件、时限和缩进", sections: [{ fields: ["ignore_eos", "t_max_predict_ms", "n_indent"] }] },
+  { title: "诊断与返回", hint: "候选概率、计时和 Token 编号", sections: [{ fields: [
+    "n_probs", "post_sampling_probs", "timings_per_token", "return_tokens",
+  ] }] },
+];
+
+export type LlamaGenerationDefaults = Readonly<Partial<Record<string, number | boolean>>>;
+
+export function llamaDefaultLabel(key: string, defaults?: LlamaGenerationDefaults): string | undefined {
+  const value = defaults?.[key] ?? (key === "max_tokens" ? defaults?.n_predict : undefined);
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  if (key === "seed" && (value === -1 || value === 4294967295)) return "随机";
+  if (key === "max_tokens" && value < 0) return "不限";
+  return String(Number.isInteger(value) ? value : Number(value.toPrecision(7)));
+}
+
 const numbers = new Map([...llamaPrimaryFields, ...llamaAdvancedFields, llamaThinkingBudget].map(field => [field.key, field]));
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string");

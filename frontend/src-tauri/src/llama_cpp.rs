@@ -53,6 +53,7 @@ struct WorkerStatus {
     state: String,
     slots: Option<u64>,
     context_per_slot: Option<u64>,
+    generation_defaults: Option<serde_json::Map<String, Value>>,
 }
 
 impl WorkerStatus {
@@ -63,6 +64,10 @@ impl WorkerStatus {
             state: state.to_owned(),
             slots: positive(&props["total_slots"]),
             context_per_slot: positive(&props["default_generation_settings"]["n_ctx"]),
+            generation_defaults: props["default_generation_settings"]["params"].as_object().map(|params| {
+                params.iter().filter(|(_, value)| value.is_number() || value.is_boolean())
+                    .map(|(key, value)| (key.clone(), value.clone())).collect()
+            }),
         }
     }
 }
@@ -348,12 +353,16 @@ mod tests {
     #[test]
     fn llama_worker_context_comes_from_props() {
         let status = WorkerStatus::new(Some("test-model"), "loaded", &json!({
-            "context_length": 131072, "total_slots": 2, "default_generation_settings": {"n_ctx": 2048}
+            "context_length": 131072, "total_slots": 2, "default_generation_settings": {
+                "n_ctx": 2048, "params": { "temperature": 0.8, "cache_prompt": false, "prompt": "private input" }
+            }
         }));
         assert_eq!(status.slots, Some(2));
         assert_eq!(status.context_per_slot, Some(2048));
+        assert_eq!(status.generation_defaults, json!({ "temperature": 0.8, "cache_prompt": false }).as_object().cloned());
         let status = WorkerStatus::new(None, "unloaded", &json!({"default_generation_settings": {"n_ctx": 0}}));
         assert_eq!(status.context_per_slot, None);
+        assert!(status.generation_defaults.is_none());
     }
 
     #[test]
