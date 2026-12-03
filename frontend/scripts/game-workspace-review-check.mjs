@@ -119,6 +119,15 @@ assert.deepEqual(outputUnread(), { error: 0, warning: 1 });
 console.log("PASS quote validation, whole-quote retry, failure categories, supplemental filter, persistent provenance, structure prompts and warning/error badges");
 
 const workspaceCode = await (await import("node:fs/promises")).readFile(fileURLToPath(new URL("../src/components/GameTextWorkspace.tsx", import.meta.url)), "utf8");
+const rowIssueClick = workspaceCode.match(/className="unity-row-error"[^\n]*?onClick=\{([\s\S]*?)\}>!<\/button>/u)?.[1];
+assert.ok(rowIssueClick);
+const notices = [];
+const showRowIssue = new Function("entry", "failureReasons", "showAppNotice", "report", `return (${rowIssueClick})`)(
+  { id: "12" }, new Map([["12", "译文括号不成对"]]), (...args) => notices.push(args),
+  () => assert.fail("opening error details must not write output"),
+);
+showRowIssue();
+assert.deepEqual(notices, [["第 12 条：译文括号不成对", "error"]]);
 const errorCode = (await transform(workspaceCode.slice(workspaceCode.indexOf("function createTextRunErrors"), workspaceCode.indexOf("export function GameTextWorkspace")), { loader: "ts", target: "es2022" })).code;
 const createTextRunErrors = new Function("batchFailureType", errorCode + ";return createTextRunErrors;")(failures.batchFailureType);
 const changesStart = workspaceCode.indexOf("  const setConfigurationChanges =");
@@ -263,7 +272,7 @@ const runMessages = [], savedBatches = [], liveFailures = [];
 const fixtureRows = ["一番目の説明", "二番目の説明", "三番目の説明", "四番目の説明"].map((source, index) => ({ ...entry, source, id: String(index + 1), translation: "" }));
 const runningProject = { ...initialProject, entries: fixtureRows, workflow: { screened: true, version: project.gameTextScreeningVersion, screenedIds: fixtureRows.map(row => row.id), skippedIds: [] } };
 const runtime = {
-  ...context, createTextRunErrors, reviewGameText, createGameScenePlan: scenes.createGameScenePlan, mergeGameGlossary: glossary.mergeGameGlossary, qualityPending: () => 0, gameTextSupplementIds: project.gameTextSupplementIds, setTextPhase() {},
+  ...context, createTextRunErrors, reviewGameText, createGameScenePlan: scenes.createGameScenePlan, mergeGameGlossary: glossary.mergeGameGlossary, qualityPending: () => 0, gameTextSupplementIds: project.gameTextSupplementIds, setTextPhase() {}, setLastBodyResult() {},
   ...configurationFixture({ translate: true }),
   gameTextManuallyConfirmed: semantics.gameTextManuallyConfirmed, acceptGameTextTranslation: project.acceptGameTextTranslation,
   gameTextReviewPrompt,
