@@ -33,6 +33,7 @@ const pageSize = 30;
 const imagePresenceConflictGroup = "复筛判断矛盾";
 const termFailure = /^确定译名「([^\r\n]+?)」失败[：:]\s*([\s\S]*)$/u;
 const termConflict = /^术语「([^\r\n]+?)」有多个译名[，。:：]\s*([\s\S]*)$/u;
+const sceneFailure = /^(\d+) 处场景译文失败[：:]\s*([\s\S]*)$/u;
 const controlRetryFailure = /重译未保留(?:原文)?(?:参数或)?控制符(?:标记)?/u;
 
 export function batchFailureType(detail: string) {
@@ -65,6 +66,8 @@ export function batchFailureType(detail: string) {
 function failureMessage(detail: string) {
   if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return { title: imagePresenceConflictGroup, detail: "" };
   const message = detail.trim();
+  const scene = sceneFailure.exec(message);
+  if (scene) return { title: "场景译文失败", detail: [`${scene[1]} 处`, scene[2]].filter(Boolean).join(" · ") };
   const term = termFailure.exec(message);
   const conflict = termConflict.exec(message);
   if (term || conflict) {

@@ -167,6 +167,8 @@ const rawRows = [
   { id: "134", label: "#134", detail: `确定译名「MP」失败：${failure}`, kind: "text" },
   { id: "30", label: "#30", detail: oldControlError, kind: "text" },
   { id: "57", label: "#57", detail: oldControlError, kind: "text" },
+  { id: "60", label: "#60", detail: `1 处场景译文失败：${oldControlError}`, kind: "text" },
+  { id: "79", label: "#79", detail: `4 处场景译文失败：${oldControlError}`, kind: "text" },
 ];
 const html = renderFailures(rawRows);
 assert.match(html, /<summary>确定译名失败 · 2<\/summary>/);
@@ -174,5 +176,8 @@ assert.match(html, /「Cストリング」 · 模型返回/);
 assert.match(html, /「MP」 · 模型返回/);
 assert.match(html, /<ul class="game-batch-index-list">.*定位 #30.*定位 #57/u);
 assert.doesNotMatch(html, /<summary>确定译名「/);
+assert.match(html, /<summary>场景译文失败 · 2<\/summary>/u);
+assert.match(html, /1 处 · 完整括号/u);
+assert.match(html, /4 处 · 完整括号/u);
 for (const { port1, port2 } of rendererChannels) { port1.close(); port2.close(); }
 console.log("PASS stable RPG abbreviations, corrective term requests, grouped term failures and compact numbered entries");
