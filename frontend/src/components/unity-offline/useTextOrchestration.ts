@@ -145,8 +145,14 @@ export async function runTextTranslation(p: UnityProject, controller: AbortContr
   if (needsModelLayout) {
     const currentSettings = await getSettings();
     const model = helperModel || currentSettings.model;
+    const profile = helperModel ? localProfilesForRetry[model] : undefined;
+    const helperSettings = profile?.apiUrl ? { ...currentSettings, ...profile, model } : currentSettings;
+    const connection = buildUnityTranslateOptions(helperSettings, "llm", "auto", options.target || "zh-CN", model);
+    const url = connection.apiUrl && URL.canParse(connection.apiUrl) ? new URL(connection.apiUrl) : undefined;
+    const loopback = url && ["http:", "https:"].includes(url.protocol) && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
     helperOptions = {
-      ...buildUnityTranslateOptions(currentSettings, "llm", "auto", options.target || "zh-CN", model, true, Boolean(localProfilesForRetry[model]?.apiUrl)),
+      ...connection,
+      ...(loopback ? { localModel: true } : {}),
       ...gameModelExecution(promptState.selection, "line", model),
       prompt: gameTaskPrompt("line", promptState.selection) + "\n" + UNITY_LINE_MODEL_PROMPT,
     };
