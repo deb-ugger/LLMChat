@@ -202,6 +202,14 @@ def test_outlined_panel_repairs_only_selected_text():
     ImageDraw.Draw(clipped).rectangle((right - 2, y + 3, right - 1, bottom - 3), fill=(252, 229, 164))
     assert not auto_layout(clipped, regions, profile).get("image"), "a border crossing the crop must block local lettering"
 
+    label = Image.fromarray(base).convert("RGBA")
+    ImageDraw.Draw(label).text((40, 48), "古びた鍵", font=ImageFont.truetype("C:/Windows/Fonts/YuGothM.ttc", 16),
+                              fill=(252, 229, 164), stroke_width=1, stroke_fill=(20, 17, 28))
+    single = [{"box": [33, 46, 128, 72], "text": "古びた鍵", "translation": "旧钥匙"}]
+    assert auto_layout(label, single, profile).get("image"), "the isolated label should be handled locally"
+    ImageDraw.Draw(label).polygon([(120, 52), (124, 58), (120, 64), (116, 58)], fill=(252, 229, 164))
+    assert not auto_layout(label, single, profile).get("image"), "a separate ornament inside the crop must survive"
+
 
 def test_draft_lettering_uses_fill_instead_of_outline():
     program = worker.__globals__["program_layer"]

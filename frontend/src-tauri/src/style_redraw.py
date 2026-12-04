@@ -1749,6 +1749,13 @@ def outlined_panel_label(source, region, font_path):
     heights = [end - start for start, end in bands]
     if len(bands) != len(original.splitlines()) or min(heights) < 6:
         return None
+    glyph_height = int(np.median(heights))
+    # A separated mark can be a control or ornament inside the OCR rectangle.
+    max_gap = max(6, .7 * glyph_height)
+    for start, end in bands:
+        columns = np.flatnonzero(body[start:end].any(axis=0))
+        if np.diff(columns).max(initial=0) - 1 > max_gap:
+            return None
     rows, columns = np.nonzero(body)
     left = max(0, int(columns.min()) - 1)
     top, low = max(0, int(rows.min()) - 2), min(height, int(rows.max()) + 3)
@@ -1758,7 +1765,7 @@ def outlined_panel_label(source, region, font_path):
         font_path = str(regular)
     try:
         stamp = game_layout_stamp(region["translation"], (width - left, low - top), font_path, fill,
-                                  source_size=int(np.median(heights)) + 2, compact=True)
+                                  source_size=glyph_height + 2, compact=True)
     except GameLayoutFitError:
         return None
 
