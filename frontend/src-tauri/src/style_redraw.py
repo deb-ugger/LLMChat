@@ -1823,6 +1823,136 @@ def detached_logo_caption(original, regions, font_path):
             "renderedBoxes": [[left, top, end, low]]}
 
 
+def panel_text_strokes(window, protected, text):
+    import cv2
+
+    valid = (window[:, :, 3] == 255) & ~protected
+    if valid.sum() < 14:
+        return None
+    rgb = window[:, :, :3].astype(np.int16)
+    luma_weights = np.array([.30, .59, .11])
+    lightness = rgb @ luma_weights
+    background = np.median(rgb[valid & (lightness <= np.median(lightness[valid]))], axis=0).astype(np.int16)
+    if background.max() > 100:
+        return None
+    delta = rgb - background
+    brightness = delta @ luma_weights
+    contrast = np.max(np.abs(delta), axis=2)
+    if np.count_nonzero((contrast <= 20) & valid) < .45 * valid.sum():
+        return None
+    purple = (delta[:, :, 0] - delta[:, :, 1] >= 19) & (delta[:, :, 2] - delta[:, :, 1] >= 19)
+    kernel = np.ones((3, 3), np.uint8)
+    structure = cv2.dilate((purple & (delta.max(axis=2) >= 23) & valid).astype(np.uint8), kernel).astype(bool)
+    strokes = (brightness >= 13) & (delta.max(axis=2) >= 24) & valid & ~structure
+    if strokes.sum() < max(3, min(12, sum(character.isalnum() for character in text))):
+        return None
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(strokes.astype(np.uint8))
+    h, w = strokes.shape
+    for index, (left, top, width, height, area) in enumerate(stats[1:], 1):
+        component = labels == index
+        if (width > 2 * h and area >= .25 * strokes.size) or (height >= h - 1 and width >= w * .47 and width > 12):
+            return None
+        vertical = (left <= 1 or left + width >= w - 1) and width <= 4 and height >= max(5, h * .70)
+        horizontal = (top <= 1 or top + height >= h - 1) and height <= 2 and width >= max(8, w * .60)
+        if vertical or horizontal:
+            structure |= cv2.dilate(component.astype(np.uint8), kernel).astype(bool)
+        elif area == 1 and brightness[component].max() < 35:
+            strokes[component] = False
+    strokes &= ~structure
+    if not strokes.any():
+        return None
+    weak_ink = (brightness >= 1) & (delta.max(axis=2) >= 6) & valid & ~structure
+    mask = strokes | (weak_ink & cv2.dilate(strokes.astype(np.uint8), kernel, iterations=2).astype(bool))
+    if mask.sum() > .62 * valid.sum():
+        return None
+    colors = rgb[strokes]
+    fill = tuple(map(int, np.median(colors[colors.max(axis=1) >= np.percentile(colors.max(axis=1), 70)], axis=0)))
+    rows, columns = np.nonzero(strokes)
+    ink = (columns.min(), rows.min(), columns.max() + 1, rows.max() + 1)
+    return mask, structure, background, fill, ink
+
+
+def grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes, protected_boxes, font_path):
+    import cv2
+
+    height, width = source.shape[:2]
+    regular = Path(font_path).with_name("msyh.ttc")
+    panel_font = str(regular) if regular.is_file() else font_path
+    occupied = [tuple(box) for box in original_boxes]
+    occupied.extend(tuple(box) for box in protected_boxes)
+    protected_pixels = np.any(source != output, axis=2) | (source[:, :, 3] != 255)
+    union = np.zeros((height, width), dtype=bool)
+    candidates = []
+    for index, region in enumerate(regions):
+        if rendered_boxes[index] is not None or region.get("manualWorkflow"):
+            continue
+        text, target = region.get("text", "").strip(), region["translation"].strip()
+        x, y, right, bottom = occupied[index]
+        if not text or "\n" in text or "\n" in target or not 6 <= bottom - y <= 20:
+            continue
+        protected = protected_pixels.copy()
+        for other, (left, top, end, low) in enumerate(occupied):
+            if other != index:
+                protected[top:low, left:end] = True
+        patch = source[y:bottom, x:right]
+        resolved = panel_text_strokes(patch, protected[y:bottom, x:right], text)
+        if resolved is None:
+            continue
+        mask, structure, background, fill, (ink_l, ink_t, ink_r, ink_b) = resolved
+        protected[y:bottom, x:right] |= structure
+        if right < width and ink_r >= right - x - 1:
+            edge = source[y + ink_t:y + ink_b, right:right + 3, :3].astype(np.int16) - background
+            exposed = ~protected[y + ink_t:y + ink_b, right:right + 3]
+            purple = (edge[:, :, 0] - edge[:, :, 1] >= 19) & (edge[:, :, 2] - edge[:, :, 1] >= 19)
+            if np.count_nonzero((edge @ np.array([.30, .59, .11]) >= 16) & ~purple & exposed) >= 3:
+                continue
+        line_font = font_for_lettering(panel_font, target)
+        anchor = max(x, x + ink_l - 1)
+        size = max(6, min(bottom - y, ink_b - ink_t + 1))
+        expanded = expand_game_layout_box(source, occupied[index], occupied[index], occupied, (0, 0, width, height))
+        boxes = ((anchor, y, right, bottom), (anchor, expanded[1], expanded[2], expanded[3]))
+        for left, top, end, low in dict.fromkeys(boxes):
+            if left >= end or top >= low:
+                continue
+            dimensions = (end - left, low - top)
+            try:
+                fitted = game_layout_plan(target, dimensions, line_font, source_size=size, compact=True)
+                if fitted["size"] < 8 or len(fitted["lines"]) != 1:
+                    continue
+                stamp = game_layout_stamp(target, dimensions, line_font, fill, source_size=size, compact=True)
+            except GameLayoutFitError:
+                continue
+            if not stamp.getbbox() or np.any((np.asarray(stamp)[:, :, 3] > 0) & protected[top:low, left:end]):
+                continue
+            union[y:bottom, x:right] |= mask
+            occupied.append((left, top, end, low))
+            candidates.append((index, mask, background, (left, top), stamp))
+            break
+    if not candidates:
+        return 0
+
+    # One background repair for all eligible labels; always paste under each original ink mask.
+    clean = cv2.inpaint(np.ascontiguousarray(source[:, :, :3]), union.astype(np.uint8), 3, cv2.INPAINT_NS)
+    accepted = 0
+    for index, mask, background, (left, top), stamp in candidates:
+        x, y, right, bottom = occupied[index]
+        old = np.max(np.abs(source[y:bottom, x:right, :3].astype(np.int16) - background), axis=2)
+        restore = clean[y:bottom, x:right]
+        residual = np.max(np.abs(restore.astype(np.int16) - background), axis=2)
+        if np.count_nonzero(mask & (residual >= 28)) > .10 * np.count_nonzero(mask & (old >= 28)):
+            continue
+        output[y:bottom, x:right, :3][mask] = restore[mask]
+        stamp_box = (left, top, left + stamp.width, top + stamp.height)
+        region = output[top:stamp_box[3], left:stamp_box[2]]
+        region[:] = np.asarray(Image.alpha_composite(Image.fromarray(region), stamp))
+        ys, xs = np.nonzero(mask)
+        sx, sy, sr, sb = stamp.getbbox()
+        rendered_boxes[index] = [int(min(x + xs.min(), left + sx)), int(min(y + ys.min(), top + sy)),
+                                 int(max(x + xs.max() + 1, left + sr)), int(max(y + ys.max() + 1, top + sb))]
+        accepted += 1
+    return accepted
+
+
 def automatic_layout(original, regions, profile, font_path):
     if game_image_kind(original, profile.get("assetName", "")) == "logo":
         caption = detached_logo_caption(original, regions, font_path)
@@ -1842,6 +1972,7 @@ def automatic_layout(original, regions, profile, font_path):
     requests, patches, modes = [], [], []
     rendered_boxes = [None] * len(regions)
     original_boxes = [region["box"] for region in regions]
+    protected_boxes = profile.get("protectBoxes", [])
     for index, region in enumerate(regions):
         if region.get("manualWorkflow"):
             continue
@@ -1892,7 +2023,7 @@ def automatic_layout(original, regions, profile, font_path):
         if np.any(changed & np.any(output_pixels != original_pixels, axis=2)):
             continue
         # A local edit may extend past its own OCR box, but it must leave every other box intact.
-        for other, (left, top, right, bottom) in enumerate(original_boxes):
+        for other, (left, top, right, bottom) in enumerate([*original_boxes, *protected_boxes]):
             if other == index:
                 continue
             a, b = max(0, left - x), max(0, top - y)
@@ -1905,6 +2036,9 @@ def automatic_layout(original, regions, profile, font_path):
             bounds = [x + xs.min(), y + ys.min(), x + xs.max() + 1, y + ys.max() + 1] if len(xs) else original_boxes[index]
             rendered_boxes[index] = [int(coordinate) for coordinate in bounds]
             modes.append(mode)
+    if len(regions) >= 4 and max(original.size) <= 1024 and game_image_kind(original, profile.get("assetName", "")) == "background":
+        if grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes, protected_boxes, font_path):
+            modes.append("联合补底与原位排字")
     if not any(rendered_boxes):
         return {}
     return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,

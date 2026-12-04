@@ -205,6 +205,40 @@ def test_mixed_local_and_model():
     assert np.array_equal(final[~changed], original[~changed])
 
 
+def test_grouped_panel_uses_one_masked_repair():
+    import cv2
+
+    source = Image.new("RGBA", (176, 68), "#211624")
+    draw = ImageDraw.Draw(source)
+    boxes = [[8, 10, 76, 25], [90, 10, 158, 25], [8, 40, 76, 55], [90, 40, 158, 55]]
+    for left, top, right, bottom in boxes:
+        for x in range(left + 9, left + 40, 9):
+            draw.rectangle((x, top + 2, x + 4, top + 12), fill="white")
+    draw.line((7, 8, 7, 58), fill="#971185")
+    draw.line((80, 8, 80, 58), fill="#971185")
+    protected = [[3, 7, 9, 59], [79, 7, 83, 59]]
+    data = np.asarray(source).copy()
+    output = data.copy()
+    drafts = [dict(box=box, text="開始", translation="开始", **({"manualWorkflow": True} if i == 3 else {}))
+              for i, box in enumerate(boxes)]
+    rendered = [None] * len(drafts)
+    fonts = Path("C:/Windows/Fonts")
+    repair = worker.__globals__["grouped_panel_layout"]
+    with patch.object(cv2, "inpaint", wraps=cv2.inpaint) as work:
+        assert repair(data, output, drafts, boxes, rendered, protected, str(fonts / "msyh.ttc")) == 3
+        assert work.call_count == 1
+    assert rendered[3] is None
+    x, y, right, bottom = boxes[3]
+    assert np.array_equal(output[y:bottom, x:right], data[y:bottom, x:right])
+    mask = np.zeros(data.shape[:2],dtype=bool)
+    for x, y, right, bottom in filter(None, rendered):
+        mask[y:bottom, x:right] = True
+    assert np.array_equal(output[~mask], data[~mask])
+    assert np.array_equal(output[:, :, 3], data[:, :, 3])
+    for left, top, right, bottom in protected:
+        assert np.array_equal(output[top:bottom, left:right], data[top:bottom, left:right])
+
+
 def test_resume_cached_text_regions():
     with TemporaryDirectory(dir=worker_file.parents[3] / "tmp", prefix="text-redraw-cache-test-") as scratch:
         root = Path(scratch)
@@ -321,6 +355,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_mixed_local_and_model()
+    test_grouped_panel_uses_one_masked_repair()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()

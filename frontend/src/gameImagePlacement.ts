@@ -433,7 +433,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         const layoutRegions = selected.map(({ x0, y0, x1, y1, text, translation, redrawWorkflow }) => ({
           box: [x0, y0, x1, y1] as Box, text, translation, manualWorkflow: !!redrawWorkflow,
         }));
-        const automaticProfile = { assetName: image.name, referenceImages };
+        const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
+        const automaticProfile = { assetName: image.name, referenceImages, protectBoxes };
         type LayoutResult = { image?: string; annotations?: { index: number; source: string }[]; renderedBoxes?: (Box | null)[] };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
