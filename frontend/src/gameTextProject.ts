@@ -1,6 +1,6 @@
 import type { GameWrapMode } from "./gameTextLayout";
 import { gameBracketPairs, gameBracketEnds, gameBracketIssue, gameBracketProblem } from "./gameTextStructure";
-import { gameDisplayTextProblem, gameControlSignature, gameFormatTokens, gameJapaneseTextIssue, gameTextMatchesSource, gameTextScreeningResult, rpgTextControlProblem, withoutGameSpeakerNames, translateGameDisplayText } from "./gameDisplayText";
+import { gameDisplayTextProblem, gameControlSignature, gameFormatTokens, gameJapaneseTextIssue, gameTextMatchesSource, gameTextScreeningResult, hasAcceptedGameTextTranslation, preserveTargetGameText, rpgTextControlProblem, withoutGameSpeakerNames, translateGameDisplayText } from "./gameDisplayText";
 import { API_BASE } from "./api";
 import type { UnityEntry } from "./unityOffline";
 import { applyUnityTranslationRows, readUnityTranslationRows, type TranslationRow, type UnityTranslationImportMode } from "./unityTranslationFiles";
@@ -24,12 +24,27 @@ export function acceptGameTextTranslation(entry: GameTextEntry, target: string, 
   if (!entry.translation.trim()) throw new Error("译文为空");
   const problem = createGameTextValidator(messageCore, target)(entry.source, entry.translation);
   if (problem) throw new Error(problem);
-  return { ...entry, translationTarget: target, error: "", importPartial: undefined, rejectedTranslation: undefined,
+  return { ...entry, translationTarget: target, error: "", screeningDraft: undefined, importPartial: undefined, rejectedTranslation: undefined,
     translationResult: { translation: entry.translation, target } };
 }
 export type GameTextProject = { dialoguePages?: import("./gameTranslationContext").GameDialoguePage[]; glossary?: GameProjectTerm[]; sceneTranslations?: GameSceneTranslation[]; entries: GameTextEntry[]; sourcePath: string; translationPath: string; options: Partial<GameTextOptions>; workflow?: { screened: boolean; screenedIds?: string[]; skippedIds?: string[]; supplementalIds?: string[]; version?: number; freshTerms?: boolean; configurationChanges?: {screen?: boolean; translate?: boolean; review?: boolean} }; messageCore?: boolean; positionRepairs?: number };
 
 export const gameTextScreeningVersion = 2;
+
+export function restoreGameTextScreeningDrafts(project: GameTextProject) {
+  const target = project.options.target || "zh-CN";
+  const legacyEntries = project.entries.filter(entry => {
+    if (entry.screeningDraft === undefined) return false;
+    if (hasAcceptedGameTextTranslation(entry, target)) {
+      delete entry.screeningDraft;
+      return false;
+    }
+    return project.options.screeningModel === undefined && entry.screeningDraft === entry.source &&
+      !(project.messageCore && hasMessageCoreNameOverride(entry.source, entry.translation));
+  });
+  preserveTargetGameText(legacyEntries, target, project.options.onlySourceLanguage ? project.options.source || "auto" : "auto",
+    project.options.skipTargetLanguage !== false);
+}
 
 export function gameTextSupplementIds(project: Pick<GameTextProject, "workflow">) {
   const workflow = project.workflow;

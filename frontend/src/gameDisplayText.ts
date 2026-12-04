@@ -178,9 +178,24 @@ export function gameDisplayTextProblem(source: string, translated: string) {
   return /\p{L}/u.test(sourceBody) && !/\p{L}/u.test(translatedBody) && !symbolicDialogue ? "译文缺少正文，仅剩控制符或说话人，请重试此条" : "";
 }
 
-export function preserveTargetGameText(entries: UnityEntry[], target: string, sourceLanguage = "auto", skipTarget = true) {
+type GameTextWithSavedResult = UnityEntry & {
+  translationResult?: { translation: string; target: string };
+  importPartial?: { translation: string };
+};
+
+export function hasAcceptedGameTextTranslation(entry: GameTextWithSavedResult, target: string) {
+  return entry.translationResult?.target === target && entry.translationResult.translation === entry.translation &&
+    (!entry.translationTarget || entry.translationTarget === target) && !!entry.translation.trim() &&
+    !entry.error && entry.importPartial?.translation !== entry.translation;
+}
+
+export function preserveTargetGameText(entries: GameTextWithSavedResult[], target: string, sourceLanguage = "auto", skipTarget = true) {
   let count = 0;
   for (const entry of entries) {
+    if (hasAcceptedGameTextTranslation(entry, target)) {
+      delete entry.screeningDraft;
+      continue;
+    }
     const outsideSource = !gameTextMatchesSource(entry.source, sourceLanguage, entry.locale);
     const alreadyTarget = skipTarget && gameTextNeedsNoTranslation(entry.source, target);
     if ((alreadyTarget || outsideSource && (!entry.translation || !!entry.error)) && (entry.translation !== entry.source || entry.error || entry.layoutDraft)) {

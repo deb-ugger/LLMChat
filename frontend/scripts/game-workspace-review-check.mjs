@@ -38,6 +38,35 @@ assert.equal(parseLegacyUnityTask("[]"), null);
 assert.equal(parseLegacyUnityTask('{"projectFolder":false}'), null);
 assert.deepEqual(parseLegacyUnityTask('{"projectFolder":"saved","scanFolder":""}'), { projectFolder: "saved", scanFolder: "" });
 
+{
+  const target = "zh-CN";
+  const source = String.raw`\C[2]\I[1]12`;
+  const draft = { id: "1", source, selected: true, translation: source, translationTarget: target, error: "", screeningDraft: source };
+  const accepted = project.acceptGameTextTranslation(draft, target);
+  assert.equal(accepted.screeningDraft, undefined);
+  const persisted = { ...accepted, screeningDraft: source };
+  const game = { entries: [persisted], options: { target, onlySourceLanguage: false, skipTargetLanguage: false } };
+  for (let open = 0; open < 2; open++) {
+    const restored = JSON.parse(JSON.stringify(game));
+    project.restoreGameTextScreeningDrafts(restored);
+    assert.equal(restored.entries[0].translation, source);
+    assert.equal(restored.entries[0].screeningDraft, undefined);
+    assert.equal(session.unityTranslationStats(restored.entries, project.createGameTextValidator(false, target), undefined, target).coverageCompleted, 1);
+  }
+  const screened = { ...persisted };
+  display.preserveTargetGameText([screened], target, "auto", false);
+  assert.equal(screened.translation, source);
+  assert.equal(screened.screeningDraft, undefined);
+  for (const unaccepted of [draft, { ...persisted, translationResult: { translation: source, target: "zh-TW" } },
+    { ...persisted, importPartial: { translation: source } }]) {
+    const legacy = { entries: [{ ...unaccepted }], options: game.options };
+    project.restoreGameTextScreeningDrafts(legacy);
+    assert.equal(legacy.entries[0].translation, "", "unfinished screening templates must still be identified");
+    assert.equal(legacy.entries[0].screeningDraft, source);
+  }
+  console.log("PASS repeated reopen keeps accepted source-identical translations and removes stale screening drafts");
+}
+
 const source = "\\P[1]は穴に『\\P[1]の母乳』を流し込んだ";
 const wrong = "\\P[1]往洞口灌入『\\P[1]灌入『的母乳』";
 assert.match(project.gameTextProblem(source, wrong), /括号或引用.*缺少/);

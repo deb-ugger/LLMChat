@@ -34,7 +34,7 @@ import { api, type Settings, type TranslateProvider } from "../api";
 import { loadLocalModelProfiles } from "../modelPresets";
 import { readFileBytes } from "../localDocFile";
 import { saveOutputFile } from "../outputFiles";
-import { acceptGameTextTranslation, gameTextRequest, gameTextProblem as validateGameText, createGameTextValidator, gameTextDictionary, importGameText, translateGameControls, isTextSelectionScreened, isGameTextScreened, resetGameTextScreening, gameTextScreeningVersion, restoreGameTextState, sameTextEdit, hasMessageCoreNameOverride, dialogueRepairLabels, repairMessageCoreNameLineBreak, repairMessageCorePositionPrefix, type GameTextProject, type GameTextOptions, type GameTextImportAudit, type GameTextEntry, gameTextImportPartial, gameTextNeedsSupplement, gameTextSupplementIds } from "../gameTextProject";
+import { acceptGameTextTranslation, gameTextRequest, gameTextProblem as validateGameText, createGameTextValidator, gameTextDictionary, importGameText, translateGameControls, isTextSelectionScreened, isGameTextScreened, resetGameTextScreening, gameTextScreeningVersion, restoreGameTextScreeningDrafts, restoreGameTextState, sameTextEdit, hasMessageCoreNameOverride, dialogueRepairLabels, repairMessageCoreNameLineBreak, repairMessageCorePositionPrefix, type GameTextProject, type GameTextOptions, type GameTextImportAudit, type GameTextEntry, gameTextImportPartial, gameTextNeedsSupplement, gameTextSupplementIds } from "../gameTextProject";
 import { translateUnitySession, unityTranslationStats, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { buildUnityTranslateOptions, localTextRequestGroup, prepareUnityTranslationRequest, prepareUnityTranslationText, restoreUnityTranslationLines, UNITY_LANGUAGES } from "../unityTranslation";
 import { unityTranslationQuality } from "../unityTranslationQuality";
@@ -200,9 +200,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       if (!alive) return;
       setConfigurationChanges(value.workflow?.configurationChanges ?? {});
       tagLegacyTextTargets(value.entries, value.options.target || "zh-CN");
-      // Recover retained rows affected by the old repeated-screening transition.
-      if (value.options.screeningModel === undefined) preserveTargetGameText(value.entries.filter(entry => entry.screeningDraft === entry.source &&
-        !(value.messageCore && hasMessageCoreNameOverride(entry.source, entry.translation))), value.options.target || "zh-CN", value.options.onlySourceLanguage ? value.options.source || "auto" : "auto", value.options.skipTargetLanguage !== false);
+      restoreGameTextScreeningDrafts(value);
       publish(value); baseline.current = value; setDirty(false); setSearch(""); setPage(0);
       const selected = value.entries.filter(entry => entry.selected);
       const selectionScreened = isGameTextScreened(value);
