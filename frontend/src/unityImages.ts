@@ -324,6 +324,11 @@ export function unityImageUsesRegionMask(image: UnityImage): boolean {
   return image.renderedKind === "generated" || !image.renderedKind && image.regions.some(region => !!region.translation.trim());
 }
 export function unityImageTranslationRegions(regions: UnityImageRegion[], threshold: number, size?:{width:number;height:number;kind?:string}) {return applyImageTextRules(regions,threshold,size);}
+export function selectedGameImageRegions(image: UnityImage, confidence: number, includes?: (text: string) => boolean) {
+  return unityImageTranslationRegions(image.regions, confidence, image)
+    .filter(region => region.selected && (includes?.(region.text) ?? true));
+}
+
 export async function processUnityImages(project: UnityProject, signal: AbortSignal, services: UnityImageServices, progress: (value: UnityProgress & {etaMs?:number}) => void, confidenceThreshold = 50, mode: "all" | "recognize" | "translate" | "translate-only" | "render" = "all") {
   const target = services.targetLanguage;
   const validate = (source: string, translation: string) => measureGameWork(services.timingScope, "processingMs", () =>
@@ -336,12 +341,12 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   if (!Number.isFinite(confidenceThreshold) || confidenceThreshold < 0 || confidenceThreshold > 100) throw new Error("翻译置信度阈值必须在 0% 到 100% 之间");
   // This lane only changes images; retain the read-only text/resource collections.
   const next = { ...project, images: (project.images || []).map(original => {
-    if (!gameImageSelectedForTranslation(original)) return original;
+    if (!gameImageSelectedForTranslation(original) || mode === "translate-only" && isAdoptedImageRender(original)) return original;
     const image = normalizeUnityImageSelection(original);
     return image.selected && (mode !== "recognize" || !imageDone(image)) ? structuredClone(image) : image;
   }), imagesSkipped: false };
   const images = (next.images || []).filter(image => gameImageSelectedForTranslation(image) && canSelectUnityImage(image) && unityImageParticipates(image) &&
-    (mode !== "translate" || image.ocrCompleted));
+    (mode !== "translate" || image.ocrCompleted) && (mode !== "translate-only" || !isAdoptedImageRender(image)));
   let recognitionGroups = [images];
   if (mode === "recognize" && services.recognitionGroup) {
     const groups = new Map<string, UnityImage[]>();
@@ -580,7 +585,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   }
   signal.throwIfAborted();
   const failed = images.filter(image => !image.selected && image.screening?.reason === imageInkReview ? false :
-    mode === "translate-only" && isAdoptedImageRender(image) ? false : mode === "recognize" ? !imageDone(image) : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
+    mode === "recognize" ? !imageDone(image) : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
   if (failed.length) {
     report(`已处理 ${images.length} 张图片，${failed.length} 张未完成，失败详情已保存`);
     const details = failed.map(image => {

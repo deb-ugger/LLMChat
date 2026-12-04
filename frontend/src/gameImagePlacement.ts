@@ -199,16 +199,26 @@ function imageRedrawBox(image: UnityImage, region: UnityImageRegion): Box {
     Math.min(image.width, Math.round(region.x1)), Math.min(image.height, Math.round(region.y1))];
 }
 
+export function gameImageRedrawBlockReason(image: UnityImage, regions: readonly UnityImageRegion[], target?: string) {
+  if (!image.sourceFile) return "原图不可读取";
+  if (!image.ocrCompleted) return "请先识字与定位";
+  if (image.noTranslationNeeded || image.screening?.sourceSkip || !regions.length) return "当前范围没有可重绘的文字区域";
+  for (const region of regions) {
+    if (region.error && !isImageRenderIssue(region.error)) return "重绘前需先核对译文：" + region.error;
+    if (!region.translation.trim() || target && region.translationTarget && region.translationTarget !== target)
+      return "重绘区域缺少当前目标语言的译文";
+    const [x0, y0, x1, y1] = imageRedrawBox(image, region);
+    if (![x0, y0, x1, y1].every(Number.isFinite) || x0 >= x1 || y0 >= y1) return "请检查重绘文字区域的范围";
+  }
+  return "";
+}
+
 function imageRedrawRegions(image: UnityImage, regions: UnityImageRegion[], target: string) {
   const selected = regions.filter(region => region.selected);
-  if (!selected.length) throw new Error("没有可用的已翻译文字区域");
-  const invalid = selected.find(region => !region.translation.trim() || region.translationTarget && region.translationTarget !== target ||
-    region.error && !isImageRenderIssue(region.error));
-  if (invalid) throw new Error(invalid.error && !isImageRenderIssue(invalid.error)
-    ? "重绘前需先核对译文：" + invalid.error : "重绘区域缺少当前目标语言的译文");
+  const problem = gameImageRedrawBlockReason(image, selected, target);
+  if (problem) throw new Error(problem);
   return selected.map(region => {
     const [x0, y0, x1, y1] = imageRedrawBox(image, region);
-    if (![x0, y0, x1, y1].every(Number.isFinite) || x0 >= x1 || y0 >= y1) throw new Error("请检查重绘文字区域的范围");
     return { ...region, x0, y0, x1, y1, translation: region.translation.trim() };
   });
 }

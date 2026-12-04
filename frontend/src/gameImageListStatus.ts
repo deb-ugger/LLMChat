@@ -1,6 +1,6 @@
 import { imageSemanticReviewPending } from "./gameImageSemanticReview";
 import { gameImageRedrawSelected, gameImageUsesRedrawOnly, isImportedGameImageResult } from "./gameImageSelection";
-import { isImageRenderIssue, unityImageResultGroup, unityImageTranslationRegions } from "./unityImages";
+import { isImageRenderIssue, selectedGameImageRegions, unityImageResultGroup } from "./unityImages";
 import type { UnityImage, UnityImageRegion } from "./unityOffline";
 import { unityImageReadyForTarget } from "./unityWorkflow";
 
@@ -85,8 +85,7 @@ export function gameImageListStatus(image: UnityImage, options: GameImageListOpt
   if (group === "manual-review" || group === "review") return { group: "confirm", stage: "recognize", label: "文字区域需核对" };
   if (!image.ocrCompleted) return pending("recognize");
 
-  const regions = unityImageTranslationRegions(image.regions, options.confidence ?? 50, image)
-    .filter(region => region.selected && (options.includeRegion?.(region.text) ?? true));
+  const regions = selectedGameImageRegions(image, options.confidence ?? 50, options.includeRegion);
   if (regions.some(region => !region.translation.trim() || target && region.translationTarget && region.translationTarget !== target)) return pending("translate");
   if (regions.some(region => region.error === imageSemanticReviewPending || options.needsReview?.(region))) return pending("review");
   return pending("render");

@@ -32,7 +32,7 @@ import { GamePageNumber } from "./GamePageNumber";
 import { gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "../gameImageModel";
 import { adoptGameImageImport, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
-import { gameImageRenderInputs, hasStaleImageTranslation, needsGameImageRender } from "../gameImageArtifacts";
+import { gameImageRenderInputs, hasStaleImageTranslation, isAdoptedImageRender, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { gameNewUnityTextDefaults } from "../gameModelDefaults";
 import type { GameStepConfigurationCommit } from "./GameFlowSequence";
@@ -67,7 +67,7 @@ import { engineReady, parseEngineKeys } from "../translateEngines";
 import { gameLocalModelConnection, type GameTranslationKind, buildUnityTranslateOptions, sameUnityGamePath, UNITY_LANGUAGES } from "../unityTranslation";
 import { legacyUnityOutputDirectory, mergeUnityProject, UnityPaused, unityRun, unityTranslationError, type UnityEntry, type UnityPatch, type UnityProgress, type UnityProject, type UnityWorkspace, type UnityInspection, type UnityFontPlan, type UnityImage } from "../unityOffline";
 import { explainUnityFailure, explainUnityWarning } from "../unityOfflineFeedback";
-import { gameImageRecognitionDone, isImportedGameImageResult, gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
+import { gameImageRecognitionDone, gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
 import { UNITY_STAGE_TABS, unityImageWorkDone, unityImageReadyForTarget, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, UNITY_STEPS, unityLanguageScope, unityStageState, unityEntryLanguage, unityLanguageLabel, unityScanUpdate, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { unityTranslationStats, unityTranslationContextKey, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { type UnityLineMode } from "../unityLineLayout";
@@ -76,7 +76,7 @@ import { redrawMosaic, gameDetectorFile, mosaicDetectorKey, openDeploymentDetect
 import { UnityProjectLoading } from "./UnityProjectLoading";
 import { reconcileImageEdit } from "../unityImageEdits";
 import { mergeUnityTranslationProject, UnityTranslationStopped, type UnityTranslationPart } from "../unityTranslationJobs";
-import { isImageRenderIssue, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, processUnityImages, maskUnityImageRegions, unityImageUsesRegionMask, unityImageTranslationRegions } from "../unityImages";
+import { isImageRenderIssue, selectedGameImageRegions, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, processUnityImages, maskUnityImageRegions, unityImageUsesRegionMask, unityImageTranslationRegions } from "../unityImages";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { UnityEngineList } from "./UnityEngineList";
 import { createUnityEnginePool, loadUnityEngines, normalizeUnityEngines, defaultUnityEngines, UNITY_ENGINE_CHOICES_KEY, type UnityEngineChoice } from "../unityEnginePool";
@@ -1642,10 +1642,11 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const imagesNeedRefine = (project?.images || []).some(image => unityImageRefinementPending(image, imageRefine));
   const imagesNeedRecognition = (project?.images || []).some(image => gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image));
   const includeImageRegion = gameImageRegionLanguageFilter(picture.source, picture.target, picture.onlySourceLanguage !== false, picture.skipTargetLanguage !== false);
-  const pendingImageRegions = (project?.images || []).flatMap(image => gameImageSelectedForTranslation(image) && image.ocrCompleted && !isImportedGameImageResult(image) ?
-    image.regions.filter(region => region.selected && includeImageRegion(region.text) &&
-      (!region.translation || region.translationTarget && region.translationTarget !== picture.target ||
-        region.error && !isImageRenderIssue(region.error) || !!gameImageTranslationProblem(region.text,region.translation,picture.target) || needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review"))) : []);
+  const pendingImageRegions = (project?.images || []).flatMap(image => gameImageSelectedForTranslation(image) && image.ocrCompleted && !isAdoptedImageRender(image) ?
+    selectedGameImageRegions(image, imageConfidenceThreshold, includeImageRegion).filter(region =>
+      !region.translation || region.translationTarget && region.translationTarget !== picture.target ||
+      region.error && !isImageRenderIssue(region.error) || !!gameImageTranslationProblem(region.text,region.translation,picture.target) ||
+      needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review")) : []);
   const recognitionReady = !imagesNeedScreen && !imagesNeedRefine && !imagesNeedRecognition;
   const { textDone: imageTextDone, reviewReady: imageReviewReady } = gameImageTranslationReadiness(recognitionReady,
     pendingImageRegions.some(region => !imageReviewModel || (!region.error || isImageRenderIssue(region.error)) && !needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review")), pendingImageRegions.length > 0, !!imageReviewModel);
@@ -2586,7 +2587,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         leaveGuard: imageLeaveGuard, project, active: active && activeStep === 2 && imagePart && !mosaicPage,
         dirty: imageDraftOriginals.current.size > 0, saving, saveNotice, ocrMode: imageOcrMode,
         onTranslate: (image, index) => void translateCurrentImage(image,index),
-        includeTranslationRegion: gameImageRegionLanguageFilter(picture.source || "auto", picture.target || "zh-CN", !!picture.onlySourceLanguage, picture.skipTargetLanguage !== false),
+        includeTranslationRegion: includeImageRegion,
         onRecognize: (image, mode) => void recognizeImage(image, mode),
         confidenceThreshold: imageConfidenceThreshold, disabled: !!imageEditorBusy || restoring || saving || !!importPreview || (!!busy && (!translationJobs.current || translationJobs.current.state("images")==="running")),
         onChange: editImage, onChangeMany: editImages, onRender: image => void updateImagePreview(image),

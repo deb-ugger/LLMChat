@@ -44,9 +44,9 @@ import { buildUnityTranslateOptions, UNITY_LANGUAGES } from "../unityTranslation
 import { createUnityEnginePool, normalizeUnityEngines } from "../unityEnginePool";
 import { UnityEngineList } from "./UnityEngineList";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
-import { imageStepFailureSummary, isImageRenderIssue, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
+import { imageStepFailureSummary, isImageRenderIssue, selectedGameImageRegions, normalizeUnityImageSelection, createUnityImageOcr, translateCurrentUnityImage, mergeUnityOcrLines, processUnityImages, unityImageResultGroup, unityImageTranslationRegions } from "../unityImages";
 import type { UnityImage, UnityImageRegion, UnityProgress, UnityProject } from "../unityOffline";
-import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender } from "../gameImageArtifacts";
+import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender, isAdoptedImageRender } from "../gameImageArtifacts";
 import { gameImageRecognitionDone, isImportedGameImageResult, gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
 import { unityImageReadyForTarget, unityImageWorkDone, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, measureDeploymentStage } from "../unityWorkflow";
 import { ImagePreviewReaderContext, UnityImageWorkbench } from "./UnityImageWorkbench";
@@ -520,7 +520,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const changed: UnityImage[] = [];
       let skipped = 0;
       input.images = input.images?.map(image => {
-        if (!gameImageSelectedForTranslation(image)) return image;
+        if (!gameImageSelectedForTranslation(image) || isAdoptedImageRender(image)) return image;
         const next = groupByLanguage(outputMode === "review" ? image : mergeRecognizedRegions(image));
         if (next !== image) changed.push(next.selected && only ? { ...next, selected: only.selected } : next);
         if (!next.selected) skipped++;
@@ -882,13 +882,12 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   };
   const stepProgress = (step === "restore") === (operationStep.current === "restore") ? progress : null;
   const stepPaused = step !== "restore" && !!task.task;
-  const translationRegions = (image: UnityImage) => unityImageTranslationRegions(image.regions, confidence, image)
-    .filter(region => region.selected && includesRegion(region.text));
-  const requiresInitial = (image: UnityImage) => !isImportedGameImageResult(image) &&
+  const translationRegions = (image: UnityImage) => selectedGameImageRegions(image, confidence, includesRegion);
+  const requiresInitial = (image: UnityImage) => !isAdoptedImageRender(image) &&
     (groupByLanguage(mergeRecognizedRegions(image)).selected !== image.selected ||
       translationRegions(image).some(region => (!region.error || isImageRenderIssue(region.error)) && (!region.translation.trim() || region.translationTarget && region.translationTarget !== target ||
         validateImageTranslation(region.text, region.translation))));
-  const translated = (image: UnityImage) => isImportedGameImageResult(image) || image.ocrCompleted &&
+  const translated = (image: UnityImage) => isAdoptedImageRender(image) || image.ocrCompleted &&
     (groupByLanguage(mergeRecognizedRegions(image)).selected === image.selected &&
       translationRegions(image).every(region => !!region.translation.trim() && (!region.error || isImageRenderIssue(region.error)) && (!region.translationTarget || region.translationTarget === target) &&
         !validateImageTranslation(region.text, region.translation) && !needsImageSemanticReview(region, reviewModel, target, gameTaskPrompt("review", promptState.selection, { target }))));

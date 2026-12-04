@@ -14,11 +14,11 @@ import { defaultUnityImageScreening, unityImageRefinementPending, type screenUni
 import type { measureGameAsync, modelConcurrency } from "../../gameModelPerformance";
 import { gameLlamaInputKey } from "../../gameLlamaParameters";
 import { gameTaskPrompt } from "../../gamePrompts";
-import { gameImageRenderInputs, gameImageTranslationInputs, imageRenderFileExists } from "../../gameImageArtifacts";
-import { gameImageRecognitionDone, gameImageSelectedForTranslation, isImportedGameImageResult } from "../../gameImageSelection";
+import { gameImageRenderInputs, gameImageTranslationInputs, imageRenderFileExists, isAdoptedImageRender } from "../../gameImageArtifacts";
+import { gameImageRecognitionDone, gameImageSelectedForTranslation } from "../../gameImageSelection";
 import type { loadLocalModelProfiles, resolveFeatureLlm } from "../../modelPresets";
 import type { readUnitySourceImage } from "../../unityImagePreview";
-import { createUnityImageOcr, unityImageTranslationRegions, type processUnityImages } from "../../unityImages";
+import { createUnityImageOcr, selectedGameImageRegions, type processUnityImages } from "../../unityImages";
 import type { UnityProject, UnityImage, UnityProgress } from "../../unityOffline";
 import type { buildUnityTranslateOptions, GameTranslationKind } from "../../unityTranslation";
 import { createUnityEnginePool, type UnityEngineChoice } from "../../unityEnginePool";
@@ -164,8 +164,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
         onActivity: (id, running) => reportImageActivity("redraw", id, running),
         timingScope: scope,
         classification: { settings, model: run.imageVisionModel, selection: promptState.selection },
-        regions: image => unityImageTranslationRegions(image.regions, run.imageConfidenceThreshold ?? imageConfidenceThreshold, image)
-          .filter(region => include(region.text)),
+        regions: image => selectedGameImageRegions(image, run.imageConfidenceThreshold ?? imageConfidenceThreshold, include),
         translateAnnotation: async source => {
           const options = await (annotationOptions ??= translationOptions(run, true));
           return runImageRegionTranslation(options, options.engineIds?.[0] || options.provider || "llm", source, controller.signal, "translate", ports);
@@ -247,7 +246,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
   if(phase==="render"&&run.imageLayoutModel!==undefined&&!run.imageLayoutModel)throw new Error("请选择断行排版模型");
   const hasWork = (p.images || []).some(image => gameImageSelectedForTranslation(image) &&
     (phase === "recognize" ? !gameImageRecognitionDone(image) : phase === "render" ? gameImageRecognitionDone(image) :
-      image.ocrCompleted && !isImportedGameImageResult(image)));
+      image.ocrCompleted && !isAdoptedImageRender(image)));
   if (!hasWork) { onProgress({ completed: 0, total: 0, detail: "图片已完成或没有选中的图片" }); return p; }
   const visionModel = phase === "recognize" ? run.imageVisionModel : undefined;
   const recognitionGroup = visionModel ? (image: UnityImage) => gameImageVisionForAsset(visionModel, image.name, gameModels) : undefined;

@@ -7,7 +7,7 @@ import { getFixedMenuPoint, getLayoutViewport } from "../viewportLayout";
 import { useGameActionConfirm, GameDialog } from "./GameActionConfirm";
 import { SearchHighlight, SearchTextarea } from "./SearchHighlight";
 import { GameStyleRedrawButton } from "./StyleRedraw";
-import { gameImageRedrawScreening, gameImageRedrawSelected } from "../gameImagePlacement";
+import { gameImageRedrawBlockReason, gameImageRedrawScreening, gameImageRedrawSelected } from "../gameImagePlacement";
 import { automaticRedrawProfiles, isRedrawProfile } from "../gameImageRedrawRouting";
 import { GamePageNumber } from "./GamePageNumber";
 import { allGameImageFilters, focusGameImagePreview, gameImageFilterMatch, GameImageFilter, GameImageFilterOptions, GameImageGroupTitle, GameImageListName, GameImageListPagination, GameImagePreviewFrame, GameImageSplit } from "./GameImageBrowserLayout";
@@ -35,7 +35,7 @@ import { BatchFailureContent, BatchPagination, batchFailureMessage, batchFailure
 import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { rememberRecentGameFailures } from "../unityLastGame";
 import { type UnityImage, type UnityImageRegion, type UnityProject } from "../unityOffline";
-import { canSelectUnityImage, isImageRenderIssue, unityImageParticipates, unityImageUsesRegionMask, unityImageHasText, unityImageResultGroup, unityImageTranslationRegions, maskUnityImageRegions } from "../unityImages";
+import { canSelectUnityImage, selectedGameImageRegions, unityImageParticipates, unityImageUsesRegionMask, unityImageHasText, unityImageResultGroup, unityImageTranslationRegions, maskUnityImageRegions } from "../unityImages";
 import { isUnityImageReviewable, unityImageReviewChecked } from "../unityImageFiltering";
 
 export const ImagePreviewReaderContext = createContext<ImagePreviewReader | undefined>(undefined);
@@ -168,22 +168,16 @@ function setImageWorkChecked(image: UnityImage, checked: boolean): UnityImage {
   return { ...image, screening: { ...image.screening!, reviewSelected: checked } };
 }
 
-function canQueueImageRedraw(image: UnityImage) {
-  if (!image.sourceFile || !image.ocrCompleted || image.noTranslationNeeded || image.screening?.sourceSkip) return false;
-  const selected = image.regions.filter(region => region.selected);
-  return selected.length > 0 && selected.every(region => region.translation.trim() && (!region.error || isImageRenderIssue(region.error)));
-}
-
 function setImageRedrawQueued(image: UnityImage, checked: boolean): UnityImage {
   const screening = gameImageRedrawScreening(image);
   return { ...image, error: image.error?.startsWith("AI 风格重绘失败：") ? "" : image.error,
     screening: { ...screening, redrawOnly: checked || undefined, redrawSelected: checked, redrawError: undefined } };
 }
 
-function ImageRedrawQueueAction({ images, disabled, onChange }: {
-  images: UnityImage[]; disabled: boolean; onChange: (images: UnityImage[], queued: boolean) => void;
+function ImageRedrawQueueAction({ images, disabled, canQueue, onChange }: {
+  images: UnityImage[]; disabled: boolean; canQueue: (image: UnityImage) => boolean; onChange: (images: UnityImage[], queued: boolean) => void;
 }) {
-  const eligible = images.filter(image => canQueueImageRedraw(image) || gameImageUsesRedrawOnly(image));
+  const eligible = images.filter(image => canQueue(image) || gameImageUsesRedrawOnly(image));
   if (!eligible.length) return null;
   const queue = eligible.some(image => !gameImageUsesRedrawOnly(image));
   return <button type="button" role="menuitem" disabled={disabled} onClick={() => onChange(eligible, queue)}>
@@ -199,7 +193,7 @@ export function unityGalleryRect(start: { x: number; y: number }, point: { x: nu
   return { left: x(Math.min(start.x, point.x)), right: x(Math.max(start.x, point.x)), top: y(Math.min(start.y, point.y)), bottom: y(Math.max(start.y, point.y)) };
 }
 
-function ImageGallery({ query, project, images, allImages, filterKey, refreshKey, hidden, disabled, onSelect, onQueueRedraw, onView, onOpen }: { query: string; project: UnityProject; images: UnityImage[]; allImages: UnityImage[]; filterKey: string; refreshKey:number; hidden: boolean; disabled: boolean; onSelect: (images: UnityImage[], value: boolean) => void; onQueueRedraw: (images: UnityImage[], value: boolean) => void; onView: (id: string) => void; onOpen: (id: string, items: readonly UnityImage[]) => void }) {
+function ImageGallery({ query, project, images, allImages, filterKey, refreshKey, hidden, disabled, onSelect, canQueueRedraw, onQueueRedraw, onView, onOpen }: { query: string; project: UnityProject; images: UnityImage[]; allImages: UnityImage[]; filterKey: string; refreshKey:number; hidden: boolean; disabled: boolean; onSelect: (images: UnityImage[], value: boolean) => void; canQueueRedraw: (image: UnityImage) => boolean; onQueueRedraw: (images: UnityImage[], value: boolean) => void; onView: (id: string) => void; onOpen: (id: string, items: readonly UnityImage[]) => void }) {
   const reader = useContext(ImagePreviewReaderContext);
   const [selected, setSelected] = useState(new Set<string>()), [page, setPage] = useState(0);
   const [focusId, setFocusId] = useState<string>();
@@ -319,7 +313,7 @@ function ImageGallery({ query, project, images, allImages, filterKey, refreshKey
       <button type="button" className="unity-btn" disabled={currentPage === pages - 1} onClick={() => changePage(currentPage + 1)}>下一页</button>
       <button type="button" className="unity-btn" disabled={currentPage === pages - 1} onClick={() => changePage(currentPage + 10)}>+10 页</button>
     </div>
-    {menu && <ContextMenu className="unity-gallery-menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}><ImageFileMenuItems name={allImages.find(image => image.id === menu.id)?.name} read={() => readOriginalForCopy(project, allImages.find(image => image.id === menu.id)!, reader)} onSelect={() => setMenu(null)} /><button role="menuitem" onClick={() => { setMenu(null); onOpen(menu.id, displayed); }}>查看原图</button><button role="menuitem" onClick={() => { setMenu(null); onView(menu.id); }}>查看详情</button><ImageRedrawQueueAction images={chosen} disabled={disabled}
+    {menu && <ContextMenu className="unity-gallery-menu" aria-label="图片操作" style={{ left: menu.x, top: menu.y }}><ImageFileMenuItems name={allImages.find(image => image.id === menu.id)?.name} read={() => readOriginalForCopy(project, allImages.find(image => image.id === menu.id)!, reader)} onSelect={() => setMenu(null)} /><button role="menuitem" onClick={() => { setMenu(null); onOpen(menu.id, displayed); }}>查看原图</button><button role="menuitem" onClick={() => { setMenu(null); onView(menu.id); }}>查看详情</button><ImageRedrawQueueAction images={chosen} disabled={disabled} canQueue={canQueueRedraw}
       onChange={(items, value) => { setMenu(null); onQueueRedraw(items, value); }} /></ContextMenu>}
   </div>;
 }
@@ -351,8 +345,9 @@ const imageMoveGroups = [
   { state: "not-needed", label: "保留原图 · 无需翻译" },
 ] satisfies { state: ManualImageGroup; label: string }[];
 
-function ImageListGroupMenu({ menu, selected, disabled, onView, onMove, onRedraw, onClose }: {
+function ImageListGroupMenu({ menu, selected, disabled, canQueueRedraw, onView, onMove, onRedraw, onClose }: {
   menu: { group: string; label: string; x: number; y: number }; selected: UnityImage[]; disabled: boolean;
+  canQueueRedraw: (image: UnityImage) => boolean;
   onView: () => void; onMove: (images: UnityImage[]) => void; onRedraw: (images: UnityImage[]) => void; onClose: () => void;
 }) {
   const [submenu, setSubmenu] = useState<{ x: number; y: number }>();
@@ -365,7 +360,7 @@ function ImageListGroupMenu({ menu, selected, disabled, onView, onMove, onRedraw
       return moved === image ? [] : [moved];
     }),
   }));
-  const redraw = selected.filter(image => !gameImageRedrawSelected(image) && canQueueImageRedraw(image));
+  const redraw = selected.filter(image => !gameImageRedrawSelected(image) && canQueueRedraw(image));
   useLayoutEffect(() => { if (submenu) panel.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true }); }, [submenu]);
   useLayoutEffect(() => { mainPanel.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true }); }, [menu]);
   const openSubmenu = () => {
@@ -757,9 +752,13 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
     changeImages(items.filter(item => (!selected || imageWorkSelectable(item)) && imageWorkChecked(item) !== selected)
       .map(item => setImageWorkChecked(item, selected)));
   };
+  const redrawRegions = (item: UnityImage) => selectedGameImageRegions(item, confidenceThreshold, includeTranslationRegion);
+  const currentRedrawRegions = image ? redrawRegions(image) : [];
+  const redrawBlockReason = image ? gameImageRedrawBlockReason(image, currentRedrawRegions, listOptions?.target) : "";
+  const canQueueRedraw = (item: UnityImage) => !gameImageRedrawBlockReason(item, redrawRegions(item), listOptions?.target);
   const queueRedraw = (items: UnityImage[], queued: boolean) => {
     setListMenu(null);
-    changeImages(items.filter(item => queued ? canQueueImageRedraw(item) && !gameImageRedrawSelected(item) : gameImageUsesRedrawOnly(item))
+    changeImages(items.filter(item => queued ? canQueueRedraw(item) && !gameImageRedrawSelected(item) : gameImageUsesRedrawOnly(item))
       .map(item => setImageRedrawQueued(item, queued)));
   };
   const edit = (index: number, patch: Partial<UnityImageRegion>) => image && onChange({ ...image,
@@ -858,7 +857,7 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
   const value = event.target.value; requestFilter(() => setSourceFilter(value));
 }}><option value="">全部</option><option>AI 风格重绘</option><option>普通排版</option><option>导入译图</option></select></label>
 </GameImageFilter>{archiveBusy&&<span role="status">{archiveBusy}</span>}<span className="unity-image-statistics">{images.length} 张图片{filtered.length !== images.length ? " · 当前 " + filtered.length + " 张" : ""} · 已选 {counts.selected} 张</span><ImageListSearch placeholder="搜索" aria-label="搜索游戏图片" data-tooltip="搜索名称、路径、原文和译文" value={search} onSearch={value => requestFilter(() => setSearch(value))} /><button className="unity-btn unity-image-discard" disabled={disabled||!dirty||saving||!!archiveBusy} data-tooltip="取消当前未保存的图片修改，需要再次确认" aria-label="取消当前未保存的图片修改，需要再次确认" onClick={()=>void discardCurrent()}>取消修改</button><button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片勾选状态、识别区域和图片译文修改" aria-label="保存图片勾选状态、识别区域和图片译文修改" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存"}</button>{saveNotice === "保存失败" && <span className="hint" role="status">{saveNotice}</span>}</ImageListToolbar>}
-    {!project || (project.scanRevision || 0) < 5 ? <div className="unity-offline-empty">请更新扫描以提取游戏图片；已有文本和译文保留。</div> : !images.length ? <div className="unity-offline-empty">未扫描到可读取的图片资源，可以跳过步骤 2.2。</div> : <>{galleryVisited && project && <ImageGallery query={deferredSearch} project={project} images={galleryScope?groups[galleryScope].items:filtered} allImages={images} filterKey={JSON.stringify([search,imageFilters,galleryScope,filterRevision])} refreshKey={viewRevision} hidden={!gallery || !active} disabled={disabled||!!archiveBusy} onSelect={selectImages} onQueueRedraw={queueRedraw} onView={showDetails} onOpen={(id, items) => openViewer(id, false, true, items)} />}{!gallery && <GameImageSplit listId={imageListId} listRef={listRef} listLabel="游戏图片列表"
+    {!project || (project.scanRevision || 0) < 5 ? <div className="unity-offline-empty">请更新扫描以提取游戏图片；已有文本和译文保留。</div> : !images.length ? <div className="unity-offline-empty">未扫描到可读取的图片资源，可以跳过步骤 2.2。</div> : <>{galleryVisited && project && <ImageGallery query={deferredSearch} project={project} images={galleryScope?groups[galleryScope].items:filtered} allImages={images} filterKey={JSON.stringify([search,imageFilters,galleryScope,filterRevision])} refreshKey={viewRevision} hidden={!gallery || !active} disabled={disabled||!!archiveBusy} onSelect={selectImages} canQueueRedraw={canQueueRedraw} onQueueRedraw={queueRedraw} onView={showDetails} onOpen={(id, items) => openViewer(id, false, true, items)} />}{!gallery && <GameImageSplit listId={imageListId} listRef={listRef} listLabel="游戏图片列表"
       widthKey="unity-image-browser-list-width" onListKeyDown={navigateImageList}
       getListImage={target => {
         const item = images.find(value => value.id === target.closest<HTMLElement>("[data-image-item]")?.dataset.imageItem);
@@ -922,14 +921,14 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
             <option value="no-text">保留原图 · 未检测到文字</option>
             <option value="not-needed">保留原图 · 无需翻译</option>
           </select>}
-          <button type="button" className="unity-btn unity-image-text-action" disabled={disabled || !!archiveBusy || testing || !canQueueImageRedraw(image) && !gameImageUsesRedrawOnly(image)}
+          <button type="button" className="unity-btn unity-image-text-action" disabled={disabled || !!archiveBusy || testing || !!redrawBlockReason && !gameImageUsesRedrawOnly(image)}
             aria-label={gameImageUsesRedrawOnly(image) ? "移出 AI 风格重绘" : "加入 AI 风格重绘"}
-            data-tooltip={gameImageUsesRedrawOnly(image) ? "退出风格重绘，恢复普通图片处理" : "使用已有文字定位和译文，单独进入风格重绘"}
+            data-tooltip={gameImageUsesRedrawOnly(image) ? "退出风格重绘，恢复普通图片处理" : redrawBlockReason || "使用已有文字定位和译文，单独进入风格重绘"}
             onClick={() => queueRedraw([image], !gameImageUsesRedrawOnly(image))}>
             {gameImageUsesRedrawOnly(image) ? "移出 AI 重绘" : "加入 AI 重绘"}
           </button>
-          <GameStyleRedrawButton key={image.id} disabled={disabled || dirty || !!archiveBusy || !currentImageForTranslation || !image.sourceFile || !renderRegions.length}
-            input={{ name: image.name, regions: renderRegions.map(r => ({
+          <GameStyleRedrawButton key={image.id} disabled={disabled || dirty || !!archiveBusy || !currentImageForTranslation || !!redrawBlockReason}
+            input={{ name: image.name, regions: currentRedrawRegions.map(r => ({
               box: [Math.round(r.x0), Math.round(r.y0), Math.round(r.x1), Math.round(r.y1)], translation: r.translation,
             })), load: () => reader ? reader(image, false, false, new AbortController().signal) : readUnitySourceImage(project, image),
             apply: (file, modelCandidate) => onImport(image, file, modelCandidate), failure: reason => onRedrawFailure(image, reason) }} />
@@ -1043,7 +1042,7 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
     {fileDrop.overlay}
     {pendingFilter&&<GameDialog title="图片修改尚未保存" description="保存修改后继续，或放弃尚未保存的图片修改。" onCancel={cancelPending} disabled={resolvingFilter}><button type="button" className="game-confirm-cancel" autoFocus disabled={resolvingFilter} onClick={cancelPending}>返回</button><button type="button" className="game-confirm-accept" disabled={resolvingFilter} onClick={()=>void resolveFilter("discard")}>放弃修改</button><button type="button" className="game-confirm-primary" disabled={resolvingFilter} onClick={()=>void resolveFilter("save")}>保存后继续</button></GameDialog>}
     {groupMenu && createPortal(<ImageListGroupMenu menu={groupMenu} selected={groups[groupMenu.group].items.filter(imageWorkChecked)}
-      disabled={disabled || !!archiveBusy || testing} onClose={() => setListMenu(null)}
+      disabled={disabled || !!archiveBusy || testing} canQueueRedraw={canQueueRedraw} onClose={() => setListMenu(null)}
       onView={() => { setListMenu(null); requestFilter(() => { setGalleryScope(groupMenu.group); setGalleryVisited(true); setGallery(true); setReturnToGallery(false); }); }}
       onMove={moved => { changeImages(moved); setListMenu(null); }} onRedraw={items => queueRedraw(items, true)} />, document.body)}
     {imageMenu && createPortal(<ContextMenu className="unity-gallery-menu" aria-label="图片操作" style={{ left: imageMenu.x, top: imageMenu.y }}>
@@ -1052,7 +1051,7 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
         setListMenu(null);
         setListTarget(imageMenu.id);
       }}>跳到当前分组</button>}
-      <ImageRedrawQueueAction images={images.filter(item => item.id === imageMenu.id)} disabled={disabled || !!archiveBusy} onChange={queueRedraw} />
+      <ImageRedrawQueueAction images={images.filter(item => item.id === imageMenu.id)} disabled={disabled || !!archiveBusy} canQueue={canQueueRedraw} onChange={queueRedraw} />
       {imageMenu.file && <button type="button" role="menuitem" onClick={() => void openImageFolder(imageMenu.file!)}>在文件夹中打开</button>}
     </ContextMenu>, document.body)}
     {previewMenu && <ContextMenu className="unity-gallery-menu" aria-label="预览图片操作" style={{ left: previewMenu.x, top: previewMenu.y }}><ImageFileMenuItems name={images.find(image => image.id === previewMenu.id)?.name} disabled={!previewMenu.src} read={async () => { const response = await fetch(previewMenu.src); if (!response.ok) throw new Error("读取图片失败"); return response.blob(); }} onSelect={() => setPreviewMenu(null)} /><button role="menuitem" onClick={() => openViewer(previewMenu.id, previewMenu.translated, false)}>{previewMenu.translated ? "查看译图" : "查看原图"}</button></ContextMenu>}
