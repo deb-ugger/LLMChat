@@ -123,11 +123,18 @@ async def comfy_gpu_slot(gpu_endpoint, cancel_path, label):
             await check_mosaic_cancel(None, cancel_path)
             try:
                 reply = await asyncio.wait_for(reader.read(1), .2)
-                break
             except asyncio.TimeoutError:
                 if not shown:
                     emit("status", f"{label} · 正在等待同一 GPU 上的任务完成")
                     shown = True
+                continue
+            if reply == b"~":
+                emit("status", f"{label} · 正在释放 Ollama 模型显存")
+                shown = True
+            elif reply == b"!":
+                emit("status", f"{label} · Ollama 未及时释放显存，重绘可能变慢")
+            else:
+                break
         if reply != b"+":
             raise RuntimeError("无法取得本地 GPU 调度许可")
         await check_mosaic_cancel(None, cancel_path)

@@ -94,8 +94,9 @@ impl Drop for Ticket {
 }
 
 enum RuntimeDevice {
-    Confirmed,
+    Llama,
     Ollama { log: PathBuf, offset: u64 },
+    ConfirmedOllama { release_pending: bool },
 }
 
 struct Service {
@@ -162,11 +163,48 @@ impl Broker {
                 _ => return Ok(()),
             }
         }
+        match work {
+            Work::Llm { port, .. } => {
+                if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending }, .. }) =
+                    self.services.lock().unwrap().get_mut(&port)
+                {
+                    *release_pending = true;
+                }
+            }
+            Work::Comfy => self.release_ollama_before_comfy(&mut stream)?,
+            Work::Jasna => {}
+        }
         stream.write_all(b"+")?;
         stream.set_read_timeout(None)?;
         // Closing the connection drops a pending or active ticket, even when a
         // client process exits before it can explicitly release the permit.
         let _ = stream.read(&mut byte);
+        Ok(())
+    }
+
+    fn release_ollama_before_comfy(&self, stream: &mut TcpStream) -> io::Result<()> {
+        // A Comfy ticket is exclusive and already holds the device here. New
+        // inference requests cannot reload an Ollama model before the handoff.
+        let ports: Vec<u16> = self.services.lock().unwrap().iter().filter_map(|(&port, service)| {
+            (matches!(service.device, RuntimeDevice::ConfirmedOllama { release_pending: true }) && service.process.running())
+                .then_some(port)
+        }).collect();
+        if ports.is_empty() { return Ok(()); }
+        stream.write_all(b"~")?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut failed = false;
+        for port in ports {
+            let owned = || self.services.lock().unwrap().get(&port).is_some_and(|service| {
+                matches!(service.device, RuntimeDevice::ConfirmedOllama { .. }) && service.process.running()
+            });
+            failed |= crate::ollama::release_gpu_models(port, deadline, owned).is_err();
+            if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending }, .. }) =
+                self.services.lock().unwrap().get_mut(&port)
+            {
+                *release_pending = false;
+            }
+        }
+        if failed { stream.write_all(b"!")?; }
         Ok(())
     }
 
@@ -178,7 +216,7 @@ impl Broker {
             return false;
         }
         match &service.device {
-            RuntimeDevice::Confirmed => true,
+            RuntimeDevice::Llama | RuntimeDevice::ConfirmedOllama { .. } => true,
             RuntimeDevice::Ollama { log, offset } => {
                 let mut output = String::new();
                 let read = File::open(log).and_then(|mut file| {
@@ -186,7 +224,7 @@ impl Broker {
                     file.take(256 * 1024).read_to_string(&mut output)
                 });
                 let matches = read.is_ok() && ollama_device_matches(&output, &self.device);
-                if matches { service.device = RuntimeDevice::Confirmed; }
+                if matches { service.device = RuntimeDevice::ConfirmedOllama { release_pending: false }; }
                 matches
             }
         }
@@ -215,7 +253,7 @@ pub fn track_ollama(port: u16, pid: u32, log: PathBuf, offset: u64) {
 }
 
 pub fn track_llama(port: u16, pid: u32) {
-    track(port, pid, RuntimeDevice::Confirmed);
+    track(port, pid, RuntimeDevice::Llama);
 }
 
 fn track(port: u16, pid: u32, device: RuntimeDevice) {
@@ -432,6 +470,69 @@ mod tests {
         assert!(parse_single_device("GPU-123, name, 0000:01:00.0, Disabled\nGPU-456, name, 0000:02:00.0, Disabled").is_none());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn comfy_releases_gpu_weights_after_inference_and_only_once() {
+        let ollama = TcpListener::bind("127.0.0.1:0").unwrap();
+        let model_port = ollama.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for (path, response) in [
+                ("GET /api/ps", r#"{"models":[{"name":"gpu","size_vram":100},{"name":"cpu","size_vram":0}]}"#),
+                ("POST /api/generate", r#"{"done":true}"#),
+                ("GET /api/ps", r#"{"models":[{"name":"cpu","size_vram":0}]}"#),
+            ] {
+                let (mut stream, _) = ollama.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with(&format!("{path} HTTP/")));
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" { break; }
+                    if let Some(value) = line.strip_prefix("Content-Length: ") { length = value.trim().parse().unwrap(); }
+                }
+                if path.starts_with("POST") {
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(value, serde_json::json!({"model": "gpu", "keep_alive": 0, "stream": false}));
+                }
+                write!(stream, "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{response}", response.len()).unwrap();
+            }
+        });
+        let broker = Broker::bind(nvidia(), "testkey".into()).unwrap();
+        let port = broker.endpoint.split_once(':').unwrap().0.parse::<u16>().unwrap();
+        broker.services.lock().unwrap().insert(model_port, Service {
+            process: Process::open(std::process::id()).unwrap(),
+            device: RuntimeDevice::ConfirmedOllama { release_pending: false },
+        });
+        let connect = |request: &str| {
+            let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            writeln!(socket, "testkey {request}").unwrap();
+            socket
+        };
+        let mut answer = [0];
+        let mut inference = connect(&format!("llm {model_port} 1"));
+        inference.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"+");
+        let mut comfy = connect("comfy");
+        comfy.set_read_timeout(Some(Duration::from_millis(150))).unwrap();
+        assert!(matches!(comfy.peek(&mut answer).unwrap_err().kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock));
+        drop(inference);
+        comfy.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut handoff = [0, 0];
+        comfy.read_exact(&mut handoff).unwrap();
+        assert_eq!(&handoff, b"~+");
+        server.join().unwrap();
+        drop(comfy);
+        connect("comfy").read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"+");
+    }
+
     #[test]
     fn worker_socket_close_cancels_waiters_and_releases_active_work() {
         let broker = Broker::bind(nvidia(), "testkey".into()).unwrap();
@@ -450,7 +551,7 @@ mod tests {
         #[cfg(windows)]
         broker.services.lock().unwrap().insert(11434, Service {
             process: Process::open(std::process::id()).unwrap(),
-            device: RuntimeDevice::Confirmed,
+            device: RuntimeDevice::Llama,
         });
         #[cfg(windows)]
         let current = {
