@@ -393,6 +393,50 @@ def test_category_graphs():
     assert np.array_equal(final[:, 41:], np.asarray(source)[:, 41:])
 
 
+def test_native_text_redraw_reuses_identical_references():
+    native = worker.__globals__
+    crop = Image.new("RGBA", (47, 11), "white")
+    profile = {"kind": "2511", "model": "model", "clip": "clip", "vae": "vae", "seed": 142,
+               "category": "texture", "resolution": 768, "cfg": 3.2, "denoise": .62}
+    names = iter(("draft", "original"))
+    captured = {}
+
+    async def upload(_session, _image):
+        return next(names)
+
+    async def submit(_session, graph, *_args, **_kwargs):
+        captured.update(graph)
+        return native["png"](crop), {}
+
+    with patch.dict(native, {"upload_image": upload, "run_image_graph": submit, "emit": emit}):
+        asyncio.run(native["render"](None, crop, crop, "保存", 16, "区域 1 / 1", profile, []))
+
+    assert "vae" not in captured["6"]["inputs"] and "vae" not in captured["7"]["inputs"]
+    assert captured["6"]["inputs"]["image1"] == captured["7"]["inputs"]["image1"] == ["5", 0]
+    assert captured["6"]["inputs"]["image2"] == captured["7"]["inputs"]["image2"] == ["16", 0]
+
+    def ordered_references(node_id):
+        inputs = captured[node_id]["inputs"]
+        refs = []
+        key = inputs["conditioning"][0]
+        while captured[key]["class_type"] == "ReferenceLatent":
+            ref = captured[key]["inputs"]
+            refs.insert(0, ref["latent"][0])
+            key = ref["conditioning"][0]
+        return refs
+
+    refs = ordered_references("8")
+    assert refs == ordered_references("9") and len(refs) == 2
+    for ref, source_node in zip(refs, ("5", "16")):
+        encode = captured[ref]
+        assert encode["class_type"] == "VAEEncode" and encode["inputs"]["vae"] == ["3", 0]
+        resize = captured[encode["inputs"]["pixels"][0]]
+        assert resize["inputs"] == {"image": [source_node, 0], "upscale_method": "area",
+                                    "megapixels": 1.0, "resolution_steps": 8}
+    assert captured["13"]["inputs"]["latent_image"] == ["12", 0]
+    assert captured["13"]["inputs"]["steps"] == 16
+
+
 def test_graph_progress_reports_real_stages():
     native = worker.__globals__
     session = MagicMock()
@@ -472,6 +516,7 @@ def main():
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
+    test_native_text_redraw_reuses_identical_references()
     test_graph_progress_reports_real_stages()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 

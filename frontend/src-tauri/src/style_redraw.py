@@ -358,6 +358,33 @@ def preserve_smooth_lettering_background(crop, layer):
     return Image.fromarray(source)
 
 
+def share_qwen_edit_reference_latents(graph):
+    positive = graph["6"]["inputs"]
+    vae = positive.pop("vae")
+    del graph["7"]["inputs"]["vae"]
+    references = []
+    next_id = 40
+    # TextEncodeQwenImageEditPlus normally builds the same reference latents for both prompts.
+    # Preserve its area resize, 1024² pixel budget, and reference order.
+    for key in ("image1", "image2", "image3"):
+        if key not in positive:
+            continue
+        scale_id, encode_id = str(next_id), str(next_id + 1)
+        next_id += 2
+        graph[scale_id] = {"class_type": "ImageScaleToTotalPixels", "inputs": {
+            "image": positive[key], "upscale_method": "area", "megapixels": 1.0, "resolution_steps": 8}}
+        graph[encode_id] = {"class_type": "VAEEncode", "inputs": {"pixels": [scale_id, 0], "vae": vae}}
+        references.append([encode_id, 0])
+    for encoder, conditioner in (("6", "8"), ("7", "9")):
+        condition = [encoder, 0]
+        for latent in references:
+            ref_id = str(next_id)
+            next_id += 1
+            graph[ref_id] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": condition, "latent": latent}}
+            condition = [ref_id, 0]
+        graph[conditioner]["inputs"]["conditioning"] = condition
+
+
 async def render(session, crop, draft, translation, steps, label, profile, workflow_times, gpu_endpoint=None, cancel_path=None):
     await check_mosaic_cancel(session, cancel_path)
     reference, matte = prepare(crop)
@@ -372,6 +399,8 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
     # A complete Japanese reference tends to replace the Chinese draft on transparent sprites.
     ref_name = None if matte and profile["kind"] == "turbo" else await upload_image(session, reference)
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
+    if profile["kind"] == "2511":
+        share_qwen_edit_reference_latents(graph)
     raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times,
                                    cancel_path=cancel_path, gpu_endpoint=gpu_endpoint, report_stages=True)
     await check_mosaic_cancel(session, cancel_path)
