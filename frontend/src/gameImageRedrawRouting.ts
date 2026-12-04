@@ -85,7 +85,8 @@ export function redrawWorkflowFromLayout(image: Asset, region: Region, peers: re
   if (compact && uiAsset.test(image.name)) return "ui";
   // Tooltip sheets often contain small, aligned control labels alongside textured artwork.
   const compactTip = /(?:^|[\\/])tips[\\/]/i.test(file) && similar &&
-    [...region.text.trim()].length <= 12 && [...region.translation.trim()].length <= 12;
+    height >= 10 && regionWidth(region) >= 32 &&
+    [...region.text.trim()].length <= 6 && [...region.translation.trim()].length <= 4;
   if (compact && compactTip) return "ui";
   if (texturedAsset.test(file)) return "texture";
   if (compact && (similar || uiAsset.test(file))) return "ui";
