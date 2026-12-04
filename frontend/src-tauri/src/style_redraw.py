@@ -1230,6 +1230,37 @@ def trim_mosaic_patch_cache(cache):
         emit("status", f"无法整理局部重绘缓存：{error}")
 
 
+def text_redraw_cache_path(directory, profile, steps, translation, crop, draft, protected, automatic, transparent):
+    kind = profile["kind"]
+    if kind not in ("2511", "2511-lightning", "turbo") or "seed" not in profile or profile.get("benchmark"):
+        return None
+    root = (Path(directory) / "ComfyUI" / "models").resolve()
+    names = [(profile.get(field), folders)
+             for field, folders in (("model", ("diffusion_models", "unet")), ("clip", ("text_encoders", "clip")), ("vae", ("vae",)))]
+    if kind == "2511-lightning":
+        names.append((EDIT_LIGHTNING_LORA, ("loras",)))
+    weights = []
+    try:
+        for name, folders in names:
+            if not name:
+                return None
+            candidates = [(root / folder / name).resolve() for folder in folders]
+            path = next((path for path in candidates if path.is_relative_to(root) and path.is_file()), None)
+            if path is None:
+                return None
+            stat = path.stat()
+            weights.append((str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+    except OSError:
+        return None
+    # These are the settings that affect the resulting crop.
+    config = {name: profile.get(name) for name in ("kind", "seed", "category", "resolution", "cfg", "denoise")}
+    signature = json.dumps(["text-redraw-region-v1", config, steps, translation, automatic, transparent, weights, crop.size], ensure_ascii=False)
+    digest = hashlib.sha256(signature.encode("utf-8"))
+    for pixels in (crop.tobytes(), draft.tobytes(), protected.tobytes()):
+        digest.update(pixels)
+    return Path(directory) / "ComfyUI" / "user" / "llmchat-text-redraw-regions" / (digest.hexdigest() + ".patch")
+
+
 async def repair_mosaic(original, data, steps, workflow_times):
     profile = data["profile"]
     if profile["kind"] not in MOSAIC_WORKFLOW_KEYS:
@@ -3016,8 +3047,8 @@ async def run(data):
         return
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
         gpu_config = data.get("gpuScheduling")
-        await ready(session, Path(data["directory"]), cancel_path, False, gpu_config)
-        gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
+        gpu_endpoint = None
+        backend_ready = False
         # Group requests by model, then paste in the original region order.
         work = sorted(drafts, key=lambda draft: workflows[regions[draft[0]-1]["workflow"]]["kind"] != "turbo") if automatic else drafts
         layers = {}
@@ -3029,13 +3060,31 @@ async def run(data):
             if automatic:
                 label += " · " + chosen.get("label", chosen["kind"])
             try:
-                layer = await render(session, crop, lettering if transparent else draft, translation, region_steps, label, chosen,
-                                     workflow_times, gpu_endpoint, cancel_path)
-                if transparent:
-                    layer = refine_transparent_lettering(draft, layer, protected)
-                elif automatic and chosen.get("category") in {"ui", "texture", "lettering"}:
-                    layer = preserve_smooth_lettering_background(crop, layer)
-                layer.paste(crop, (0,0), Image.fromarray(protected))
+                model_input = lettering if transparent else draft
+                cached = text_redraw_cache_path(data["directory"], chosen, region_steps, translation,
+                                                crop, model_input, protected, automatic, transparent) if automatic else None
+                raw = read_mosaic_patch_cache(cached) if cached is not None else None
+                layer = None
+                if raw:
+                    with Image.open(io.BytesIO(raw)) as saved:
+                        if saved.size == crop.size:
+                            layer = saved.convert("RGBA")
+                            emit("status", f"{label} · 已复用区域结果")
+                if layer is None:
+                    if not backend_ready:
+                        await ready(session, Path(data["directory"]), cancel_path, False, gpu_config)
+                        gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
+                        backend_ready = True
+                    layer = await render(session, crop, model_input, translation, region_steps, label, chosen,
+                                         workflow_times, gpu_endpoint, cancel_path)
+                    if transparent:
+                        layer = refine_transparent_lettering(draft, layer, protected)
+                    elif automatic and chosen.get("category") in {"ui", "texture", "lettering"}:
+                        layer = preserve_smooth_lettering_background(crop, layer)
+                    layer.paste(crop, (0,0), Image.fromarray(protected))
+                    if cached is not None:
+                        write_mosaic_patch_cache(cached, png(layer))
+                        trim_mosaic_patch_cache(cached.parent)
             except Exception as exc:
                 raise RuntimeError(f"{label}：{exc}") from exc
             if automatic:

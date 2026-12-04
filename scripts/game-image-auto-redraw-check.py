@@ -5,6 +5,7 @@ import io
 import json
 import runpy
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
@@ -204,6 +205,52 @@ def test_mixed_local_and_model():
     assert np.array_equal(final[~changed], original[~changed])
 
 
+def test_resume_cached_text_regions():
+    with TemporaryDirectory(dir=worker_file.parents[3] / "tmp", prefix="text-redraw-cache-test-") as scratch:
+        root = Path(scratch)
+        model = root / "ComfyUI/models/diffusion_models" / "fixture.safetensors"
+        clip = root / "ComfyUI/models/text_encoders" / "fixture.safetensors"
+        vae = root / "ComfyUI/models/vae" / "fixture.safetensors"
+        for weight in (model, clip, vae):
+            weight.parent.mkdir(parents=True)
+            weight.write_bytes(b"fake checkpoint weights")
+        source = Image.new("RGBA", (30, 12), "white")
+        payload = {"mode": "model", "steps": 8, "directory": scratch,
+                   "image": base64.b64encode(worker.__globals__["png"](source)).decode("ascii"),
+                   "regions": [{"box": [1, 1, 12, 10], "translation": "开始", "workflow": "turbo"},
+                               {"box": [17, 1, 28, 10], "translation": "保存", "workflow": "turbo"}],
+                   "profile": {"kind": "auto", "seed": 42, "workflows": {"turbo":
+                       {"kind": "turbo", "steps": 8, "model": model.name, "clip": clip.name, "vae": vae.name}}}}
+        invocations = []
+        should_fail = True
+        async def render_region(_session, crop, _draft, text, *_args):
+            invocations.append(text)
+            if should_fail and text == "保存":
+                raise RuntimeError("测试取消")
+            return Image.new("RGBA", crop.size, "red")
+
+        starts = []
+        async def start_worker(*_args):
+            starts.append(True)
+
+        with patch.dict(worker.__globals__, {"ready": start_worker, "render": render_region, "emit": emit, "program_layer": draft}):
+            try:
+                asyncio.run(worker(payload))
+            except RuntimeError as error:
+                assert "测试取消" in str(error)
+            else:
+                raise AssertionError("the second crop must simulate interrupted processing")
+            assert invocations == ["开始", "保存"]
+            should_fail = False
+            asyncio.run(worker(payload))
+            assert invocations == ["开始", "保存", "保存"], "restart should run only the missing region"
+            asyncio.run(worker(payload))
+            assert len(starts) == 2, "fully cached restart should not start ComfyUI"
+            model.write_bytes(b"updated model asset")
+            asyncio.run(worker(payload))
+            assert invocations[-2:] == ["开始", "保存"], "new weights invalidate cached crops"
+
+
 def test_category_graphs():
     build = worker.__globals__["workflow"]
     common = {"model": "model", "clip": "clip", "vae": "vae", "seed": 142}
@@ -274,6 +321,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_mixed_local_and_model()
+    test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")

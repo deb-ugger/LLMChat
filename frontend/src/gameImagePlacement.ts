@@ -290,7 +290,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             regionId = id;
           }
           const step = / · 采样 (\d+) \/ (\d+)$/.exec(message);
-          const fraction = step && Number(step[2]) > 0 ? Number(step[1]) / Number(step[2]) : 0;
+          const fraction = message.endsWith(" · 已复用区域结果") ? 1 : step && Number(step[2]) > 0 ? Number(step[1]) / Number(step[2]) : 0;
           const modelFraction = (renderedRegions + fraction) / Number(region[2]);
           redrawFraction = Math.max(redrawFraction, localFraction + modelFraction * (1 - localFraction));
           const text = regions?.[id - 1]?.text.replace(/\s+/g, " ").trim().slice(0, 48);
