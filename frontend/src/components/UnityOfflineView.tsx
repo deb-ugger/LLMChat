@@ -8,6 +8,8 @@ import { resultFor, reviewedResult, runAutomaticMosaic } from "./game-mosaic/mos
 import { createMosaicTargetResolver, mosaicRegionTargeting } from "../mosaicRegionTargets";
 import { clearMosaicReviews, clearMosaicRows, mosaicReviewKey, persistMosaicRowUpdates, readMosaicRows, refineMosaicBatch, type MosaicRowUpdate } from "../gameMosaicRefine";
 import { prepareMosaicReviewModel, requestGameModelJson } from "../gameModelRequest";
+import { useImageListActivity } from "../hooks/useImageListActivity";
+import type { GameImageStage } from "../gameImageListStatus";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
 import { useOutputMessage, writeOutput, type OutputLevel } from "../appOutput";
 import { writeDownloadedFile } from "../outputFiles";
@@ -158,6 +160,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [imageVisionModel,setImageVisionModel] = useState<string|undefined>(() => defaultGameImageVision(gameAvailableModels(settings))), [imageLayoutModel,setImageLayoutModel] = useState<string|undefined>(undefined);
   const [imageOcrBudget, setImageOcrBudget] = useState<GameOcrInputBudget>("original");
   const { redrawingId, setRedrawingId, imageTask } = useImageOrchestration();
+  const { imageActivity, reportImageActivity, clearImageActivity } = useImageListActivity();
   const [imageRedrawProfile, setImageRedrawProfile] = useState<GameImageRedrawProfileId>("auto");
   const [imageOcrMode, setImageOcrMode] = useState<OcrMode>("fast");
   const [imageConcurrency,setImageConcurrency]=useState(() => navigator.hardwareConcurrency >= 4 ? GAME_IMAGE_SCREENING_LANES : 1);
@@ -874,7 +877,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   function translateImages(p: UnityProject, controller: AbortController, run: RunCheckpoint, onProgress: (value: UnityProgress) => void) {
     return runImageTranslation(p, controller, run, onProgress, {
       root, settings, picture, promptState, imageTask: () => imageTask.current, imageConcurrency, imageConfidenceThreshold, gameModels,
-      translationOptions, setRedrawingId, setMessage, imageLog, measureGameAsync, modelConcurrency, loadLocalModelProfiles,
+      translationOptions, setRedrawingId, setMessage, imageLog, reportImageActivity, clearImageActivity, measureGameAsync, modelConcurrency, loadLocalModelProfiles,
       resolveFeatureLlm, prepareGameOllamaModels, translateGameWithOllama, readUnitySourceImage, collectGameImageNames, recognizeGameImage,
       renderGameImage, recognizeUnityReviewCrops, screenUnityImages, refineUnityImages, refineUnityImagesLocally, redrawGameImages, processUnityImages,
       publishTranslation: project => publishTranslation(project, "images"), saveTranslation: project => saveTranslation(project, "images"),
@@ -927,13 +930,14 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     if (drafted.size) invalidatePatch();
   };
   const editImage = (value: UnityImage, fromEditor = true) => editImages([value], fromEditor);
-  async function imageOperation(label:string,task:()=>Promise<void>){
+  async function imageOperation(label:string,task:()=>Promise<void>, activity?: { id: string; stage: GameImageStage }){
     if(isBenchmarkRunning()||mosaicBusy||imageEditorWork.current||restoring||saving||importPreviewRef.current)return false;
     if(running.current&&(!translationJobs.current||translationJobs.current.state("images")==="running"))return false;
     setImageEditorBusy(label);setActionError("");logAction(`开始${label}`);showLocalActivity(`${label}：正在准备…`,"running",true);
+    if (activity) reportImageActivity(activity.stage, activity.id, true);
     const work=Promise.resolve().then(task);imageEditorWork.current=work;
     try{await work;logAction(`${label}完成`,"success");showLocalActivity(`${label}完成`,"done",true,1,1);return true;}catch(error){const text=error instanceof Error?error.message:String(error);const stopped=imageEditorAbort.current?.signal.aborted;setActionError(stopped?"":text);logAction(`${label}${stopped?"已中止":"失败"}：${text}`,stopped?"warning":"error");showLocalActivity(stopped?`${label}已中止`:text,stopped?"stopped":"error",true);return false;}
-    finally{imageEditorWork.current=null;setImageEditorBusy("");}
+    finally{if (activity) reportImageActivity(activity.stage, activity.id, false);imageEditorWork.current=null;setImageEditorBusy("");}
   }
   const importImageArchive=(items:ImageArchiveReplacement[])=>imageOperation("导入图片压缩包",async()=>{
     const failures:string[]=[],changed:UnityImage[]=[];
@@ -961,7 +965,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       if (failure) throw new Error(failure);
       setMessage(regionIndex === undefined ? "当前图片译文已更新" : `区域 ${regionIndex+1} 译文已更新`);}
     finally{pool?.dispose();imageEditorAbort.current=null;}
-  });
+  }, { id: image.id, stage: "translate" });
   const recognizeImage = (image: UnityImage, mode: OcrMode) => imageOperation("重新识别图片", async () => {
     if (!gameImageSelectedForTranslation(image)) throw new Error("请勾选参与图片翻译的图片");
     if (image.regions.some(region => region.translation) && !await confirm("重新识别会替换这张图片的识别区域和译文，是否继续？", { title: "重新识别", okLabel: "重新识别", cancelLabel: "取消" })) return;
@@ -983,7 +987,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       editImage({ ...image, completed: false, ocrCompleted: true, renderedFile: "", renderedHash: "", error: "", regions: lines.filter(line => line.text.trim()).map(line => ({ ...line, translation: "", error: "", selected: line.confidence !== null && line.confidence >= imageConfidenceThreshold })) });
       setMessage("图片识别完成");
     } finally { controller.signal.removeEventListener("abort", cancel); await ocr.dispose(); imageEditorAbort.current = null; }
-  });
+  }, { id: image.id, stage: "recognize" });
   const updateImagePreview = (image: UnityImage, imported = false,importSource?:GameImportSource, modelCandidate = false) => imageOperation(imported ? "替换译图" : "生成译图", async () => {
     const base=latest.current;if(!base)return;
     if ((!imported || modelCandidate) && !image.selected) throw new Error("请先勾选当前图片");
@@ -997,7 +1001,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     const current=latest.current||base;if(!imageDraftOriginals.current.has(image.id))imageDraftOriginals.current.set(image.id,image);const next = { ...current, imagesSkipped: false, images: (current.images || []).map(item => item.id === image.id ? { ...image, completed: true, error: "", renderedFile: result.path, renderedHash: result.hash,...(modelCandidate ? { screening: savedGameImageRedraw(image,result.hash) } : {}),renderedKind:imported?"imported" as const:"generated" as const,renderedTarget:imported?undefined:picture.target,renderedInput:input && result.hash + ":" + input,noTranslationNeeded:false } : item) };
     pendingEdits.current.add(`译图${imported ? "替换" : "生成"}：${image.name || image.id}`);
     publish(next); setDirty(true); setSaveNotice(""); invalidatePatch(); setMessage(imported ? "译图已替换" : "译图已生成");
-  });
+  }, imported ? undefined : { id: image.id, stage: "render" });
   async function skipTranslationPart(images = imagePart) {
     if (!project || restoring || busy && !translationJobs.current) return;
     if (!await confirm(images ? "跳过尚未完成的图片？已完成的译图保留，其余图片保持原样。" : "跳过尚未完成的文本？已有有效译文保留，其余文本保持原文。", { title: images ? "跳过 2.2" : "跳过 2.1", okLabel: "跳过剩余", cancelLabel: "取消" })) return;
@@ -2554,7 +2558,13 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           : undefined,
       } : undefined}
       image={{ visible: activeStep === 2 && imagePart && !mosaicPage, revision: imageResetRevision, workbench: {
-        failurePanelTarget, automaticRedraw: imageRedrawProfile === "auto", redrawingId, initialScreeningComplete: !imagesNeedScreen,
+        failurePanelTarget, automaticRedraw: imageRedrawProfile === "auto", redrawingId, imageActivity, pausedStage: currentParts?.images.state === "stopped" ? imageTask.current : undefined,
+        listOptions: { target: picture.target,
+          needsScreen: image => needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions),
+          needsRefine: image => unityImageRefinementPending(image, imageRefine),
+          needsReview: region => needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review"),
+          applied: installed || applied ? undefined : {},
+        },
         onRedrawFailure: async (image, reason) => {
       const current = latest.current;
       const row = current?.images?.find(item => item.id === image.id);

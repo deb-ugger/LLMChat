@@ -13,6 +13,8 @@ import { translateGameWithOllama, prepareGameOllamaModels, prepareGameOllamaPara
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageFieldLines, recognizeGameImage, renderGameImage } from "../gameImageModel";
 import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameImageRecognitionInput";
+import { useImageListActivity } from "../hooks/useImageListActivity";
+import { gameImageStages, type GameImageAppliedVersions, type GameImageStage } from "../gameImageListStatus";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
 import { createGameImageOcrReuse, savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { readRpgGameImageNames, translateNamedImageText, type ImageNameMemory } from "../gameImageNames";
@@ -89,6 +91,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const {phase:closingPhase,show:showClosing,clear:clearClosing}=useClosingProgress();
   const operationWork=useRef<Promise<boolean>|null>(null),reading=useRef(false);
   const task=useGameImageTask(gamePath);
+  const { imageActivity, reportImageActivity, clearImageActivity } = useImageListActivity();
+  const [appliedVersions, setAppliedVersions] = useState<GameImageAppliedVersions>();
   const pendingKind = task.task?.kind;
   const pendingPhase = pendingKind === "scan" || pendingKind === "screen" ? "filter" : pendingKind;
   const confirmation = useGameActionConfirm(text => onMessage(text)); const confirm = confirmation.confirm;
@@ -241,7 +245,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     return saved;
   };
   const execute=(label:string,operation:()=>Promise<void>,resume?:GameImageTask)=>{
-    const run=async()=>{if(operationActive.current||clearing||isBenchmarkRunning()&&!["读取图片工程","保存"].includes(label))return false;const epoch=++operationEpoch.current;operationActive.current=true;const timed=!!resume;if(resume?.kind==="scan"&&task.pendingTask()?.kind!=="scan")task.reset();if(timed)task.begin({...resume,options:{backend,strategy,mode,source,target,concurrency,provider,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}});let success=false;deviceMessages.current.clear();etaUpdate.current={time:0,value:undefined};operationStep.current=label==="应用译图"||label==="卸载译图"?"restore":label==="生成译图"?"render":label==="复核与重译"?"review":resume?(resume.kind==="scan"||resume.kind==="screen"?"filter":resume.kind):step==="restore"?"restore":"other";if(!["读取图片工程","应用译图","卸载译图","保存"].includes(label))onResetSkipped();onMessage(`开始${label}`);if(label!=="扫描图片"&&!["other","restore"].includes(operationStep.current))beginGameStep(promptState.scope + ":images", operationStep.current);setBusy(label);setProgress({detail:`${label}…`,state:"working"});try{await operation();if(epoch!==operationEpoch.current)return false;abort.current?.signal.throwIfAborted();success=true;if(label!=="复筛图片")onMessage(`${label}完成`,"success");setProgress(previous=>({...previous,detail:previous?.detail.endsWith("…")?`${label}完成`:previous?.detail||`${label}完成`,state:"done"}));}catch(error){if(epoch!==operationEpoch.current)return false;const stopped=!!abort.current?.signal.aborted;const text=stopped?"图片处理已中止，原有工程保留":error instanceof Error?error.message:String(error);setProgress(previous=>({...previous,detail:text,state:stopped?"stopped":"error"}));onMessage(text,stopped?"warning":"error");}finally{if(epoch===operationEpoch.current){flushImages();finishGameStep(promptState.scope + ":images",success);operationActive.current=false;if(timed)task.finish(success);abort.current=null;setBusy("");}}return success;};
+    const run=async()=>{if(operationActive.current||clearing||isBenchmarkRunning()&&!["读取图片工程","保存"].includes(label))return false;const epoch=++operationEpoch.current;operationActive.current=true;const timed=!!resume;if(resume?.kind==="scan"&&task.pendingTask()?.kind!=="scan")task.reset();if(timed)task.begin({...resume,options:{backend,strategy,mode,source,target,concurrency,provider,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}});let success=false;deviceMessages.current.clear();etaUpdate.current={time:0,value:undefined};operationStep.current=label==="应用译图"||label==="卸载译图"?"restore":label==="生成译图"?"render":label==="复核与重译"?"review":resume?(resume.kind==="scan"||resume.kind==="screen"?"filter":resume.kind):step==="restore"?"restore":"other";if(!["读取图片工程","应用译图","卸载译图","保存"].includes(label))onResetSkipped();onMessage(`开始${label}`);if(label!=="扫描图片"&&!["other","restore"].includes(operationStep.current))beginGameStep(promptState.scope + ":images", operationStep.current);setBusy(label);setProgress({detail:`${label}…`,state:"working"});try{await operation();if(epoch!==operationEpoch.current)return false;abort.current?.signal.throwIfAborted();success=true;if(label!=="复筛图片")onMessage(`${label}完成`,"success");setProgress(previous=>({...previous,detail:previous?.detail.endsWith("…")?`${label}完成`:previous?.detail||`${label}完成`,state:"done"}));}catch(error){if(epoch!==operationEpoch.current)return false;const stopped=!!abort.current?.signal.aborted;const text=stopped?"图片处理已中止，原有工程保留":error instanceof Error?error.message:String(error);setProgress(previous=>({...previous,detail:text,state:stopped?"stopped":"error"}));onMessage(text,stopped?"warning":"error");}finally{if(epoch===operationEpoch.current){if(operationStep.current in gameImageStages) clearImageActivity(operationStep.current as GameImageStage);flushImages();finishGameStep(promptState.scope + ":images",success);operationActive.current=false;if(timed)task.finish(success);abort.current=null;setBusy("");}}return success;};
     const promise=run();operationWork.current=promise;
     const clear=()=>{if(operationWork.current===promise)operationWork.current=null;};void promise.then(clear,clear);
     return promise;
@@ -261,6 +265,19 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     mergeImages(saved);
   };
   useEffect(()=>{let alive=true;void post<{exists:boolean}>("info").then(value=>{if(alive)setExisting(value.exists);}).catch(error=>onMessage(String(error),"error"));return()=>{alive=false;};},[gamePath]);
+  const listProjectReady = !!project;
+  const readAppliedVersions = useCallback(async (signal?: AbortSignal) => {
+    if (packageOnly) return undefined;
+    try { return await post<GameImageAppliedVersions>("translation-status", {}, signal); }
+    catch { return undefined; }
+  }, [post, packageOnly]);
+  useEffect(() => {
+    setAppliedVersions(undefined);
+    if (!active || !listProjectReady) return;
+    const controller = new AbortController();
+    void readAppliedVersions(controller.signal).then(value => { if (!controller.signal.aborted) setAppliedVersions(value); });
+    return () => controller.abort();
+  }, [active, listProjectReady, readAppliedVersions]);
   const readProject=async(action:"load"|"scan",signal:AbortSignal):Promise<UnityProject|null>=>{
     const response=await fetch(`${API_BASE}/api/game-images/${action}-stream`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gamePath}),signal});
     if(!response.ok||!response.body)throw new Error(action==="load"?"无法读取图片工程":"无法启动图片扫描");
@@ -331,7 +348,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     let prepared:Promise<void>|undefined;
 
     setProgress({detail:"正在准备分级筛选",state:"working"});
-    try{const counts=await screenGameImages(base,controller.signal,{source,target,timingScope:promptState.scope + ":images",strategy:stageModels.filter?"full":strategy,concurrency:screeningLanes,resume,model:stageModels.filter||"fast"},{read:image=>measureGameAsync(promptState.scope + ":images", "processingMs", () => readImage(image,false,false,controller.signal)),recognize:async(blob,stage,index=0)=>{if(stageModels.filter){stage("大模型筛选");const lines=await recognizeGameImage(settings,stageModels.filter,blob,controller.signal,"screen",promptState.selection,{source,target},onMessage,async image=>(await workers[index].recognize(image,stage)).lines);return {lines,detectedBoxes:lines.length};}try{await(prepared??=workers[0].prepare());}catch(error){throw new ScreeningModelError(String(error));}
+    try{const counts=await screenGameImages(base,controller.signal,{source,target,timingScope:promptState.scope + ":images",strategy:stageModels.filter?"full":strategy,concurrency:screeningLanes,resume,model:stageModels.filter||"fast"},{onActivity:(id,running)=>reportImageActivity("filter",id,running),read:image=>measureGameAsync(promptState.scope + ":images", "processingMs", () => readImage(image,false,false,controller.signal)),recognize:async(blob,stage,index=0)=>{if(stageModels.filter){stage("大模型筛选");const lines=await recognizeGameImage(settings,stageModels.filter,blob,controller.signal,"screen",promptState.selection,{source,target},onMessage,async image=>(await workers[index].recognize(image,stage)).lines);return {lines,detectedBoxes:lines.length};}try{await(prepared??=workers[0].prepare());}catch(error){throw new ScreeningModelError(String(error));}
       const worker=workers[index];
       if(strategy==="full")return measureGameAsync(promptState.scope + ":images", "ocrMs", () => worker.recognize(blob,stage,{maxSide:1280,boxThresh:.3}));
       stage("快速文字检测");const rough=await measureGameAsync(promptState.scope + ":images", "ocrMs", () => worker.recognize(blob,stage,{maxSide:768,boxThresh:.5}));controller.signal.throwIfAborted();
@@ -372,6 +389,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         if (connection) await prepareGameOllamaParallel(connection, concurrency, controller.signal, onMessage);
         const result = await refineGameImages(current.current?.images || [], controller.signal,
           { timingScope: scope, refineKey, concurrency, local: !!local, confidenceThreshold: refineConfidence }, {
+            onActivity: (id, running) => reportImageActivity("refine", id, running),
             read: image => measureGameAsync(scope, "processingMs", () => readImage(image, false, false, controller.signal)),
             recognize: async (blob, worker) => {
               if (local) return local.recognize(blob, worker);
@@ -546,7 +564,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         }
         controller.signal.throwIfAborted();
       }
-      await processUnityImages(input,controller.signal,{timingScope:promptState.scope + ":images",recognitionGroup,cachedRecognition: image => currentCache.has(image.id) ? mergeUnityOcrLines(image.screening!.recognition!.lines) : undefined,concurrency:recognitionLanes,translationConcurrency:outputMode==="render"&&stageModels.render?modelConcurrency(promptState.scope,"layout",stageModels.render):outputMode==="review"?modelConcurrency(promptState.scope,"review",reviewModel):translator.concurrency,regionConcurrency:translator.regions,reuseTranslations,translationInput,renderInput,checkRendered:imageRenderFileExists,targetLanguage:target,includeRegion:includesRegion,onTranslationFailures:!only&&outputMode==='translate-only'&&reviewModel?(count,details)=>onMessage(`${count} 张图片有待复核的区域，已保留成功译文。\n${details}`,"warning"):undefined,read:image=>measureGameAsync(promptState.scope + ":images", "processingMs", () => readImage(image,false,false,controller.signal)),recognize:(blob,stage,worker=0,image)=>{
+      await processUnityImages(input,controller.signal,{onActivity:(id,running)=>reportImageActivity(phase==="recognize"?phase:outputMode==="review"||outputMode==="render"?outputMode:"translate",id,running),timingScope:promptState.scope + ":images",recognitionGroup,cachedRecognition: image => currentCache.has(image.id) ? mergeUnityOcrLines(image.screening!.recognition!.lines) : undefined,concurrency:recognitionLanes,translationConcurrency:outputMode==="render"&&stageModels.render?modelConcurrency(promptState.scope,"layout",stageModels.render):outputMode==="review"?modelConcurrency(promptState.scope,"review",reviewModel):translator.concurrency,regionConcurrency:translator.regions,reuseTranslations,translationInput,renderInput,checkRendered:imageRenderFileExists,targetLanguage:target,includeRegion:includesRegion,onTranslationFailures:!only&&outputMode==='translate-only'&&reviewModel?(count,details)=>onMessage(`${count} 张图片有待复核的区域，已保留成功译文。\n${details}`,"warning"):undefined,read:image=>measureGameAsync(promptState.scope + ":images", "processingMs", () => readImage(image,false,false,controller.signal)),recognize:(blob,stage,worker=0,image)=>{
       if (visionModel) {
         stage("大模型识字与定位");
         const report = (message: string, level: "info" | "error" | "success" | "warning") => onMessage(image ? `${image.name} · ${message}` : message, level);
@@ -584,6 +602,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const translateCurrent=(image:UnityImage,regionIndex?:number)=>void execute(regionIndex === undefined ? "翻译当前图片" : "翻译当前区域",async()=>{
     await save(true);const controller=new AbortController();abort.current=controller;
     const translator=createTranslator(controller.signal,"combined",await readImageNames(controller.signal));
+    reportImageActivity("translate", image.id, true);
     try {
       const merged = regionIndex === undefined ? mergeRecognizedRegions(image) : image;
       const filtered = regionIndex === undefined ? groupByLanguage(merged) : merged;
@@ -593,11 +612,12 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const failure = regionIndex === undefined ? next.error : next.regions[regionIndex].error;
       if (failure) throw new Error(failure);
       onMessage(regionIndex === undefined ? "当前图片译文已更新" : `区域 ${regionIndex+1} 译文已更新`,"success");
-    } finally { translator.dispose(); }
+    } finally { translator.dispose(); reportImageActivity("translate", image.id, false); }
   });
   const render=(image:UnityImage)=>void execute("生成译图",async()=>{
     if (!image.selected) throw new Error("请先勾选当前图片");
     if (gameImageUsesRedrawOnly(image)) throw new Error("当前图片属于 AI 风格重绘分组");
+    reportImageActivity("render", image.id, true);
     const controller=new AbortController();abort.current=controller;if(stageModels.render!==undefined&&!stageModels.render)throw new Error("请选择断行排版模型");const regions=unityImageTranslationRegions(image.regions,confidence,image).map(region=>includesRegion(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==target))throw new Error("请先翻译成当前目标语言");const blob=await renderGameImage(settings,stageModels.render||"",await readImage(image),regions,abort.current!.signal,promptState.selection,{source,target},(message,level)=>onMessage(`${image.name} · ${message}`,level),{assetName:image.name,cleanBase:gameImageCleanBase(image,current.current?.images||[],candidate=>readImage(candidate,false,false,controller.signal))});const input=await pageRenderInputs(current.current!,controller.signal)(image,regions);const result=await write(image,blob,renderedConfirmation(image,regions,target));await persist({...image,renderedFile:result.path,renderedHash:result.hash,renderedInput:result.hash+":"+input,renderedKind:"generated",renderedTarget:target,noTranslationNeeded:false,completed:true,error:""});onMessage("译图已保存","success");});
   const importImage=(image:UnityImage,source?:GameImportSource,modelCandidate=false)=>execute("替换译图",async()=>{const path=source||await open({multiple:false,filters:[{name:"静态图片",extensions:["png","jpg","jpeg","webp","bmp"]}]});if(!path)return;const result=await write(image,await imageImportPng(path,image),importedConfirmation(image));await persist({...image,renderedFile:result.path,renderedHash:result.hash,renderedKind:"imported",...(modelCandidate?{screening:savedGameImageRedraw(image,result.hash)}:{}),completed:true,error:""});onMessage("替换译图已保存","success");});
   const images=project?.images||EMPTY_GAME_IMAGES;
@@ -699,6 +719,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     const result = await measureDeploymentStage(gamePath, "applyImages",
       () => post<{ files: number; unchanged?: number; composed?: number; backupDetail?: string }>("apply", { backupMode, backupScopes, imageIds: ids }),
       result => result.files);
+    setAppliedVersions(await readAppliedVersions());
     if (result.backupDetail) onMessage(result.backupDetail, "success");
     const detail = result.composed ? ` · ${result.composed} 张与去码图合成` : "";
     onMessage(result.files ? `已应用 ${result.files} 张译图${detail}` : `${result.unchanged ?? 0} 张译图已是当前版本`, "success");
@@ -706,6 +727,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const uninstallImages = () => execute("卸载译图", async () => {
     await save(true);
     const result = await post<{ files: number; retained?: number }>("uninstall");
+    setAppliedVersions(await readAppliedVersions());
     onMessage(`已卸载 ${result.files} 张译图${result.retained ? ` · 保留 ${result.retained} 张去码图` : ""}`, "success");
   });
   if (handle) handle.current = {
@@ -872,6 +894,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     let annotationTranslator: ReturnType<typeof createTranslator> | undefined;
     const result = await redrawGameImages(current.current?.images || [], redrawProfile, target, controller.signal, {
       onStart: setRedrawingId,
+      onActivity: (id, running) => reportImageActivity("redraw", id, running),
       timingScope: promptState.scope + ":images",
       classification: { settings, model: stageModels.recognize, selection: promptState.selection },
       regions: translationRegions,
@@ -1154,7 +1177,14 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     </div>
     </>;
   const readMosaicSource=useCallback((image:UnityImage,signal:AbortSignal)=>readImage(image,false,false,signal),[readImage]);
-  const resultContent=<>    {project?.images?.length ? <ImagePreviewReaderContext.Provider value={readImage}><UnityImageWorkbench failurePanelTarget={failurePanelTarget} automaticRedraw={redrawProfile === "auto"} redrawingId={redrawingId} confidenceThreshold={confidence} initialScreeningComplete={complete.filter} onRedrawFailure={async (image, reason) => {
+  const imageListOptions = useMemo(() => ({ target, needsScreen: needsGameImageScreening,
+    needsRefine: (image: UnityImage) => !!refineKey && needsGameImageRefinement(image, refineKey),
+    needsReview: (region: UnityImageRegion) => needsImageSemanticReview(region, reviewModel, target, gameTaskPrompt("review", promptState.selection, { target })),
+    applied: appliedVersions,
+  }), [target, refineKey, reviewModel, promptState.selection, appliedVersions]);
+  const imageRunPaused = progress?.state === "stopped" || !busy && !!task.task && progress?.state !== "error";
+  const listPausedStage = imageRunPaused && operationStep.current in gameImageStages ? operationStep.current as GameImageStage : undefined;
+  const resultContent=<>    {project?.images?.length ? <ImagePreviewReaderContext.Provider value={readImage}><UnityImageWorkbench failurePanelTarget={failurePanelTarget} automaticRedraw={redrawProfile === "auto"} redrawingId={redrawingId} confidenceThreshold={confidence} listOptions={imageListOptions} imageActivity={imageActivity} pausedStage={listPausedStage} onRedrawFailure={async (image, reason) => {
       const row = current.current?.images?.find(item => item.id === image.id);
       if (row) await persist({ ...row, error: reason });
       onMessage(reason, "error");

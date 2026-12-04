@@ -7,7 +7,7 @@ import { getFixedMenuPoint, getLayoutViewport } from "../viewportLayout";
 import { useGameActionConfirm, GameDialog } from "./GameActionConfirm";
 import { SearchHighlight, SearchTextarea } from "./SearchHighlight";
 import { GameStyleRedrawButton } from "./StyleRedraw";
-import { gameImageRedrawScreening, gameImageRedrawSelected, gameImageRedrawStatus } from "../gameImagePlacement";
+import { gameImageRedrawScreening, gameImageRedrawSelected } from "../gameImagePlacement";
 import { automaticRedrawProfiles, isRedrawProfile } from "../gameImageRedrawRouting";
 import { GamePageNumber } from "./GamePageNumber";
 import { allGameImageFilters, focusGameImagePreview, gameImageFilterMatch, GameImageFilter, GameImageFilterOptions, GameImageGroupTitle, GameImageListName, GameImageListPagination, GameImagePreviewFrame, GameImageSplit } from "./GameImageBrowserLayout";
@@ -29,7 +29,8 @@ import { showAppNotice } from "./AppNotice";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { moveScreenedImageToGroup, type ManualImageGroup } from "../gameImageScreening";
 import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
-import { imageGroupHistory, type ImageIndexIssue, type ImageResultGroup } from "../gameImageGroupChanges";
+import type { ImageIndexIssue } from "../gameImageGroupChanges";
+import { gameImageListGroups, gameImageListStatus, gameImageStages, type GameImageListOptions, type GameImageStage } from "../gameImageListStatus";
 import { BatchFailureContent, BatchPagination, batchFailureMessage, batchFailureSummary, gameImageBatchErrors } from "./GameBatchResults";
 import { GameFailureGroup, GameFailurePanel, GameFailureTable } from "./GameFailureList";
 import { rememberRecentGameFailures } from "../unityLastGame";
@@ -323,46 +324,16 @@ function ImageGallery({ query, project, images, allImages, filterKey, refreshKey
   </div>;
 }
 
-const imageListGroups = [
-  ["candidate", "待正式识别"], ["text", "识别到文字"], ["pending", "未执行 OCR"], ["failed", "处理失败"],
-  ["empty", "未检测到文字"], ["review", "待复核"], ["manual-review", "待人工确认"], ["excluded", "无需翻译"],
-] as const;
-const imageListNavigationGroups = [...imageListGroups, ["rendered", "已生成译图"], ["redraw", "AI 风格重绘"]] as const;
 const imageListPageSize = 60;
+const defaultCollapsedImageGroups: Record<string, boolean> = { output: true, original: true };
+const stageOrder = Object.keys(gameImageStages);
 function regionNeedsReview(region: UnityImageRegion, threshold: number) {
   return !!region.reviewReason || region.confidence === null || region.confidence < threshold;
-}
-
-function imageListStatus(image: UnityImage, threshold: number) {
-  const group = unityImageResultGroup(image);
-  const regions = unityImageTranslationRegions(image.regions, threshold, image);
-  const selected = regions.filter(region => region.selected);
-  if (image.ocrCompleted && (image.error || selected.some(region => region.error)))
-    return { label: "翻译失败", tone: "error" };
-  if (group === "review" || group === "manual-review" ||
-      !image.completed && regions.some(region => regionNeedsReview(region, threshold)))
-    return { label: "待复核", tone: "review" };
-  if (!image.ocrCompleted) return { label: "未处理", tone: "pending" };
-  return { label: !image.completed && selected.some(region => !region.translation.trim()) ? "待翻译" : "识别完成", tone: "done" };
 }
 
 export function imagePageIndex(index: number, page: number, count: number) {
   return Math.min(count - 1, page * imageListPageSize + Math.max(0, index) % imageListPageSize);
 }
-const redrawStates = ["重绘中", "待重绘", "失败", "已完成"] as const;
-
-type ImageIndexProps = {
-  images: readonly UnityImage[];
-  selectedId?: string;
-  open: boolean;
-  page: number;
-  onToggle: (open: boolean) => void;
-  onPage: (page: number) => void;
-  onGroupMenu: (event: React.MouseEvent<HTMLElement>) => void;
-  onSelect: (id: string) => void;
-  onMenu: (event: React.MouseEvent, image: UnityImage) => void;
-};
-
 function ImageGroupCheckbox({ label, eligible, checked, disabled, onChange }: {
   label: string; eligible: number; checked: number; disabled: boolean; onChange: (checked: boolean) => void;
 }) {
@@ -373,77 +344,12 @@ function ImageGroupCheckbox({ label, eligible, checked, disabled, onChange }: {
     onClick={event => event.stopPropagation()} onChange={event => onChange(event.target.checked)} />;
 }
 
-function RenderedImageGroup({ images: rendered, selectedId, open, page, onToggle, onPage, onGroupMenu, onSelect, onMenu }: ImageIndexProps) {
-  const pages = Math.max(1, Math.ceil(rendered.length / imageListPageSize));
-  const current = Math.min(page, pages - 1);
-  const start = current * imageListPageSize;
-  if (!rendered.length) return null;
-  return <details className="unity-image-result-group" data-image-group="rendered" data-output-index open={open} onToggle={event => onToggle(event.currentTarget.open)}>
-    <summary onContextMenu={onGroupMenu}><GameImageGroupTitle label="已生成译图" count={rendered.length} /></summary>
-    {open && <div className="game-image-list-children">
-      {rendered.slice(start, start + imageListPageSize).map(item => {
-        const source = item.renderedHash && item.renderedHash === item.screening?.redrawResultHash ? "AI 风格重绘"
-          : item.renderedKind === "imported" ? "导入译图" : item.renderedKind === "generated" ? "排版生成" : "已有译图";
-        return <div key={item.id} data-image-item={item.id} className={item.id === selectedId ? "unity-image-item is-selected" : "unity-image-item"}
-          onContextMenu={event => onMenu(event, item)}>
-          <button type="button" data-image-row={item.id} data-tooltip={item.file} onClick={() => onSelect(item.id)}>
-            <GameImageListName name={item.name} />
-            <small className="game-image-list-note">{source}</small>
-          </button>
-        </div>;
-      })}
-      <GameImageListPagination label="已生成译图分页" page={current} pages={pages} onPage={onPage} />
-    </div>}
-  </details>;
-}
-
-function ImageRedrawGroup({ images, runningId, selectedId, open, page, onToggle, onPage, onGroupMenu, onSelect, onMenu }: ImageIndexProps & { runningId?: string }) {
-  const rows = useMemo(() => {
-    const groups: Record<typeof redrawStates[number], UnityImage[]> = { "待重绘": [], "重绘中": [], "已完成": [], "失败": [] };
-    for (const image of images) {
-      const state = gameImageRedrawStatus(image,runningId);
-      if (state) groups[state].push(image);
-    }
-    return groups;
-  }, [images,runningId]);
-  const total = redrawStates.reduce((sum,state) => sum + rows[state].length,0);
-  const pages = Math.max(1,Math.ceil(total / imageListPageSize));
-  const current = Math.min(page,pages-1);
-  const start = current * imageListPageSize;
-  if (!total) return null;
-  let offset = 0;
-  return <details className="unity-image-result-group" data-image-group="redraw" data-output-index open={open} onToggle={event=>onToggle(event.currentTarget.open)}>
-    <summary onContextMenu={onGroupMenu}><GameImageGroupTitle label="AI 风格重绘" count={total} />
-      <small className="game-image-list-progress">已完成 {rows["已完成"].length}/{total}</small>
-    </summary>
-    {open && <div className="game-image-list-children">
-      {redrawStates.map(state => {
-        const items = rows[state];
-        const begin = Math.max(0, start - offset), end = start + imageListPageSize - offset;
-        offset += items.length;
-        if (!items.length || begin >= items.length || end <= 0) return null;
-        return <div key={state} className="game-image-list-section">
-          <span className={`game-image-list-section-title${state === "失败" ? " has-error" : ""}`}>{state} · {items.length}</span>
-          {items.slice(begin, end).map(item => <div key={item.id} data-image-item={item.id} className={`unity-image-item${selectedId === item.id ? " is-selected" : ""}`}
-            onContextMenu={event => onMenu(event, item)}>
-            <button type="button" data-image-row={item.id} onClick={() => onSelect(item.id)}
-              data-tooltip={[item.file, state === "失败" && (item.screening?.redrawError || item.error)].filter(Boolean).join("\n")}>
-              <GameImageListName name={item.name} />
-            </button>
-          </div>)}
-        </div>;
-      })}
-      <GameImageListPagination label="AI 风格重绘分页" page={current} pages={pages} onPage={onPage} />
-    </div>}
-  </details>;
-}
-
 const imageMoveGroups = [
-  { state: "candidate", label: "待正式识别／识别到文字", from: ["candidate", "text"] },
-  { state: "review", label: "待复核", from: ["review"] },
-  { state: "no-text", label: "未检测到文字", from: ["empty"] },
-  { state: "not-needed", label: "无需翻译", from: ["excluded"] },
-] satisfies { state: ManualImageGroup; label: string; from: string[] }[];
+  { state: "candidate", label: "待识字／继续处理" },
+  { state: "review", label: "待人工确认" },
+  { state: "no-text", label: "保留原图 · 未检测到文字" },
+  { state: "not-needed", label: "保留原图 · 无需翻译" },
+] satisfies { state: ManualImageGroup; label: string }[];
 
 function ImageListGroupMenu({ menu, selected, disabled, onView, onMove, onRedraw, onClose }: {
   menu: { group: string; label: string; x: number; y: number }; selected: UnityImage[]; disabled: boolean;
@@ -452,8 +358,12 @@ function ImageListGroupMenu({ menu, selected, disabled, onView, onMove, onRedraw
   const [submenu, setSubmenu] = useState<{ x: number; y: number }>();
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null), mainPanel = useRef<HTMLDivElement>(null);
   const submenuId = useId();
-  const moves = imageMoveGroups.filter(group => !group.from.includes(menu.group)).map(group => ({ ...group,
-    images: selected.map(image => moveScreenedImageToGroup(image, group.state)).filter((image, index) => image !== selected[index]),
+  const moves = imageMoveGroups.map(group => ({ ...group,
+    images: selected.flatMap(image => {
+      if (image.screening?.manualGroup && image.screening.state === group.state && !gameImageUsesRedrawOnly(image)) return [];
+      const moved = moveScreenedImageToGroup(image, group.state);
+      return moved === image ? [] : [moved];
+    }),
   }));
   const redraw = selected.filter(image => !gameImageRedrawSelected(image) && canQueueImageRedraw(image));
   useLayoutEffect(() => { if (submenu) panel.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true }); }, [submenu]);
@@ -516,12 +426,15 @@ function ImageErrorGroup({ title, issues, names, flat, selected, onSelect, onMen
   </>;
   return flat ? table : <GameFailureGroup title={title} count={issues.length} onToggle={event => setOpen(event.currentTarget.open)}>{table}</GameFailureGroup>;
 }
-export function UnityImageWorkbench({ project, redrawingId, initialScreeningComplete, disabled, patchIssues, failurePanelTarget, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, leaveGuard,onImportArchive,onArchiveMessage }: {
+export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssues, failurePanelTarget, active = true, dirty = false, saving = false, saveNotice = "", ocrMode = "fast", reuseRecognition = false, onRecognize, onTranslate, includeTranslationRegion, confidenceThreshold = 50, onChange, onChangeMany, onRender, onImport, confirmationNotice, onSave, onDiscard, onRedrawFailure, automaticRedraw, imageActivity, pausedStage, listOptions, leaveGuard,onImportArchive,onArchiveMessage }: {
   project: UnityProject | null; disabled: boolean; active?: boolean; dirty?: boolean; saving?: boolean; saveNotice?: string; ocrMode?: OcrMode; reuseRecognition?: boolean; onRecognize?: (image: UnityImage, mode: OcrMode) => void; onTranslate?:(image:UnityImage,regionIndex?:number)=>void; includeTranslationRegion?:(text:string)=>boolean; confidenceThreshold?: number;
   patchIssues?: readonly ImageIndexIssue[];
   failurePanelTarget: HTMLElement | null;
   confirmationNotice?: (image: UnityImage) => ReactNode;
-  initialScreeningComplete: boolean; redrawingId?: string; automaticRedraw?: boolean;
+  redrawingId?: string; automaticRedraw?: boolean;
+  listOptions?: GameImageListOptions;
+  imageActivity?: ReadonlyMap<string, GameImageStage>;
+  pausedStage?: GameImageStage;
   onChange: (image: UnityImage) => void; onChangeMany?: (images: UnityImage[]) => void; onRender: (image: UnityImage) => void;
   onRedrawFailure: (image: UnityImage, reason: string) => Promise<void>;
   onImportArchive:(items:ImageArchiveReplacement[])=>Promise<boolean>;onArchiveMessage:(text:string,error?:boolean)=>void;
@@ -560,10 +473,10 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const filterMenu=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(!active){filterMenu.current?.hidePopover();setPendingFilter(null);droppedImportDone.current?.();droppedImportDone.current=null;}},[active]);
 
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ empty: true, rendered: true, redraw: true });
+  const [collapsed, setCollapsed] = useState(defaultCollapsedImageGroups);
   const [galleryScope,setGalleryScope]=useState<string|null>(null);
   const [listMenu, setListMenu] = useState<(({ kind: "group"; group: string; label: string } |
-    { kind: "image"; file?: string; id: string; locate?: boolean; origin?: ImageResultGroup }) & { x: number; y: number }) | null>(null);
+    { kind: "image"; file?: string; id: string; locate?: boolean }) & { x: number; y: number }) | null>(null);
   const groupMenu = listMenu?.kind === "group" ? listMenu : null;
   const imageMenu = listMenu?.kind === "image" ? listMenu : null;
   const imageMenuImage = imageMenu && project?.images?.find(item => item.id === imageMenu.id);
@@ -583,28 +496,28 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   useEffect(()=>{if(!regionMenu)return;const close=()=>setRegionMenu(null);window.addEventListener("click",close);window.addEventListener("resize",close);window.addEventListener("scroll",close,true);return()=>{window.removeEventListener("click",close);window.removeEventListener("resize",close);window.removeEventListener("scroll",close,true);};},[regionMenu]);
   const workbench = useRef<HTMLElement>(null);
   const [archiveIssues, setArchiveIssues] = useState<{ folder: string; rows: ImageIndexIssue[] }>();
-  useEffect(() => { selectImage(""); setSearch(""); setGalleryScope(null); setListMenu(null); setCollapsed({ empty: true, rendered: true, redraw: true }); setImageFilters(allGameImageFilters); setGallery(false); setGalleryVisited(false); setReturnToGallery(false); setViewer(null); setPreviewMenu(null);
+  useEffect(() => { selectImage(""); setSearch(""); setGalleryScope(null); setListMenu(null); setCollapsed(defaultCollapsedImageGroups); setImageFilters(allGameImageFilters); setGallery(false); setGalleryVisited(false); setReturnToGallery(false); setViewer(null); setPreviewMenu(null);
   }, [project?.folder]);
-  const viewBaseline=useRef(new Map<string,{selected:boolean;completed:boolean;group:ReturnType<typeof unityImageResultGroup>}>());
+  const viewBaseline=useRef(new Map<string,boolean>());
   const baselineFolder=useRef(project?.folder);
   const images=useMemo(()=>{
     const rows=(project?.images||[]).filter(unityImageParticipates);
-    if(!dirty||baselineFolder.current!==project?.folder){viewBaseline.current=new Map(rows.map(image=>[image.id,{selected:imageWorkChecked(image),completed:image.completed,group:unityImageResultGroup(image)}]));baselineFolder.current=project?.folder;}
-    return sortGameImages(rows,new Map([...viewBaseline.current].map(([id,value])=>[id,value.selected])));
+    if(!dirty||baselineFolder.current!==project?.folder){viewBaseline.current=new Map(rows.map(image=>[image.id,imageWorkChecked(image)]));baselineFolder.current=project?.folder;}
+    return sortGameImages(rows,viewBaseline.current);
   },[project?.images,project?.folder,dirty]);
-  const groupHistory = useMemo(() => imageGroupHistory(project?.folder), [project?.folder]);
-  const [groupChangesRevision, setGroupChangesRevision] = useState(0);
-  useLayoutEffect(() => {
-    if (!dirty && groupHistory.record(images, initialScreeningComplete)) setGroupChangesRevision(value => value + 1);
-  }, [dirty, groupHistory, images, initialScreeningComplete]);
+  const [sourceFilter, setSourceFilter] = useState("");
   const imageErrors = useMemo(() => gameImageBatchErrors(images, true), [images]);
   const failuresByImage = useMemo(() => new Map(imageErrors.map(issue => [issue.id, issue.detail])), [imageErrors]);
+  const statusByImage = useMemo(() => new Map(images.map(image => [image.id, gameImageListStatus(image, {
+    ...listOptions, confidence: confidenceThreshold, includeRegion: includeTranslationRegion, paused: pausedStage,
+    failure: failuresByImage.get(image.id), active: imageActivity ? imageActivity.get(image.id) : redrawingId === image.id ? "redraw" : undefined,
+  })])), [images, listOptions, confidenceThreshold, includeTranslationRegion, pausedStage, failuresByImage, imageActivity, redrawingId]);
   useEffect(() => {
     if (project?.root && !dirty && !saving) rememberRecentGameFailures(project.root, "images", gameImageBatchErrors(images).length);
   }, [project?.root, dirty, saving, images]);
   const errorIndex = useMemo(() => {
     const categories = [
-      ["图片失败", imageErrors],
+      ["图片失败", imageErrors.filter(issue => statusByImage.get(issue.id)?.group === "failed")],
       ["导入校验", archiveIssues?.folder === project?.folder ? archiveIssues?.rows : undefined],
       ["补丁冲突", patchIssues],
     ] as const;
@@ -626,7 +539,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
       return [...groups].map(([name, items]) => ({ title: name, rows: items }));
     });
     return { sections, names, count: sections.reduce((total, section) => total + section.rows.length, 0) };
-  }, [images, imageErrors, archiveIssues, project?.folder, patchIssues]);
+  }, [images, imageErrors, statusByImage, archiveIssues, project?.folder, patchIssues]);
   const searchCache=useRef(new WeakMap<UnityImage,string>());
   const searchIndex=useMemo(()=>images.map(image=>{let text=searchCache.current.get(image);if(text===undefined){text=(image.name+" "+image.file+" "+image.regions.map(region=>region.text+" "+region.translation).join(" ")).toLowerCase();searchCache.current.set(image,text);}return {image,text};}),[images]);
   const deferredSearch=useDeferredValue(search.trim().toLowerCase());
@@ -638,42 +551,31 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     imageSearchSnapshot.current={key:imageSearchKey,ids};return ids;
   },[searchIndex,deferredSearch,dirty,imageSearchKey]);
   const filtered = useMemo(() => images.filter(image => {
-    const view = viewBaseline.current.get(image.id);
-    const checked = view?.selected ?? imageWorkChecked(image);
-    const phase = failuresByImage.has(image.id) ? "failed" : (view?.completed ?? image.completed) ? "done" : "pending";
-    return searchMatches.has(image.id) && gameImageFilterMatch(imageFilters, checked, phase);
-  }), [images, searchMatches, imageFilters, failuresByImage]);
+    const status = statusByImage.get(image.id)!;
+    const phase = status.group === "failed" ? "failed" : status.group === "output" || status.group === "original" ? "done" : "pending";
+    const matchesSource = !sourceFilter || status.source === sourceFilter || sourceFilter === "AI 风格重绘" && gameImageUsesRedrawOnly(image);
+    return matchesSource && searchMatches.has(image.id) && gameImageFilterMatch(imageFilters, imageWorkChecked(image), phase);
+  }), [images, searchMatches, imageFilters, statusByImage, sourceFilter]);
   const groups = useMemo(() => {
-    const result: Record<string, { items: UnityImage[]; added: Set<string>; removed: number; eligible: number; checked: number }> = Object.fromEntries(
-      imageListNavigationGroups.map(([group]) => [group, { items: [], added: new Set<string>(), removed: 0, eligible: 0, checked: 0 }]));
-    result.rendered.items = filtered.filter(image => !!image.renderedFile);
-    result.redraw.items = redrawStates.flatMap(state => filtered.filter(image => gameImageRedrawStatus(image, redrawingId) === state));
-    for (const item of filtered) {
-      if (gameImageUsesRedrawOnly(item)) continue;
-      const currentGroup = unityImageResultGroup(item);
-      const eligible = imageWorkSelectable(item);
-      const previousGroup = viewBaseline.current.get(item.id)?.group;
-      const group = failuresByImage.has(item.id) && !item.screening?.manualGroup ? "failed" :
-        dirty && eligible && !item.screening?.manualGroup && previousGroup && previousGroup !== "failed" &&
-        previousGroup !== "empty" && previousGroup !== "excluded" ? previousGroup : currentGroup;
-      const list = result[group];
-      list.items.push(item);
-      const origin = initialScreeningComplete ? groupHistory.origins.get(item.id) : undefined;
-      if (origin !== undefined && origin?.group !== group) {
-        list.added.add(item.id);
-        if (origin) result[origin.group].removed++;
+    const result: Record<string, { items: UnityImage[]; eligible: number; checked: number }> = Object.fromEntries(
+      gameImageListGroups.map(([group]) => [group, { items: [], eligible: 0, checked: 0 }]));
+    for (const image of filtered) {
+      const group = result[statusByImage.get(image.id)!.group];
+      group.items.push(image);
+      if (imageWorkSelectable(image) && !gameImageUsesRedrawOnly(image)) {
+        group.eligible++;
+        if (imageWorkChecked(image)) group.checked++;
       }
-      if (eligible) { list.eligible++; if (imageWorkChecked(item)) list.checked++; }
     }
+    const order = (image: UnityImage) => stageOrder.indexOf(statusByImage.get(image.id)?.stage || "");
+    result.pending.items.sort((first, second) => order(first) - order(second));
     return result;
-  }, [filtered, dirty, groupHistory, groupChangesRevision, initialScreeningComplete, failuresByImage, redrawingId]);
+  }, [filtered, statusByImage]);
   const [groupPages,setGroupPages]=useState<Record<string,number>>({});
-  useEffect(()=>setGroupPages({}),[deferredSearch,imageFilters,project?.folder]);
+  useEffect(()=>setGroupPages({}),[deferredSearch,imageFilters,sourceFilter,project?.folder]);
   const counts = useMemo(() => ({
     selected: images.filter(item => imageWorkSelectable(item) && imageWorkChecked(item)).length,
-    done: images.filter(item => item.completed && item.renderedFile).length,
-    failed: imageErrors.length,
-  }), [images, imageErrors]);
+  }), [images]);
   const image = (returnToGallery || selectedFailure ? images : filtered).find(image => image.id === selectedId) || filtered.find(item=>item.screening?.state==="candidate") || filtered.find(unityImageHasText) || filtered[0];
   const failureDetail = selectedFailure?.id === image?.id && selectedFailure &&
     errorIndex.sections.some(({ rows }) => rows.some(row => row.id === selectedFailure.id && row.detail === selectedFailure.detail))
@@ -701,11 +603,12 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     const matches = (row: UnityImage) => row.id === target;
     const group = Object.keys(groups).find(id => groups[id].items.some(matches));
     if (!group) {
-      if (Object.values(imageFilters).every(Boolean) && !deferredSearch) {
+      if (Object.values(imageFilters).every(Boolean) && !deferredSearch && !sourceFilter) {
         setListTarget(undefined);
         return;
       }
       setSearch("");
+      setSourceFilter("");
       setImageFilters(previous => Object.values(previous).every(Boolean) ? previous : allGameImageFilters);
       return;
     }
@@ -714,7 +617,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     setReturnToGallery(false);
     setCollapsed(previous => ({ ...previous, [group]: false }));
     selectListRow(group, groups[group].items.findIndex(matches), true);
-  }, [active, listTarget, images, groups, deferredSearch, imageFilters]);
+  }, [active, listTarget, images, groups, deferredSearch, imageFilters, sourceFilter]);
   const navigateImageList = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.currentTarget !== listRef.current || ignoresImageNavigation(event) || hasNavigationModifier(event)) return;
     const paging = event.key === "PageUp" || event.key === "PageDown";
@@ -737,7 +640,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
       return;
     }
 
-    const expanded = imageListNavigationGroups.filter(([group]) => !collapsed[group] && groups[group].items.length);
+    const expanded = gameImageListGroups.filter(([group]) => !collapsed[group] && groups[group].items.length);
     if (!expanded.length) return;
     event.preventDefault();
     const id = target.closest<HTMLElement>("[data-image-item]")?.dataset.imageItem ?? image?.id;
@@ -774,10 +677,10 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     if (keyboardTarget.focus !== false) node?.focus({ preventScroll: true });
     node?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [keyboardTarget]);
-  const openRowMenu = (event: React.MouseEvent, id: string, file?: string, locate = false, origin?: ImageResultGroup) => {
+  const openRowMenu = (event: React.MouseEvent, id: string, file?: string, locate = false) => {
     event.preventDefault();
     event.stopPropagation();
-    setListMenu({ kind: "image", id, file, locate, origin, ...getFixedMenuPoint(event.clientX, event.clientY, 190, origin ? 118 : 90) });
+    setListMenu({ kind: "image", id, file, locate, ...getFixedMenuPoint(event.clientX, event.clientY, 190, 90) });
   };
   const openGroupMenu = (event: React.MouseEvent<HTMLElement>, group: string, label: string) => {
     event.preventDefault();
@@ -870,7 +773,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
   const focusedDetail = returnToGallery && !gallery;
   const viewerImage = viewer && images.find(item => item.id === viewer.id);
   const groupedViewerOrder = viewer && !viewer.order && !focusedDetail
-    ? [...new Set(imageListNavigationGroups.flatMap(([group]) => collapsed[group] ? [] : groups[group].items.map(item => item.id)))] : [];
+    ? [...new Set(gameImageListGroups.flatMap(([group]) => collapsed[group] ? [] : groups[group].items.map(item => item.id)))] : [];
   const viewerOrder = !viewer ? [] : viewer.order ?? (groupedViewerOrder.includes(viewer.id) ? groupedViewerOrder
     : (focusedDetail && galleryScope ? groups[galleryScope].items : filtered).map(item => item.id));
   const viewerIndex = viewer ? viewerOrder.indexOf(viewer.id) : -1;
@@ -882,7 +785,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
     if (!item || !viewer) return;
     setViewer({ ...viewer, id, translated: showResult && !!item.renderedFile });
     if (gallery || focusedDetail) { selectImage(id); return; }
-    const group = imageListNavigationGroups.find(([group]) => groups[group].items.some(image => image.id === id))?.[0];
+    const group = gameImageListGroups.find(([group]) => groups[group].items.some(image => image.id === id))?.[0];
     if (!group) { selectImage(id); return; }
     setCollapsed(previous => previous[group] ? { ...previous, [group]: false } : previous);
     selectListRow(group, groups[group].items.findIndex(image => image.id === id), false);
@@ -951,66 +854,73 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         counts={{ all: downloadable.all.length, filtered: downloadable.filtered.length, checked: downloadable.checked.length }} />
       <button className="unity-btn unity-text-action" aria-label="导入图片" disabled={disabled||!!archiveBusy} data-tooltip="导入本软件导出的 PNG 图片包，校验定位信息、原资源版本和尺寸后替换译图" onClick={()=>requestChange(()=>void importArchive())}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4"/></svg>导入</button><GameImageFilter menuRef={filterMenu}>
 <GameImageFilterOptions filters={imageFilters} onChange={next => requestFilter(() => setImageFilters(next))} />
-</GameImageFilter>{archiveBusy&&<span role="status">{archiveBusy}</span>}<span className="unity-image-statistics">{images.length} 张图片 · 已选 {counts.selected} 张 · 已完成 {counts.done} 张{counts.failed ? ` · 失败 ${counts.failed} 张` : ""}</span><ImageListSearch placeholder="搜索" aria-label="搜索游戏图片" data-tooltip="搜索名称、路径、原文和译文" value={search} onSearch={value => requestFilter(() => setSearch(value))} /><button className="unity-btn unity-image-discard" disabled={disabled||!dirty||saving||!!archiveBusy} data-tooltip="取消当前未保存的图片修改，需要再次确认" aria-label="取消当前未保存的图片修改，需要再次确认" onClick={()=>void discardCurrent()}>取消修改</button><button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片勾选状态、识别区域和图片译文修改" aria-label="保存图片勾选状态、识别区域和图片译文修改" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存"}</button>{saveNotice === "保存失败" && <span className="hint" role="status">{saveNotice}</span>}</ImageListToolbar>}
+<label className="game-image-source-filter">处理方式<select aria-label="按图片处理方式筛选" value={sourceFilter} onChange={event => {
+  const value = event.target.value; requestFilter(() => setSourceFilter(value));
+}}><option value="">全部</option><option>AI 风格重绘</option><option>普通排版</option><option>导入译图</option></select></label>
+</GameImageFilter>{archiveBusy&&<span role="status">{archiveBusy}</span>}<span className="unity-image-statistics">{images.length} 张图片{filtered.length !== images.length ? " · 当前 " + filtered.length + " 张" : ""} · 已选 {counts.selected} 张</span><ImageListSearch placeholder="搜索" aria-label="搜索游戏图片" data-tooltip="搜索名称、路径、原文和译文" value={search} onSearch={value => requestFilter(() => setSearch(value))} /><button className="unity-btn unity-image-discard" disabled={disabled||!dirty||saving||!!archiveBusy} data-tooltip="取消当前未保存的图片修改，需要再次确认" aria-label="取消当前未保存的图片修改，需要再次确认" onClick={()=>void discardCurrent()}>取消修改</button><button className={"unity-btn" + (canSaveImageEdits ? " is-primary" : "")} disabled={!canSaveImageEdits} data-tooltip="保存图片勾选状态、识别区域和图片译文修改" aria-label="保存图片勾选状态、识别区域和图片译文修改" onClick={()=>void saveCurrent()}>{saving ? "保存中…" : "保存"}</button>{saveNotice === "保存失败" && <span className="hint" role="status">{saveNotice}</span>}</ImageListToolbar>}
     {!project || (project.scanRevision || 0) < 5 ? <div className="unity-offline-empty">请更新扫描以提取游戏图片；已有文本和译文保留。</div> : !images.length ? <div className="unity-offline-empty">未扫描到可读取的图片资源，可以跳过步骤 2.2。</div> : <>{galleryVisited && project && <ImageGallery query={deferredSearch} project={project} images={galleryScope?groups[galleryScope].items:filtered} allImages={images} filterKey={JSON.stringify([search,imageFilters,galleryScope,filterRevision])} refreshKey={viewRevision} hidden={!gallery || !active} disabled={disabled||!!archiveBusy} onSelect={selectImages} onQueueRedraw={queueRedraw} onView={showDetails} onOpen={(id, items) => openViewer(id, false, true, items)} />}{!gallery && <GameImageSplit listId={imageListId} listRef={listRef} listLabel="游戏图片列表"
       widthKey="unity-image-browser-list-width" onListKeyDown={navigateImageList}
       getListImage={target => {
         const item = images.find(value => value.id === target.closest<HTMLElement>("[data-image-item]")?.dataset.imageItem);
         return project && item ? () => readOriginalForCopy(project, item, reader) : undefined;
       }}
-      list={focusedDetail ? null : <>{imageListGroups.map(([group, label]) => {
-        const { items, added, removed, eligible, checked } = groups[group];
+      list={focusedDetail ? null : <>{gameImageListGroups.map(([group, label]) => {
+        const { items, eligible, checked } = groups[group];
         const pages = Math.max(1, Math.ceil(items.length / imageListPageSize)), page = Math.min(groupPages[group] || 0, pages - 1);
         const visible = collapsed[group] ? [] : items.slice(page * imageListPageSize, (page + 1) * imageListPageSize);
+        const stageCounts = new Map<GameImageStage, number>();
+        if (group === "pending" && visible.length) for (const item of items) {
+          const stage = statusByImage.get(item.id)?.stage;
+          if (stage) stageCounts.set(stage, (stageCounts.get(stage) ?? 0) + 1);
+        }
         return items.length > 0 && <details key={group} data-image-group={group} className={`unity-image-result-group${groupMenu?.group===group?" is-context-selected":""}`} open={!collapsed[group]} onToggle={event => setGroupOpen(group, event.currentTarget.open)}>
           <summary onContextMenu={event => openGroupMenu(event, group, label)}>
             <GameImageGroupTitle label={label} count={items.length} />
-            {(added.size > 0 || removed > 0) && <span className="unity-image-change-counts">
-              {added.size > 0 && <span className="is-added" aria-label={`移入或新增 ${added.size} 张`}>+{added.size}</span>}
-              {removed > 0 && <span className="is-removed" aria-label={`移出 ${removed} 张`}>−{removed}</span>}
-            </span>}
-            <ImageGroupCheckbox label={label} eligible={eligible} checked={checked} disabled={disabled || !!archiveBusy}
-              onChange={checked => selectImages(items, checked)} />
+            {group !== "output" && group !== "original" && eligible > 0 &&
+              <ImageGroupCheckbox label={label} eligible={eligible} checked={checked} disabled={disabled || !!archiveBusy}
+                onChange={checked => selectImages(items.filter(item => !gameImageUsesRedrawOnly(item)), checked)} />}
           </summary>
           {!collapsed[group] && <div className="game-image-list-children">
-            {visible.map(item => {
-              const status = imageListStatus(item, confidenceThreshold);
-              return <div key={item.id} data-image-item={item.id} data-image-name={item.name} className={`unity-image-item${item.id === image?.id ? " is-selected" : ""}`}
-                onContextMenu={event => openRowMenu(event, item.id, item.file, false, added.has(item.id) ? groupHistory.origins.get(item.id)?.group : undefined)}>
-                <input type="checkbox" aria-label={(isUnityImageReviewable(item) ? "复筛图片 " : "选择图片 ") + item.name}
+            {visible.map((item, index) => {
+              const status = statusByImage.get(item.id)!;
+              const failure = group === "failed" ? failuresByImage.get(item.id) : undefined;
+              const note = failure ? status.label + " · " + batchFailureSummary(batchFailureMessage(failure)) : status.label;
+              const tone = group === "failed" ? "error" : group === "confirm" ? "review" : group === "pending" ? "pending" : undefined;
+              const previousStage = index > 0 ? statusByImage.get(visible[index - 1].id)?.stage : undefined;
+              return <Fragment key={item.id}>
+                {group === "pending" && status.stage && status.stage !== previousStage &&
+                  <div className="game-image-list-section-title">{status.label.replace(/^已暂停 · /u, "")} <small>{stageCounts.get(status.stage)}</small></div>}
+                <div data-image-item={item.id} data-image-name={item.name} className={`unity-image-item${item.id === image?.id ? " is-selected" : ""}`}
+                onContextMenu={event => openRowMenu(event, item.id, item.file)}>
+                {group !== "output" && group !== "original" && !gameImageUsesRedrawOnly(item) && <input type="checkbox" aria-label={(isUnityImageReviewable(item) ? "复筛图片 " : "选择图片 ") + item.name}
                   disabled={disabled || !!archiveBusy || !imageWorkSelectable(item)} checked={imageWorkChecked(item) && imageWorkSelectable(item)}
-                  onChange={event => onChange(setImageWorkChecked(item, event.target.checked))} />
+                  onChange={event => onChange(setImageWorkChecked(item, event.target.checked))} />}
                 <button type="button" data-image-row={item.id} aria-current={item.id === image?.id || undefined} onClick={() => selectImage(item.id)}
-                  data-tooltip={[item.name, item.file !== item.name ? item.file : "", status.label,
+                  data-tooltip={[item.name, item.file !== item.name ? item.file : "", note, status.source,
                     failuresByImage.get(item.id) || item.error || item.screening?.reason].filter(Boolean).join("\n")}
                   aria-label={item.file || item.name}>
                   <GameImageListName name={item.name} query={deferredSearch} />
-                  {status.tone !== "done" && <small className="game-image-list-note" data-tone={status.tone}>{status.label}</small>}
+                  {(group !== "pending" || note.startsWith("已暂停")) && <small className="game-image-list-note" data-tone={tone}>{note}</small>}
                 </button>
-              </div>;
+                </div>
+              </Fragment>;
             })}
             <GameImageListPagination label={`${label}列表分页`} page={page} pages={pages} onPage={next => changeGroupPage(group, next)} />
           </div>}
         </details>;
-      })}<RenderedImageGroup key={project.folder+":rendered"} images={groups.rendered.items} selectedId={image?.id}
-        open={!collapsed.rendered} page={groupPages.rendered || 0} onToggle={open => setGroupOpen("rendered", open)}
-        onPage={page => changeGroupPage("rendered", page)} onGroupMenu={event => openGroupMenu(event, "rendered", "已生成译图")}
-        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /><ImageRedrawGroup key={project.folder+":redraw"} images={groups.redraw.items} runningId={redrawingId} selectedId={image?.id}
-        open={!collapsed.redraw} page={groupPages.redraw || 0} onToggle={open => setGroupOpen("redraw", open)}
-        onPage={page => changeGroupPage("redraw", page)} onGroupMenu={event => openGroupMenu(event, "redraw", "AI 风格重绘")}
-        onSelect={selectImage} onMenu={(event,item)=>openRowMenu(event,item.id,item.file,true)} /></>}>
+      })}</>}>
       {!focusedDetail && !filtered.length && <div className="unity-offline-empty">没有符合筛选条件的图片。</div>}
       {image && <div className="unity-image-detail" tabIndex={0} data-game-image-preview-pane="" onPointerDown={focusGameImagePreview} aria-label="当前图片详情" onKeyDown={event => { if (event.key === "Escape") setRegionMenu(null); }} onContextMenu={event=>{event.preventDefault();event.stopPropagation();setRegionMenu({...getFixedMenuPoint(event.clientX, event.clientY, 190, 90)});}}>
         <div className="unity-image-actions">{focusedDetail && <button className="unity-btn unity-image-back" aria-label="返回缩略图位置" data-tooltip="返回原来的缩略图位置" onClick={() => requestView(()=>setGallery(true))}>←</button>}<strong data-tooltip={image.file}><SearchHighlight text={image.name} query={deferredSearch} />{deferredSearch && image.file.toLowerCase().includes(deferredSearch) && <small className="search-matched-field"><SearchHighlight text={image.file} query={deferredSearch} /></small>}</strong><div className="unity-image-button-group">
-          {image.screening && image.sourceFile && (!image.completed || image.ocrCompleted) && <select aria-label="移动图片到分组" disabled={disabled || !!archiveBusy}
+          {image.sourceFile && (!image.completed || image.ocrCompleted) && <select aria-label="移动图片到分组" disabled={disabled || !!archiveBusy}
             data-tooltip="移动图片到指定分组并保留已有识字结果"
-            value={image.screening.manualGroup ? image.screening.state : ""}
+            value={image.screening?.manualGroup ? image.screening.state : ""}
             onChange={event => { if (event.target.value) onChange(moveScreenedImageToGroup(image, event.target.value as ManualImageGroup)); }}>
             <option value="" disabled>移动到分组…</option>
-            <option value="candidate" disabled={image.ocrCompleted && !unityImageHasText(image)}>{image.ocrCompleted ? "识别到文字" : "待正式识别"}</option>
-            <option value="review">待复核</option>
-            <option value="no-text">未检测到文字</option>
-            <option value="not-needed">无需翻译</option>
+            <option value="candidate">{image.ocrCompleted && unityImageHasText(image) ? "待处理" : "待识字"}</option>
+            <option value="review">待人工确认</option>
+            <option value="no-text">保留原图 · 未检测到文字</option>
+            <option value="not-needed">保留原图 · 无需翻译</option>
           </select>}
           <button type="button" className="unity-btn unity-image-text-action" disabled={disabled || !!archiveBusy || testing || !canQueueImageRedraw(image) && !gameImageUsesRedrawOnly(image)}
             aria-label={gameImageUsesRedrawOnly(image) ? "移出 AI 风格重绘" : "加入 AI 风格重绘"}
@@ -1031,7 +941,7 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
         </button>}
         {confirmationNotice?.(image)}
         {failureMessage && <details key={image.id} className="unity-image-failure-details" open>
-          <summary className="unity-image-failure-summary"><strong>失败原因</strong><small>{batchFailureSummary(failureMessage)}</small></summary>
+          <summary className="unity-image-failure-summary"><strong>{statusByImage.get(image.id)?.group === "confirm" ? "核对原因" : "失败原因"}</strong><small>{batchFailureSummary(failureMessage)}</small></summary>
           <div className="unity-image-failure-body">
             <BatchFailureContent message={failureMessage} />
           </div>
@@ -1138,14 +1048,6 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
       onMove={moved => { changeImages(moved); setListMenu(null); }} onRedraw={items => queueRedraw(items, true)} />, document.body)}
     {imageMenu && createPortal(<ContextMenu className="unity-gallery-menu" aria-label="图片操作" style={{ left: imageMenu.x, top: imageMenu.y }}>
       {project && imageMenuImage && <ImageFileMenuItems name={imageMenuImage.name} read={() => readOriginalForCopy(project, imageMenuImage, reader)} onSelect={() => setListMenu(null)} />}
-      {imageMenu.origin && <button type="button" role="menuitem" onClick={() => {
-        const group = imageMenu.origin!;
-        setListMenu(null);
-        setCollapsed(previous => ({ ...previous, [group]: false }));
-        const summary = listRef.current?.querySelector<HTMLElement>(`details[data-image-group="${group}"] > summary`);
-        summary?.focus({ preventScroll: true });
-        summary?.scrollIntoView({ block: "nearest" });
-      }}>跳到原分组</button>}
       {imageMenu.locate && <button type="button" role="menuitem" onClick={() => {
         setListMenu(null);
         setListTarget(imageMenu.id);

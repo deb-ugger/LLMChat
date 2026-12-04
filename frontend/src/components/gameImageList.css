@@ -103,6 +103,17 @@
   font-weight: 650;
 }
 .game-image-list-section-title.has-error { color: var(--danger); }
+.game-image-list-section-title > small {
+  margin-inline-start: 4px;
+  color: var(--text-muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.unity-image-result-group[data-image-group="confirm"] > summary {
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg-panel));
+}
+.game-image-source-filter { display: grid; gap: 4px; margin-block-start: var(--space-2); }
+.game-image-source-filter select { max-inline-size: 100%; }
 
 .unity-image-item {
   display: flex;

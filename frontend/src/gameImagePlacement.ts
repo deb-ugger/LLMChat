@@ -4,6 +4,7 @@ import type { OllamaOutput } from "./gameOllama";
 import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerformance";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
+import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
 import { isImageRenderIssue, renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
@@ -172,6 +173,7 @@ export function gameImageRedrawSummary(progress: Partial<Pick<UnityProgress, "co
 
 type ImageRedrawIO = {
   onStart?: (id: string) => void;
+  onActivity?: GameImageActivity;
   timingScope?: string;
   classification?: RedrawClassification;
   regions: (image: UnityImage) => UnityImageRegion[];
@@ -213,7 +215,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
   const queue = images.filter(gameImageRedrawSelected);
   let failed = 0, completed = 0;
   const update = (detail: string) => progress({ completed, total: queue.length, detail, redrawFailed: failed });
-  const start = (image: UnityImage) => { io.onStart?.(image.id); update(image.name); };
+  const start = (image: UnityImage) => { io.onStart?.(image.id); io.onActivity?.(image.id, true); update(image.name); };
   const fail = async (image: UnityImage, error: unknown) => {
     signal.throwIfAborted();
     const reason = error instanceof Error ? error.message : String(error);
@@ -221,6 +223,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     report(image.name + " · " + reason, "error");
     failed++;
     completed++;
+    io.onActivity?.(image.id, false);
     update(image.name);
   };
   const finish = async (image: UnityImage, generate: () => Promise<{
@@ -246,6 +249,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       renderedTarget: target, noTranslationNeeded: false, completed: true, error: "",
       screening: savedGameImageRedraw(image, saved.hash) });
     completed++;
+    io.onActivity?.(image.id, false);
     update(image.name);
   };
   update("正在准备重绘");

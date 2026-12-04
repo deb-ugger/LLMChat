@@ -6,6 +6,7 @@ import type { OllamaOutput } from "./gameOllama";
 import type { GamePromptSelection } from "./gamePrompts";
 import { applyImageTextRules, IMAGE_TEXT_RULE_VERSION, usesUnityImageTextEvidence, type GameOcrLine } from "./imageTextRules";
 import { gameImageUsesRedrawOnly } from "./gameImageSelection";
+import type { GameImageActivity } from "./gameImageListStatus";
 import { LocalPaddleOcr, type PaddleOcrLine } from "./ocr/paddleOcr";
 import type { UnityImage, UnityImageRegion, UnityProject } from "./unityOffline";
 
@@ -20,6 +21,7 @@ export const defaultUnityImageScreening: UnityImageScreeningOptions = {
 };
 type ImageProgress = (state: { completed: number; total: number; detail: string; etaMs?: number }) => void;
 type ImageServices = {
+  onActivity?: GameImageActivity;
   read: (image: UnityImage) => Promise<Blob>;
   persist: (images: UnityImage[]) => Promise<void>;
 };
@@ -98,7 +100,7 @@ export async function screenUnityImages(project: UnityProject, signal: AbortSign
   try {
     await screenGameImages({ ...project, images: fresh.map(image => ({ ...image, screening: undefined, ocrCompleted: false })) }, signal,
       { ...options, model: options.model || screenModel, strategy: options.strategy || "staged", concurrency: lanes }, {
-      read: io.read,
+      read: io.read, onActivity: io.onActivity,
       recognize: async (image, stage, worker = 0) => {
         if (io.recognize) {
           const lines = await io.recognize(image);
@@ -245,6 +247,7 @@ export async function refineUnityImages(project: UnityProject, signal: AbortSign
         const old = { ...screening, beforeRefine: screening.beforeRefine ??
           { state: screening.state, reason: screening.reason, boxes: screening.boxes } };
         let next: UnityImage;
+        io.onActivity?.(image.id, true);
         try {
           let blob: Blob | undefined;
           let proposals = unityImageReviewCrops(image);
@@ -276,7 +279,7 @@ export async function refineUnityImages(project: UnityProject, signal: AbortSign
           next = { ...image, selected: false, error: error instanceof Error ? error.message : String(error),
             screening: { ...old, reviewEvidenceMissing: reviewEvidenceMissing && !old.recognition, refineKey: UNITY_IMAGE_REFINE_KEY, refineFailed: true } };
           counts.failed++;
-        }
+        } finally { io.onActivity?.(image.id, false); }
         pending.push(next);
         completed++;
         if (pending.length >= 16) await flush();

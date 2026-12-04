@@ -339,6 +339,28 @@ public:
         if(!atomicfile::writeText(mosaicImage(game,image),bytes,&error))throw std::runtime_error("无法保存去码图："+error);
         return {{"saved",true}};
     }
+    Json translationStatus(const Path& game) {
+        std::lock_guard lock(mutex_);
+        Json versions = Json::object();
+        for (const auto& image : catalog(game).at("images")) {
+            const auto id = image.at("id").get<std::string>();
+            validId(id);
+            const auto installed = installedImage(game, id, false);
+            if (!std::filesystem::is_regular_file(installed)) continue;
+            const auto target = game / gamefiles::relative(image.at("file"));
+            const auto composed = composedImage(game, id);
+            if (!std::filesystem::is_regular_file(target) ||
+                !matchesInstalled(std::filesystem::is_regular_file(composed) ? composed : installed, gamefiles::read(target))) continue;
+            versions[id] = nullptr;
+            const auto result = folder(game) / "rendered" / (id + ".png");
+            const auto hash = image.value("renderedHash", "");
+            if (hash.empty() || !std::filesystem::is_regular_file(result) || stamp(result) != hash) continue;
+            const auto key = image.value("encrypted", false) ? imageKey(game / data(game) / "System.json") : std::string();
+            if (matchesInstalled(installed, imageBytes(image, gamefiles::read(result), key, true))) versions[id] = hash;
+        }
+        return versions;
+    }
+
     Json mosaicStatus(const Path& game) {
         std::lock_guard lock(mutex_);
         const auto project = catalog(game);

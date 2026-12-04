@@ -24,6 +24,8 @@ import { createUnityEnginePool, type UnityEngineChoice } from "../../unityEngine
 import type { OcrMode } from "../../api";
 
 type ImageLog = (message: string, level?: OutputLevel) => void;
+import type { GameImageStage } from "../../gameImageListStatus";
+
 type ImageProgress = (value: UnityProgress) => void;
 type PromptSelection = NonNullable<Parameters<typeof gameTaskPrompt>[1]>;
 type ImageTranslationOptions = ReturnType<typeof buildUnityTranslateOptions> & {
@@ -47,6 +49,8 @@ type ImageBatchPorts<T extends ImageRun> = ImageRequestPorts & {
   imageConfidenceThreshold: number;
   gameModels: string[];
   setRedrawingId: (id?: string) => void;
+  reportImageActivity: (phase: GameImageStage, id: string, running: boolean) => void;
+  clearImageActivity: (phase: GameImageStage) => void;
   setMessage: (message: string) => void;
   translationOptions: (run: T, forImages: true) => Promise<ImageTranslationOptions>;
   measureGameAsync: typeof measureGameAsync;
@@ -138,7 +142,7 @@ export async function runImageRegionTranslation(options: ImageTranslationOptions
 export async function runImageTranslation<T extends ImageRun>(p: UnityProject, controller: AbortController, run: T, onProgress: ImageProgress,
   ports: ImageBatchPorts<T>) {
   const { root, settings, picture, promptState, imageTask, imageConcurrency, imageConfidenceThreshold, gameModels, translationOptions,
-    setRedrawingId, setMessage, imageLog, measureGameAsync, modelConcurrency, loadLocalModelProfiles, resolveFeatureLlm, prepareGameOllamaModels,
+    setRedrawingId, setMessage, imageLog, reportImageActivity, clearImageActivity, measureGameAsync, modelConcurrency, loadLocalModelProfiles, resolveFeatureLlm, prepareGameOllamaModels,
     readUnitySourceImage, collectGameImageNames, recognizeGameImage, renderGameImage, recognizeUnityReviewCrops, screenUnityImages, refineUnityImages,
     refineUnityImagesLocally, redrawGameImages, processUnityImages, publishTranslation, saveTranslation, invalidatePatch, writeImage,
     persistImageStates, persistRenderedState } = ports;
@@ -156,6 +160,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     try {
       const result = await redrawGameImages(images, run.imageRedrawProfile ?? "auto", run.target, controller.signal, {
         onStart: setRedrawingId,
+        onActivity: (id, running) => reportImageActivity("redraw", id, running),
         timingScope: scope,
         classification: { settings, model: run.imageVisionModel, selection: promptState.selection },
         regions: image => unityImageTranslationRegions(image.regions, run.imageConfidenceThreshold ?? imageConfidenceThreshold, image)
@@ -172,7 +177,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
           publishTranslation(next);
           invalidatePatch();
         },
-      }, onProgress, imageLog).finally(() => setRedrawingId(undefined));
+      }, onProgress, imageLog).finally(() => { setRedrawingId(undefined); clearImageActivity("redraw"); });
       if (result.failed) throw new Error(`${result.failed} / ${result.total} 张重绘失败，失败项仍可重试`);
       imageLog(`AI 风格重绘完成 · ${result.total} 张`, "success");
     } finally {
@@ -187,6 +192,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     const indexes = new Map(working.map((image, index) => [image.id, index]));
     let current = p, lastPublish = 0;
     const io = {
+      onActivity: (id: string, running: boolean) => reportImageActivity(phase, id, running),
       read: (image: UnityImage) => measureGameAsync(scope, "processingMs", () => readUnitySourceImage(p, image, signal)),
       persist: async (rows: UnityImage[]) => {
         await persistImageStates(p, rows, scope);
@@ -275,6 +281,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     if(phase==="recognize"&&run.imageVisionModel===undefined){await ocr[0].prepare();await Promise.all(ocr.slice(1,activeLocalOcr()).map(engine=>engine.prepare()));}
     current = await processUnityImages(p, controller.signal, {
       trackReview: phase === "review",
+      onActivity: (id, running) => reportImageActivity(phase, id, running),
       timingScope: promptState.scope + ":images",
       concurrency: ocrCount,
       recognitionGroup,

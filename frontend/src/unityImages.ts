@@ -10,6 +10,7 @@ import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
 import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
 import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "./gameImageSelection";
+import type { GameImageActivity } from "./gameImageListStatus";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
 import { rpgIconAtlasReason, skipRpgIconAtlas } from "./gameImageScreening";
@@ -254,6 +255,7 @@ export async function translateCurrentUnityImage(image:UnityImage,signal:AbortSi
   return next;
 }
 export type UnityImageServices = ImageSemanticReview & {
+  onActivity?: GameImageActivity;
   trackReview?: boolean;
   cachedRecognition?: (image: UnityImage) => GameOcrLine[] | undefined;
   recognitionGroup?: (image: UnityImage) => string;
@@ -294,8 +296,8 @@ export function unityImageResultGroup(image: UnityImage) {
   if(image.screening?.state==="candidate"&&!image.ocrCompleted)return "candidate";
   if (image.screening?.state === "review" && image.ocrCompleted && !image.screening.manualGroup && !hasRecognizedLetters(image))
     return "empty";
-  if (image.screening?.state === "review") return !image.screening.manualGroup &&
-    (image.ocrCompleted || image.screening.refineKey && !image.screening.refineFailed) ? "manual-review" : "review";
+  if (image.screening?.state === "review") return image.screening.manualGroup ||
+    image.ocrCompleted || image.screening.refineKey && !image.screening.refineFailed ? "manual-review" : "review";
   if (image.ocrCompleted && usesUnityImageTextEvidence(image) && !image.renderedFile && unityImageHasText(image) &&
       !unityImageTranslationRegions(image.regions, 50, image).some(region => region.selected)) return "manual-review";
   return unityImageHasText(image) ? "text" : image.error ? "failed" : image.ocrCompleted ? "empty" : "pending";
@@ -566,8 +568,10 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
       while (!failure && item) {
         const current = item;
         item = take();
+        services.onActivity?.(current.image.id, true);
         try { await runImage(current.image, worker, current.read, current.cached); }
         catch (error) { failure = error; throw error; }
+        finally { services.onActivity?.(current.image.id, false); }
       }
     });
     const results = await Promise.allSettled(workers);

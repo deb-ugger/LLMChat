@@ -8,6 +8,7 @@ import { gameImageAlreadyTarget } from "./gameDisplayText";
 export { gameImageMatchesSource, gameImageAlreadyTarget, gameImageRegionLanguageFilter } from "./gameDisplayText";
 import { blobSha256Hex } from "./fileFingerprint";
 import { gameImageUsesRedrawOnly } from "./gameImageSelection";
+import type { GameImageActivity } from "./gameImageListStatus";
 
 export const GAME_IMAGE_SCREENING_LANES = 4;
 
@@ -152,12 +153,13 @@ export type ManualImageGroup = Exclude<ImageScreening["state"], "failed">;
 export function moveScreenedImageToGroup(image: UnityImage, state: ManualImageGroup): UnityImage {
   if (!image.sourceFile || image.completed && !image.ocrCompleted) return image;
   const hasRecognizedText = image.regions.some(region => !!region.text.trim());
-  if (state === "candidate" && image.ocrCompleted && !hasRecognizedText) return image;
+  const needsNewRecognition = state === "candidate" && image.ocrCompleted && !hasRecognizedText;
   const original = image.screening ?? { version: 1 as const, sourceHash: image.sourceHash, source: "", target: "", boxes: image.regions.length, state, reason: "" };
   const { beforeRefine, refineKey, refineFailed, presence, sourceSkip, reviewSelected, redrawSelected, redrawOnly, redrawError, redrawResultHash, ...screening } = original;
   const reactivating = selectedScreeningState(state) && !!image.noTranslationNeeded;
-  return { ...image, selected: selectedScreeningState(state) && (!image.ocrCompleted || hasRecognizedText), selectionManual: true,
-    ...(reactivating ? { noTranslationNeeded: false, completed: false } : {}),
+  return { ...image, selected: state === "candidate", selectionManual: true,
+    ...(reactivating || needsNewRecognition ? { noTranslationNeeded: false, completed: false } : {}),
+    ...(needsNewRecognition ? { ocrCompleted: false } : {}),
     error: screening.state === "failed" ? "" : image.error,
     screening: { ...screening, state, reason: "手动调整分组", manualGroup: true } };
 }
@@ -239,6 +241,7 @@ function reuseScreenRecognition(images: UnityImage[], signal: AbortSignal, timin
 }
 
 export async function screenGameImages(project:UnityProject,signal:AbortSignal,options:Options,services:{
+  onActivity?: GameImageActivity;
   read:(image:UnityImage)=>Promise<Blob>;
   recognize:(image:Blob,stage:(value:string)=>void,worker?:number)=>Promise<Recognition>;
   persist:(images:UnityImage[])=>Promise<void>;
@@ -275,6 +278,7 @@ export async function screenGameImages(project:UnityProject,signal:AbortSignal,o
   let failure:unknown;
   const take=()=>{if(failure||signal.aborted||next>=work.length)return null;const original=work[next++];return {original,read:original.ocrCompleted?null:services.read(original).then(blob=>({blob,error:undefined}),error=>({blob:undefined,error}))};};
   const worker=async(workerId:number)=>{let item=take();while(!failure&&item){signal.throwIfAborted();const {original,read}=item;item=take();let image:UnityImage={...original};report(`检测文字：${image.name}`);
+    services.onActivity?.(image.id, true);
     try {
       const reuse = image.ocrCompleted && (!image.screening || image.selectionManual ||
         (image.screening.sourceHash === image.sourceHash && image.screening.source === options.source &&
@@ -302,6 +306,7 @@ export async function screenGameImages(project:UnityProject,signal:AbortSignal,o
         image.selected = false; image.selectionManual = false;
       } else if (!image.selectionManual) image.selected = selectedScreeningState(classification.state);
     }catch(error){if(signal.aborted||error instanceof ScreeningModelError)throw error;image={...image,screening:policy(image,"failed",String(error)),error:String(error)};if(!image.selectionManual)image.selected=false;}
+    finally { services.onActivity?.(image.id, false); }
     counts[image.screening!.state]++;pending.push(image);completed++;deepDone++;samples.push({time:performance.now(),done:deepDone});if(samples.length>64)samples.shift();
     if(pending.length>=64||performance.now()-lastWrite>=750)await flush();
     report(`文字筛选 ${completed} / ${images.length}`);
@@ -358,6 +363,7 @@ export function createLocalImageRefiner(mode: LocalRefineMode, concurrency: numb
 }
 
 export async function refineGameImages(images: UnityImage[], signal: AbortSignal, options: Omit<Options, "source" | "target"> & Partial<Pick<Options, "source" | "target">> & { refineKey: string; local?: boolean }, services: {
+  onActivity?: GameImageActivity;
   read: (image: UnityImage) => Promise<Blob>;
   recognize: (blob: Blob, worker: number) => Promise<Recognition>;
   persist: (images: UnityImage[]) => Promise<void>;
@@ -387,6 +393,7 @@ export async function refineGameImages(images: UnityImage[], signal: AbortSignal
         const image = clearGameImageRefinement(queue[next++]);
         const initial = image.screening!;
         let screening: ImageScreening;
+        services.onActivity?.(image.id, true);
         try {
           const blob = await services.read(image);
           const result = await recognizeBytes(image, blob, () => services.recognize(blob, worker));
@@ -399,7 +406,7 @@ export async function refineGameImages(images: UnityImage[], signal: AbortSignal
           screening = { ...initial, refineKey: options.refineKey, refineFailed: true,
             beforeRefine: { state: initial.state, reason: initial.reason, boxes: initial.boxes },
             reason: method + "未完成：" + (error instanceof Error ? error.message : String(error)) };
-        }
+        } finally { services.onActivity?.(image.id, false); }
         const becameInactive = image.selected && inactiveScreeningState(screening.state);
         pending.push({ ...image, screening, selectionManual: becameInactive ? false : image.selectionManual,
           selected: screening.state === "candidate" && (image.selectionManual ? image.selected : true) });
