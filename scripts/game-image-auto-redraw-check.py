@@ -80,11 +80,13 @@ def test_auto_layout():
     pen.rectangle((10, 23, 125, 43), fill="#000000")
     for x in range(15, 120, 11):
         pen.rectangle((x, 26, x + 4, 38), fill="white")
-    pen.rectangle((15, 56, 95, 60), fill="white")
-    result = auto_layout(banner, [{"box": [9, 27, 133, 48], "text": "街の入口", "translation": "入口"}], {"assetName": "banner.png"})
+    pen.rectangle((113, 43, 116, 45), fill="#000000")
+    pen.rectangle((15, 46, 95, 50), fill="white")
+    result = auto_layout(banner, [{"box": [9, 27, 133, 45], "text": "街の入口", "translation": "入口"}], {"assetName": "banner.png"})
     output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
     assert np.array_equal(output[23:44, 88:126], gradient[23:44, 88:126]), "Black outline must also be removed from Alpha"
-    assert np.array_equal(output[55:], np.asarray(banner)[55:]), "Keep distinct subtitles unchanged"
+    assert np.array_equal(output[44:46, 113:117], gradient[44:46, 113:117]), "Remove detached antialias fragments from the old title"
+    assert np.array_equal(output[46:], np.asarray(banner)[46:]), "Keep distinct subtitles unchanged"
 
     logo = Image.new("RGBA", (420, 180))
     pen = ImageDraw.Draw(logo)

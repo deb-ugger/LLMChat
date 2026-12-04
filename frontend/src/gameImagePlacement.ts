@@ -370,7 +370,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       }).join(" · "), "info");
       // Identical built-in tasks must submit the same seed as well as the same input.
       const key = await gameImageDigest(new TextEncoder().encode(JSON.stringify([
-        profileId === "auto" ? "style-redraw-v4" : "style-redraw-v2", directory, profileId, profile, steps, target, digest, regions,
+        profileId === "auto" ? "style-redraw-v5" : "style-redraw-v2", directory, profileId, profile, steps, target, digest, regions,
       ])));
       let blob = await readImageCheckpoint("redraw", key);
       signal.throwIfAborted();

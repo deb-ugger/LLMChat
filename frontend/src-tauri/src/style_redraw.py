@@ -1620,17 +1620,30 @@ def opaque_label(source, box):
         agreement_above = np.max(np.abs(clean_rows.astype(np.int16) - candidate_int), axis=2) <= 3
         agreement_below = np.max(np.abs(source[-5:, left:end_x].astype(np.int16) - candidate_int), axis=2) <= 3
         if min(agreement_above.mean(), agreement_below.mean()) >= .97 and top + paint_bottom <= height - 5:
-            reference = candidate
+            reference = np.rint(np.median(np.concatenate((clean_rows, source[-5:, left:end_x])), axis=0)).astype(np.uint8)
     if reference is not None:
         from scipy import ndimage
-        old_ink = (np.max(np.abs(tile.astype(np.int16) - reference.astype(np.int16)), axis=2) > 3) & ~protected
+        deviation = np.max(np.abs(tile.astype(np.int16) - reference.astype(np.int16)), axis=2)
+        old_ink = (deviation > 3) & ~protected
         above = max((end + 2 for start, end in candidates if end <= a), default=0)
-        below = min((start - 2 for start, end in candidates if start >= b), default=len(tile))
+        next_line = min((start for start, end in candidates if start >= b), default=len(tile))
+        cutoff = min(next_line - 2 if next_line < len(tile) else len(tile), b + margin)
         old_ink[:max(above, a - margin)] = False
-        old_ink[min(below, b + margin):] = False
-        components, _ = ndimage.label(old_ink, np.ones((3, 3)))
+        old_ink[cutoff:] = False
+        connectivity = np.ones((3, 3))
+        components, _ = ndimage.label(old_ink, connectivity)
         labels = np.unique(components[glyphs])
         old_ink = np.isin(components, labels[labels != 0])
+        if next_line < len(tile):
+            # Recover the small detached outline fragments that touched the erased line.
+            # Components that still reach the next subtitle are kept as part of it.
+            remaining, _ = ndimage.label((deviation > 3) & ~old_ink, connectivity)
+            adjacent = ndimage.binary_dilation(old_ink, structure=connectivity)
+            fringe = np.unique(remaining[cutoff:next_line][adjacent[cutoff:next_line]])
+            outside = np.unique(np.r_[remaining[:cutoff].ravel(), remaining[next_line:].ravel()])
+            old_ink |= np.isin(remaining, np.setdiff1d(fringe, outside)) & ~protected
+            faint = (deviation > 2) & ndimage.binary_dilation(old_ink, structure=connectivity) & ~protected
+            old_ink[b:next_line - 2] |= faint[b:next_line - 2]
         patch[old_ink] = np.broadcast_to(reference, tile.shape)[old_ink]
     else:
         repaired = cv2.inpaint(np.ascontiguousarray(rgb), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
