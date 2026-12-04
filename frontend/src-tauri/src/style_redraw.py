@@ -178,6 +178,12 @@ def workflow(upload, reference, translation, steps, matte, profile, edit_prompt=
         text = edit_prompt
     if matte:
         text += f" Keep the background perfectly flat solid RGB{matte}."
+    guidance = {
+        "texture": "Keep the panel borders, ornaments, icons and background texture. Change only the existing lettering.",
+        "lettering": "Match the original ink texture, directional strokes, highlights and outline. Preserve every decorative element outside the glyphs.",
+    }.get(profile.get("category"))
+    if guidance and edit_prompt is None:
+        text += " " + guidance
     def node(kind, **inputs):
         return {"class_type": kind, "inputs": inputs}
     def encode(prompt):
@@ -215,9 +221,9 @@ def workflow(upload, reference, translation, steps, matte, profile, edit_prompt=
             "3": node("VAELoader", vae_name=profile["vae"]),
             "4": node("LoadImage", image=upload),
             "5": node("TextEncodeQwenImage21", clip=["2",0], vae=["3",0], prompt=text, negative_prompt="",
-                      resolution=1024, **{"images.image_1":["4",0]}),
+                      resolution=profile.get("resolution", 1024), **{"images.image_1":["4",0]}),
             "6": node("QwenImage21Cache", model=["1",0], device="auto", dtype="default"),
-            "7": node("CFGGuider", model=["6",0], positive=["5",0], negative=["5",1], cfg=1.0),
+            "7": node("CFGGuider", model=["6",0], positive=["5",0], negative=["5",1], cfg=profile.get("cfg", 1.0)),
             "8": node("RandomNoise", noise_seed=profile.get("seed", secrets.randbits(48))),
             "9": node("KSamplerSelect", sampler_name="euler"),
             "10": node("ManualSigmas", sigmas="1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0"),
@@ -240,11 +246,15 @@ def workflow(upload, reference, translation, steps, matte, profile, edit_prompt=
         "10": node("ModelSamplingAuraFlow", shift=3.1, model=["1", 0]),
         "11": node("CFGNorm", strength=1.0, model=["10", 0]),
         "12": node("VAEEncode", pixels=["5", 0], vae=["3", 0]),
-        "13": node("KSampler", seed=profile.get("seed", secrets.randbits(48)), steps=steps, cfg=4.0, sampler_name="euler",
-                   scheduler="simple", denoise=1.0, model=["11", 0], positive=["8", 0], negative=["9", 0], latent_image=["12", 0]),
+        "13": node("KSampler", seed=profile.get("seed", secrets.randbits(48)), steps=steps,
+                   cfg=profile.get("cfg", 4.0), sampler_name="euler", scheduler="simple",
+                   denoise=profile.get("denoise", 1.0), model=["11", 0], positive=["8", 0], negative=["9", 0], latent_image=["12", 0]),
         "14": node("VAEDecode", samples=["13", 0], vae=["3", 0]),
         "15": node("PreviewImage", images=["14", 0]),
     }
+    if "resolution" in profile:
+        graph["5"] = node("ImageScaleToTotalPixels", image=["4", 0], upscale_method="lanczos",
+                          megapixels=(profile["resolution"] / 1024) ** 2, resolution_steps=8)
     if kind == "2511-lightning":
         graph["29"] = node("LoraLoaderModelOnly", model=["1", 0],
                            lora_name=EDIT_LIGHTNING_LORA, strength_model=1.0)
@@ -1467,24 +1477,30 @@ def line_bands(mask, minimum):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035"):
+def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", scale=1):
     from PIL import ImageDraw, ImageFont
     font_path = font_for_lettering(font_path, text)
-    layer = Image.new("RGBA", size)
-    draw = ImageDraw.Draw(layer)
-    width, available = size
+    width, available = (dimension * scale for dimension in size)
     for font_size in range(min(48, max(10, height)), 9, -1):
-        font = ImageFont.truetype(font_path, font_size)
-        stroke = max(1, round(font_size / 10))
+        layer = Image.new("RGBA", (width, available))
+        draw = ImageDraw.Draw(layer)
+        font = ImageFont.truetype(font_path, font_size * scale)
+        stroke = max(1, round(font_size * scale / 10))
         left, top, right, bottom = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
         if right - left > width or bottom - top > available:
             continue
         x = (width - (right - left)) // 2 - left if centered else -left
         draw.text((x, (available - bottom - top) // 2), text, font=font, fill="white",
                   stroke_width=stroke, stroke_fill=outline)
-        if protected is None or not np.any((np.asarray(layer.getchannel("A")) > 32) & protected):
+        if scale != 1:
+            layer = layer.resize(size, Image.Resampling.LANCZOS)
+        if protected is None:
             return layer
-        layer.paste((0, 0, 0, 0), (0, 0, width, available))
+        ink = np.array(layer.getchannel("A"))
+        if not np.any((ink > 32) & protected):
+            ink[protected] = 0
+            layer.putalpha(Image.fromarray(ink))
+            return layer
     raise ValueError("译文放不进可用范围，请调整选区或缩短译文")
 
 
@@ -1580,7 +1596,7 @@ def opaque_label(source, box):
     else:
         repaired = cv2.inpaint(np.ascontiguousarray(rgb), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
         patch[mask, :3] = repaired[mask]
-    return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a
+    return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a, reference is not None
 
 
 def detached_logo_caption(original, regions, font_path):
@@ -1632,7 +1648,7 @@ def detached_logo_caption(original, regions, font_path):
     try:
         layer = outlined_translation(text, (end - left, low - top), lettering_height,
                                      str(regular) if regular.is_file() else font_path, protected,
-                                     centered=True, outline=edge_color)
+                                     centered=True, outline=edge_color, scale=3)
     except ValueError:
         return None
     if np.any((np.asarray(layer.getchannel("A")) > 0) & protected):
@@ -1651,6 +1667,9 @@ def automatic_layout(original, regions, profile, font_path):
         caption = detached_logo_caption(original, regions, font_path)
         if caption:
             return caption
+        alpha = np.asarray(original.getchannel("A"))
+        if all(not transparent_box_cuts_ink(alpha, region["box"]) for region in regions):
+            return {}
         raise ValueError("标题文字与装饰需要复核。请确认所有文字范围，再手动重绘或替换译图")
     source = np.asarray(original)
     peers = []
@@ -1680,15 +1699,17 @@ def automatic_layout(original, regions, profile, font_path):
         repaired = opaque_label(source, box)
         if repaired is None:
             return {}
-        origin, pixels, (x, y, right, bottom), protected, height = repaired
-        layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right])
+        origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
+        layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
+                                     scale=2 if gradient else 1)
         patch = Image.fromarray(pixels)
         patch.alpha_composite(layer, (x, y))
         patches.append((origin, patch))
-        modes.append("文字蒙版修补与排字")
+        modes.append("渐变横幅修补与排字" if gradient else "文字蒙版修补与排字")
     if requests:
         return {"annotations": requests}
     output = source.copy()
+    rendered_boxes = []
     for (x, y), patch in patches:
         selection = (slice(y, y + patch.height), slice(x, x + patch.width))
         pixels = np.asarray(patch)
@@ -1697,7 +1718,11 @@ def automatic_layout(original, regions, profile, font_path):
         if np.any(changed & np.any(output_pixels != original_pixels, axis=2)):
             raise ValueError("文字选框与邻近区域重叠，请复核选区")
         output_pixels[changed] = pixels[changed]
-    return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes}
+        ys, xs = np.nonzero(changed)
+        rendered_boxes.append([x + int(xs.min()), y + int(ys.min()), x + int(xs.max()) + 1, y + int(ys.max()) + 1]
+                              if len(xs) else [x, y, x + patch.width, y + patch.height])
+    return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,
+            "renderedBoxes": rendered_boxes}
 
 
 def program_layer(crop, translation, font_path, protected, writing_mode="auto"):
@@ -2766,13 +2791,14 @@ async def run(data):
     automatic = data["mode"] == "model" and profile.get("kind") == "auto"
     if automatic:
         workflows = {}
+        models = {"ui": "turbo", "texture": "2511", "lettering": "2511", "turbo": "turbo", "2511": "2511"}
         alpha = np.asarray(original.getchannel("A"))
         for index, region in enumerate(regions, 1):
             if transparent_box_cuts_ink(alpha, region["box"]):
                 raise ValueError(f"区域 {index}：选框截断了透明图中的笔画或装饰，请将说明文字与按钮或底图分开框选")
             name = region.get("workflow")
             options = profile["workflows"].get(name)
-            if name not in {"turbo", "2511"} or not options or options.get("kind") != name or not 1 <= options.get("steps", 0) <= 100:
+            if not options or options.get("kind") != models.get(name) or not 1 <= options.get("steps", 0) <= 100:
                 raise ValueError("重绘区域的工作流配置无效")
             workflows[name] = {**options, "seed": profile["seed"]}
     relocated = []
@@ -2819,14 +2845,14 @@ async def run(data):
         await ready(session, Path(data["directory"]), None, False, gpu_config)
         gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
         # Group requests by model, then paste in the original region order.
-        work = sorted(drafts, key=lambda draft: regions[draft[0]-1]["workflow"] != "turbo") if automatic else drafts
+        work = sorted(drafts, key=lambda draft: workflows[regions[draft[0]-1]["workflow"]]["kind"] != "turbo") if automatic else drafts
         layers = {}
         for i, box, translation, crop, draft, lettering, protected, transparent in work:
             label = f"区域 {i} / {len(regions)}"
             chosen = workflows[regions[i-1]["workflow"]] if automatic else profile
             region_steps = chosen["steps"] if automatic else steps
             if automatic:
-                label += " · " + ("Turbo" if chosen["kind"] == "turbo" else "2511")
+                label += " · " + chosen.get("label", chosen["kind"])
             try:
                 layer = await render(session, crop, lettering if transparent else draft, translation, region_steps, label, chosen,
                                      workflow_times, gpu_endpoint)

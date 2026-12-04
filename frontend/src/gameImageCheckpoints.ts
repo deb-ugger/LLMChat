@@ -1,10 +1,11 @@
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
+import type { RedrawProfile } from "./gameImageRedrawRouting";
 import { logRuntimeError } from "./runtimeLog";
 
 type Data = {
   ocr: { lines: [number, PaddleOcrLine][]; checked: number[] };
   redraw: Blob;
-  "redraw-routing": Record<number, "turbo" | "2511">;
+  "redraw-routing": Record<number, RedrawProfile>;
 };
 type CacheEntry<T> = { key: string; value: T; savedAt: number; bytes: number };
 const limits = { ocr: { entries: 128, bytes: 2 * 1024 ** 2 }, redraw: { entries: 32, bytes: 64 * 1024 ** 2 },

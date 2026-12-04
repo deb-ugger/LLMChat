@@ -28,7 +28,7 @@ import { type GameWrapMode } from "../gameTextLayout";
 import { useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { GamePageNumber } from "./GamePageNumber";
 import { gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "../gameImageModel";
-import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, type GameImageRedrawProfileId } from "../gameImagePlacement";
+import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
 import { gameImageRenderInputs, hasStaleImageTranslation, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
@@ -2508,7 +2508,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                 <label>重绘工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
                   {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select></label>
-                <p className="hint">{imageRedrawProfile === "auto" ? "按文字区域选择工作流。展开识别区域可手动指定。" : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
+                <p className="hint">{imageRedrawProfile === "auto" ? automaticRedrawHelp : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
               </GameFlowParameterGroup>}
             </div>}
           </div>

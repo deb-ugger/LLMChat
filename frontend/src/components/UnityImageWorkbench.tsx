@@ -8,6 +8,7 @@ import { useGameActionConfirm, GameDialog } from "./GameActionConfirm";
 import { SearchHighlight, SearchTextarea } from "./SearchHighlight";
 import { GameStyleRedrawButton } from "./StyleRedraw";
 import { gameImageRedrawScreening, gameImageRedrawSelected, gameImageRedrawStatus } from "../gameImagePlacement";
+import { automaticRedrawProfiles, isRedrawProfile } from "../gameImageRedrawRouting";
 import { GamePageNumber } from "./GamePageNumber";
 import { allGameImageFilters, focusGameImagePreview, gameImageFilterMatch, GameImageFilter, GameImageFilterOptions, GameImageGroupTitle, GameImageListName, GameImageListPagination, GameImagePreviewFrame, GameImageSplit } from "./GameImageBrowserLayout";
 import { GameImageViewer, type GameImageView, type GameImageViews } from "./GameImageViewer";
@@ -1090,10 +1091,13 @@ export function UnityImageWorkbench({ project, redrawingId, initialScreeningComp
                       {automaticRedraw && <label>重绘工作流<select value={region.redrawWorkflow ?? "auto"} disabled={disabled || !!archiveBusy}
                         aria-label={`区域 ${index + 1} 重绘工作流`} onChange={event => {
                           const value = event.target.value;
-                          const redrawWorkflow = value === "turbo" || value === "2511" ? value : undefined;
+                          const redrawWorkflow = isRedrawProfile(value) ? value : undefined;
                           onChange({ ...image, regions: image.regions.map((item, row) => row === index ? { ...item, redrawWorkflow } : item) });
                         }}>
-                        <option value="auto">自动</option><option value="turbo">Turbo</option><option value="2511">2511</option>
+                        <option value="auto">自动</option>
+                        {Object.entries(automaticRedrawProfiles).map(([id, profile]) => <option key={id} value={id}>
+                          {profile.label} · {profile.steps} 步{"resolution" in profile ? ` / ${profile.resolution}²` : ""}
+                        </option>)}
                       </select></label>}
                       <div className="unity-image-coordinates" role="group" aria-label={`区域 ${index + 1} 的位置`}>
                         {(["x0", "y0", "x1", "y1"] as const).map(key => <label key={key}>{({ x0: "左", y0: "上", x1: "右", y1: "下" })[key]}

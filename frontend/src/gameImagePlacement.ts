@@ -8,7 +8,7 @@ import type { GameOcrLine } from "./imageTextRules";
 import { isImageRenderIssue, renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
-import { gameRedrawFamilyPeers, resolveAutomaticRedraw, type AutomaticRedrawWorkflow, type RedrawClassification } from "./gameImageRedrawRouting";
+import { automaticRedrawProfiles, gameRedrawFamilyPeers, resolveAutomaticRedraw, type RedrawClassification, type RedrawProfile } from "./gameImageRedrawRouting";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { isTranslationRefusal } from "./unityTokens";
 export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
@@ -26,6 +26,7 @@ export const styleRedrawLabels: Record<StyleRedrawProfileId, string> = {
 export const gameImageRedrawLabels: Record<GameImageRedrawProfileId, string> = {
   auto: "自动选择工作流", ...styleRedrawLabels, jasna: "Jasna · 修复文字背景",
 };
+export const automaticRedrawHelp = "透明按钮、横幅和 Logo 小字优先按原像素重排。规则界面、纹理面板和复杂花字使用各自的模型参数，展开识别区域可手动指定。";
 export function loadStyleRedrawProfiles(): Record<StyleRedrawProfileId, StyleRedrawProfile> {
   const defaults = {
     "2511": { model: "qwen-image-edit-2511-Q4_K_M.gguf", clip: "qwen_2.5_vl_7b_fp8_scaled.safetensors", vae: "qwen_image_vae.safetensors" },
@@ -105,7 +106,7 @@ function redrawProgramDirectory() {
 }
 
 async function runProgram<T>(blob: Blob, mode: "layout" | "auto-layout" | "ocr-prepare" | "model", profile: object,
-  regions: { box: Box; text?: string; translation: string; workflow?: AutomaticRedrawWorkflow; manualWorkflow?: boolean }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
+  regions: { box: Box; text?: string; translation: string; workflow?: RedrawProfile; manualWorkflow?: boolean }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
   directory?: string): Promise<T | undefined> {
   if (!isTauri()) return undefined;
   const programDirectory = directory ?? await redrawProgramDirectory();
@@ -358,13 +359,18 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       const regions = selected.map(({ x0, y0, x1, y1, translation }, index) => ({
         box: [x0, y0, x1, y1] as Box, translation, ...(choices ? { workflow: choices[index] } : {}),
       }));
+      const categoryKeys = [...new Set(choices)];
       const profile = profileId === "auto"
-        ? { workflows: Object.fromEntries([...new Set(choices)].map(kind => [kind, { ...profiles[kind], kind, steps: kind === "turbo" ? 8 : 20 }])) }
+        ? { workflows: Object.fromEntries(categoryKeys.map(key => [key, { ...profiles[automaticRedrawProfiles[key].kind], ...automaticRedrawProfiles[key], category: key }])) }
         : profiles[profileId];
-      if (choices) report(image.name + ` · Turbo ${choices.filter(kind => kind === "turbo").length} 区 · 2511 ${choices.filter(kind => kind === "2511").length} 区`, "info");
+      if (choices) report(image.name + " · " + categoryKeys.map(key => {
+        const config = automaticRedrawProfiles[key];
+        const resolution = "resolution" in config ? ` / ${config.resolution}² 工作像素` : "";
+        return `${config.label} ${choices.filter(choice => choice === key).length} 区（${config.steps} 步${resolution}）`;
+      }).join(" · "), "info");
       // Identical built-in tasks must submit the same seed as well as the same input.
       const key = await gameImageDigest(new TextEncoder().encode(JSON.stringify([
-        profileId === "auto" ? "style-redraw-v3" : "style-redraw-v2", directory, profileId, profile, steps, target, digest, regions,
+        profileId === "auto" ? "style-redraw-v4" : "style-redraw-v2", directory, profileId, profile, steps, target, digest, regions,
       ])));
       let blob = await readImageCheckpoint("redraw", key);
       signal.throwIfAborted();

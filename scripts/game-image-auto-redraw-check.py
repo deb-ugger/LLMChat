@@ -111,6 +111,27 @@ def test_auto_layout():
         raise AssertionError("stylized title must wait for review")
 
 
+def test_category_graphs():
+    build = worker.__globals__["workflow"]
+    common = {"model": "model", "clip": "clip", "vae": "vae", "seed": 142}
+    ui = build("draft", "original", "保存", 8, None, {**common, "category": "ui", "kind": "turbo",
+              "resolution": 640, "cfg": 1})
+    assert ui["5"]["inputs"]["resolution"] == 640 and ui["7"]["inputs"]["cfg"] == 1
+    assert len(ui["10"]["inputs"]["sigmas"].split(",")) == 9
+    for category, resolution, steps, cfg, denoise, guidance in (
+        ("texture", 768, 16, 3.2, .62, "panel borders"),
+        ("lettering", 1024, 24, 4, .82, "ink texture"),
+    ):
+        graph = build("draft", "original", "保存", steps, None, {**common, "kind": "2511", "category": category,
+                      "resolution": resolution, "cfg": cfg, "denoise": denoise})
+        assert graph["5"]["class_type"] == "ImageScaleToTotalPixels"
+        assert graph["5"]["inputs"]["megapixels"] == (resolution / 1024) ** 2
+        assert graph["12"]["inputs"]["pixels"] == ["5", 0] and guidance in graph["6"]["inputs"]["prompt"]
+        assert [graph["13"]["inputs"][k] for k in ("steps", "cfg", "denoise")] == [steps, cfg, denoise]
+    manual = build("draft", "original", "保存", 20, None, {**common, "kind": "2511"})
+    assert manual["5"]["class_type"] == "FluxKontextImageScale" and manual["13"]["inputs"]["denoise"] == 1
+
+
 def main():
     source = Image.new("RGBA", (18, 12), "white")
     payload = {
@@ -150,7 +171,8 @@ def main():
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
     test_auto_layout()
-    print("PASS mixed-model dispatch, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
+    test_category_graphs()
+    print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 
 
 if __name__ == "__main__":
