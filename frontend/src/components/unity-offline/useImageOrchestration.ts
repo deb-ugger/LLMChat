@@ -173,12 +173,13 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
         onActivity: (id, running) => reportImageActivity("redraw", id, running),
         timingScope: scope,
         classification: { settings, model: visionModel, selection: promptState.selection },
-        prepare: (image, blob) => prepareGameImageRedraw(image, controller.signal, {
+        prepare: (image, blob, report) => prepareGameImageRedraw(image, controller.signal, {
           recognize: () => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, gameModels), blob, controller.signal,
             "recognize", promptState.selection, { source: run.source, target: run.target, assetName: image.name, names,
-              imageOcrBudget: run.imageOcrBudgetSnapshot }, (detail, level) => imageLog(image.name + " · " + detail, level)),
+              imageOcrBudget: run.imageOcrBudgetSnapshot }, report),
           translate, validate: (source, output) => gameImageTranslationProblem(source, output, run.target),
           include, target: run.target, confidence: run.imageConfidenceThreshold ?? imageConfidenceThreshold,
+          onProgress: detail => report(detail, "info"),
         }),
         translateAnnotation: translate,
         read: image => readUnitySourceImage(p, image, controller.signal),

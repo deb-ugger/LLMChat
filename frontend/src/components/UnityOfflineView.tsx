@@ -1731,7 +1731,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const visibleGeneration = viewingProgress ? generation : null;
   const progressState = visibleGeneration && localActivity?.value === visibleGeneration && visibleGeneration.state === "running"
     ? "running" : activeStep === 2 ? flowProgressState : visibleGeneration?.state ?? (activeStep === 3 ? applied ? "done" : "pending" : activeStep <= completedThrough ? "done" : "pending");
-  const redrawSummary = activeStep === 2 && redrawPhase ? gameImageRedrawSummary(visibleGeneration, progressState === "error") : undefined;
+  const redrawSummary = activeStep === 2 && redrawPhase ? gameImageRedrawSummary(visibleGeneration, progressState === "error", progressState === "running") : undefined;
   const showProgressCount = !(activeStep === 2 && redrawPhase && progressState === "error" && !redrawSummary);
   const scanTiming = activeStep === 1 && progressState === "done" ? project?.scanMetrics : undefined;
   const scanThroughput = activeStep === 1 && progressState === "done" && project

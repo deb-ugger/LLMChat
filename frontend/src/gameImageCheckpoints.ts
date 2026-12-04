@@ -4,7 +4,7 @@ import { logRuntimeError } from "./runtimeLog";
 
 type Data = {
   ocr: { lines: [number, PaddleOcrLine][]; checked: number[] };
-  redraw: Blob;
+  redraw: { image: Blob; renderedBoxes?: [number, number, number, number][] };
   "redraw-routing": Record<number, RedrawProfile>;
 };
 type CacheEntry<T> = { key: string; value: T; savedAt: number; bytes: number };
@@ -56,7 +56,7 @@ export function readImageCheckpoint<K extends keyof Data>(kind: K, key: string) 
 
 export function saveImageCheckpoint<K extends keyof Data>(kind: K, key: string, value: Data[K]) {
   const limit = limits[kind];
-  const bytes = value instanceof Blob ? value.size : JSON.stringify(value).length * 2;
+  const bytes = kind === "redraw" ? (value as Data["redraw"]).image.size : JSON.stringify(value).length * 2;
   if (bytes > limit.bytes) return;
   return storage(kind, "readwrite", async store => {
     await result(store.put({ key, value, savedAt: Date.now(), bytes }));

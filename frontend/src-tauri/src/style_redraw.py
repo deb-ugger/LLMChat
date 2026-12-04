@@ -1809,12 +1809,18 @@ def automatic_layout(original, regions, profile, font_path):
                 peers.append(np.array(image.convert("RGBA")))
     translations = profile.get("annotationTranslations", {})
     requests, patches, modes = [], [], []
+    rendered_boxes = [None] * len(regions)
+    original_boxes = [region["box"] for region in regions]
     for index, region in enumerate(regions):
         if region.get("manualWorkflow"):
-            return {}
+            continue
         box = region["box"]
         related = family_annotation(source, peers, box) if len(peers) >= 2 and np.mean(source[:, :, 3] < 16) > .18 else None
         text = region["translation"].strip()
+        if text == region.get("text", "").strip():
+            rendered_boxes[index] = box
+            modes.append("保留原字")
+            continue
         if related:
             (left, top, right, bottom), height = related
             label = re.match(r"^[A-Z][A-Z0-9 ]{1,14}\s*[-‐‑–—−]\s*(.+)$", region.get("text", "").strip())
@@ -1824,44 +1830,52 @@ def automatic_layout(original, regions, profile, font_path):
             text = translations.get(str(index), text).lstrip(" -‐‑–—−")
             try:
                 layer = outlined_translation("- " + text, (right - left, bottom - top), height, font_path)
-            except GameLayoutFitError as exc:
-                raise GameLayoutFitError(f"区域 {index + 1}「{text[:40]}」：{exc}") from exc
-            patches.append(((left, top), layer))
-            modes.append("透明说明排字")
+            except GameLayoutFitError:
+                continue
+            patches.append((index, (left, top), layer, "透明说明排字"))
             continue
         control = compact_control_label(source, region, font_path)
         if control:
-            patches.append(control)
-            modes.append("原像素控件文字排版")
+            patches.append((index, *control, "原像素控件文字排版"))
             continue
         repaired = opaque_label(source, box)
         if repaired is None:
-            return {}
+            continue
         origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
         try:
             layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
                                          scale=2 if gradient else 1, compact=height <= 10 and not gradient)
-        except GameLayoutFitError as exc:
-            raise GameLayoutFitError(f"区域 {index + 1}「{text[:40]}」：{exc}") from exc
+        except GameLayoutFitError:
+            continue
         patch = Image.fromarray(pixels)
         patch.alpha_composite(layer, (x, y))
-        patches.append((origin, patch))
-        modes.append("渐变横幅修补与排字" if gradient else "文字蒙版修补与排字")
+        patches.append((index, origin, patch, "渐变横幅修补与排字" if gradient else "文字蒙版修补与排字"))
     if requests:
         return {"annotations": requests}
     output = source.copy()
-    rendered_boxes = []
-    for (x, y), patch in patches:
+    for index, (x, y), patch, mode in patches:
         selection = (slice(y, y + patch.height), slice(x, x + patch.width))
         pixels = np.asarray(patch)
         original_pixels, output_pixels = source[selection], output[selection]
         changed = np.any(pixels != original_pixels, axis=2)
         if np.any(changed & np.any(output_pixels != original_pixels, axis=2)):
-            raise ValueError("文字选框与邻近区域重叠，请复核选区")
-        output_pixels[changed] = pixels[changed]
-        ys, xs = np.nonzero(changed)
-        bounds = [x + xs.min(), y + ys.min(), x + xs.max() + 1, y + ys.max() + 1] if len(xs) else [x, y, x + patch.width, y + patch.height]
-        rendered_boxes.append([int(coordinate) for coordinate in bounds])
+            continue
+        # A local edit may extend past its own OCR box, but it must leave every other box intact.
+        for other, (left, top, right, bottom) in enumerate(original_boxes):
+            if other == index:
+                continue
+            a, b = max(0, left - x), max(0, top - y)
+            c, d = min(patch.width, right - x), min(patch.height, bottom - y)
+            if a < c and b < d and np.any(changed[b:d, a:c]):
+                break
+        else:
+            output_pixels[changed] = pixels[changed]
+            ys, xs = np.nonzero(changed)
+            bounds = [x + xs.min(), y + ys.min(), x + xs.max() + 1, y + ys.max() + 1] if len(xs) else original_boxes[index]
+            rendered_boxes[index] = [int(coordinate) for coordinate in bounds]
+            modes.append(mode)
+    if not any(rendered_boxes):
+        return {}
     return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,
             "renderedBoxes": rendered_boxes}
 
@@ -2932,6 +2946,18 @@ async def run(data):
     cancel_path = data.get("cancelPath")
     await check_mosaic_cancel(None, cancel_path)
     automatic = data["mode"] == "model" and profile.get("kind") == "auto"
+    local_pixels = local_mask = None
+    if automatic and profile.get("localImage"):
+        with Image.open(io.BytesIO(base64.b64decode(profile["localImage"], validate=True))) as local_image:
+            if local_image.size != original.size:
+                raise ValueError("本地排字结果尺寸与原图不一致")
+            local_pixels = np.asarray(local_image.convert("RGBA"))
+        local_mask = np.any(local_pixels != np.asarray(original), axis=2)
+
+    def overlaps_local(box):
+        left, top, right, bottom = box
+        return local_mask is not None and np.any(local_mask[top:bottom, left:right])
+
     if automatic:
         workflows = {}
         models = {"ui": "turbo", "texture": "2511", "lettering": "2511", "turbo": "turbo", "2511": "2511"}
@@ -2949,6 +2975,8 @@ async def run(data):
     for index, region in enumerate(regions, 1):
         await check_mosaic_cancel(None, cancel_path)
         box = occupied[index-1]
+        if overlaps_local(box):
+            raise ValueError(f"区域 {index}：重绘选框与已排字区域重叠，请复核选区")
         crop = original.crop(box)
         transparent = crop.getchannel("A").getextrema()[0] < 255
         protected = ink_components(crop) if transparent else np.zeros((crop.height,crop.width),dtype=bool)
@@ -2959,6 +2987,8 @@ async def run(data):
         except InsufficientInk as exc:
             peers = occupied[:index-1] + occupied[index:]
             corrected = None if transparent else nearby_opaque_ink(original, box, peers)
+            if corrected and overlaps_local(corrected):
+                corrected = None
             if corrected:
                 crop = original.crop(corrected)
                 protected = np.zeros((crop.height,crop.width),dtype=bool)
@@ -3015,7 +3045,11 @@ async def run(data):
         if automatic:
             for i, box, *_ in drafts:
                 composed.paste(layers[i], box)
-    emit("result", {"image": base64.b64encode(png(composed)).decode("ascii"),
+    if local_mask is not None:
+        pixels = np.array(composed)
+        pixels[local_mask] = local_pixels[local_mask]
+        composed = Image.fromarray(pixels)
+    emit("result", {"image": base64.b64encode(png(composed)).decode("ascii"), "renderedBoxes": [list(box) for box in occupied],
                     **({"workflowMs": sum(workflow_times)} if workflow_times else {})})
 
 

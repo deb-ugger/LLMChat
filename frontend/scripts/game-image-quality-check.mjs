@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {unityImageReadyForTarget} from './unityWorkflow'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary} from './gameImagePlacement'; export {unityImageReadyForTarget} from './unityWorkflow'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], loader: { ".css": "empty" },
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, unityImageReadyForTarget, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, unityImageReadyForTarget, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary, redrawWorkflowFromLayout, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -438,6 +438,95 @@ assert.match(sheet, /33\.33/);
     delete globalThis.document;
     delete globalThis.isTauri;
     delete window.__TAURI_INTERNALS__;
+  }
+}
+{
+  const picture = { ...image("marker", "marker-hash", "开始"), name: "marker01.png_", width: 100, height: 40,
+    screening: { redrawOnly: true, redrawSelected: true } };
+  const region = { ...picture.regions[0], translation: "开始", selected: true, x0: 1, y0: 1, x1: 40, y1: 11 };
+  const input = new Blob(["source"], { type: "image/png" });
+  const snapshots = [], log = [];
+  let finishModel;
+  const fakeResult = new Promise(resolve => { finishModel = resolve; });
+  let samplingStarted;
+  const sampled = new Promise(resolve => { samplingStarted = resolve; });
+  const oldGetItem = localStorage.getItem;
+  localStorage.getItem = key => key === "llmchat-comfy-directory" ? "E:/ComfyUI" : oldGetItem(key);
+  globalThis.isTauri = true;
+  globalThis.createImageBitmap = async () => ({ width: 100, height: 40, close() {} });
+  globalThis.FileReader = class {
+    async readAsDataURL(blob) {
+      this.result = "data:image/png;base64," + Buffer.from(await blob.arrayBuffer()).toString("base64");
+      this.onload();
+    }
+  };
+  window.__TAURI_INTERNALS__ = { transformCallback: () => 1, async invoke(command, args) {
+    if (command !== "run_style_redraw") return;
+    assert.equal(args.mode, "model");
+    // Auto mode can execute the second source region first because jobs are grouped by model.
+    args.progress.onmessage("区域 2 / 2 · 已提交，等待 ComfyUI");
+    args.progress.onmessage("区域 2 / 2 · 采样 4 / 8");
+    samplingStarted();
+    return fakeResult;
+  } };
+  try {
+    const run = redrawGameImages([picture], "turbo", "zh-CN", signal, {
+      read: async () => input,
+      prepare: async (_picture, _blob, report) => {
+        report("正在重新识字与定位", "info");
+        report("正在翻译图片文字", "info");
+        return [region, { ...region, text: "終了", translation: "结束", x0: 45, x1: 95 }];
+      },
+      write: async () => ({ path: "rendered/panel.png", hash: "output" }),
+      persist: async () => {},
+    }, value => snapshots.push(value), (message, level) => log.push([message, level]));
+    try {
+      await Promise.race([sampled, run.then(() => assert.fail("Must receive model progress before saving: " + log.map(([message]) => message).join(" | ")))]);
+      const current = snapshots.at(-1);
+      assert.equal(current.detail, "marker01.png_ · 区域 2 / 2 · 采样 4 / 8 · 「終了」");
+      assert.equal(current.completed, 0);
+      assert.equal(gameImageRedrawSummary(current, false, true).percent, 25);
+      assert.equal(gameImageRedrawSummary(current, false).percent, 0, "A stopped attempt has no in-flight progress");
+      assert.ok(log.some(([detail]) => detail === "marker01.png_ · 区域 2 / 2 · 采样 4 / 8"), "worker progress is retained in the output log");
+      assert.ok(snapshots.some(({detail}) => detail.includes("重新识字与定位")));
+      assert.ok(snapshots.some(({detail}) => detail.includes("正在等待 ComfyUI 重绘")));
+    } finally {
+      finishModel({ image: "aW1hZ2U=" });
+      await run;
+    }
+    assert.ok(snapshots.some(({detail}) => detail.includes("正在保存重绘结果")));
+    assert.equal(gameImageRedrawSummary(snapshots.at(-1), false, true).percent, 100);
+
+    let regionsToWrite;
+    const untouched = {...region, text: "開始"};
+    const needsModel = { ...region, text: "終了", translation: "结束", x0: 45, x1: 95, redrawWorkflow: "texture" };
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "run_style_redraw") return;
+      if (args.mode === "auto-layout")
+        return { image: "bG9jYWw=", renderedBoxes: [[1, 1, 42, 12], null] };
+      assert.equal(args.mode, "model");
+      assert.equal(args.profile.localImage, "bG9jYWw=");
+      assert.deepEqual(args.regions, [{ box: [45, 1, 95, 11], translation: "结束", workflow: "texture" }]);
+      return { image: "Y29tYmluZWQ=", renderedBoxes: [[44, 1, 96, 11]] };
+    };
+    assert.deepEqual(await redrawGameImages([picture], "auto", "zh-CN", signal, {
+      read: async () => input, prepare: async () => [untouched, needsModel],
+      write: async (_image, output, regions) => {
+        assert.equal(await output.text(), "combined");
+        regionsToWrite = regions;
+        return { path: "rendered/mixed.png", hash: "mixed" };
+      },
+      persist: async () => {},
+    }, value => snapshots.push(value), () => {}), { total: 1, failed: 0 });
+    assert.deepEqual(regionsToWrite.map(({x0, x1}) => [x0, x1]), [[1, 42], [44, 96]]);
+    assert.ok(snapshots.some(({detail, redrawFraction}) => detail.includes("本地已处理 1 区") && redrawFraction === 0.5));
+  } finally {
+    finishModel({ image: "aW1hZ2U=" });
+    delete globalThis.createImageBitmap;
+    delete globalThis.FileReader;
+    delete globalThis.isTauri;
+    delete window.__TAURI_INTERNALS__;
+    localStorage.getItem = oldGetItem;
   }
 }
 {

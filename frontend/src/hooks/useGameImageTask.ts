@@ -21,7 +21,8 @@ export function useGameImageTask(gamePath: string) {
   const [elapsed, setElapsed] = useState(clock.total);
   const [task, setTask] = useState(clock.pending);
   const [running, setRunning] = useState(false);
-  const value = () => clock.total + (clock.started === null ? 0 : performance.now() - clock.started);
+  const runElapsed = () => clock.started === null ? 0 : performance.now() - clock.started;
+  const value = () => clock.total + runElapsed();
   const save = () => {
     try { localStorage.setItem(key, JSON.stringify({ total: value(), task: clock.pending })); }
     catch { /* The timer can run while local storage is unavailable. */ }
@@ -74,6 +75,6 @@ export function useGameImageTask(gamePath: string) {
     return () => clearInterval(timer);
   }, [running]);
   useEffect(() => () => { save(); }, [key]);
-  return { elapsed, task, pendingTask: () => clock.pending, begin, finish, select, reset };
+  return { elapsed, runElapsed: runElapsed(), task, pendingTask: () => clock.pending, begin, finish, select, reset };
 }
 export function imageTaskDuration(milliseconds:number){const seconds=Math.max(0,Math.floor(milliseconds/1000));return `${Math.floor(seconds/3600).toString().padStart(2,"0")}:${Math.floor(seconds%3600/60).toString().padStart(2,"0")}:${(seconds%60).toString().padStart(2,"0")}`;}

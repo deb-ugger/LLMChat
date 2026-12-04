@@ -174,6 +174,36 @@ def test_auto_layout():
         raise AssertionError("stylized title must wait for review")
 
 
+def test_mixed_local_and_model():
+    source = Image.new("RGBA", (160, 65), "#211624")
+    draw = ImageDraw.Draw(source)
+    for x in range(15, 52, 9):
+        draw.rectangle((x, 21, x + 4, 35), fill="white")
+    local = {"box": [12, 23, 75, 38], "text": "状態", "translation": "状态"}
+    model = {"box": [92, 18, 145, 41], "text": "配置", "translation": "设定", "manualWorkflow": True}
+    result = auto_layout(source, [local, model], {"assetName": "panel.png"})
+    local_image = Image.open(io.BytesIO(base64.b64decode(result["image"]))).convert("RGBA")
+    assert result["renderedBoxes"][0] and result["renderedBoxes"][1] is None
+    original = np.asarray(source)
+    local_pixels = np.asarray(local_image)
+    changed = np.any(local_pixels != original, axis=2)
+    assert changed.any() and not changed[18:41, 92:145].any()
+
+    calls.clear()
+    payload = {"mode": "model", "steps": 8, "directory": "", "image": base64.b64encode(worker.__globals__["png"](source)).decode("ascii"),
+               "regions": [{**model, "workflow": "turbo"}], "profile": {"kind": "auto", "seed": 42, "localImage": result["image"],
+               "workflows": {"turbo": {"kind": "turbo", "steps": 8}}}}
+    with patch.dict(worker.__globals__, {"ready": ready, "render": render, "emit": emit, "program_layer": draft}):
+        asyncio.run(worker(payload))
+    assert calls == [("turbo", "设定", 8, 42)]
+    output = events[-1][1]
+    assert output["renderedBoxes"] == [model["box"]]
+    final = np.asarray(Image.open(io.BytesIO(base64.b64decode(output["image"]))).convert("RGBA"))
+    assert np.array_equal(final[changed], local_pixels[changed])
+    changed[18:41, 92:145] = True
+    assert np.array_equal(final[~changed], original[~changed])
+
+
 def test_category_graphs():
     build = worker.__globals__["workflow"]
     common = {"model": "model", "clip": "clip", "vae": "vae", "seed": 142}
@@ -243,6 +273,7 @@ def main():
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
     test_auto_layout()
+    test_mixed_local_and_model()
     test_cancel_only_owned_job()
     test_category_graphs()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")

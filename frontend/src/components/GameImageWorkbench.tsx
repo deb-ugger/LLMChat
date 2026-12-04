@@ -99,15 +99,15 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const [imagePhaseStarted, setImagePhaseStarted] = useState<"initial" | "filter" | "recognize" | "translate" | "cache">(() => task.task?.kind === "translate" ? "translate" : task.task?.kind === "screen" ? "filter" : task.task?.kind === "recognize" ? "recognize" : "initial");
   const etaUpdate=useRef({time:0,value:undefined as number|undefined});
   const lastProgressPaint=useRef(0),operationActive=useRef(false);
-  const publishProgress=(value:Pick<UnityProgress,"detail"|"completed"|"total"|"redrawFailed">&{etaMs?:number})=>{
+  const publishProgress=(value:Pick<UnityProgress,"detail"|"completed"|"total"|"redrawFailed"|"redrawFraction">&{etaMs?:number})=>{
     if(!operationActive.current)return;
     if (value.total !== null) reportGameStepItems(promptState.scope + ":images", operationStep.current, value.completed, value.redrawFailed);
-    const now=performance.now();if(value.etaMs!==undefined&&(now-etaUpdate.current.time>=1000||value.etaMs===0))etaUpdate.current={time:now,value:value.etaMs};if(now-lastProgressPaint.current>=100||value.completed===value.total){lastProgressPaint.current=now;setProgress({...value,etaMs:etaUpdate.current.value,state:"working"});}};
+    const now=performance.now();if(value.etaMs!==undefined&&(now-etaUpdate.current.time>=1000||value.etaMs===0))etaUpdate.current={time:now,value:value.etaMs};if(operationStep.current==="redraw"||now-lastProgressPaint.current>=100||value.completed===value.total){lastProgressPaint.current=now;setProgress({...value,etaMs:etaUpdate.current.value,state:"working"});}};
   const [existing,setExisting]=useState<boolean|null>(null);
   const [project,setProject]=useState<UnityProject|null>(null),current=useRef(project);current.current=project;
   const [busy,setBusy]=useState(""),[dirty,setDirty]=useState(false);
   const operationStep=useRef<"filter"|"refine"|"recognize"|"translate"|"review"|"render"|"redraw"|"restore"|"other">(pendingPhase || "other");
-  const [progress,setProgress]=useState<{detail:string;etaMs?:number;completed?:number;total?:number|null;redrawFailed?:number;state:"working"|"done"|"error"|"stopped"}|null>(null);
+  const [progress,setProgress]=useState<{detail:string;etaMs?:number;completed?:number;total?:number|null;redrawFailed?:number;redrawFraction?:number;state:"working"|"done"|"error"|"stopped"}|null>(null);
   const operationEpoch=useRef(0);const [clearing,setClearing]=useState(false);
   const originals = useRef(new Map<string,UnityImage>());
   const edits=useRef(new Map<string,UnityImage>()),abort=useRef<AbortController|null>(null);
@@ -913,12 +913,12 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       onActivity: (id, running) => reportImageActivity("redraw", id, running),
       timingScope: promptState.scope + ":images",
       classification: { settings, model: visionModel, selection: promptState.selection },
-      prepare: (image, blob) => prepareGameImageRedraw(image, controller.signal, {
+      prepare: (image, blob, report) => prepareGameImageRedraw(image, controller.signal, {
         recognize: () => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, models), blob, controller.signal,
           "recognize", promptState.selection, { source, target, assetName: image.name, names, imageOcrBudget },
-          (detail, level) => onMessage(image.name + " · " + detail, level)),
+          report),
         translate: translator.translate, validate: validateImageTranslation, include: includesRegion, target, confidence,
-        concurrency: translator.regions,
+        concurrency: translator.regions, onProgress: detail => report(detail, "info"),
       }),
       translateAnnotation: translator.translate,
       read: image => readImage(image, false, false, controller.signal),
@@ -996,7 +996,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const progressState = busy ? "running" : stepProgress?.state === "error" ? "error"
     : stepPaused || stepProgress?.state === "stopped" ? "stopped" : stepProgress?.state === "done" ? "done" : "pending";
   const progressCount = stepProgress?.completed ?? 0;
-  const redrawSummary = operationStep.current === "redraw" ? gameImageRedrawSummary(stepProgress, progressState === "error") : undefined;
+  const redrawSummary = operationStep.current === "redraw" ? gameImageRedrawSummary(stepProgress, progressState === "error", progressState === "running") : undefined;
   const stepDetail = stepProgress?.detail;
   const failedStep = progressState === "error";
   const progressDetails = (busy || failedStep) && stepDetail &&
@@ -1190,7 +1190,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       { scope: "config", label: "跳过目标语言", value: skipTargetLanguage ? "开启" : "关闭" },
       { scope: "config", label: "本地并发", value: String(concurrency) },
     ]} configurationCommit={configurationCommit} configurationRevision={configurationRevision} onSaveConfiguration={() => saveConfiguration()} testConfigurations={testConfigurations} testConfigurationDisabled={testConfigurationDisabled || clearing || !project} configurationScope={gamePath} configuration={configuration} restoreConfiguration={restoreConfiguration} actions={<button className="unity-btn unity-btn-warning unity-skip-remaining" disabled={disabled || clearing || !!busy || skipped} onClick={onSkip}>跳过剩余内容</button>} activity={{ step: operationStep.current, state: progressState,
-      label: clearing ? "正在清理" : redrawSummary?.label, elapsed: imageTaskDuration(task.elapsed),
+      label: clearing ? "正在清理" : redrawSummary?.label, elapsed: imageTaskDuration(busy && operationStep.current === "redraw" ? task.runElapsed : task.elapsed),
       progress: { current: redrawSummary ? undefined : progressCount, total: redrawSummary ? undefined : stepProgress?.total || undefined,
         count: redrawSummary?.count, percent: redrawSummary?.percent ?? (stepProgress?.total ? Math.floor(progressCount / stepProgress.total * 100) : undefined),
         remainingMs: stepProgress?.etaMs, details: progressState === "running" ? progressDetails : undefined },
