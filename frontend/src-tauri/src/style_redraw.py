@@ -5,6 +5,7 @@ import hashlib
 import io
 import os
 import json
+import re
 import shutil
 from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
@@ -1461,6 +1462,153 @@ def transparent_box_cuts_ink(alpha, box):
     return False
 
 
+def line_bands(mask, minimum):
+    edges = np.flatnonzero(np.diff(np.r_[False, mask.sum(axis=1) >= minimum, False]))
+    return list(zip(edges[::2], edges[1::2]))
+
+
+def outlined_translation(text, size, height, font_path, protected=None):
+    from PIL import ImageDraw, ImageFont
+    font_path = font_for_lettering(font_path, text)
+    layer = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(layer)
+    width, available = size
+    for font_size in range(min(48, max(10, height)), 9, -1):
+        font = ImageFont.truetype(font_path, font_size)
+        stroke = max(1, round(font_size / 10))
+        left, top, right, bottom = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
+        if right - left > width or bottom - top > available:
+            continue
+        draw.text((-left, (available - bottom - top) // 2), text, font=font, fill="white",
+                  stroke_width=stroke, stroke_fill="#252035")
+        if protected is None or not np.any((np.asarray(layer.getchannel("A")) > 32) & protected):
+            return layer
+        layer.paste((0, 0, 0, 0), (0, 0, width, available))
+    raise ValueError("译文放不进可用范围，请调整选区或缩短译文")
+
+
+def family_annotation(source, peers, box):
+    from collections import Counter
+    height, width, _ = source.shape
+    x, y, right, bottom = box
+    bands = line_bands(source[:, :, 3] > 16, 12)
+    top, end = max(bands, key=lambda band: max(0, min(bottom, band[1]) - max(y, band[0])), default=(0, 0))
+    if not max(0, min(bottom, end) - max(y, top)) or not 10 <= end - top <= min(88, height * .45):
+        return None
+    source_band = source[top:end]
+    # The unchanged button must exist in at least two variants. Compare Alpha so
+    # hidden RGB and a different active color cannot change the inferred edge.
+    peer_masks = [peer[top:end, :, 3] > 16 for peer in peers]
+    most_common, votes = Counter(mask.tobytes() for mask in peer_masks).most_common(1)[0]
+    if votes < 2:
+        return None
+    fixed = np.frombuffer(most_common, dtype=bool).reshape(source_band.shape[:2])
+    present = np.flatnonzero(fixed.any(axis=0))
+    if not len(present) or (fixed & (source_band[:, :, 3] > 16)).sum() < fixed.sum() * .90:
+        return None
+    fence = int(present[-1]) + 1
+    ys, xs = np.where(source_band[:, fence:, 3] > 0)
+    if len(xs) < 90 or xs.min() > max(16, (end - top) * .65) or right < fence - 8:
+        return None
+    left = fence + int(xs.min())
+    last = fence + int(xs.max()) + 1
+    if x >= last or last - left < 25:
+        return None
+    return (left, top, last, end), int(np.ptp(ys)) + 1
+
+
+def opaque_label(source, box):
+    import cv2
+    x, y, right, bottom = box
+    if bottom - y > 84 or right - x < 25 or np.mean(source[y:bottom, x:right, 3] > 16) < .99:
+        return None
+    height, width, _ = source.shape
+    margin = max(3, min(7, (bottom - y) // 3))
+    left, top = max(0, x - margin), max(0, y - margin)
+    end_x, end_y = min(width, right + 2), min(height, bottom + margin)
+    tile = source[top:end_y, left:end_x]
+    rgb = tile[:, :, :3]
+    white = (rgb.min(axis=2) > 135) & (np.ptp(rgb, axis=2) < 70) & (tile[:, :, 3] > 128)
+    candidates = line_bands(white, 3)
+    a, b = max(candidates, key=lambda band: white[max(y - top, band[0]):min(bottom - top, band[1]),
+                                                x-left:right-left].sum(), default=(0, 0))
+    if not 7 <= b - a <= 60:
+        return None
+    inset = white[a:b]
+    columns = np.flatnonzero(inset.any(axis=0))
+    if not len(columns) or inset.sum() < 30 or np.median(rgb.min(axis=2)) > 100:
+        return None
+    glyphs = np.zeros(white.shape, dtype=bool)
+    glyphs[a:b] = inset
+    mask = cv2.dilate(glyphs.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))).astype(bool)
+    protected = (np.ptp(rgb, axis=2) > 67) | (tile[:, :, 3] <= 16)
+    mask &= ~protected
+    # The nearest independent line is frequently a persistent English caption.
+    for start, end in candidates:
+        if (start, end) != (a, b):
+            mask[start:end] = False
+            protected[start:end] = True
+    if not mask.any() or mask.sum() > white.size * .48:
+        return None
+    paint_left = max(0, int(columns[0]) - 2)
+    paint_top, paint_bottom = max(0, a - 2), min(mask.shape[0], b + 2)
+    repaired = cv2.inpaint(np.ascontiguousarray(rgb), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
+    patch = tile.copy()
+    patch[mask, :3] = repaired[mask]
+    return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a
+
+
+def automatic_layout(original, regions, profile, font_path):
+    if game_image_kind(original, profile.get("assetName", "")) == "logo":
+        raise ValueError("标题文字与装饰需要复核。请确认所有文字范围，再手动重绘或替换译图")
+    source = np.asarray(original)
+    peers = []
+    for encoded in profile.get("referenceImages", [])[:7]:
+        with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
+            if image.size == original.size:
+                peers.append(np.array(image.convert("RGBA")))
+    translations = profile.get("annotationTranslations", {})
+    requests, patches, modes = [], [], []
+    for index, region in enumerate(regions):
+        if region.get("manualWorkflow"):
+            return {}
+        box = region["box"]
+        related = family_annotation(source, peers, box) if len(peers) >= 2 and np.mean(source[:, :, 3] < 16) > .18 else None
+        text = region["translation"].strip()
+        if related:
+            (left, top, right, bottom), height = related
+            label = re.match(r"^[A-Z][A-Z0-9 ]{1,14}\s*[-‐‑–—−]\s*(.+)$", region.get("text", "").strip())
+            if label and str(index) not in translations:
+                requests.append({"index": index, "source": label[1]})
+                continue
+            text = translations.get(str(index), text).lstrip(" -‐‑–—−")
+            layer = outlined_translation("- " + text, (right - left, bottom - top), height, font_path)
+            patches.append(((left, top), layer))
+            modes.append("透明说明排字")
+            continue
+        repaired = opaque_label(source, box)
+        if repaired is None:
+            return {}
+        origin, pixels, (x, y, right, bottom), protected, height = repaired
+        layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right])
+        patch = Image.fromarray(pixels)
+        patch.alpha_composite(layer, (x, y))
+        patches.append((origin, patch))
+        modes.append("文字蒙版修补与排字")
+    if requests:
+        return {"annotations": requests}
+    output = source.copy()
+    for (x, y), patch in patches:
+        selection = (slice(y, y + patch.height), slice(x, x + patch.width))
+        pixels = np.asarray(patch)
+        original_pixels, output_pixels = source[selection], output[selection]
+        changed = np.any(pixels != original_pixels, axis=2)
+        if np.any(changed & np.any(output_pixels != original_pixels, axis=2)):
+            raise ValueError("文字选框与邻近区域重叠，请复核选区")
+        output_pixels[changed] = pixels[changed]
+    return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes}
+
+
 def program_layer(crop, translation, font_path, protected, writing_mode="auto"):
     from PIL import ImageDraw, ImageFont
     rgba = np.asarray(crop)
@@ -2518,6 +2666,10 @@ async def run(data):
     if data["mode"] == "layout":
         result=render_game_layout(original,regions,data["profile"],font)
         emit("result",{"image":base64.b64encode(png(result)).decode("ascii")})
+        return
+    if data["mode"] == "auto-layout":
+        bold_font = fonts / "msyhbd.ttc"
+        emit("result", automatic_layout(original, regions, data["profile"], str(bold_font) if bold_font.is_file() else font))
         return
     profile = data["profile"]
     automatic = data["mode"] == "model" and profile.get("kind") == "auto"

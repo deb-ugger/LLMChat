@@ -8,7 +8,9 @@ import type { GameOcrLine } from "./imageTextRules";
 import { isImageRenderIssue, renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
-import { resolveAutomaticRedraw, type AutomaticRedrawWorkflow, type RedrawClassification } from "./gameImageRedrawRouting";
+import { gameRedrawFamilyPeers, resolveAutomaticRedraw, type AutomaticRedrawWorkflow, type RedrawClassification } from "./gameImageRedrawRouting";
+import { gameImageJapaneseTextIssue } from "./gameDisplayText";
+import { isTranslationRefusal } from "./unityTokens";
 export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
 export { gameImageRedrawSelected } from "./gameImageArtifacts";
 
@@ -102,8 +104,8 @@ function redrawProgramDirectory() {
     invoke<string[]>("find_redraw_directories").then(paths => paths[0] || "").catch(() => ""));
 }
 
-async function runProgram<T>(blob: Blob, mode: "layout" | "ocr-prepare" | "model", profile: object,
-  regions: { box: Box; text?: string; translation: string; workflow?: AutomaticRedrawWorkflow }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
+async function runProgram<T>(blob: Blob, mode: "layout" | "auto-layout" | "ocr-prepare" | "model", profile: object,
+  regions: { box: Box; text?: string; translation: string; workflow?: AutomaticRedrawWorkflow; manualWorkflow?: boolean }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
   directory?: string): Promise<T | undefined> {
   if (!isTauri()) return undefined;
   const programDirectory = directory ?? await redrawProgramDirectory();
@@ -172,6 +174,7 @@ type ImageRedrawIO = {
   timingScope?: string;
   classification?: RedrawClassification;
   regions: (image: UnityImage) => UnityImageRegion[];
+  translateAnnotation?: (source: string) => Promise<string>;
   read: (image: UnityImage) => Promise<Blob>;
   write: (image: UnityImage, blob: Blob) => Promise<{ path: string; hash: string }>;
   persist: (image: UnityImage) => Promise<void>;
@@ -312,6 +315,40 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       const directory = isTauri() && await redrawProgramDirectory();
       if (!directory) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
       const input = await io.read(image);
+      if (profileId === "auto") {
+        const referenceImages: string[] = [];
+        for (const peer of gameRedrawFamilyPeers(image, images)) {
+          signal.throwIfAborted();
+          referenceImages.push(await toBase64(await io.read(peer)));
+        }
+        const layoutRegions = selected.map(({ x0, y0, x1, y1, text, translation, redrawWorkflow }) => ({
+          box: [x0, y0, x1, y1] as Box, text, translation, manualWorkflow: !!redrawWorkflow,
+        }));
+        const automaticProfile = { assetName: image.name, referenceImages };
+        type LayoutResult = { image?: string; methods?: string[]; annotations?: { index: number; source: string }[] };
+        const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
+          layoutRegions, signal, report, 1, directory);
+        let layout = await output(automaticProfile);
+        if (layout?.annotations?.length) {
+          if (!io.translateAnnotation) throw new Error("说明文字与按钮已分离，请为说明文字提供译文");
+          const annotationTranslations: Record<number, string> = {};
+          for (const { index, source } of layout.annotations) {
+            signal.throwIfAborted();
+            const translated = (await io.translateAnnotation(source)).trim();
+            const issue = gameImageJapaneseTextIssue(source, translated, target);
+            if (!translated || issue || isTranslationRefusal(source, translated)) throw new Error(issue || "未取得有效的说明文字译文");
+            annotationTranslations[index] = translated;
+          }
+          layout = await output({ ...automaticProfile, annotationTranslations });
+          if (!layout?.image) throw new Error("说明文字排版未完成，请检查选择区域");
+        }
+        if (layout?.image) {
+          const bytes = Uint8Array.from(atob(layout.image), char => char.charCodeAt(0));
+          const blob = await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" }));
+          report(`${image.name} · ${[...new Set(layout.methods)].join(" · ")}`, "info");
+          return { blob, regions: selected };
+        }
+      }
       const digest = await gameImageDigest(await input.arrayBuffer());
       const choices = profileId === "auto"
         ? await resolveAutomaticRedraw(image, selected, input, digest, io.classification, signal, report) : undefined;

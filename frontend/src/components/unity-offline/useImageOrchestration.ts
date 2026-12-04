@@ -152,6 +152,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     const scope = promptState.scope + ":images";
     const include = gameImageRegionLanguageFilter(run.source, run.target, run.onlySourceLanguage !== false, run.skipTargetLanguage !== false);
     let next = p;
+    let annotationOptions: Promise<ImageTranslationOptions> | undefined;
     try {
       const result = await redrawGameImages(images, run.imageRedrawProfile ?? "auto", run.target, controller.signal, {
         onStart: setRedrawingId,
@@ -159,6 +160,10 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
         classification: { settings, model: run.imageVisionModel, selection: promptState.selection },
         regions: image => unityImageTranslationRegions(image.regions, run.imageConfidenceThreshold ?? imageConfidenceThreshold, image)
           .filter(region => include(region.text)),
+        translateAnnotation: async source => {
+          const options = await (annotationOptions ??= translationOptions(run, true));
+          return runImageRegionTranslation(options, options.engineIds?.[0] || options.provider || "llm", source, controller.signal, "translate", ports);
+        },
         read: image => readUnitySourceImage(p, image, controller.signal),
         write: (image, blob) => measureGameAsync(scope, "saveMs", () => writeImage(p, image, blob)),
         persist: async image => {

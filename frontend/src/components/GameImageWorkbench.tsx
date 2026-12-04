@@ -869,17 +869,19 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     signal?.throwIfAborted();
     const controller = new AbortController();
     abort.current = controller;
+    let annotationTranslator: ReturnType<typeof createTranslator> | undefined;
     const result = await redrawGameImages(current.current?.images || [], redrawProfile, target, controller.signal, {
       onStart: setRedrawingId,
       timingScope: promptState.scope + ":images",
       classification: { settings, model: stageModels.recognize, selection: promptState.selection },
       regions: translationRegions,
+      translateAnnotation: source => (annotationTranslator ??= createTranslator(controller.signal, "initial")).translate(source),
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob) => measureGameAsync(promptState.scope + ":images", "saveMs", () => write(image, blob,
         renderedConfirmation(image, translationRegions(image).filter(region => (!region.error || isImageRenderIssue(region.error)) &&
           (!region.translationTarget || region.translationTarget === target)), target, true))),
       persist,
-    }, publishProgress, onMessage).finally(() => setRedrawingId(undefined));
+    }, publishProgress, onMessage).finally(() => { annotationTranslator?.dispose(); setRedrawingId(undefined); });
     if (result.failed) throw new Error(`${result.failed} / ${result.total} 张重绘失败，失败项仍可重试`);
   }, { kind: "redraw" });
   const clearRendered = async () => {

@@ -6,6 +6,7 @@ import runpy
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 worker_file = Path(__file__).resolve().parents[1] / "frontend/src-tauri/src/style_redraw.py"
@@ -30,6 +31,51 @@ def emit(kind, value):
 
 def draft(crop, *_args):
     return crop.copy(), crop.copy()
+
+
+def auto_layout(source, regions, profile):
+    payload = {"mode": "auto-layout", "steps": 1, "profile": profile, "regions": regions,
+               "image": base64.b64encode(worker.__globals__["png"](source)).decode("ascii")}
+    with patch.dict(worker.__globals__, {"emit": emit}):
+        asyncio.run(worker(payload))
+    return events[-1][1]
+
+
+def test_auto_layout():
+    peer = Image.new("RGBA", (300, 140))
+    ImageDraw.Draw(peer).rectangle((12, 42, 96, 62), fill="#332241")
+    original = peer.copy()
+    for x in range(98, 170, 16):
+        ImageDraw.Draw(original).rectangle((x, 48, x + 10, 58), fill="white")
+    source = [{"box": [19, 44, 101, 61], "text": "ITEM - 使う", "translation": "使用道具"}]
+    encoded = base64.b64encode(worker.__globals__["png"](peer)).decode("ascii")
+    profile = {"assetName": "command_0.png", "referenceImages": [encoded, encoded]}
+    requested = auto_layout(original, source, profile)
+    assert requested == {"annotations": [{"index": 0, "source": "使う"}]}, requested
+    result = auto_layout(original, source, {**profile, "annotationTranslations": {"0": "使用"}})
+    output = Image.open(io.BytesIO(base64.b64decode(result["image"])))
+    assert output.crop((0, 0, 97, 140)).tobytes() == original.crop((0, 0, 97, 140)).tobytes()
+    assert result["methods"] == ["透明说明排字"] and output.tobytes() != original.tobytes()
+
+    panel = Image.new("RGBA", (150, 80), "#211624")
+    pen = ImageDraw.Draw(panel)
+    pen.rectangle((8, 16, 141, 48), outline="#b53ea2", width=2)
+    for x in range(15, 49, 9):
+        pen.rectangle((x, 21, x + 4, 35), fill="white")
+    pen.rectangle((15, 53, 72, 57), fill="white")
+    result = auto_layout(panel, [{"box": [12, 23, 75, 38], "text": "状態", "translation": "状态"}], {"assetName": "panel.png"})
+    output = Image.open(io.BytesIO(base64.b64decode(result["image"])))
+    expected = np.asarray(panel)
+    frame = np.ptp(expected[:, :, :3], axis=2) > 67
+    assert np.array_equal(np.asarray(output)[frame], expected[frame])
+    assert output.crop((0, 50, 150, 80)).tobytes() == panel.crop((0, 50, 150, 80)).tobytes()
+    assert result["methods"] == ["文字蒙版修补与排字"]
+    try:
+        auto_layout(original, source, {**profile, "assetName": "title_logo.png"})
+    except ValueError as error:
+        assert "复核" in str(error)
+    else:
+        raise AssertionError("stylized title must wait for review")
 
 
 def main():
@@ -70,7 +116,8 @@ def main():
         else:
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
-    print("PASS grouped Turbo and 2511 redraw, per-region sampling, overlap order and untouched pixels")
+    test_auto_layout()
+    print("PASS mixed-model dispatch, clipped artwork rejection, transparent annotations, opaque labels and logo review")
 
 
 if __name__ == "__main__":

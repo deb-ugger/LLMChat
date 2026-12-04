@@ -239,7 +239,7 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
             OCR_PREPARATION.try_lock().map_err(|_| "已有 OCR 预处理任务正在运行")?
         } else if experiment {
             SCHEME.try_lock().map_err(|_| "已有方案任务正在运行")?
-        } else if matches!(mode, "layout" | "program" | "mosaic-target-status" | "mosaic-target-predict") {
+        } else if matches!(mode, "layout" | "auto-layout" | "program" | "mosaic-target-status" | "mosaic-target-predict") {
             CPU_REDRAW.try_lock().map_err(|_| "已有程序处理任务正在运行")?
         } else {
             RENDER.try_lock().map_err(|_| "已有 AI 风格重绘任务正在运行")?
