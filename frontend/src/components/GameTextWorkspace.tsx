@@ -58,7 +58,7 @@ import { gameTextReviewPrompt, reviewGameText } from "../gameTextReview";
 import { gameSystemMessageContext, semanticGameParameter } from "../gameTextParameters";
 import { requestGameModelJson } from "../gameModelRequest";
 
-export type GameTextInfo = { configurationChanged: boolean; ready: boolean; count: number; selected: number; done: number; changed: number; sourcePath: string; dirty: boolean; running: boolean; state: string; translationPath: string; loadResult?: { path: string; error?: string }; messageCore?: boolean; positionRepairs?: number; target?: string };
+export type GameTextInfo = { loading?: boolean; configurationChanged: boolean; ready: boolean; count: number; selected: number; done: number; changed: number; sourcePath: string; dirty: boolean; running: boolean; state: string; translationPath: string; loadResult?: { path: string; error?: string }; messageCore?: boolean; positionRepairs?: number; target?: string };
 export type GameTextHandle = { benchmark?: () => BenchmarkInput; locate?: (id: string) => void; openFailure?: (id: string) => boolean; findText?: (source: string, translation: string) => string | undefined; retryFailures?: () => void; canRetryFailures?: boolean; prepare: () => Promise<string | false>; leave: () => Promise<boolean>; automatic: (signal: AbortSignal) => Promise<boolean>; stop: () => void; captureTestConfiguration: () => GameTestConfiguration["text"]; applyTestConfiguration: (preset: GameTestConfiguration["text"]) => Promise<void>; detectedSource: string };
 type Props = { gamePath: string; settings: Settings; sourcePath: string; controls: HTMLElement | null; results: HTMLElement | null; batchResults?: ReactNode; visible: boolean; step: number; active: boolean; disabled: boolean; skipped:boolean; onSkip:()=>void; handle: { current: GameTextHandle | null }; onInfo: (info: GameTextInfo) => void; onBatchFailures?: (rows: BatchRow[]) => void; onBatchCorrections?: (rows: BatchRow[]) => void; onMessage: (text: string, level?: "info" | "warning" | "error" | "success") => void; testConfigurations: GameTestConfigurationAccess; testConfigurationDisabled: boolean };
 
@@ -132,7 +132,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     ...promptState, selection: draftSelection,
     select: (role, id) => setPromptDraft(previous => ({ ...previous, [role]: id })),
   };
-  const [running, setRunning] = useState(false), [loading, setLoading] = useState(false), [saving, setSaving] = useState(false), [dirty, setDirty] = useState(false);
+  const [running, setRunning] = useState(false), [loading, setLoading] = useState(true), [saving, setSaving] = useState(false), [dirty, setDirty] = useState(false);
   const [textPhase, setTextPhase] = useState<"translate" | "review">("translate");
   const [importingFile, setImportingFile] = useState(false);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
@@ -188,7 +188,12 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     writes.current=job.then(()=>{},()=>{});await job;
   };
   const report = (text: string, level: "info" | "warning" | "error" | "success" = "info") => callbacks.current.onMessage(text, level);
-  useEffect(() => { let alive = true; setLoading(true); setLoadResult(undefined); setConfigurationChanges({}); current.current = null; setProject(null); baseline.current = null; setProgress(null); setProgressFailure("");
+  useEffect(() => {
+    if (sourcePath && openedGame.current === gamePath && current.current?.sourcePath === sourcePath) {
+      setLoadResult({ path: sourcePath });
+      return;
+    }
+    let alive = true; setLoading(true); setLoadResult(undefined); setConfigurationChanges({}); current.current = null; setProject(null); baseline.current = null; setProgress(null); setProgressFailure("");
     setDraft(null); setEngineDraft(null); setPromptDraft({});
     setEngines(loadGameWorkflowEngines(promptState.scope));
     void gameTextRequest<GameTextProject>("load", { gamePath, sourcePath }).then(value => {
@@ -259,7 +264,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
   const screenComplete = screened || configurationChanges.screen === true;
   const configurationChanged = configurationChanges.screen !== undefined || configurationChanges.translate !== undefined || configurationChanges.review !== undefined;
 
-  useEffect(() => { callbacks.current.onInfo({ configurationChanged, ready: textReady, count: entries.length, selected: selected.length, sourcePath: project?.sourcePath || "", done: stats.coverageCompleted, changed: writableChanged, dirty, running, state, translationPath: project?.translationPath || "", loadResult, messageCore, target: options.target, positionRepairs: project?.positionRepairs }); }, [configurationChanged, textReady, entries.length, selected.length, project?.sourcePath, stats.coverageCompleted, writableChanged, dirty, running, state, project?.translationPath, loadResult, messageCore, options.target, project?.positionRepairs]);
+  useEffect(() => { callbacks.current.onInfo({ loading, configurationChanged, ready: textReady, count: entries.length, selected: selected.length, sourcePath: project?.sourcePath || "", done: stats.coverageCompleted, changed: writableChanged, dirty, running, state, translationPath: project?.translationPath || "", loadResult, messageCore, target: options.target, positionRepairs: project?.positionRepairs }); }, [loading, configurationChanged, textReady, entries.length, selected.length, project?.sourcePath, stats.coverageCompleted, writableChanged, dirty, running, state, project?.translationPath, loadResult, messageCore, options.target, project?.positionRepairs]);
   useEffect(() => {
     if (!onBatchFailures) return;
     onBatchFailures(project?.entries.flatMap((entry): BatchRow[] => {
@@ -1132,7 +1137,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     {active && visible && project && detailRequest && detailEntry && <GameTextEntryEditor project={project} entry={detailEntry} target={options.target} disabled={busy}
       requestedReview={{ sceneKey: detailRequest.scene && gameSceneKey(detailRequest.scene), issues: detailRequest.issues, onClose: () => setDetailRequest(undefined) }}
       onChange={patch => edit(detailEntry.id, patch)} onSceneChange={editScene} />}
-    {controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[
+    {controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence restoring={loading} formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[
       { scope: "config", label: "原文语言", value: UNITY_LANGUAGES.find(language => language.value === options.source)?.label ?? "自动检测" },
       { scope: "config", label: "目标语言", value: UNITY_LANGUAGES.find(language => language.value === options.target)?.label ?? options.target },
       { scope: "config", label: "仅翻译原语言", value: options.onlySourceLanguage !== false ? "开启" : "关闭" },

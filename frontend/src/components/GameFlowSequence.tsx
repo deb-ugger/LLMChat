@@ -407,9 +407,10 @@ export function StepRunningMetrics({ measured = emptyPerformance, models = [], p
 
 export type GameStepConfigurationCommit = (step: string) => Promise<boolean>;
 
-export function GameFlowSequence({ configurationCommit, steps, renderConfiguration, onRun, actions, activity, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope }: {
+export function GameFlowSequence({ configurationCommit, steps, renderConfiguration, onRun, actions, activity, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope, restoring }: {
   configurationCommit?: RefObject<GameStepConfigurationCommit | null>;
   steps: GameFlowStep[];
+  restoring?: boolean;
   renderConfiguration: (step: string) => ReactNode;
   onRun?: () => void;
   formalScope?: string;
@@ -622,6 +623,7 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
     steps.at(-1);
   const expansionId = (step: GameFlowStep) => imageFlow && step.id === "translate" ? "imageTranslate" : step.id;
   const isExpanded = (step: GameFlowStep) => expansion.isExpanded(expansionId(step), step === defaultStep);
+  if (restoring) return <div className="game-flow"><p className="hint" role="status">正在恢复已保存的流程状态…</p></div>;
   return <div className="game-flow">
     <div className="game-flow-list">
       {(onRun || actions || testConfigurations) && <div className="game-flow-run">

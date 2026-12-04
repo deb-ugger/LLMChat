@@ -21,7 +21,7 @@ import { UnityIconButton } from "./UnityIconButton";
 import { UnityActionIcon } from "./UnityActionIcon";
 import { loadGameStage, rememberGameStage, rememberRecentGameFailures } from "../unityLastGame";
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
-import { gameTextRequest } from "../gameTextProject";
+import { gameTextScanDecision, gameTextRequest } from "../gameTextProject";
 import { beginGameStep, finishFormalGameStep, finishGameStep, gameDuration, reportGameStepItems, stepPerformance } from "../gameModelPerformance";
 import { deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { gamePatchCanGenerate, type GamePatchWorkflow } from "../gamePatchWorkflow";
@@ -178,11 +178,23 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const scanLoadError = textInfo.loadResult?.path === scanPath ? textInfo.loadResult.error : undefined;
   const textHandle=useRef<GameTextHandle|null>(null);
   const textTarget = useRef<string | undefined>(undefined);
+  const requestedBackendAction = useRef<string | undefined>(undefined);
   const [workflow,setWorkflow]=useState<GamePatchWorkflow>({textSkipped:false,imagesSkipped:false});
   const workflowUpdate=useRef<(changes:Partial<GamePatchWorkflow>)=>Promise<boolean>>(async()=>false);
   const workflowWrites=useRef(Promise.resolve());
   const workflowRef=useRef(workflow);workflowRef.current=workflow;
-  const textInfoChanged=useCallback((value:GameTextInfo)=>{const changedTarget=!!textTarget.current&&textTarget.current!==value.target;textTarget.current=value.target;if(value.dirty||value.running||changedTarget){setArtifacts(previous => previous.text ? { ...previous, text: undefined } : previous);if(workflowRef.current.textSkipped)void workflowUpdate.current({textSkipped:false});}setTextInfo(value);if(value.translationPath)setFile(value.translationPath);},[]);
+  const textInfoChanged = useCallback((value: GameTextInfo) => {
+    if (!value.loading && value.sourcePath && value.target) {
+      const changedTarget = !!textTarget.current && textTarget.current !== value.target;
+      textTarget.current = value.target;
+      if (value.dirty || value.running || changedTarget) {
+        setArtifacts(previous => previous.text ? { ...previous, text: undefined } : previous);
+        if (workflowRef.current.textSkipped) void workflowUpdate.current({ textSkipped: false });
+      }
+      if (value.translationPath) setFile(value.translationPath);
+    }
+    setTextInfo(value);
+  }, []);
   const [part,setPart]=useState<"text"|"images"|"mosaic">(savedStage?.step === 2 ? savedStage.part : "text");
   const [mosaicBusy,setMosaicBusy]=useState(false);
   const [mosaicComplete,setMosaicComplete]=useState(false);
@@ -191,7 +203,9 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     setPackageMosaicIds(previous => previous.length === ids.length && previous.every((id, index) => id === ids[index]) ? previous : ids);
   }, []);
   useEffect(() => { rememberGameStage(game.path, textStep, part); }, [game.path, textStep, part]);
-  const [imageWorkflow,setImageWorkflow]=useState<GameImageInfo>({state:"idle",stage:"filter",complete:false,count:null,folder:"",exists:null,loaded:false,selected:0,valid:0,dirty:false});
+  const [imageWorkflow,setImageWorkflow]=useState<GameImageInfo>({restoring:true,state:"idle",stage:"filter",complete:false,count:null,folder:"",exists:null,loaded:false,selected:0,valid:0,dirty:false});
+  const restoringTextWorkflow = canUseTextResources && gameTextScanDecision(textInfo) === "restoring";
+  const restoringImageWorkflow = !!imageProject && !!imageWorkflow.restoring;
   const [textFailures, setTextFailures] = useState<BatchRow[]>([]);
   const [textRepairs, setTextRepairs] = useState<BatchRow[]>([]);
   const [matchedImageConflicts, setMatchedImageConflicts] = useState<ReadonlySet<string>>(() => new Set());
@@ -435,12 +449,14 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     } finally { setCheckingTextSource(false); }
   };
   const start = async (action: string,jsonPath=file,scopes=backupScopes) => {
-    if (isBenchmarkRunning()) return;
-    if (action === "extract" && (hasTextScan || imageWorkflow.exists)) {
+    if (isBenchmarkRunning() || action === "extract" && (restoringTextWorkflow || restoringImageWorkflow)) return;
+    const existingResultsUnverified = canUseTextResources && gameTextScanDecision(textInfo) === "unavailable" ||
+      imageProject && !imageWorkflow.loaded && imageWorkflow.state === "error";
+    if (action === "extract" && (hasTextScan || imageWorkflow.exists || existingResultsUnverified)) {
       const priorResults = !canUseTextResources ? "图片筛选、识别及译图结果" : imageProject ? "文本译文、草稿、图片筛选、识别及译图结果" : "文本译文和草稿";
       if (!await confirm(`清除${priorResults}后重新扫描，处理配置保留。`, {title:"重新扫描资源",okLabel:"重新扫描",cancelLabel:"取消"})) return;
-      if (canUseTextResources && !await textHandle.current?.prepare()) return;
-      if (imageProject && !await imageHandle.current?.prepare()) return;
+      if (textInfo.sourcePath && !await textHandle.current?.prepare()) return;
+      if (imageWorkflow.loaded && !await imageHandle.current?.prepare()) return;
     }
     if (isBenchmarkRunning()) return;
     if (action === "extract") appendLog(`游戏目录：${game.path}`, "info", "扫描资源");
@@ -456,10 +472,11 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     if (isBenchmarkRunning()) return;
     touched.current = true; setPending(true); setPendingAction(action); setError("");
     if(action==="extract"&&imageProject){setImageScanRequest(value=>value+1);}
+    requestedBackendAction.current = action;
     try {
       const value=await call<Status>("start", { action, gamePath: game.path, jsonPath, backupId, fontPath, backupMode, backupScopes: scopes });
       setStatus(value);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); } finally { setPending(false); }
+    } catch (cause) { requestedBackendAction.current = undefined; setError(cause instanceof Error ? cause.message : String(cause)); } finally { setPending(false); }
   };
   const dropped = async (path: string) => {
     if (busyRef.current) return;
@@ -488,6 +505,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const runTextAction = async (action: "extract" | "inspect" | "embed" | "apply", signal: AbortSignal, jsonPath = "") => {
     signal.throwIfAborted();
     if (action === "extract") appendLog(`游戏目录：${game.path}`, "info", "扫描资源");
+    requestedBackendAction.current = action;
     try {
       let value = await call<Status>("start", { action, gamePath: game.path, jsonPath, fontPath, backupMode, backupScopes });
       setStatus(value);
@@ -504,6 +522,9 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
         throw new Error(value.blocked ? `译文检查未通过：异常 ${value.blocked} 处` : value.detail || "文本补丁操作未完成");
       }
       return value;
+    } catch (cause) {
+      requestedBackendAction.current = undefined;
+      throw cause;
     } finally { textActionRunning.current = false; }
   };
 
@@ -596,26 +617,35 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
 
   const runAutomatic = async () => {
     if (hasMosaicDrafts(game.path)) { showAppNotice("请先点击右上角保存去码修改"); return; }
-    if (isBenchmarkRunning() || deploymentAbort.current || busy || validation.issues.length || !await confirmInstalledPatch()) return;
+    if (isBenchmarkRunning() || deploymentAbort.current || busy || restoringTextWorkflow || restoringImageWorkflow || validation.issues.length || !await confirmInstalledPatch()) return;
+    if (imageProject && !workflowRef.current.imagesSkipped && !plan.disabled.includes("image") && !imageWorkflow.loaded && imageWorkflow.state === "error") {
+      showAppNotice("图片工程读取失败，请恢复工程后再运行流程", "error");
+      return;
+    }
     if (canUseTextResources && !await textHandle.current?.leave()) return;
     if (imageProject && !plan.disabled.includes("image") && !await imageHandle.current?.prepare()) return;
     followAutomatic.current = true;
     await runDeployment("automatic", async (step, signal) => {
       appendLog("开始一键生成并应用");
-      if (canUseTextResources && !plan.disabled.includes("scan") && (!latestWorkflow.current.text.sourcePath || latestWorkflow.current.text.loadResult?.path !== scanPath)) {
-        if (followAutomatic.current) { setPart("text"); setTextStep(1); }
-        await step("scan", async () => {
-          const { exportPath } = await runTextAction("extract", signal);
-          if (!exportPath) throw new Error("扫描完成后没有生成文本文件");
-          setScanPath(exportPath);
-          while (latestWorkflow.current.text.loadResult?.path !== exportPath) {
-            signal.throwIfAborted();
-            await deploymentPoll();
-          }
-          const loaded = latestWorkflow.current.text;
-          if (loaded.loadResult?.error) throw new Error(loaded.loadResult.error);
-          if (!loaded.sourcePath) throw new Error("扫描后的文本工程为空");
-        });
+      if (canUseTextResources && !plan.disabled.includes("scan")) {
+        const scanDecision = gameTextScanDecision(latestWorkflow.current.text);
+        if (scanDecision === "restoring") throw new Error("正在恢复文本工程，请等待完成");
+        if (scanDecision === "unavailable") throw new Error(latestWorkflow.current.text.loadResult?.error || "文本工程读取失败");
+        if (scanDecision === "scan") {
+          if (followAutomatic.current) { setPart("text"); setTextStep(1); }
+          await step("scan", async () => {
+            const { exportPath } = await runTextAction("extract", signal);
+            if (!exportPath) throw new Error("扫描完成后没有生成文本文件");
+            setScanPath(exportPath);
+            while (latestWorkflow.current.text.loadResult?.path !== exportPath) {
+              signal.throwIfAborted();
+              await deploymentPoll();
+            }
+            const loaded = latestWorkflow.current.text;
+            if (loaded.loadResult?.error) throw new Error(loaded.loadResult.error);
+            if (!loaded.sourcePath) throw new Error("扫描后的文本工程为空");
+          });
+        }
       }
       let imageIds: string[] = [];
       let mosaicDraft: ImageArtifact | undefined;
@@ -679,16 +709,25 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   useEffect(() => {
     if (status.gamePath !== game.path) return;
     if (status.exportPath) setScanPath(status.exportPath);
-    if (status.action === "extract" && status.state === "exported") setArtifacts({});
+    const requestedHere = !!requestedBackendAction.current && requestedBackendAction.current === status.action && status.state !== "running";
+    if (requestedHere) requestedBackendAction.current = undefined;
+    if (requestedHere && status.action === "extract" && status.state === "exported") setArtifacts({});
     else if (!deploymentAbort.current && status.patchPath &&
         (status.action === "embed" && status.state === "done" || status.action === "apply" && status.state === "applied")) {
       const path = status.patchPath;
       setArtifacts(previous => ({ ...previous, text: { path, applied: status.state === "applied" } }));
-    } else if (status.state === "uninstalled" || status.state === "cleaned") {
+    } else if (requestedHere && (status.state === "uninstalled" || status.state === "cleaned")) {
       setArtifacts(previous => ({ ...previous, text: undefined }));
-    } else if (status.state === "rolledBack") setArtifacts({});
+    } else if (requestedHere && status.state === "rolledBack") setArtifacts({});
   }, [game.path, status.gamePath, status.action, status.state, status.patchPath, status.exportPath]);
-  useEffect(()=>{let alive=true;void gameTextRequest<GamePatchWorkflow>("workflow",{gamePath:game.path,sourcePath:textInfo.sourcePath}).then(value=>{if(alive)setWorkflow(value);}).catch(cause=>setError(String(cause)));return()=>{alive=false;};},[game.path,textInfo.sourcePath]);
+  useEffect(() => {
+    let alive = true;
+    const writesAtLoad = workflowWrites.current;
+    void gameTextRequest<GamePatchWorkflow>("workflow", { gamePath: game.path, sourcePath: textInfo.sourcePath }).then(value => {
+      if (alive && workflowWrites.current === writesAtLoad) setWorkflow(value);
+    }).catch(cause => { if (alive) setError(String(cause)); });
+    return () => { alive = false; };
+  }, [game.path, textInfo.sourcePath]);
   const updateWorkflow=async(changes:Partial<GamePatchWorkflow>)=>{
     const previous=workflowRef.current;
     setWorkflow(previous=>({...previous,...changes}));
@@ -1063,7 +1102,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       : (!enabledSteps.includes("image") || workflow.imagesSkipped || appliedIds(artifacts.images, enabledImageIds)) &&
         (!enabledSteps.includes("mosaic") || appliedIds(artifacts.mosaic, enabledMosaicIds)));
   const applied = isGameDeploymentComplete(enabledSteps, completed, {
-    applied: outputsApplied && !pendingImagePackage && (imagePackageApplied || enabledArtifacts.some(artifact => artifact?.applied) || automatic === "done"),
+    applied: outputsApplied && !pendingImagePackage && (imagePackageApplied || enabledArtifacts.some(artifact => artifact?.applied) || lastAutomatic?.state === "done"),
     blocked: enabledArtifacts.some(artifact => artifact && !artifact.applied) || !!patch.conflicts.length || !!validation.issues.length || textInfo.dirty ||
       textUnfinished || imageUnfinished || mosaicBusy || imageBusy || textBusy || pending || status.state === "running" ||
       deploymentRunning || deployment?.state === "stopped" || deployment?.state === "error",
@@ -1087,8 +1126,8 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const workspaceViews = [{id:"1",label:"扫描资源"},{id:"2.1",label:"文本翻译"},...(imageProject?[{id:"2.2",label:"图片翻译"}]:[]),...(selfMosaic?[{id:"2.3",label:"图片去码"}]:[]),{id:"3",label:"生成与应用"}];
   useFormalProject(active ? game.path + ":text" : undefined);
   useFormalWorkflowTargets(game.path, () => {
-    const canScan = !testing && !busy && (needsLooseLocres || canUseTextResources);
-    const canExecute = !testing && !canvas.locked && !validation.issues.length;
+    const canScan = !testing && !busy && !restoringTextWorkflow && !restoringImageWorkflow && (needsLooseLocres || canUseTextResources);
+    const canExecute = !testing && !canvas.locked && !restoringTextWorkflow && !restoringImageWorkflow && !validation.issues.length;
     const deployState = lastAutomatic ? formalTaskState(lastAutomatic.state) : applied ? "done" : "ready";
     const resumable = deployState === "paused" || deployState === "failed";
     const phase = (id: keyof typeof deploymentLabels, target: string, allowed: boolean, action: () => unknown,
@@ -1138,8 +1177,10 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     const finished = completed.some(step => stageIds[step] === item.id);
     const ready=item.id==="1"||item.id==="2.3"&&imageWorkflow.loaded||(item.id==="2.1"&&canUseTextResources||item.id==="2.2")&&scanned||item.id==="3"&&(canGenerate||canApplyText||imageProject&&imageWorkflow.valid>0||mosaicComplete);
     const failed=deployment?.state==="error"&&deploymentStep===item.id||!!scanLoadError&&item.id==="1"&&!running||!scanLoadError&&textInfo.state==="error"&&item.id==="2.1"||imageWorkflow.state==="error"&&item.id===imageStep||status.state==="error"&&operationStep===item.id;
-    const state=running?"current":failed?"error":finished?"complete":ready?"current":"pending";
-    return {...item,warning:item.id==="2.1"&&textInfo.configurationChanged?"配置已修改，待使用新配置运行":undefined,state,selected,paused:deployment?.state==="stopped"&&deploymentStep===item.id||!finished&&(textInfo.state==="stopped"&&item.id==="2.1"||imageWorkflow.state==="stopped"&&item.id===imageStep||status.state==="stopped"&&operationStep===item.id),running,onSelect:()=>selectWorkflow(item.id)};
+    const restoring = item.id === "2.1" ? restoringTextWorkflow : item.id === "2.2" || item.id === "2.3" ? restoringImageWorkflow :
+      item.id === "1" && !finished ? restoringTextWorkflow || restoringImageWorkflow : item.id === "3" && (restoringTextWorkflow || restoringImageWorkflow || detecting);
+    const state=running?"current":restoring?"pending":failed?"error":finished?"complete":ready?"current":"pending";
+    return {...item,restoring:restoring && !running,warning:item.id==="2.1"&&textInfo.configurationChanged?"配置已修改，待使用新配置运行":undefined,state,selected,paused:deployment?.state==="stopped"&&deploymentStep===item.id||!finished&&(textInfo.state==="stopped"&&item.id==="2.1"||imageWorkflow.state==="stopped"&&item.id===imageStep||status.state==="stopped"&&operationStep===item.id),running,onSelect:()=>selectWorkflow(item.id)};
   })}/>;
   const readBenchmarkInput = (): BenchmarkInput | undefined => {
     const input = textHandle.current?.benchmark?.();
@@ -1184,7 +1225,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
           actions={<>
           {scanning ? <button className="unity-btn unity-btn-primary" onClick={stopScan}>中止扫描</button>
             : needsLooseLocres ? <><button className="unity-btn unity-btn-primary" disabled={testing || busy} title={testTitle} onClick={() => void start("extract")}>{imageWorkflow.exists ? "重新扫描图片" : "扫描图片"}</button><button className="unity-btn" disabled={busy} onClick={() => void recheckLooseLocres()}>{checkingTextSource ? "正在检测…" : "重新检测散装 .locres"}</button></>
-            : canUseTextResources && <button className="unity-btn unity-btn-primary" disabled={testing || busy} title={testTitle} onClick={() => void start("extract")}>{hasTextScan ? "重新扫描资源" : "开始扫描"}</button>}
+            : canUseTextResources && <button className="unity-btn unity-btn-primary" disabled={testing || busy || restoringTextWorkflow || restoringImageWorkflow} title={testTitle} onClick={() => void start("extract")}>{restoringTextWorkflow || restoringImageWorkflow ? "正在恢复工程" : hasTextScan ? "重新扫描资源" : "开始扫描"}</button>}
         </>}
           body={textSource === "locres" && <div className="game-scan-guidance">
             {needsLooseLocres && <p className="hint">未找到散装 .locres。请用外部工具导出本地化字符串，放入 Content/Localization 后重新检测。</p>}

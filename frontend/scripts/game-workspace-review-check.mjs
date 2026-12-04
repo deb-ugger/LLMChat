@@ -26,6 +26,13 @@ const result = await build({
 });
 const { structure, display, project, prompts, output, filters, failures, session, layout, translation: translationModule, scenes, glossary, reviewGameText, gameTextReviewPrompt, semantics, dialogueContext, params } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 
+assert.equal(project.gameTextScanDecision({ loading: true, sourcePath: "", loadResult: undefined }), "restoring");
+assert.equal(project.gameTextScanDecision({ loading: false, sourcePath: "", loadResult: undefined }), "restoring");
+assert.equal(project.gameTextScanDecision({ sourcePath: "", loadResult: { error: "读取工程失败" } }), "unavailable");
+assert.equal(project.gameTextScanDecision({ sourcePath: "work/existing/MTool.json", loadResult: { path: "" } }), "reuse");
+assert.equal(project.gameTextScanDecision({ sourcePath: "", loadResult: {} }), "scan");
+console.log("PASS automatic scan waits for recovery, preserves a restored source, and only scans an empty project after a successful check");
+
 const source = "\\P[1]は穴に『\\P[1]の母乳』を流し込んだ";
 const wrong = "\\P[1]往洞口灌入『\\P[1]灌入『的母乳』";
 assert.match(project.gameTextProblem(source, wrong), /括号或引用.*缺少/);

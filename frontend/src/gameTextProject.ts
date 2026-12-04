@@ -71,6 +71,14 @@ export function restoreGameTextState(screened: boolean, selected: number, comple
   return interrupted ? "stopped" : "idle";
 }
 
+export function gameTextScanDecision({ loading, sourcePath, loadResult }: {
+  loading?: boolean; sourcePath: string; loadResult?: { error?: string };
+}) {
+  if (loading || !loadResult) return "restoring";
+  if (loadResult.error) return "unavailable";
+  return sourcePath ? "reuse" : "scan";
+}
+
 export function sameTextEdit(current: GameSemanticEntry, saved: GameSemanticEntry) {
   return current.selected === saved.selected && current.translation === saved.translation &&
     current.translationTarget === saved.translationTarget && current.layoutDraftTarget === saved.layoutDraftTarget &&

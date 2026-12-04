@@ -2154,7 +2154,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         const canvasRunning = deploymentRun?.steps.some(stage => deploymentStageId[stage] === id);
         if (id === "2.3") {
           const running = canvasRunning ?? mosaicBusy;
-          return { id, label, state: running ? "current" : mosaicReady ? "complete" : scanReady ? "current" : "pending",
+          return { id, label, restoring, state: running ? "current" : mosaicReady ? "complete" : scanReady ? "current" : "pending",
             selected: mosaicPage, running, onSelect: () => selectWorkflowStage(tab) };
         }
         if (step === 3) {
@@ -2162,7 +2162,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           const running = canvasRunning ?? deployment?.state === "running";
           const state = running ? "current" : deployment?.state === "error" ? "error" : deploymentComplete ? "complete" :
             patch || patchReady || deployment?.state === "stopped" ? "current" : "pending";
-          return {id,label,state,selected:activeStep===3,running,paused:deployment?.state==="stopped",onSelect:()=>selectWorkflowStage(tab)};
+          return {id,label,restoring,state,selected:activeStep===3,running,paused:deployment?.state==="stopped",onSelect:()=>selectWorkflowStage(tab)};
         }
         const subReady = tab.imageOnly ? imagesReady : textReady;
         const partProgress = step === 2 && !preparingRescan ? currentParts?.[tab.imageOnly ? "images" : "text"] : undefined;
@@ -2172,7 +2172,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         const state = runningHere || id === "2.1" && textScreening || step === 1 && baseState === "pending" ? "current" : baseState;
         const selectedTab = !mosaicPage && activeStep === step && (step !== 2 || imagePart === tab.imageOnly);
         const title = state === "outdated" || state === "optional-update" ? `${label} · ${scanUpdate.label}` : undefined;
-        return {id,label,title,state,selected:selectedTab,running:runningHere || id === "2.1" && textScreening,paused:step===2?!subReady&&partProgress?.state==="stopped":state!=="complete"&&generation?.step===step&&generation.state==="stopped",onSelect:()=>selectWorkflowStage(tab)};
+        return {id,label,title,state,restoring,selected:selectedTab,running:runningHere || id === "2.1" && textScreening,paused:step===2?!subReady&&partProgress?.state==="stopped":state!=="complete"&&generation?.step===step&&generation.state==="stopped",onSelect:()=>selectWorkflowStage(tab)};
   });
   useFormalProject(active && game && root ? promptState.scope : undefined);
   useFormalWorkflowTargets(game && root ? root : undefined, () => {
@@ -2237,6 +2237,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           { scope: "config", label: "跳过目标语言", value: skipTargetLanguage ? "开启" : "关闭" },
           ...(!imagePart ? [{ scope: "config" as const, label: "附带上下文", value: includeContext ? "开启" : "关闭" }] : []),
         ],
+    restoring,
     configurationCommit: imagePart ? imageConfigurationCommit : textConfigurationCommit, configurationRevision, testConfigurations, testConfigurationDisabled,
     configurationActions: step => !imagePart && step === "translate" && joinLines && wrapMode !== "natural" &&
       <button className="unity-btn" disabled={!!busy || restoring || !scanReady || !selected.some(entry => !!entry.translation)} data-tooltip="保留译文，仅重新处理换行" aria-label="保留译文，仅重新处理换行" onClick={() => void reflowExisting()}>仅重新断行</button>,

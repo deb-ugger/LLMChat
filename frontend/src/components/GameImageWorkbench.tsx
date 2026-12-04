@@ -57,7 +57,7 @@ import "../unityOffline.css";
 type ReviewedRegion = UnityImageRegion & {beforeReview?:{translation:string;error:string}};
 const EMPTY_GAME_IMAGES:UnityImage[]=[];
 type ImageScanTiming = { parsed:number; reused:number; loadMs:number; listMs:number; parseMs:number };
-export type GameImageInfo = {scanTiming?:ImageScanTiming;state:string;stage:string;complete:boolean;count:number|null;folder:string;exists:boolean|null;loaded:boolean;selected:number;valid:number;dirty:boolean;
+export type GameImageInfo = {restoring?:boolean;scanTiming?:ImageScanTiming;state:string;stage:string;complete:boolean;count:number|null;folder:string;exists:boolean|null;loaded:boolean;selected:number;valid:number;dirty:boolean;
   exportCandidates?: ImageExportCandidate[];
   operation?: { label: string; detail?: string; completed?: number; total?: number }};
 const imageOperationLabels = {
@@ -264,7 +264,16 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     }
     mergeImages(saved);
   };
-  useEffect(()=>{let alive=true;void post<{exists:boolean}>("info").then(value=>{if(alive)setExisting(value.exists);}).catch(error=>onMessage(String(error),"error"));return()=>{alive=false;};},[gamePath]);
+  useEffect(() => {
+    let alive = true;
+    void post<{ exists: boolean }>("info").then(value => { if (alive) setExisting(value.exists); }).catch(error => {
+      if (!alive) return;
+      const detail = "检查图片工程失败：" + String(error);
+      setProgress({ detail, state: "error" });
+      onMessage(detail, "error");
+    });
+    return () => { alive = false; };
+  }, [gamePath, post]);
   const listProjectReady = !!project;
   const readAppliedVersions = useCallback(async (signal?: AbortSignal) => {
     if (packageOnly) return undefined;
@@ -643,8 +652,10 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     renderedHash: image.selected && unityImageReadyForTarget(image, target) ? image.renderedHash || "" : undefined,
   }));
   const exportCandidates = useMemo(() => collectExportCandidates(images), [images, target]);
+  const restoringImageWorkflow = !project && progress?.state !== "error" && (existing === null || existing && !autoReadAttempted.current || busy === "读取图片工程");
   useEffect(() => {
     onTaskStateChange?.({
+      restoring: restoringImageWorkflow,
       scanTiming: (project as (UnityProject & { imageScanTiming?: ImageScanTiming }) | null)?.imageScanTiming,
       state: !busy && task.task && progress?.state !== "error" ? "stopped" : progress?.state || "idle",
       stage: step,
@@ -659,7 +670,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         total: progress?.total ?? undefined,
       },
     });
-  }, [busy, dirty, task.task, progress?.state, progress?.detail, progress?.completed, progress?.total, step, project?.folder,
+  }, [busy, dirty, restoringImageWorkflow, task.task, progress?.state, progress?.detail, progress?.completed, progress?.total, step, project?.folder,
     images.length, existing, selected, complete.filter, complete.refine, complete.translate, manualReviewPending,
     redrawCount, onTaskStateChange, target, exportCandidates, (project as (UnityProject & { imageScanTiming?: ImageScanTiming }) | null)?.imageScanTiming]);
   const resetImages = async (phase: keyof typeof resetLabels) => {
@@ -1161,7 +1172,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   };
   const operationContent=<>
 
-    <div className="unity-step-panel game-image-configuration"><GamePromptContext.Provider value={promptState}><GameFlowSequence formalScope={project ? gamePath : undefined} runningParameters={[
+    <div className="unity-step-panel game-image-configuration"><GamePromptContext.Provider value={promptState}><GameFlowSequence restoring={restoringImageWorkflow} formalScope={project ? gamePath : undefined} runningParameters={[
       { scope: "config", label: "原文语言", value: UNITY_LANGUAGES.find(language => language.value === source)?.label ?? "自动检测" },
       { scope: "config", label: "目标语言", value: UNITY_LANGUAGES.find(language => language.value === target)?.label ?? target },
       { scope: "config", label: "仅翻译原语言", value: onlySourceLanguage ? "开启" : "关闭" },
