@@ -66,8 +66,8 @@ export function mosaicInitialScreening(row: MosaicScreeningState): MosaicScreeni
   return row.beforeRefine ?? row;
 }
 
-export function mosaicProcessingError(row?: MosaicScreeningState) {
-  if (!row) return undefined;
+export function mosaicProcessingError(row?: MosaicScreeningState & { saved?: boolean }) {
+  if (!row || row.saved) return undefined;
   if (row.refineError) return "复筛失败 · " + row.refineError.replace(/^Error:\s*/, "");
   if (row.reason) return "初筛失败 · " + row.reason.replace(/^Error:\s*/, "");
   if (row.redrawError) return "重绘失败 · " + row.redrawError.replace(/^Error:\s*/, "");

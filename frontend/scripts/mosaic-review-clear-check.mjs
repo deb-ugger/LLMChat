@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import ts from "typescript";
 
-const files = await Promise.all(["components/GameMosaicWorkbench.tsx", "gameMosaicRefine.ts"].map(async name =>
+const files = await Promise.all(["components/GameMosaicWorkbench.tsx", "gameMosaicRefine.ts", "gameMosaicStatus.ts"].map(async name =>
   ts.createSourceFile(name, await readFile(new URL("../src/" + name, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true)));
 function find(source, predicate) {
   let match;
@@ -67,4 +67,21 @@ for (const ids of [undefined, ["one"]]) {
   assert.equal(stepRuns.refine, running, "restarting drops old caches without removing the newly started run");
   assert.equal(lastReview.current, newSession, "restarting preserves the new review session");
 }
-console.log("Mosaic review cleanup passed: prepared counter/session reset, full/scoped caches cleared, other steps preserved.");
+const statusCode = [
+  functionDeclaration(files[2], "mosaicProcessingError").getText(files[2]).replace(/^export\s+/, ""),
+  functionDeclaration(files[2], "mosaicScreeningStatus").getText(files[2]).replace(/^export\s+/, ""),
+  functionDeclaration(files[0], "hasMosaicRedraw").getText(files[0]),
+  "const manualRedrawComplete = " + declaration(files[0], "manualRedrawComplete").initializer.getText(files[0]) + ";",
+  functionDeclaration(files[0], "mosaicStatus").getText(files[0]),
+  "const mosaicFilterPhase = " + declaration(files[0], "mosaicFilterPhase").initializer.getText(files[0]) + ";",
+].join("\n");
+const status = new Function(compile(statusCode) + "\nreturn { mosaicStatus, mosaicFilterPhase, mosaicProcessingError };")();
+const oldError = { boxes: [], reason: "旧初筛失败", refineError: "旧复筛失败", manualStatus: "failed" };
+assert.equal(status.mosaicStatus(oldError, false), "failed");
+assert.equal(status.mosaicFilterPhase(oldError), "failed");
+const adopted = JSON.parse(JSON.stringify({ ...oldError, saved: true }));
+assert.equal(status.mosaicStatus(adopted, false), "confirmed");
+assert.equal(status.mosaicStatus(adopted, true), "included");
+assert.equal(status.mosaicFilterPhase(adopted), "done");
+assert.equal(status.mosaicProcessingError(adopted), undefined);
+console.log("Mosaic review cleanup and restored adoption passed.");

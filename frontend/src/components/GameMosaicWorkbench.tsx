@@ -142,16 +142,14 @@ const manualRedrawComplete = (row: Result) => !!(row.manualRedraw && row.saved &
 
 function mosaicStatus(row: Result, included: boolean, candidate?: MosaicCandidate): MosaicStatus {
   if (manualRedrawComplete(row)) return "manualRedrawn";
+  if (row.saved) return included ? "included" : "confirmed";
   const state = mosaicScreeningStatus(row);
-  if (!row.saved) {
-    if (state !== "failed" && row.manualStatus !== "failed" && hasMosaicRedraw(row, candidate)) return "redrawn";
-    return row.manualStatus ?? state;
-  }
-  return state === "failed" ? state : included ? "included" : "confirmed";
+  if (state !== "failed" && row.manualStatus !== "failed" && hasMosaicRedraw(row, candidate)) return "redrawn";
+  return row.manualStatus ?? state;
 }
-const mosaicFilterPhase = (row: Result, candidate?: MosaicCandidate) => manualRedrawComplete(row) ? "done"
+const mosaicFilterPhase = (row: Result, candidate?: MosaicCandidate) => row.saved ? "done"
   : row.manualStatus === "failed" || mosaicProcessingError(row) ? "failed"
-  : row.saved || hasMosaicRedraw(row, candidate) ? "done" : "pending";
+  : hasMosaicRedraw(row, candidate) ? "done" : "pending";
 
 const pictureGroupKey = (row: Result) => "picture:" + (row.group || "");
 const detectorLabels = { grid: "方格规则", anime: "高召回初筛（分类＋定位）" };
@@ -1458,7 +1456,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     for (const image of scoped) {
       const row = resultFor(rows, image);
       if (mosaicFilterPhase(row) === "failed") failureCount++;
-      if (row.refineError) {
+      if (!row.saved && row.refineError) {
         unresolvedRefineFailures++;
         if (refineRetries.get(image.id) === image.sourceHash) retryCount++;
       }
@@ -1466,8 +1464,8 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     return { failureCount, unresolvedRefineFailures, retryCount };
   }, [scoped, rows, refineRetries]);
   const activeManualRedrawn = !!activeResult && manualRedrawComplete(activeResult);
-  const activeFailure = activeManualRedrawn ? undefined : mosaicProcessingError(activeResult);
-  const activeRetry = active && activeResult?.refineError && isRefineRetrying(active);
+  const activeFailure = mosaicProcessingError(activeResult);
+  const activeRetry = active && !activeResult?.saved && activeResult?.refineError && isRefineRetrying(active);
   const toggleFailureFilter = () => {
     setImageFilters(failuresOnly ? allGameImageFilters : { ...allGameImageFilters, pending: false, done: false });
     setCollapsed(previous => ({ ...previous, failed: false }));
