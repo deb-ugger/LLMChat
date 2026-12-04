@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
+  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, redrawGameImages, gameImageRedrawLabels} from './gameImagePlacement'; export {unityImageReadyForTarget} from './unityWorkflow'; export {redrawWorkflowFromLayout} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], loader: { ".css": "empty" },
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, unityImageReadyForTarget, redrawGameImages, gameImageRedrawLabels, redrawWorkflowFromLayout, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -461,4 +461,37 @@ assert.match(sheet, /33\.33/);
   const labels = [candidate, redrawing, redrawn, skipped].map(row => check(row).group);
   assert.equal(gameImageListGroups.reduce((sum, [group]) => sum + labels.filter(label => label === group).length, 0), labels.length);
 }
-console.log("PASS negative rescue, scoped reuse, semantic review/resume, OCR and reference scoring, automatic and Jasna redraw, full-box delivery coverage and Excel export");
+{
+  const preImport = { ...image("full-image", "source"), ocrCompleted: false, noTranslationNeeded: true,
+    error: "识别失败", screening: { ...screened.screening, sourceSkip: "ja", state: "no-text", refineFailed: true },
+    regions: [{ ...image("old", "source").regions[0], error: "旧译文失败" }] };
+  const output = { path: "rendered/full-image.png", hash: "approved" };
+  const legacy = { ...preImport, renderedKind: "imported", renderedFile: output.path, renderedHash: output.hash, completed: true, error: "" };
+  const adopted = adoptGameImageImport({ ...preImport, screening: { ...preImport.screening,
+    manualGroup: true, redrawOnly: true, redrawSelected: true, redrawError: "上一次重绘失败" } }, output);
+  assert.equal(adopted.noTranslationNeeded, false);
+  assert.equal(adopted.screening.redrawError, undefined);
+  assert.equal(adopted.screening.redrawSelected, false);
+  assert.equal(adoptGameImageImport(preImport, output, true).screening.redrawResultHash, output.hash);
+  for (const saved of [legacy, adopted]) {
+    const reopened = normalizeUnityImageSelection(JSON.parse(JSON.stringify(saved)));
+    assert.equal(reopened.selected, true, "旧筛选结果不应改变已采用译图的勾选状态");
+    assert.equal(unityImageReadyForTarget(reopened, "zh-CN"), true);
+    assert.deepEqual(gameImageBatchErrors([reopened]), []);
+    assert.deepEqual(gameImageListStatus(reopened, { failure: "旧译文失败", applied: {} }),
+      { group: "output", label: "待应用", source: "导入译图" });
+    const unexpected = async () => { assert.fail("完整译图不需要重新读取原图、OCR、翻译或排版"); };
+    for (const mode of ["recognize", "translate-only", "render"]) {
+      const run = await translate([reopened], { read: unexpected, recognize: unexpected, translate: unexpected,
+        render: unexpected, write: unexpected, checkRendered: async () => true }, mode);
+      assert.equal(run.result.images[0].completed, true);
+      assert.equal(run.result.images[0].renderedHash, output.hash);
+      assert.equal(run.outcomes.length, 0);
+    }
+  }
+  const missing = await translate([adopted], { checkRendered: async () => false }, "render");
+  assert.match(missing.result.message, /人工采用的译图文件缺失/);
+  assert.equal(unityImageReadyForTarget({ ...adopted, completed: false }, "zh-CN"), false);
+  assert.equal(unityImageReadyForTarget({ ...adopted, renderedKind: "generated" }, "zh-CN"), false, "普通出图仍校验区域失败");
+}
+console.log("PASS negative rescue, scoped reuse, semantic review/resume, imported image recovery, OCR and reference scoring, automatic and Jasna redraw, full-box delivery coverage and Excel export");

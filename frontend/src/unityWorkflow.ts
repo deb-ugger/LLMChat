@@ -1,7 +1,7 @@
 import type { UnityEntry, UnityProject, UnityImage } from "./unityOffline";
 import { isTranslationRefusal, unityTranslationTokens } from "./unityTokens";
 import { gameImageJapaneseTextIssue, gameTextMatchesSource } from "./gameDisplayText";
-import { gameImageRedrawSelected } from "./gameImageSelection";
+import { gameImageRedrawSelected, isImportedGameImageResult } from "./gameImageSelection";
 import { beginGameStep, finishGameStep, reportGameStepItems, stepPerformance, type StepPerformance } from "./gameModelPerformance";
 
 const deploymentStages = ["scan", "scanImages", "mosaic", "generate", "generateImages", "generateMosaic", "apply", "applyImages", "applyMosaic"] as const;
@@ -53,7 +53,8 @@ export const UNITY_STAGE_TABS = [
   { step: 3, id: "3", label: "生成与应用", imageOnly: false },
 ] as const;
 export const unityImageHasRefusal = (image: UnityImage) => image.renderedKind !== "imported" && image.regions.some(region => region.selected && isTranslationRefusal(region.text, region.translation));
-export const unityImageResultReady = (image: UnityImage) => image.completed && !image.error && !image.regions.some(region => region.selected && region.error) && !!image.renderedFile && !unityImageHasRefusal(image);
+export const unityImageResultReady = (image: UnityImage) => isImportedGameImageResult(image) ||
+  image.completed && !image.error && !image.regions.some(region => region.selected && region.error) && !!image.renderedFile && !unityImageHasRefusal(image);
 export const unityImageHasUntranslatedJapanese = (image: UnityImage, target?: string) => !!image.renderedFile && image.renderedKind !== "imported" &&
   image.regions.some(region => region.selected && gameImageJapaneseTextIssue(region.text, region.translation, target || region.translationTarget || image.renderedTarget));
 export const imageTranslationMatchesTarget = (image: UnityImage, target?: string) =>
@@ -61,7 +62,7 @@ export const imageTranslationMatchesTarget = (image: UnityImage, target?: string
 export const unityImageReadyForTarget = (image: UnityImage, target?: string) =>
   !gameImageRedrawSelected(image) && unityImageResultReady(image) && imageTranslationMatchesTarget(image, target) && !unityImageHasUntranslatedJapanese(image, target);
 export const unityImageWorkDone = (image: UnityImage, target?: string) =>
-  unityImageReadyForTarget(image, target) || !!image.noTranslationNeeded && image.completed && !image.error && imageTranslationMatchesTarget(image, target);
+  unityImageReadyForTarget(image, target) || !!image.noTranslationNeeded && image.renderedKind !== "imported" && image.completed && !image.error && imageTranslationMatchesTarget(image, target);
 export const unityImagesReady = (project: UnityProject | null, target?: string) => !!project && (!!project.imagesSkipped || !(project.images || []).some(i => i.selected) || (project.scanRevision || 0) >= 5 && (project.images || []).filter(i => i.selected).every(image => unityImageWorkDone(image, target)));
 export function tagLegacyImageTargets(images: UnityImage[], target: string) {
   for (const image of images) {

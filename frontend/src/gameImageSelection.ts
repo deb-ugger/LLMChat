@@ -1,5 +1,13 @@
 import type { UnityImage } from "./unityOffline";
 
+export function isImportedGameImageResult(image: UnityImage) {
+  return image.renderedKind === "imported" && image.completed && !!image.renderedFile && !image.error;
+}
+
+export function gameImageRecognitionDone(image: UnityImage) {
+  return image.ocrCompleted || isImportedGameImageResult(image);
+}
+
 export function gameImageRedrawSelected(image: UnityImage) {
   const screening = image.screening;
   return image.ocrCompleted && !image.noTranslationNeeded && !!screening?.redrawSelected && !screening.sourceSkip &&

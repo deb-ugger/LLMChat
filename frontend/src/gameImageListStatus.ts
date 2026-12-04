@@ -1,5 +1,5 @@
 import { imageSemanticReviewPending } from "./gameImageSemanticReview";
-import { gameImageRedrawSelected, gameImageUsesRedrawOnly } from "./gameImageSelection";
+import { gameImageRedrawSelected, gameImageUsesRedrawOnly, isImportedGameImageResult } from "./gameImageSelection";
 import { isImageRenderIssue, unityImageResultGroup, unityImageTranslationRegions } from "./unityImages";
 import type { UnityImage, UnityImageRegion } from "./unityOffline";
 import { unityImageReadyForTarget } from "./unityWorkflow";
@@ -57,7 +57,7 @@ export function gameImageListStatus(image: UnityImage, options: GameImageListOpt
     return { group: "original", label: screening.state === "no-text" ? "未检测到文字" : "无需翻译" };
   if (screening?.manualGroup && screening.state === "review") return { group: "confirm", stage: "recognize", label: "文字区域需核对" };
 
-  if (failure) {
+  if (failure && !isImportedGameImageResult(image)) {
     const errors = image.regions.filter(region => region.selected && region.error && region.error !== imageSemanticReviewPending);
     if (errors.length && errors.every(region => region.error.startsWith("译文语义待确认")) && !screening?.refineFailed && screening?.state !== "failed")
       return { group: "confirm", stage: "review", label: "译意需核对" };

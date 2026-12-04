@@ -241,8 +241,7 @@ class SnapshotBuilder {
         const auto& id = source.input->id;
         const auto projectFolder = RpgImageProject::folder(game_.path);
         const bool translation = kind == LayerKind::Translation;
-        if (translation && (!row.value("selected", false) || !row.value("completed", false) ||
-            row.value("noTranslationNeeded", false) || row.value("renderedFile", "") != "rendered/" + id + ".png"))
+        if (translation && !RpgImageProject::hasSelectedTranslation(row, id))
             throw Error("CANDIDATE_CHANGED", "译图未选中或已失效：" + source.name, source.name);
         const auto path = translation ? projectFolder / "rendered" / (id + ".png") :
             RpgImageProject::mosaicImage(game_.path, row);

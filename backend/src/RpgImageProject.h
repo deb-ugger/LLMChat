@@ -181,6 +181,11 @@ class RpgImageProject {
     }
 public:
     explicit RpgImageProject(Path wolfTools = {}) : wolfTools_(std::move(wolfTools)) {}
+    static bool hasSelectedTranslation(const Json& row, const std::string& id) {
+        return row.value("selected", false) && row.value("completed", false) &&
+            (!row.value("noTranslationNeeded", false) || row.value("renderedKind", "") == "imported") &&
+            row.value("renderedFile", "") == "rendered/" + id + ".png";
+    }
     Json currentSources(const Path& game, const Json& sources) {
         if (!sources.is_object() || sources.size() > 512) throw std::runtime_error("图片缓存校验批次无效");
         std::lock_guard lock(mutex_);

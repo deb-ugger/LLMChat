@@ -9,7 +9,7 @@ import { NativeGameOcr } from "./ocr/nativeGameOcr";
 import { isTranslationRefusal, TRANSLATION_REFUSAL } from "./unityTokens";
 import { unityImageWorkDone } from "./unityWorkflow";
 import { imageRegionRenderInputs, isAdoptedImageRender } from "./gameImageArtifacts";
-import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "./gameImageSelection";
+import { gameImageRecognitionDone, gameImageSelectedForTranslation, gameImageUsesRedrawOnly, isImportedGameImageResult } from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { imageSemanticReviewPending, needsImageSemanticReview } from "./gameImageSemanticReview";
@@ -286,10 +286,10 @@ function hasRecognizedLetters(image: UnityImage) {
   return image.regions.some(region => /\p{L}/u.test(region.text));
 }
 export function unityImageResultGroup(image: UnityImage) {
+  if (isImportedGameImageResult(image)) return "text";
   if (image.completed && image.noTranslationNeeded) return "excluded";
   if (image.screening?.sourceSkip || image.screening?.state === "not-needed") return "excluded";
   if (image.screening?.state === "no-text") return "empty";
-  if (image.renderedKind === "imported" && image.renderedFile) return "text";
   if(image.screening?.state==="failed")return "failed";
   if (image.ocrCompleted && image.regions.some(region => region.confidence === null))
     return image.regions.some(region => region.selected && (region.manualSelected || region.ocrConfirmed)) ? "text" : "manual-review";
@@ -330,7 +330,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     services.validate(source, translation) || gameImageJapaneseTextIssue(source, translation, target));
   const selectedForTranslation = (region: UnityImageRegion) => region.selected && (services.includeRegion?.(region.text) ?? true);
   const matchesTarget = (value?: string) => !target || !value || value === target;
-  const imageDone = (image: UnityImage) => mode === "recognize" ? image.ocrCompleted : unityImageWorkDone(image, target);
+  const imageDone = (image: UnityImage) => mode === "recognize" ? gameImageRecognitionDone(image) : unityImageWorkDone(image, target);
   const prepareRender = (image: UnityImage) => unityImageTranslationRegions(image.regions, confidenceThreshold, image)
     .map(region => region.selected && !selectedForTranslation(region) ? { ...region, selected: false } : region);
   if (!Number.isFinite(confidenceThreshold) || confidenceThreshold < 0 || confidenceThreshold > 100) throw new Error("翻译置信度阈值必须在 0% 到 100% 之间");
@@ -558,7 +558,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
     const take = () => {
       if (failure || signal.aborted || cursor >= group.length) return null;
       const image = group[cursor++];
-      const needsRecognition = mode === "recognize" && !image.ocrCompleted;
+      const needsRecognition = mode === "recognize" && !gameImageRecognitionDone(image);
       const cached = needsRecognition ? services.cachedRecognition?.(image) : undefined;
       const read = needsRecognition && !cached ? services.read(image).then(blob => ({ blob }), error => ({ error })) : undefined;
       return { image, read, cached };
@@ -580,7 +580,7 @@ export async function processUnityImages(project: UnityProject, signal: AbortSig
   }
   signal.throwIfAborted();
   const failed = images.filter(image => !image.selected && image.screening?.reason === imageInkReview ? false :
-    mode === "translate-only" && isAdoptedImageRender(image) ? false : mode === "recognize" ? !image.ocrCompleted : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
+    mode === "translate-only" && isAdoptedImageRender(image) ? false : mode === "recognize" ? !imageDone(image) : mode === "translate-only" ? !!image.error || image.regions.some(region=>selectedForTranslation(region)&&(!region.translation.trim()||!matchesTarget(region.translationTarget)||!!region.error||!!validate(region.text,region.translation))) : !imageDone(image));
   if (failed.length) {
     report(`已处理 ${images.length} 张图片，${failed.length} 张未完成，失败详情已保存`);
     const details = failed.map(image => {

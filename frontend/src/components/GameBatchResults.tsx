@@ -6,7 +6,7 @@ import { GameDialog } from "./GameActionConfirm";
 import type { UnityImage } from "../unityOffline";
 import type { ImageIndexIssue } from "../gameImageGroupChanges";
 import { imageSemanticReviewPending } from "../gameImageSemanticReview";
-import { gameImageUsesRedrawOnly } from "../gameImageSelection";
+import { gameImageUsesRedrawOnly, isImportedGameImageResult } from "../gameImageSelection";
 import { imageManuallyExcluded, IMAGE_PRESENCE_CONFLICT, IMAGE_PRESENCE_REVIEW_HINT } from "../gameImageScreening";
 
 export type BatchRow = { id: string; label: string; detail: string; group?: string } & (
@@ -20,6 +20,7 @@ export function gameImageBatchErrors(images: UnityImage[], includeExcluded = fal
       if (screening?.redrawError) errors.push({ id: image.id, detail: screening.redrawError });
       continue;
     }
+    if (isImportedGameImageResult(image) && !screening?.redrawError) continue;
     const pending = image.regions.some(region => region.selected && region.error === imageSemanticReviewPending);
     const regionErrors = image.regions.flatMap((region, index) => region.selected && region.error && region.error !== imageSemanticReviewPending
       ? [`区域 ${index + 1}：${region.error}`] : []);

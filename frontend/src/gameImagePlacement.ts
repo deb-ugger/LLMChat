@@ -153,6 +153,17 @@ export function savedGameImageRedraw(image: UnityImage, hash: string) {
   return { ...gameImageRedrawScreening(image), redrawResultHash: hash, redrawSelected: false, redrawError: undefined };
 }
 
+export function adoptGameImageImport(image: UnityImage, result: { path: string; hash: string }, modelCandidate = false): UnityImage {
+  const screening = gameImageRedrawScreening(image);
+  return {
+    ...image, renderedFile: result.path, renderedHash: result.hash, renderedKind: "imported", renderedTarget: "", renderedInput: "",
+    completed: true, noTranslationNeeded: false, error: "",
+    screening: { ...screening, state: "candidate", reason: "已导入译图", manualGroup: undefined, sourceSkip: undefined,
+      refineFailed: undefined, reviewSelected: false, redrawSelected: false, redrawOnly: undefined, redrawError: undefined,
+      redrawResultHash: modelCandidate ? result.hash : undefined },
+  };
+}
+
 export function gameImageRedrawStatus(image: UnityImage, runningId?: string) {
   if (image.id === runningId) return "重绘中";
   if (image.screening?.redrawError || image.error?.startsWith("AI 风格重绘失败：")) return "失败";

@@ -338,7 +338,8 @@ public static class ImageResources
         var scope = patchImageIds?.ToHashSet(StringComparer.Ordinal);
         var selected = project.Images.Where(i => i.Selected && (scope == null || scope.Contains(i.Id))).ToArray();
         if (!project.ImagesSkipped && selected.Any(i => !i.Completed && i.Error.Length == 0 && !i.Regions.Any(r => r.Error.Length > 0))) throw new Exception("请完成步骤 2.2 或明确跳过未完成的图片");
-        var ready = selected.Where(i => i.Completed && i.Error.Length == 0 && !i.Regions.Any(r => r.Error.Length > 0) && i.RenderedFile.Length > 0).ToArray();
+        var ready = selected.Where(i => i.Completed && i.Error.Length == 0 && i.RenderedFile.Length > 0 &&
+            (i.RenderedKind == "imported" || !i.Regions.Any(r => r.Error.Length > 0))).ToArray();
         foreach (var image in ready) {
             if (Program.Hash(Program.Within(project.Folder, image.RenderedFile)) != image.RenderedHash) throw new Exception("译图缓存已变化，请重新生成译图：" + image.Name);
         }

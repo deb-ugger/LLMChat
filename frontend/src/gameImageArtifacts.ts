@@ -65,7 +65,7 @@ export async function needsGameImageRender(project: UnityProject, target: string
   input: ReturnType<typeof gameImageRenderInputs>, regions: (image: UnityImage) => UnityImageRegion[], signal: AbortSignal) {
   for (const image of project.images || []) {
     signal.throwIfAborted();
-    if (!gameImageSelectedForTranslation(image) || image.noTranslationNeeded) continue;
+    if (!gameImageSelectedForTranslation(image) || image.noTranslationNeeded && image.renderedKind !== "imported") continue;
     if (!unityImageWorkDone(image, target)) return true;
     if (!isAdoptedImageRender(image) && image.renderedInput !== image.renderedHash + ":" + await input(image, regions(image))) return true;
     if (!await imageRenderFileExists(project, image)) return true;

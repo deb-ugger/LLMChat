@@ -30,7 +30,7 @@ import { type GameWrapMode } from "../gameTextLayout";
 import { useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { GamePageNumber } from "./GamePageNumber";
 import { gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "../gameImageModel";
-import { savedGameImageRedraw, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
+import { adoptGameImageImport, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
 import { gameImageRenderInputs, hasStaleImageTranslation, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
@@ -67,7 +67,7 @@ import { engineReady, parseEngineKeys } from "../translateEngines";
 import { gameLocalModelConnection, type GameTranslationKind, buildUnityTranslateOptions, sameUnityGamePath, UNITY_LANGUAGES } from "../unityTranslation";
 import { legacyUnityOutputDirectory, mergeUnityProject, UnityPaused, unityRun, unityTranslationError, type UnityEntry, type UnityPatch, type UnityProgress, type UnityProject, type UnityWorkspace, type UnityInspection, type UnityFontPlan, type UnityImage } from "../unityOffline";
 import { explainUnityFailure, explainUnityWarning } from "../unityOfflineFeedback";
-import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
+import { gameImageRecognitionDone, isImportedGameImageResult, gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
 import { UNITY_STAGE_TABS, unityImageWorkDone, unityImageReadyForTarget, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, UNITY_STEPS, unityLanguageScope, unityStageState, unityEntryLanguage, unityLanguageLabel, unityScanUpdate, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { unityTranslationStats, unityTranslationContextKey, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { type UnityLineMode } from "../unityLineLayout";
@@ -943,7 +943,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     const failures:string[]=[],changed:UnityImage[]=[];
     for(const item of items){const p=latest.current;if(!p)throw new Error("图片工程已关闭");const image=p.images?.find(row=>row.id===item.image.id);
       if(!image||image.sourceHash!==item.image.sourceHash){failures.push(`${item.image.name}：导入期间原资源已改变`);continue;}
-      try{const result=await writeImage(p,image,item.blob);changed.push({...image,renderedFile:result.path,renderedHash:result.hash,renderedKind:"imported",completed:true,error:""});}
+      try{const result=await writeImage(p,image,item.blob);changed.push(adoptGameImageImport(image,result));}
       catch(error){failures.push(`${image.name}（${image.file} / ${image.container} / ${image.objectId}）：${error instanceof Error?error.message:String(error)}`);}
     }
     editImages(changed,false);await save();if(failures.length)throw new Error(`已导入 ${changed.length} 张，失败 ${failures.length} 张：${failures.join("；")}`);
@@ -998,7 +998,12 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     else {const controller=new AbortController();imageEditorAbort.current=controller;try{if(imageLayoutModel!==undefined&&!imageLayoutModel)throw new Error("请选择断行排版模型");const include=gameImageRegionLanguageFilter(picture.source,picture.target,picture.onlySourceLanguage !== false,picture.skipTargetLanguage !== false);const regions=unityImageTranslationRegions(image.regions,imageConfidenceThreshold,image).map(region=>include(region.text)?region:{...region,selected:false});if(regions.some(region=>region.selected&&region.translationTarget&&region.translationTarget!==picture.target))throw new Error("请先翻译成当前目标语言");const issue=regions.filter(region=>region.selected).map(region=>gameImageJapaneseTextIssue(region.text,region.translation,target)).find(Boolean);if(issue)throw new Error(issue);input=await gameImageRenderInputs(settings,imageLayoutModel||"",promptState.selection,picture,row=>gameImageCleanBase(row,base.images||[],candidate=>readUnitySourceImage(base,candidate,controller.signal)))(image,regions);blob=await renderGameImage(settings,imageLayoutModel||"",await readUnitySourceImage(base,image,controller.signal),regions,controller.signal,promptState.selection,{source:picture.source,target:picture.target},logAction,{assetName:image.name,cleanBase:gameImageCleanBase(image,base.images||[],candidate=>readUnitySourceImage(base,candidate,controller.signal))});}finally{imageEditorAbort.current=null;}}
     const result = await writeImage(base, image, blob);
     pendingImageMasks.current.delete(image.id);
-    const current=latest.current||base;if(!imageDraftOriginals.current.has(image.id))imageDraftOriginals.current.set(image.id,image);const next = { ...current, imagesSkipped: false, images: (current.images || []).map(item => item.id === image.id ? { ...image, completed: true, error: "", renderedFile: result.path, renderedHash: result.hash,...(modelCandidate ? { screening: savedGameImageRedraw(image,result.hash) } : {}),renderedKind:imported?"imported" as const:"generated" as const,renderedTarget:imported?undefined:picture.target,renderedInput:input && result.hash + ":" + input,noTranslationNeeded:false } : item) };
+    const output: UnityImage = imported ? adoptGameImageImport(image, result, modelCandidate) : {
+      ...image, completed: true, error: "", renderedFile: result.path, renderedHash: result.hash, renderedKind: "generated",
+      renderedTarget: picture.target, renderedInput: input && result.hash + ":" + input, noTranslationNeeded: false,
+    };
+    const current=latest.current||base;if(!imageDraftOriginals.current.has(image.id))imageDraftOriginals.current.set(image.id,image);
+    const next = { ...current, imagesSkipped: false, images: (current.images || []).map(item => item.id === image.id ? output : item) };
     pendingEdits.current.add(`译图${imported ? "替换" : "生成"}：${image.name || image.id}`);
     publish(next); setDirty(true); setSaveNotice(""); invalidatePatch(); setMessage(imported ? "译图已替换" : "译图已生成");
   }, imported ? undefined : { id: image.id, stage: "render" });
@@ -1635,9 +1640,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const imageRefineModel = imageRefine.method === "llm" ? imageRefine.model ?? defaultGameImageVision(gameModels) : undefined;
   const imagesNeedScreen = (project?.images || []).some(image => needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions));
   const imagesNeedRefine = (project?.images || []).some(image => unityImageRefinementPending(image, imageRefine));
-  const imagesNeedRecognition = (project?.images || []).some(image => gameImageSelectedForTranslation(image) && !image.ocrCompleted);
+  const imagesNeedRecognition = (project?.images || []).some(image => gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image));
   const includeImageRegion = gameImageRegionLanguageFilter(picture.source, picture.target, picture.onlySourceLanguage !== false, picture.skipTargetLanguage !== false);
-  const pendingImageRegions = (project?.images || []).flatMap(image => gameImageSelectedForTranslation(image) && image.ocrCompleted ?
+  const pendingImageRegions = (project?.images || []).flatMap(image => gameImageSelectedForTranslation(image) && image.ocrCompleted && !isImportedGameImageResult(image) ?
     image.regions.filter(region => region.selected && includeImageRegion(region.text) &&
       (!region.translation || region.translationTarget && region.translationTarget !== picture.target ||
         region.error && !isImageRenderIssue(region.error) || !!gameImageTranslationProblem(region.text,region.translation,picture.target) || needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review"))) : []);
@@ -1645,7 +1650,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const { textDone: imageTextDone, reviewReady: imageReviewReady } = gameImageTranslationReadiness(recognitionReady,
     pendingImageRegions.some(region => !imageReviewModel || (!region.error || isImageRenderIssue(region.error)) && !needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review")), pendingImageRegions.length > 0, !!imageReviewModel);
   const screenComplete = textScreened || textReady;
-  const partHasWork = imagePart ? imagesNeedScreen || imagesNeedRefine || imageRedrawCount > 0 || (project?.images || []).some(image => gameImageSelectedForTranslation(image) && (!image.ocrCompleted || !unityImageWorkDone(image, target))) : selected.length > 0 && !textReady;
+  const partHasWork = imagePart ? imagesNeedScreen || imagesNeedRefine || imageRedrawCount > 0 || (project?.images || []).some(image =>
+    gameImageSelectedForTranslation(image) && (!gameImageRecognitionDone(image) || !unityImageWorkDone(image, target))) : selected.length > 0 && !textReady;
   const partActionDisabled = restoring || saving || !scanReady || (!partRunning && !textScreening && (!!busy && !translationJobs.current || !partHasWork || (!imagePart && textScreened || imagePart && !imagesNeedRecognition && !imageRenderReady) && !connectionReady));
   const saveFeedback = saveComplete && <div className="unity-save-feedback" role="status"><strong>保存成功</strong>{savedChanges.length > 0 && <ul>{savedChanges.slice(0, 5).map((change, index) => <li key={index}>{change}</li>)}</ul>}{savedChanges.length > 5 && <small>另有 {savedChanges.length - 5} 项修改已保存</small>}</div>;
   const runningFlowStep = imagePart ? imageTask.current : textScreening || currentParts?.text.textStage === "screening" || !screenComplete ? "screen" : "translate";
