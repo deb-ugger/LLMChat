@@ -91,7 +91,7 @@ export async function registerAppCloseGuard(guard: CloseGuard) {
 export async function requestForceAppClose() {
   if (!await confirmAction({
     title: "强制退出 LLMChat",
-    description: "立即关闭窗口并退出程序？未保存的修改可能丢失；如果正在写入游戏资源，建议继续等待。",
+    description: "未保存的修改和当前尚未写入的结果可能丢失。正在写入游戏资源时，请继续等待。",
     tone: "danger", confirmLabel: "强制退出", cancelLabel: "继续等待",
   })) return;
   logRuntimeError("app-force-close-confirmed", `User confirmed force exit; previous_attempt=${generation}`);
