@@ -70,6 +70,19 @@ def test_auto_layout():
     assert np.array_equal(np.asarray(output)[frame], expected[frame])
     assert output.crop((0, 50, 150, 80)).tobytes() == panel.crop((0, 50, 150, 80)).tobytes()
     assert result["methods"] == ["文字蒙版修补与排字"]
+
+    gradient = np.zeros((80, 150, 4), dtype=np.uint8)
+    gradient[:, :, 3] = np.linspace(218, 35, 150).astype(np.uint8)
+    banner = Image.fromarray(gradient.copy())
+    pen = ImageDraw.Draw(banner)
+    pen.rectangle((10, 23, 125, 43), fill="#000000")
+    for x in range(15, 120, 11):
+        pen.rectangle((x, 26, x + 4, 38), fill="white")
+    pen.rectangle((15, 56, 95, 60), fill="white")
+    result = auto_layout(banner, [{"box": [9, 27, 133, 48], "text": "街の入口", "translation": "入口"}], {"assetName": "banner.png"})
+    output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
+    assert np.array_equal(output[23:44, 88:126], gradient[23:44, 88:126]), "Black outline must also be removed from Alpha"
+    assert np.array_equal(output[55:], np.asarray(banner)[55:]), "Keep distinct subtitles unchanged"
     try:
         auto_layout(original, source, {**profile, "assetName": "title_logo.png"})
     except ValueError as error:

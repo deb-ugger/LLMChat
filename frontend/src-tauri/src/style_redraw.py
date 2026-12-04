@@ -1552,9 +1552,33 @@ def opaque_label(source, box):
         return None
     paint_left = max(0, int(columns[0]) - 2)
     paint_top, paint_bottom = max(0, a - 2), min(mask.shape[0], b + 2)
-    repaired = cv2.inpaint(np.ascontiguousarray(rgb), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
     patch = tile.copy()
-    patch[mask, :3] = repaired[mask]
+    # On translucent banners the shadow and outline also live in Alpha. Nearby
+    # clean rows and a second matching reference at the end prove the background.
+    reference_end = max(0, top + a - margin)
+    clean_rows = source[max(0, reference_end - 5):reference_end, left:end_x]
+    reference = None
+    if len(clean_rows) >= 4 and np.mean(tile[a:b, :, 3] < 246) > .12:
+        candidate = np.rint(np.median(clean_rows, axis=0)).astype(np.uint8)
+        candidate_int = candidate.astype(np.int16)
+        agreement_above = np.max(np.abs(clean_rows.astype(np.int16) - candidate_int), axis=2) <= 3
+        agreement_below = np.max(np.abs(source[-5:, left:end_x].astype(np.int16) - candidate_int), axis=2) <= 3
+        if min(agreement_above.mean(), agreement_below.mean()) >= .97 and top + paint_bottom <= height - 5:
+            reference = candidate
+    if reference is not None:
+        from scipy import ndimage
+        old_ink = (np.max(np.abs(tile.astype(np.int16) - reference.astype(np.int16)), axis=2) > 3) & ~protected
+        above = max((end + 2 for start, end in candidates if end <= a), default=0)
+        below = min((start - 2 for start, end in candidates if start >= b), default=len(tile))
+        old_ink[:max(above, a - margin)] = False
+        old_ink[min(below, b + margin):] = False
+        components, _ = ndimage.label(old_ink, np.ones((3, 3)))
+        labels = np.unique(components[glyphs])
+        old_ink = np.isin(components, labels[labels != 0])
+        patch[old_ink] = np.broadcast_to(reference, tile.shape)[old_ink]
+    else:
+        repaired = cv2.inpaint(np.ascontiguousarray(rgb), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
+        patch[mask, :3] = repaired[mask]
     return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a
 
 
