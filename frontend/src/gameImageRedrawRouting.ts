@@ -118,10 +118,11 @@ async function redrawPreview(blob: Blob) {
   } finally { bitmap.close(); }
 }
 
-export async function resolveAutomaticRedraw(image: Asset, regions: readonly Region[], input: Blob, digest: string,
+export async function resolveAutomaticRedraw(image: Asset, regions: readonly Region[], modelIndices: readonly number[], input: Blob, digest: string,
   classification: RedrawClassification | undefined, signal: AbortSignal, report: OllamaOutput): Promise<RedrawProfile[]> {
-  const choices = regions.map(region => redrawWorkflowFromLayout(image, region, regions));
-  const uncertain = regions.flatMap((region, index) => choices[index] ? [] : [{ region, index: index + 1 }]);
+  const pending = modelIndices.map(index => ({ region: regions[index], index: index + 1 }));
+  const choices = pending.map(({ region }) => redrawWorkflowFromLayout(image, region, regions));
+  const uncertain = pending.filter((_, index) => !choices[index]);
   if (!uncertain.length) return choices as RedrawProfile[];
   const profiles = classification ? loadLocalModelProfiles() : {};
   const selected = classification?.model;
@@ -153,5 +154,5 @@ export async function resolveAutomaticRedraw(image: Asset, regions: readonly Reg
       }
     }
   } else report(`未配置可用的视觉模型，${uncertain.length} 个待判断区域使用复杂花字流程`, "info");
-  return choices.map((workflow, index) => workflow ?? picked?.[index + 1] ?? "lettering");
+  return choices.map((workflow, index) => workflow ?? picked?.[pending[index].index] ?? "lettering");
 }

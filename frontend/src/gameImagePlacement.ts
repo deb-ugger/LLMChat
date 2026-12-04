@@ -474,9 +474,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       }
       update(image.name + " · 正在匹配重绘工作流");
       const digest = await gameImageDigest(await input.arrayBuffer());
-      const allChoices = profileId === "auto"
-        ? await resolveAutomaticRedraw(image, selected, input, digest, io.classification, signal, reportImage) : undefined;
-      const choices = allChoices && modelIndices.map(index => allChoices[index]);
+      const choices = profileId === "auto"
+        ? await resolveAutomaticRedraw(image, selected, modelIndices, input, digest, io.classification, signal, reportImage) : undefined;
       const modelRegions = modelIndices.map(index => selected[index]);
       const regions = modelRegions.map(({ x0, y0, x1, y1, translation }, index) => ({
         box: [x0, y0, x1, y1] as Box, translation, ...(choices ? { workflow: choices[index] } : {}),
