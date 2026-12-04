@@ -382,7 +382,7 @@ function ImageListGroupMenu({ menu, selected, disabled, canQueueRedraw, onView, 
         批量移动到 <span aria-hidden="true">›</span>
       </button>
       <button type="button" role="menuitem" disabled={disabled || !redraw.length}
-        data-tooltip={redraw.length ? undefined : "勾选已有文字定位和有效译文的图片"} onClick={() => onRedraw(redraw)}>加入 AI 风格重绘</button>
+        data-tooltip={redraw.length ? undefined : "请勾选可读取原图的图片"} onClick={() => onRedraw(redraw)}>加入 AI 风格重绘</button>
     </ContextMenu>
     {submenu && <ContextMenu id={submenuId} ref={panel} className="unity-gallery-menu game-image-move-submenu" aria-label="移动到分组"
       style={{ left: submenu.x, top: submenu.y }} onDismiss={onClose} onKeyDown={event => {
@@ -755,7 +755,7 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
   const redrawRegions = (item: UnityImage) => selectedGameImageRegions(item, confidenceThreshold, includeTranslationRegion);
   const currentRedrawRegions = image ? redrawRegions(image) : [];
   const redrawBlockReason = image ? gameImageRedrawBlockReason(image, currentRedrawRegions, listOptions?.target) : "";
-  const canQueueRedraw = (item: UnityImage) => !gameImageRedrawBlockReason(item, redrawRegions(item), listOptions?.target);
+  const canQueueRedraw = (item: UnityImage) => !!item.sourceFile && unityImageParticipates(item);
   const queueRedraw = (items: UnityImage[], queued: boolean) => {
     setListMenu(null);
     changeImages(items.filter(item => queued ? canQueueRedraw(item) && !gameImageRedrawSelected(item) : gameImageUsesRedrawOnly(item))
@@ -921,9 +921,9 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
             <option value="no-text">保留原图 · 未检测到文字</option>
             <option value="not-needed">保留原图 · 无需翻译</option>
           </select>}
-          <button type="button" className="unity-btn unity-image-text-action" disabled={disabled || !!archiveBusy || testing || !!redrawBlockReason && !gameImageUsesRedrawOnly(image)}
+          <button type="button" className="unity-btn unity-image-text-action" disabled={disabled || !!archiveBusy || testing || !canQueueRedraw(image) && !gameImageUsesRedrawOnly(image)}
             aria-label={gameImageUsesRedrawOnly(image) ? "移出 AI 风格重绘" : "加入 AI 风格重绘"}
-            data-tooltip={gameImageUsesRedrawOnly(image) ? "退出风格重绘，恢复普通图片处理" : redrawBlockReason || "使用已有文字定位和译文，单独进入风格重绘"}
+            data-tooltip={gameImageUsesRedrawOnly(image) ? "退出风格重绘，恢复普通图片处理" : canQueueRedraw(image) ? "重绘时从原图重新识别和翻译" : "原图不可用于重绘"}
             onClick={() => queueRedraw([image], !gameImageUsesRedrawOnly(image))}>
             {gameImageUsesRedrawOnly(image) ? "移出 AI 重绘" : "加入 AI 重绘"}
           </button>

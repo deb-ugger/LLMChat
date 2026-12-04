@@ -6,7 +6,7 @@ import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gam
 import { gameImageTranslationProblem, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
-import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
+import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, prepareGameImageRedraw, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
 import { translateNamedImageText, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
 import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../../gameImageScreening";
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
@@ -18,7 +18,7 @@ import { gameImageRenderInputs, gameImageTranslationInputs, imageRenderFileExist
 import { gameImageRecognitionDone, gameImageSelectedForTranslation } from "../../gameImageSelection";
 import type { loadLocalModelProfiles, resolveFeatureLlm } from "../../modelPresets";
 import type { readUnitySourceImage } from "../../unityImagePreview";
-import { createUnityImageOcr, selectedGameImageRegions, type processUnityImages } from "../../unityImages";
+import { createUnityImageOcr, type processUnityImages } from "../../unityImages";
 import type { UnityProject, UnityImage, UnityProgress } from "../../unityOffline";
 import type { buildUnityTranslateOptions, GameTranslationKind } from "../../unityTranslation";
 import { createUnityEnginePool, type UnityEngineChoice } from "../../unityEnginePool";
@@ -156,19 +156,31 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     if (!images.some(gameImageRedrawSelected)) return p;
     const scope = promptState.scope + ":images";
     const include = gameImageRegionLanguageFilter(run.source, run.target, run.onlySourceLanguage !== false, run.skipTargetLanguage !== false);
+    const visionModel = run.imageVisionModel || defaultGameImageVision(gameModels);
+    if (!visionModel) throw new Error("请为 AI 风格重绘配置视觉识字模型");
+    const names = collectGameImageNames(p.entries, root, run.target, settings.textGlossary);
     let next = p;
-    let annotationOptions: Promise<ImageTranslationOptions> | undefined;
+    let translationConfiguration: Promise<ImageTranslationOptions> | undefined;
+    const translate = async (source: string) => {
+      const options = await (translationConfiguration ??= translationOptions(run, true));
+      return translateNamedImageText(source,
+        input => runImageRegionTranslation(options, options.engineIds?.[0] || options.provider || "llm", input, controller.signal, undefined, ports),
+        run.target, names);
+    };
     try {
       const result = await redrawGameImages(images, run.imageRedrawProfile ?? "auto", run.target, controller.signal, {
         onStart: setRedrawingId,
         onActivity: (id, running) => reportImageActivity("redraw", id, running),
         timingScope: scope,
-        classification: { settings, model: run.imageVisionModel, selection: promptState.selection },
-        regions: image => selectedGameImageRegions(image, run.imageConfidenceThreshold ?? imageConfidenceThreshold, include),
-        translateAnnotation: async source => {
-          const options = await (annotationOptions ??= translationOptions(run, true));
-          return runImageRegionTranslation(options, options.engineIds?.[0] || options.provider || "llm", source, controller.signal, "translate", ports);
-        },
+        classification: { settings, model: visionModel, selection: promptState.selection },
+        prepare: (image, blob) => prepareGameImageRedraw(image, controller.signal, {
+          recognize: () => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, gameModels), blob, controller.signal,
+            "recognize", promptState.selection, { source: run.source, target: run.target, assetName: image.name, names,
+              imageOcrBudget: run.imageOcrBudgetSnapshot }, (detail, level) => imageLog(image.name + " · " + detail, level)),
+          translate, validate: (source, output) => gameImageTranslationProblem(source, output, run.target),
+          include, target: run.target, confidence: run.imageConfidenceThreshold ?? imageConfidenceThreshold,
+        }),
+        translateAnnotation: translate,
         read: image => readUnitySourceImage(p, image, controller.signal),
         write: (image, blob) => measureGameAsync(scope, "saveMs", () => writeImage(p, image, blob)),
         persist: async image => {

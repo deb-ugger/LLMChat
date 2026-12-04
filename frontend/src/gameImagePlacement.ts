@@ -6,7 +6,7 @@ import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gam
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
-import { isImageRenderIssue, renderUnityImage, UnityImageLayoutError } from "./unityImages";
+import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
 import { automaticRedrawProfiles, gameRedrawFamilyPeers, resolveAutomaticRedraw, type RedrawClassification, type RedrawProfile } from "./gameImageRedrawRouting";
@@ -27,7 +27,8 @@ export const styleRedrawLabels: Record<StyleRedrawProfileId, string> = {
 export const gameImageRedrawLabels: Record<GameImageRedrawProfileId, string> = {
   auto: "自动选择工作流", ...styleRedrawLabels, jasna: "Jasna · 修复文字背景",
 };
-export const automaticRedrawHelp = "透明按钮、横幅和 Logo 小字优先按原像素重排。规则界面、纹理面板和复杂花字使用各自的模型参数，展开识别区域可手动指定。";
+export const automaticRedrawHelp = "透明按钮、横幅和 Logo 小字优先按原像素重排。规则界面、纹理面板和复杂花字使用各自的模型参数。";
+export const redrawTranslationHelp = "从原图独立识字、翻译和重绘，使用当前配置的视觉模型、翻译引擎和语言。";
 export function loadStyleRedrawProfiles(): Record<StyleRedrawProfileId, StyleRedrawProfile> {
   const defaults = {
     "2511": { model: "qwen-image-edit-2511-Q4_K_M.gguf", clip: "qwen_2.5_vl_7b_fp8_scaled.safetensors", vae: "qwen_image_vae.safetensors" },
@@ -187,7 +188,7 @@ type ImageRedrawIO = {
   onActivity?: GameImageActivity;
   timingScope?: string;
   classification?: RedrawClassification;
-  regions: (image: UnityImage) => UnityImageRegion[];
+  prepare: (image: UnityImage, blob: Blob) => Promise<UnityImageRegion[]>;
   translateAnnotation?: (source: string) => Promise<string>;
   read: (image: UnityImage) => Promise<Blob>;
   write: (image: UnityImage, blob: Blob, renderedRegions: UnityImageRegion[]) => Promise<{ path: string; hash: string }>;
@@ -201,8 +202,7 @@ function imageRedrawBox(image: UnityImage, region: UnityImageRegion): Box {
 
 export function gameImageRedrawBlockReason(image: UnityImage, regions: readonly UnityImageRegion[], target?: string) {
   if (!image.sourceFile) return "原图不可读取";
-  if (!image.ocrCompleted) return "请先识字与定位";
-  if (image.noTranslationNeeded || image.screening?.sourceSkip || !regions.length) return "当前范围没有可重绘的文字区域";
+  if (!regions.length) return "当前范围没有可重绘的文字区域";
   for (const region of regions) {
     if (region.error && !isImageRenderIssue(region.error)) return "重绘前需先核对译文：" + region.error;
     if (!region.translation.trim() || target && region.translationTarget && region.translationTarget !== target)
@@ -221,6 +221,40 @@ function imageRedrawRegions(image: UnityImage, regions: UnityImageRegion[], targ
     const [x0, y0, x1, y1] = imageRedrawBox(image, region);
     return { ...region, x0, y0, x1, y1, translation: region.translation.trim() };
   });
+}
+
+/** Re-read the original image and save the new text only with a successful redraw. */
+export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSignal, options: {
+  recognize: () => Promise<GameOcrLine[]>;
+  translate: (source: string) => Promise<string>;
+  validate: (source: string, translation: string) => string;
+  include: (source: string) => boolean;
+  target: string;
+  confidence: number;
+  concurrency?: number;
+}) {
+  const lines = await options.recognize();
+  signal.throwIfAborted();
+  const manualWorkflows = image.regions.filter(region => region.redrawWorkflow);
+  const regions = lines.filter(line => line.text.trim()).map(line => {
+    // Keep a manual workflow choice only when the independently detected box matches it.
+    const matches = manualWorkflows.filter(region => {
+      const width = Math.min(region.x1, line.x1) - Math.max(region.x0, line.x0);
+      const height = Math.min(region.y1, line.y1) - Math.max(region.y0, line.y0);
+      const area = Math.max((line.x1 - line.x0) * (line.y1 - line.y0), (region.x1 - region.x0) * (region.y1 - region.y0));
+      return width > 0 && height > 0 && width * height >= area * .65;
+    });
+    return { ...line, translation: "", error: "", selected: line.confidence !== null && line.confidence >= options.confidence && options.include(line.text),
+      redrawWorkflow: matches.length === 1 ? matches[0].redrawWorkflow : undefined };
+  });
+  const candidate = { ...image, selected: true, ocrCompleted: true, screening: undefined, noTranslationNeeded: false, regions };
+  const translated = await translateCurrentUnityImage(candidate, signal, options.translate,
+    options.validate, options.confidence, options.concurrency, undefined, options.target);
+  const failures = translated.regions.flatMap((region, index) => region.selected && region.error
+    ? [`区域 ${index + 1}「${region.text.slice(0, 40)}」：${region.error}`] : []);
+  if (failures.length) throw new Error("重绘翻译失败\n" + failures.join("\n"));
+  if (!translated.regions.some(region => region.selected)) throw new Error("原图中没有识别到符合当前语言和置信度设置的文字");
+  return translated.regions;
 }
 
 async function checkedRedrawSize(image: UnityImage, blob: Blob) {
@@ -262,13 +296,12 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       await fail(image, error);
       return;
     }
-    const regionKey = (region: UnityImageRegion) => JSON.stringify([imageRedrawBox(image, region), region.text, region.translation.trim()]);
-    const repaired = new Set(regions.filter(region => isImageRenderIssue(region.error)).map(regionKey));
-    await io.persist({ ...image, regions: repaired.size ? image.regions.map(region =>
-        isImageRenderIssue(region.error) && repaired.has(regionKey(region)) ? { ...region, error: "" } : region) : image.regions,
+    const screening = savedGameImageRedraw(image, saved.hash);
+    await io.persist({ ...image, regions, ocrCompleted: true,
       renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated", renderedInput: undefined,
       renderedTarget: target, noTranslationNeeded: false, completed: true, error: "",
-      screening: savedGameImageRedraw(image, saved.hash) });
+      screening: { ...screening, state: "candidate", reason: "已完成 AI 风格重绘", boxes: regions.length,
+        sourceSkip: undefined, manualGroup: undefined, refineFailed: undefined, reviewSelected: false } });
     completed++;
     io.onActivity?.(image.id, false);
     update(image.name);
@@ -279,15 +312,17 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     if (!isTauri()) throw new Error("Jasna 文字背景重绘需要桌面端");
     const config = await loadJasnaConfig();
     const options = jasnaMaskOptions("mask-repair");
-    const pending = new Map<string, { image: UnityImage; regions: UnityImageRegion[] }>();
+    const pending = new Map<string, { image: UnityImage; regions: UnityImageRegion[]; selected: UnityImageRegion[] }>();
     const jobs: { id: string; source: () => Promise<Blob>; boxes: Box[] }[] = [];
     for (const image of queue) {
       signal.throwIfAborted();
       try {
-        const regions = imageRedrawRegions(image, io.regions(image), target);
-        const boxes = regions.map(({ x0, y0, x1, y1 }): Box => [x0, y0, x1, y1]);
+        update(image.name + " · 从原图识字与翻译");
+        const regions = await io.prepare(image, await io.read(image));
+        const selected = imageRedrawRegions(image, regions, target);
+        const boxes = selected.map(({ x0, y0, x1, y1 }): Box => [x0, y0, x1, y1]);
         jobs.push({ id: image.id, source: () => io.read(image), boxes: [...new Map(boxes.map(box => [box.join(","), box])).values()] });
-        pending.set(image.id, { image, regions });
+        pending.set(image.id, { image, regions, selected });
       } catch (error) { await fail(image, error); }
     }
     signal.throwIfAborted();
@@ -317,7 +352,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             const { blob, error } = result;
             enqueue(() => blob
               ? finish(job.image, async () => ({
-                blob: await checkedRedrawSize(job.image, await renderUnityImage(blob, job.regions, true)), regions: job.regions,
+                blob: await checkedRedrawSize(job.image, await renderUnityImage(blob, job.selected, true)),
+                regions: job.regions, renderedRegions: job.selected,
               }))
               : fail(job.image, error));
           }
@@ -339,10 +375,12 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     signal.throwIfAborted();
     start(image);
     await finish(image, async () => {
-      const selected = imageRedrawRegions(image, io.regions(image), target);
       const directory = isTauri() && await redrawProgramDirectory();
       if (!directory) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
       const input = await io.read(image);
+      update(image.name + " · 从原图识字与翻译");
+      const prepared = await io.prepare(image, input);
+      const selected = imageRedrawRegions(image, prepared, target);
       if (profileId === "auto") {
         const referenceImages: string[] = [];
         for (const peer of gameRedrawFamilyPeers(image, images)) {
@@ -375,7 +413,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           const blob = await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" }));
           report(`${image.name} · ${[...new Set(layout.methods)].join(" · ")}`, "info");
           const renderedRegions = layout.renderedBoxes?.map(([x0, y0, x1, y1], index) => ({ ...selected[index], x0, y0, x1, y1 }));
-          return { blob, regions: selected, renderedRegions };
+          return { blob, regions: prepared, renderedRegions: renderedRegions ?? selected };
         }
       }
       const digest = await gameImageDigest(await input.arrayBuffer());
@@ -412,7 +450,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         blob = await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" }));
         await saveImageCheckpoint("redraw", key, blob);
       }
-      return { blob, regions: selected };
+      return { blob, regions: prepared, renderedRegions: selected };
     });
   }
   return { total: queue.length, failed };

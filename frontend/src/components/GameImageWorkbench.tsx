@@ -16,7 +16,7 @@ import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameIma
 import { useImageListActivity } from "../hooks/useImageListActivity";
 import { gameImageStages, type GameImageAppliedVersions, type GameImageStage } from "../gameImageListStatus";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
-import { adoptGameImageImport, createGameImageOcrReuse, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
+import { adoptGameImageImport, createGameImageOcrReuse, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, redrawTranslationHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { readRpgGameImageNames, translateNamedImageText, type ImageNameMemory } from "../gameImageNames";
 import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameFlowNumberChip, GameFlowParameterGroup } from "./GameFlowCard";
@@ -902,19 +902,30 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     signal?.throwIfAborted();
     const controller = new AbortController();
     abort.current = controller;
-    let annotationTranslator: ReturnType<typeof createTranslator> | undefined;
-    const result = await redrawGameImages(current.current?.images || [], redrawProfile, target, controller.signal, {
+    const images = current.current?.images || [];
+    if (!images.some(gameImageRedrawSelected)) return;
+    const visionModel = stageModels.recognize || defaultGameImageVision(models);
+    if (!visionModel) throw new Error("请为 AI 风格重绘配置视觉识字模型");
+    const names = await readImageNames(controller.signal);
+    const translator = createTranslator(controller.signal, "combined", names);
+    const result = await redrawGameImages(images, redrawProfile, target, controller.signal, {
       onStart: setRedrawingId,
       onActivity: (id, running) => reportImageActivity("redraw", id, running),
       timingScope: promptState.scope + ":images",
-      classification: { settings, model: stageModels.recognize, selection: promptState.selection },
-      regions: translationRegions,
-      translateAnnotation: source => (annotationTranslator ??= createTranslator(controller.signal, "initial")).translate(source),
+      classification: { settings, model: visionModel, selection: promptState.selection },
+      prepare: (image, blob) => prepareGameImageRedraw(image, controller.signal, {
+        recognize: () => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, models), blob, controller.signal,
+          "recognize", promptState.selection, { source, target, assetName: image.name, names, imageOcrBudget },
+          (detail, level) => onMessage(image.name + " · " + detail, level)),
+        translate: translator.translate, validate: validateImageTranslation, include: includesRegion, target, confidence,
+        concurrency: translator.regions,
+      }),
+      translateAnnotation: translator.translate,
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob, renderedRegions) => measureGameAsync(promptState.scope + ":images", "saveMs", () =>
         write(image, blob, renderedConfirmation(image, renderedRegions, target, true))),
       persist,
-    }, publishProgress, onMessage).finally(() => { annotationTranslator?.dispose(); setRedrawingId(undefined); });
+    }, publishProgress, onMessage).finally(() => { translator.dispose(); setRedrawingId(undefined); });
     if (result.failed) throw new Error(`${result.failed} / ${result.total} 张重绘失败，失败项仍可重试`);
   }, { kind: "redraw" });
   const clearRendered = async () => {
@@ -1166,7 +1177,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
           <label>重绘工作流<select value={redrawProfile} disabled={configLocked} onChange={event => setStageModels(previous => ({ ...previous, redraw: event.target.value }))}>
             {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>
-          <p className="hint">{redrawProfile === "auto" ? automaticRedrawHelp : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
+          <p className="hint">{redrawTranslationHelp}{redrawProfile === "auto" && automaticRedrawHelp}</p>
         </GameFlowParameterGroup>}
     </div>;
   };

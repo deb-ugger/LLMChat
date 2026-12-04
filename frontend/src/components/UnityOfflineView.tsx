@@ -30,7 +30,7 @@ import { type GameWrapMode } from "../gameTextLayout";
 import { useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
 import { GamePageNumber } from "./GamePageNumber";
 import { gameImageTranslationProblem, recognizeGameImage, renderGameImage } from "../gameImageModel";
-import { adoptGameImageImport, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
+import { adoptGameImageImport, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, redrawTranslationHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { collectGameImageNames, translateNamedImageText } from "../gameImageNames";
 import { gameImageRenderInputs, hasStaleImageTranslation, isAdoptedImageRender, needsGameImageRender } from "../gameImageArtifacts";
 import { applyGameTestRoles, captureGameTestRoles, recommendedGameModels, type GameTestConfigurationAccess } from "../gameModelPreset";
@@ -2520,7 +2520,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                 <label>重绘工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
                   {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select></label>
-                <p className="hint">{imageRedrawProfile === "auto" ? automaticRedrawHelp : "勾选「识别到文字」中的图片即可批量重绘。"}</p>
+                <p className="hint">{redrawTranslationHelp}{imageRedrawProfile === "auto" && automaticRedrawHelp}</p>
               </GameFlowParameterGroup>}
             </div>}
           </div>

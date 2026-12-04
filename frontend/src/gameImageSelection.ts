@@ -10,8 +10,10 @@ export function gameImageRecognitionDone(image: UnityImage) {
 
 export function gameImageRedrawSelected(image: UnityImage) {
   const screening = image.screening;
-  return image.ocrCompleted && !image.noTranslationNeeded && !!screening?.redrawSelected && !screening.sourceSkip &&
-    (screening.redrawOnly === true || !!image.renderedFile || image.selected && screening.state === "candidate");
+  if (!screening?.redrawSelected || !image.sourceFile) return false;
+  if (screening.redrawOnly) return true;
+  return image.ocrCompleted && !image.noTranslationNeeded && !screening.sourceSkip &&
+    (!!image.renderedFile || image.selected && screening.state === "candidate");
 }
 
 export function gameImageUsesRedrawOnly(image: UnityImage) {
