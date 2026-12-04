@@ -1230,10 +1230,10 @@ def trim_mosaic_patch_cache(cache):
         emit("status", f"无法整理局部重绘缓存：{error}")
 
 
-def text_redraw_cache_path(directory, profile, steps, translation, crop, draft, protected, automatic, transparent):
+def text_redraw_cache_paths(directory, profile, steps, translation, crop, draft, protected, transparent):
     kind = profile["kind"]
     if kind not in ("2511", "2511-lightning", "turbo") or "seed" not in profile or profile.get("benchmark"):
-        return None
+        return ()
     root = (Path(directory) / "ComfyUI" / "models").resolve()
     names = [(profile.get(field), folders)
              for field, folders in (("model", ("diffusion_models", "unet")), ("clip", ("text_encoders", "clip")), ("vae", ("vae",)))]
@@ -1243,22 +1243,30 @@ def text_redraw_cache_path(directory, profile, steps, translation, crop, draft, 
     try:
         for name, folders in names:
             if not name:
-                return None
+                return ()
             candidates = [(root / folder / name).resolve() for folder in folders]
             path = next((path for path in candidates if path.is_relative_to(root) and path.is_file()), None)
             if path is None:
-                return None
+                return ()
             stat = path.stat()
             weights.append((str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
     except OSError:
-        return None
+        return ()
     # These are the settings that affect the resulting crop.
-    config = {name: profile.get(name) for name in ("kind", "seed", "category", "resolution", "cfg", "denoise")}
-    signature = json.dumps(["text-redraw-region-v1", config, steps, translation, automatic, transparent, weights, crop.size], ensure_ascii=False)
-    digest = hashlib.sha256(signature.encode("utf-8"))
-    for pixels in (crop.tobytes(), draft.tobytes(), protected.tobytes()):
-        digest.update(pixels)
-    return Path(directory) / "ComfyUI" / "user" / "llmchat-text-redraw-regions" / (digest.hexdigest() + ".patch")
+    previous = {name: profile.get(name) for name in ("kind", "seed", "category", "resolution", "cfg", "denoise")}
+    current = {name: value for name, value in previous.items() if name != "seed"}
+    pixels = (crop.tobytes(), draft.tobytes(), protected.tobytes())
+    cache_dir = Path(directory) / "ComfyUI" / "user" / "llmchat-text-redraw-regions"
+
+    def cache_path(version, config):
+        signature = json.dumps([version, config, steps, translation, True, transparent, weights, crop.size], ensure_ascii=False)
+        digest = hashlib.sha256(signature.encode("utf-8"))
+        for data in pixels:
+            digest.update(data)
+        return cache_dir / (digest.hexdigest() + ".patch")
+
+    # A neighbouring caption can change the image-level seed without changing this crop.
+    return cache_path("text-redraw-region-v2", current), cache_path("text-redraw-region-v1", previous)
 
 
 async def repair_mosaic(original, data, steps, workflow_times):
@@ -3195,16 +3203,22 @@ async def run(data):
                 label += " · " + chosen.get("label", chosen["kind"])
             try:
                 model_input = lettering if transparent else draft
-                cached = text_redraw_cache_path(data["directory"], chosen, region_steps, translation,
-                                                crop, model_input, protected, automatic, transparent) if automatic else None
-                raw = read_mosaic_patch_cache(cached) if cached is not None else None
+                cache = text_redraw_cache_paths(data["directory"], chosen, region_steps, translation,
+                                                crop, model_input, protected, transparent) if automatic else ()
+                cached = cache[0] if cache else None
                 layer = None
-                if raw:
+                for path in cache:
+                    raw = read_mosaic_patch_cache(path)
+                    if not raw:
+                        continue
                     with Image.open(io.BytesIO(raw)) as saved:
                         if saved.size == crop.size:
                             layer = saved.convert("RGBA")
                             emit("status", f"{label} · 已复用区域结果")
+                            break
                 if layer is None:
+                    if cached is not None:
+                        chosen = {**chosen, "seed": int(cached.stem[:12], 16)}
                     if not backend_ready:
                         await ready(session, Path(data["directory"]), cancel_path, False, gpu_config)
                         gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None

@@ -280,9 +280,27 @@ def test_resume_cached_text_regions():
             assert invocations == ["开始", "保存", "保存"], "restart should run only the missing region"
             asyncio.run(worker(payload))
             assert len(starts) == 2, "fully cached restart should not start ComfyUI"
+            payload["regions"][1]["translation"] = "存档"
+            payload["profile"]["seed"] = 1234
+            asyncio.run(worker(payload))
+            assert invocations == ["开始", "保存", "保存", "存档"], "editing one caption must keep the other crop"
+            payload["regions"].reverse()
+            payload["profile"]["seed"] = 5678
+            asyncio.run(worker(payload))
+            assert len(starts) == 3, "reordering captions should reuse both cached crops"
             model.write_bytes(b"updated model asset")
             asyncio.run(worker(payload))
-            assert invocations[-2:] == ["开始", "保存"], "new weights invalidate cached crops"
+            assert invocations[-2:] == ["存档", "开始"], "new weights invalidate cached crops"
+            region = payload["regions"][0]
+            crop = source.crop(region["box"])
+            workflow = payload["profile"]["workflows"]["turbo"]
+            current, previous = worker.__globals__["text_redraw_cache_paths"](
+                scratch, {**workflow, "seed": 5678}, 8, region["translation"], crop, crop,
+                np.zeros((crop.height, crop.width), dtype=bool), False,
+            )
+            current.rename(previous)
+            asyncio.run(worker(payload))
+            assert len(starts) == 4, "an in-progress redraw still reads the previous cache format"
 
 
 def test_category_graphs():
