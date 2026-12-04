@@ -203,6 +203,30 @@ def test_outlined_panel_repairs_only_selected_text():
     assert not auto_layout(clipped, regions, profile).get("image"), "a border crossing the crop must block local lettering"
 
 
+def test_draft_lettering_uses_fill_instead_of_outline():
+    program = worker.__globals__["program_layer"]
+    font = ImageFont.truetype("C:/Windows/Fonts/YuGothM.ttc", 21)
+
+    def fill_in_draft(background, fill, outline, detached=None):
+        image = Image.new("RGBA", (147, 40), background)
+        draw = ImageDraw.Draw(image)
+        draw.text((9, 1), "ここから", font=font, fill=fill, stroke_width=2 if outline else 0, stroke_fill=outline)
+        if detached:
+            draw.rectangle((120, 10, 140, 30), fill=detached)
+        protected = np.zeros((40, 147), dtype=bool)
+        _, lettering = program(image, "从这里", "C:/Windows/Fonts/msyh.ttc", protected)
+        draft_pixels = np.asarray(lettering)
+        return np.median(draft_pixels[draft_pixels[:, :, 3] >= 180, :3], axis=0)
+
+    pale = (240, 228, 240, 255)
+    dark = (24, 30, 38, 255)
+    assert fill_in_draft((50, 40, 55, 255), pale, dark).min() > 190
+    assert fill_in_draft((170, 188, 192, 255), dark, pale).max() < 105
+    assert fill_in_draft((43, 35, 59, 255), pale, None).min() > 190
+    assert fill_in_draft((0, 0, 0, 0), pale, dark).max() < 70
+    assert fill_in_draft((80, 80, 80, 255), pale, None, detached=(7, 5, 6, 255)).max() < 40
+
+
 def test_mixed_local_and_model():
     source = Image.new("RGBA", (160, 65), "#211624")
     draw = ImageDraw.Draw(source)
@@ -434,6 +458,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_outlined_panel_repairs_only_selected_text()
+    test_draft_lettering_uses_fill_instead_of_outline()
     test_mixed_local_and_model()
     test_grouped_panel_uses_one_masked_repair()
     test_resume_cached_text_regions()

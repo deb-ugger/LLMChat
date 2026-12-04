@@ -2137,6 +2137,25 @@ def automatic_layout(original, regions, profile, font_path):
             "renderedBoxes": rendered_boxes}
 
 
+def opaque_draft_fill(rgb, ink, background, dominant):
+    from scipy import ndimage
+
+    weights = np.array([.299, .587, .114])
+    background_light = background @ weights
+    dominant_delta = dominant @ weights - background_light
+    delta = rgb @ weights - background_light
+    stronger = ink & (delta * dominant_delta < 0) & (np.abs(delta) >= max(55, 1.85 * abs(dominant_delta)))
+    if stronger.sum() < max(4, .12 * ink.sum()):
+        return dominant
+    # A more contrasting color must border the apparent outline to count as lettering.
+    border = ndimage.binary_dilation(ink & (delta * dominant_delta > 0), np.ones((3, 3), dtype=bool), iterations=2)
+    nearby = stronger & border
+    if nearby.sum() < max(4, .12 * ink.sum()):
+        return dominant
+    colors, counts = np.unique(rgb[nearby], axis=0, return_counts=True)
+    return colors[counts.argmax()]
+
+
 def program_layer(crop, translation, font_path, protected, writing_mode="auto"):
     from PIL import ImageDraw, ImageFont
     rgba = np.asarray(crop)
@@ -2159,8 +2178,11 @@ def program_layer(crop, translation, font_path, protected, writing_mode="auto"):
     normal = np.array([-axis[1],axis[0]])
     along, across = coords @ axis, coords @ normal
     center = axis*(along.min()+along.max())/2 + normal*(across.min()+across.max())/2
-    colors,counts=np.unique(rgba[ys,xs,:3],axis=0,return_counts=True)
-    color=tuple(map(int,colors[counts.argmax()]))+(255,)
+    colors, counts = np.unique(rgba[ys, xs, :3], axis=0, return_counts=True)
+    fill = colors[counts.argmax()]
+    if not transparent:
+        fill = opaque_draft_fill(rgba[:, :, :3], ink, background[:3], fill)
+    color = tuple(map(int, fill)) + (255,)
     font=ImageFont.truetype(font_for_lettering(font_path, translation), 128)
     vertical, rotation = lettering_orientation(axis, writing_mode)
     text = "\n".join(ch for ch in translation.strip() if ch != "\n") if vertical else translation.strip()
