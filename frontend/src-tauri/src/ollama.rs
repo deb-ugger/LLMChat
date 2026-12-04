@@ -1,10 +1,11 @@
-use std::{io::{Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::PathBuf, process::{Child, Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
+use crate::managed_process::{self, ManagedProcess};
+use std::{collections::BTreeMap, io::{Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::PathBuf, process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 #[derive(Default)]
-pub struct OllamaChild(Mutex<Option<(SocketAddr, Child, u8)>>);
+pub struct OllamaChild(Mutex<BTreeMap<SocketAddr, (ManagedProcess, u8)>>);
 static SERVICE_CHANGE: Mutex<()> = Mutex::new(());
 
 fn address(host: &str, port: u16) -> Result<SocketAddr, String> {
@@ -72,8 +73,8 @@ pub async fn ollama_runtime_status(app: AppHandle, host: String, port: u16) -> R
         })).collect();
         let state = app.state::<OllamaChild>();
         let mut owned = state.0.lock().map_err(|e| e.to_string())?;
-        let parallel = match owned.as_mut().filter(|(host, _, _)| *host == address) {
-            Some((_, child, lanes)) => if child.try_wait().map_err(|e| e.to_string())?.is_none() { Some(*lanes) } else { None },
+        let parallel = match owned.get_mut(&address) {
+            Some((child, lanes)) => if child.try_wait().map_err(|e| e.to_string())?.is_none() { Some(*lanes) } else { None },
             None => None,
         };
         Ok(serde_json::json!({"running": true, "parallel": parallel, "models": models}))
@@ -84,6 +85,7 @@ pub async fn ollama_runtime_status(app: AppHandle, host: String, port: u16) -> R
 pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, models: String, proxy_enabled: bool, proxy_url: String, parallel: Option<u8>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _change = SERVICE_CHANGE.lock().map_err(|e| e.to_string())?;
+        managed_process::check_start_allowed()?;
         let address = address(&host, port)?;
         if probe(address)? { return Ok(()); }
         let parallel = parallel.unwrap_or(1).clamp(1, 4);
@@ -104,9 +106,14 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
         if !models.is_empty() { command.env("OLLAMA_MODELS", &models); }
         if proxy_enabled { command.env("HTTPS_PROXY", &proxy_url); }
         hidden(&mut command);
-        let mut child = command.spawn().map_err(|e| format!("启动 Ollama 失败：{e}"))?;
+        if let Some((previous, _)) = owned.remove(&address) { previous.stop()?; }
+        let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("启动 Ollama 失败：{e}"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
+            if let Err(error) = managed_process::check_start_allowed() {
+                let _ = child.stop();
+                return Err(error);
+            }
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { return Err(format!("Ollama 启动后退出（{status}），日志：{}", log.display())); }
             if probe(address).unwrap_or(false) {
                 if address.ip() == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) {
@@ -114,10 +121,10 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
                         crate::local_gpu::track_ollama(port, child.id(), log, offset);
                     }
                 }
-                *owned = Some((address, child, parallel));
+                owned.insert(address, (child, parallel));
                 return Ok(());
             }
-            if Instant::now() >= deadline { let _ = child.kill(); let _ = child.wait(); return Err(format!("Ollama 启动后未就绪，日志：{}", log.display())); }
+            if Instant::now() >= deadline { let _ = child.stop(); return Err(format!("Ollama 启动后未就绪，日志：{}", log.display())); }
             std::thread::sleep(Duration::from_millis(200));
         }
     }).await.map_err(|e| e.to_string())?
@@ -131,15 +138,30 @@ pub async fn ollama_service_stop(app: AppHandle, host: String, port: u16) -> Res
     }).await.map_err(|e| e.to_string())?
 }
 
+pub fn stop_owned_services(app: &AppHandle) {
+    let state = app.state::<OllamaChild>();
+    if let Ok(mut current) = state.0.lock() {
+        for (address, (child, _)) in std::mem::take(&mut *current) {
+            let message = match child.stop() {
+                Ok(()) => format!("Stopped owned Ollama service at {address}"),
+                Err(error) => format!("Failed to stop owned Ollama service at {address}: {error}"),
+            };
+            let _ = crate::runtime_log("ollama-shutdown", &message);
+        }
+    };
+}
+
 fn stop_service(app: &AppHandle, address: SocketAddr) -> Result<(), String> {
     let port = address.port();
-    if !probe(address)? { return Ok(()); }
     let state = app.state::<OllamaChild>();
-    let mut owned = state.0.lock().map_err(|e| e.to_string())?;
-    let stopped_owned = if let Some((_, child, _)) = owned.as_mut().filter(|(host, _, _)| *host == address) {
-        if child.try_wait().map_err(|e| e.to_string())?.is_none() { child.kill().map_err(|e| e.to_string())?; child.wait().map_err(|e| e.to_string())?; true } else { false }
-    } else { false };
-    if stopped_owned { *owned = None; } else {
+    let current = state.0.lock().map_err(|e| e.to_string())?.remove(&address);
+    if let Some((mut child, _)) = current {
+        let running = child.try_wait().map_err(|e| e.to_string())?.is_none();
+        child.stop()?;
+        if running { return Ok(()); }
+    }
+    if !probe(address)? { return Ok(()); }
+    {
         // Only the listener on this port, with Ollama's executable and serve command, may be stopped.
         let ip = address.ip();
         let script = format!(r#"

@@ -1,7 +1,8 @@
 use crate::llama_catalog::{self, LlamaCatalog};
+use crate::managed_process::{self, ManagedProcess};
 use serde_json::Value;
 use std::{fs, io::{Read, Write}, net::{SocketAddr, TcpStream}, path::{Path, PathBuf},
-    process::{Child, Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
+    process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -9,7 +10,7 @@ use std::os::windows::process::CommandExt;
 #[derive(Default)]
 pub struct LlamaCppService(Mutex<Option<ManagedService>>);
 
-struct ManagedService { port: u16, child: Child, config: ServiceConfig }
+struct ManagedService { port: u16, child: ManagedProcess, config: ServiceConfig }
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,24 +152,6 @@ fn hidden(command: &mut Command) {
     command.stdin(Stdio::null());
 }
 
-fn stop_child(child: &mut Child) -> Result<(), String> {
-    if child.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(()); }
-    #[cfg(windows)]
-    {
-        let mut command = Command::new("taskkill.exe");
-        hidden(&mut command);
-        let result = command.args(["/PID", &child.id().to_string(), "/T", "/F"]).output()
-            .map_err(|e| e.to_string())?;
-        if !result.status.success() && child.try_wait().map_err(|e| e.to_string())?.is_none() {
-            child.kill().map_err(|e| format!("无法关闭 llama.cpp 服务进程：{e}"))?;
-        }
-    }
-    #[cfg(not(windows))]
-    child.kill().map_err(|e| e.to_string())?;
-    child.wait().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 #[cfg(windows)]
 fn stop_portable_listener(port: u16) -> Result<(), String> {
     let exe = program()?;
@@ -214,13 +197,11 @@ exit 0
 }
 
 fn stop_service(port: u16, owned: &mut Option<ManagedService>) -> Result<(), String> {
-    if let Some(service) = owned.as_mut().filter(|service| service.port == port) {
-        if service.child.try_wait().map_err(|e| e.to_string())?.is_none() {
-            stop_child(&mut service.child)?;
-            *owned = None;
-            return Ok(());
-        }
-        *owned = None;
+    if owned.as_ref().is_some_and(|service| service.port == port) {
+        let mut service = owned.take().unwrap();
+        let running = service.child.try_wait().map_err(|e| e.to_string())?.is_none();
+        service.child.stop()?;
+        if running { return Ok(()); }
     }
     if probe(port)?.is_none() { return Ok(()); }
     #[cfg(windows)]
@@ -261,6 +242,7 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
 #[tauri::command]
 pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, slots: Option<u8>, restart: Option<bool>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        managed_process::check_start_allowed()?;
         let config = ServiceConfig::new(slots, context_size)?;
         let state = app.state::<LlamaCppService>();
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
@@ -286,7 +268,7 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         let mut command = Command::new(exe);
         command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--cors-origins", "localhost",
             "--no-cors-credentials", "--models-max", "1", "--sleep-idle-seconds", "30",
-            "--models-preset"]).arg(ini);
+            "--models-preset"]).arg(&ini);
         config.apply(&mut command);
         command.stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
         hidden(&mut command);
@@ -299,9 +281,15 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        let mut child = command.spawn().map_err(|e| format!("启动 llama.cpp 失败：{e}"))?;
+        if let Some(previous) = guard.take() { previous.child.stop()?; }
+        let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("启动 llama.cpp 失败：{e}"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
+            if let Err(error) = managed_process::check_start_allowed() {
+                let _ = child.stop();
+                let _ = fs::remove_file(&ini);
+                return Err(error);
+            }
             if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
                 return Err(format!("llama.cpp 启动后退出（{exit}）。日志：{}", log.display()));
             }
@@ -313,7 +301,8 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                stop_child(&mut child)?;
+                let _ = child.stop();
+                let _ = fs::remove_file(&ini);
                 return Err(format!("llama.cpp 启动后未就绪。日志：{}", log.display()));
             }
             std::thread::sleep(Duration::from_millis(200));
@@ -328,6 +317,18 @@ pub async fn llama_cpp_stop(app: AppHandle, port: u16) -> Result<(), String> {
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
         stop_service(port, &mut guard)
     }).await.map_err(|e| e.to_string())?
+}
+
+pub fn stop_owned_service(app: &AppHandle) {
+    let state = app.state::<LlamaCppService>();
+    if let Some(service) = state.0.lock().ok().and_then(|mut current| current.take()) {
+        let port = service.port;
+        let message = match service.child.stop() {
+            Ok(()) => format!("Stopped owned llama.cpp service on port {port}"),
+            Err(error) => format!("Failed to stop owned llama.cpp service on port {port}: {error}"),
+        };
+        let _ = crate::runtime_log("llama-cpp-shutdown", &message);
+    };
 }
 
 #[cfg(test)]

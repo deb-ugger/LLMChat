@@ -14,6 +14,7 @@ mod native_ocr;
 mod download_files;
 mod local_file_actions;
 mod local_gpu;
+mod managed_process;
 mod jasna_pixels;
 mod benchmark_queue_ipc;
 mod benchmark_text_archive;
@@ -1002,6 +1003,12 @@ fn arm_close_watchdog() {
     });
 }
 
+fn stop_owned_services(app: &AppHandle) {
+    style_redraw::shut_down_style_redraw();
+    ollama::stop_owned_services(app);
+    llama_cpp::stop_owned_service(app);
+}
+
 /// Called only after the frontend has finished its save/cancel close guards.
 #[tauri::command]
 async fn finish_app_close(webview: tauri::Webview) -> Result<(), String> {
@@ -1015,8 +1022,12 @@ async fn finish_app_close(webview: tauri::Webview) -> Result<(), String> {
             child.destroy().map_err(|error| error.to_string())?;
         }
     }
-    stop_backend(window.app_handle())?;
-    game_image_zip::cancel_all()?;
+    managed_process::set_closing(true);
+    stop_owned_services(window.app_handle());
+    if let Err(error) = stop_backend(window.app_handle()).and_then(|_| game_image_zip::cancel_all()) {
+        managed_process::set_closing(false);
+        return Err(error);
+    }
     arm_close_watchdog();
     let _ = runtime_log("shutdown-request", "Save guards completed and backend stopped; closing window with a 5-second teardown deadline");
     window.destroy().map_err(|error| {
@@ -1038,6 +1049,7 @@ async fn finish_app_close(webview: tauri::Webview) -> Result<(), String> {
             let _ = runtime_log("shutdown-invalid-window-handle", "Save guards passed and backend stop was requested; exiting after failed window dispatch");
             exit_after_close_cleanup();
         }
+        managed_process::set_closing(false);
         error.to_string()
     })?;
     let _ = runtime_log("shutdown-destroy-queued", "Window destruction queued; waiting for Destroyed and Exit events");
@@ -1222,7 +1234,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
                     }
                 }
                 RunEvent::ExitRequested { code, .. } => { let _ = runtime_log("shutdown-exit-requested", &format!("code={code:?}")); },
-                RunEvent::Exit => { let _ = runtime_log("shutdown", "Normal event-loop exit"); let _ = stop_backend(app_handle); },
+                RunEvent::Exit => { let _ = runtime_log("shutdown", "Normal event-loop exit"); managed_process::set_closing(true); stop_owned_services(app_handle); let _ = stop_backend(app_handle); },
                 _ => {}
             }
         });

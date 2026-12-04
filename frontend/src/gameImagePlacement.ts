@@ -121,20 +121,20 @@ async function runProgram<T>(blob: Blob, mode: "layout" | "auto-layout" | "ocr-p
     signal.throwIfAborted();
     const progress = new Channel<string>();
     progress.onmessage = message => { if (!signal.aborted) report?.(message, "info"); };
-    const promptId = preparingOcr ? crypto.randomUUID() : undefined;
+    const promptId = preparingOcr || mode === "model" ? crypto.randomUUID() : undefined;
     const cancel = () => {
       void invoke("cancel_mosaic_redraw", { promptId, comfyJobId: promptId, markerOnly: true }).catch(error => {
-        console.warn("无法取消 OCR 预处理", error);
+        console.warn(preparingOcr ? "无法取消 OCR 预处理" : "无法通知 AI 重绘中止", error);
       });
     };
     if (promptId) signal.addEventListener("abort", cancel, { once: true });
     try {
       const result = await invoke<T>("run_style_redraw", { directory: programDirectory, image, steps, regions, mode,
         profile: promptId ? { ...profile, promptId } : profile, progress });
-      if (mode !== "model") signal.throwIfAborted();
+      signal.throwIfAborted();
       return result;
     } catch (error) {
-      if (preparingOcr) signal.throwIfAborted();
+      signal.throwIfAborted();
       throw error;
     } finally {
       if (promptId) signal.removeEventListener("abort", cancel);

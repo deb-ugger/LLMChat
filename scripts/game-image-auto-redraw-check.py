@@ -20,7 +20,7 @@ async def ready(*_args):
     return None
 
 
-async def render(_session, crop, _draft, translation, steps, _label, profile, timings, _device):
+async def render(_session, crop, _draft, translation, steps, _label, profile, timings, _device, _cancel_path):
     calls.append((profile["kind"], translation, steps, profile["seed"]))
     timings.append(steps * 10)
     return Image.new("RGBA", crop.size, {"turbo": "red", "2511": "green"}[profile["kind"]])
@@ -41,6 +41,40 @@ def auto_layout(source, regions, profile):
     with patch.dict(worker.__globals__, {"emit": emit}):
         asyncio.run(worker(payload))
     return events[-1][1]
+
+
+def test_cancel_only_owned_job():
+    request_log = []
+    async def request(_session, method, route, **_kwargs):
+        request_log.append((method, route))
+        return {"cancelled": True}
+
+    async def exercise():
+        globals = worker.__globals__
+        check = globals["check_mosaic_cancel"]
+        upload_calls = []
+        async def upload(_session, _image):
+            upload_calls.append("draft")
+            return "draft.png"
+        with patch.dict(globals, {"request": request, "mosaic_cancelled": lambda marker: bool(marker),
+                                 "upload_image": upload}):
+            await check(None, None, "other-client")
+            try:
+                await check(None, "cancel", "owned-prompt")
+            except RuntimeError as error:
+                assert "已取消" in str(error)
+            else:
+                raise AssertionError("a cancelled render must exit")
+            try:
+                await globals["render"](None, None, None, "", 1, "", {}, [], cancel_path="cancel")
+            except RuntimeError as error:
+                assert "已取消" in str(error)
+            else:
+                raise AssertionError("cancelled render reached image preparation")
+        assert request_log == [("POST", "/api/jobs/owned-prompt/cancel")]
+        assert not upload_calls
+
+    asyncio.run(exercise())
 
 
 def test_auto_layout():
@@ -209,6 +243,7 @@ def main():
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
     test_auto_layout()
+    test_cancel_only_owned_job()
     test_category_graphs()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 

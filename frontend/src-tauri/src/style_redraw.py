@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 import secrets
-import subprocess
 import sys
 import threading
 import time
@@ -54,7 +53,7 @@ def mosaic_cancelled(cancel_path):
 async def check_mosaic_cancel(session, cancel_path, prompt_id=None):
     if mosaic_cancelled(cancel_path):
         if prompt_id:
-            await request(session, "POST", f"/api/jobs/{prompt_id}/cancel")
+            await asyncio.wait_for(request(session, "POST", f"/api/jobs/{prompt_id}/cancel"), 5)
         raise RuntimeError("重绘任务已取消")
 
 
@@ -68,16 +67,11 @@ async def ready(session, root, cancel_path=None, report_gpu=False, gpu_config=No
             raise ValueError("请在模块设置中选择 ComfyUI 便携版目录")
         emit("status", "正在启动本地 ComfyUI")
         log_path = root / "llmchat-comfy.log"
-        with log_path.open("ab") as log:
-            child = subprocess.Popen([sys.executable, "-s", str(main), "--windows-standalone-build",
-                                      "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch"],
-                                     cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                     creationflags=subprocess.CREATE_NO_WINDOW)
+        emit("comfy-start", "")
         for _ in range(180):
             await asyncio.sleep(1)
             await check_mosaic_cancel(session, cancel_path)
-            if child.poll() is not None:
-                raise RuntimeError(f"ComfyUI 启动失败，日志：{log_path}")
+            emit("comfy-poll", "")
             try:
                 stats = await request(session, "GET", "/system_stats")
                 break
@@ -364,7 +358,8 @@ def preserve_smooth_lettering_background(crop, layer):
     return Image.fromarray(source)
 
 
-async def render(session, crop, draft, translation, steps, label, profile, workflow_times, gpu_endpoint=None):
+async def render(session, crop, draft, translation, steps, label, profile, workflow_times, gpu_endpoint=None, cancel_path=None):
+    await check_mosaic_cancel(session, cancel_path)
     reference, matte = prepare(crop)
     if matte:
         backdrop = Image.new("RGBA", draft.size, matte + (255,))
@@ -372,11 +367,13 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
     else:
         draft_input = draft.convert("RGB")
     draft_name = await upload_image(session, draft_input)
+    await check_mosaic_cancel(session, cancel_path)
     # A complete Japanese reference tends to replace the Chinese draft on transparent sprites.
     ref_name = None if matte and profile["kind"] == "turbo" else await upload_image(session, reference)
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
     raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times,
-                                   gpu_endpoint=gpu_endpoint)
+                                   cancel_path=cancel_path, gpu_endpoint=gpu_endpoint)
+    await check_mosaic_cancel(session, cancel_path)
     with Image.open(io.BytesIO(raw)) as output:
         return extract(output, matte, crop.size)
 
@@ -2932,6 +2929,8 @@ async def run(data):
         emit("result", automatic_layout(original, regions, data["profile"], str(bold_font) if bold_font.is_file() else font))
         return
     profile = data["profile"]
+    cancel_path = data.get("cancelPath")
+    await check_mosaic_cancel(None, cancel_path)
     automatic = data["mode"] == "model" and profile.get("kind") == "auto"
     if automatic:
         workflows = {}
@@ -2948,6 +2947,7 @@ async def run(data):
     relocated = []
     occupied = [tuple(region["box"]) for region in regions]
     for index, region in enumerate(regions, 1):
+        await check_mosaic_cancel(None, cancel_path)
         box = occupied[index-1]
         crop = original.crop(box)
         transparent = crop.getchannel("A").getextrema()[0] < 255
@@ -2986,12 +2986,13 @@ async def run(data):
         return
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as session:
         gpu_config = data.get("gpuScheduling")
-        await ready(session, Path(data["directory"]), None, False, gpu_config)
+        await ready(session, Path(data["directory"]), cancel_path, False, gpu_config)
         gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
         # Group requests by model, then paste in the original region order.
         work = sorted(drafts, key=lambda draft: workflows[regions[draft[0]-1]["workflow"]]["kind"] != "turbo") if automatic else drafts
         layers = {}
         for i, box, translation, crop, draft, lettering, protected, transparent in work:
+            await check_mosaic_cancel(session, cancel_path)
             label = f"区域 {i} / {len(regions)}"
             chosen = workflows[regions[i-1]["workflow"]] if automatic else profile
             region_steps = chosen["steps"] if automatic else steps
@@ -2999,7 +3000,7 @@ async def run(data):
                 label += " · " + chosen.get("label", chosen["kind"])
             try:
                 layer = await render(session, crop, lettering if transparent else draft, translation, region_steps, label, chosen,
-                                     workflow_times, gpu_endpoint)
+                                     workflow_times, gpu_endpoint, cancel_path)
                 if transparent:
                     layer = refine_transparent_lettering(draft, layer, protected)
                 elif automatic and chosen.get("category") in {"ui", "texture", "lettering"}:

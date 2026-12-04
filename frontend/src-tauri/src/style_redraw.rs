@@ -1,3 +1,4 @@
+use crate::managed_process::ManagedProcess;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
@@ -17,6 +18,9 @@ static RENDER: Mutex<()> = Mutex::new(());
 static OCR_PREPARATION: Mutex<()> = Mutex::new(());
 static SCHEME: Mutex<()> = Mutex::new(());
 static CPU_REDRAW: Mutex<()> = Mutex::new(());
+static MODEL_CANCELS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+static MODEL_RUN_ID: AtomicU64 = AtomicU64::new(0);
+static MANAGED_COMFY: Mutex<Option<ManagedProcess>> = Mutex::new(None);
 const COMFY_URL: &str = "http://127.0.0.1:8188";
 const HISTORY_LIMIT: usize = 30;
 const REDRAW_WORKER: &str = include_str!("style_redraw.py");
@@ -32,6 +36,59 @@ fn valid_mosaic_prompt_id(id: &str) -> bool {
 
 fn mosaic_cancel_marker(id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("llmchat-mosaic-cancel-{id}"))
+}
+
+fn start_managed_comfy(root: &Path, python: &Path) -> Result<(), String> {
+    let mut service = MANAGED_COMFY.lock().map_err(|e| e.to_string())?;
+    if let Some(current) = service.as_mut() {
+        if current.try_wait().map_err(|e| e.to_string())?.is_none() { return Ok(()); }
+        *service = None;
+    }
+    // A server that appeared while the worker was connecting belongs to its caller.
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], 8188));
+    if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_ok() { return Ok(()); }
+    let log_path = root.join("llmchat-comfy.log");
+    let log = fs::OpenOptions::new().create(true).append(true).open(&log_path)
+        .map_err(|e| format!("无法打开 ComfyUI 日志：{e}"))?;
+    let mut command = Command::new(python);
+    command.current_dir(root).arg("-s").arg(root.join("ComfyUI").join("main.py"))
+        .args(["--windows-standalone-build", "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch"])
+        .stdin(Stdio::null()).stdout(Stdio::from(log.try_clone().map_err(|e| e.to_string())?)).stderr(Stdio::from(log));
+    let child = ManagedProcess::start(&mut command).map_err(|e| format!("无法启动本地 ComfyUI：{e}"))?;
+    let _ = crate::runtime_log("comfy-started", &format!("Owned ComfyUI pid={}", child.id()));
+    *service = Some(child);
+    Ok(())
+}
+
+fn check_managed_comfy(root: &Path) -> Result<(), String> {
+    let mut service = MANAGED_COMFY.lock().map_err(|e| e.to_string())?;
+    if let Some(current) = service.as_mut() {
+        if let Some(status) = current.try_wait().map_err(|e| e.to_string())? {
+            *service = None;
+            return Err(format!("ComfyUI 启动失败（{status}），日志：{}", root.join("llmchat-comfy.log").display()));
+        }
+    }
+    Ok(())
+}
+
+pub fn shut_down_style_redraw() {
+    // Shared instances keep running. Their app-owned workers cancel only their own jobs.
+    if let Ok(markers) = MODEL_CANCELS.lock() {
+        for marker in markers.iter() {
+            if let Err(error) = fs::write(marker, b"") {
+                let _ = crate::runtime_log("redraw-cancel-error", &error.to_string());
+            }
+        }
+    }
+    let child = MANAGED_COMFY.lock().ok().and_then(|mut service| service.take());
+    if let Some(service) = child {
+        let pid = service.id();
+        let message = match service.stop() {
+            Ok(()) => format!("Stopped owned ComfyUI pid={pid}"),
+            Err(error) => format!("Failed to stop owned ComfyUI pid={pid}: {error}"),
+        };
+        let _ = crate::runtime_log("comfy-shutdown", &message);
+    }
 }
 
 fn local_global_python() -> Option<String> {
@@ -77,8 +134,15 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
         }
         return Ok(json!({ "environments": {}, "globalPython": global_python, "softwareDirectory": software_directory }));
     }
-    let marker = profile["promptId"].as_str().filter(|id| matches!(mode.as_str(), "mosaic" | "scheme-test" | "ocr-prepare") && valid_mosaic_prompt_id(id))
-        .map(mosaic_cancel_marker);
+    let model = mode == "model";
+    let marker = profile["promptId"].as_str().filter(|id| matches!(mode.as_str(), "model" | "mosaic" | "scheme-test" | "ocr-prepare") && valid_mosaic_prompt_id(id))
+        .map(mosaic_cancel_marker).or_else(|| model.then(|| {
+            let sequence = MODEL_RUN_ID.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir().join(format!("llmchat-style-cancel-{}-{sequence}", std::process::id()))
+        }));
+    if let Some(marker) = marker.as_ref().filter(|_| model) {
+        MODEL_CANCELS.lock().map_err(|e| e.to_string())?.insert(marker.clone());
+    }
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
         "profile": profile, "cancelPath": marker.as_deref(),
         "resourceMonitorSource": if profile["engine"] == "jasna" { Some(include_str!("jasna_resources.py")) } else { None },
@@ -90,7 +154,10 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
             "frontend/src-tauri/src/scheme_test.py": include_str!("scheme_test.py")
         })) } else { None },
         "jasnaSchema": if profile["engine"] == "jasna" { Some(include_str!("../../src/jasnaCliOptions.json")) } else { None } }), progress).await;
-    if let Some(marker) = marker { let _ = fs::remove_file(marker); }
+    if let Some(marker) = marker {
+        if model { if let Ok(mut active) = MODEL_CANCELS.lock() { active.remove(&marker); } }
+        let _ = fs::remove_file(marker);
+    }
     result
 }
 
@@ -252,7 +319,7 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
         let worker = if experiment { include_str!("scheme_test.py") } else { REDRAW_WORKER };
         payload["directory"] = json!(root);
         if payload["mode"] == "mosaic-target-predict" { payload["regionClassifier"] = json!(REGION_CLASSIFIER); }
-        let mut command = Command::new(python);
+        let mut command = Command::new(&python);
         if experiment { command.current_dir(&root); }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
@@ -293,6 +360,8 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
                 match event["type"].as_str() {
                     Some("status") => { let _ = progress.send(value.to_owned()); }
                     Some("diagnostic") => { let _ = crate::runtime_log("mosaic-redraw", value); }
+                    Some("comfy-start") if !experiment => start_managed_comfy(&root, &python)?,
+                    Some("comfy-poll") if !experiment => check_managed_comfy(&root)?,
                     Some("error") => return Err(value.to_owned()),
                     _ => return Err("未知重绘任务消息".into()),
                 }
