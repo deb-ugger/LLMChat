@@ -317,7 +317,10 @@ export function normalizeUnityImageSelection(image: UnityImage): UnityImage {
     ? { ...evaluated, selected: false, selectionManual: !!image.screening?.manualGroup }
     : evaluated;
 }
-export function unityImageUsesRegionMask(image:UnityImage):boolean{return image.renderedKind==="generated"||!image.renderedKind&&image.regions.some(region=>!!region.translation.trim());}
+export function unityImageUsesRegionMask(image: UnityImage): boolean {
+  if (image.renderedHash && image.renderedHash === image.screening?.redrawResultHash) return false;
+  return image.renderedKind === "generated" || !image.renderedKind && image.regions.some(region => !!region.translation.trim());
+}
 export function unityImageTranslationRegions(regions: UnityImageRegion[], threshold: number, size?:{width:number;height:number;kind?:string}) {return applyImageTextRules(regions,threshold,size);}
 export async function processUnityImages(project: UnityProject, signal: AbortSignal, services: UnityImageServices, progress: (value: UnityProgress & {etaMs?:number}) => void, confidenceThreshold = 50, mode: "all" | "recognize" | "translate" | "translate-only" | "render" = "all") {
   const target = services.targetLanguage;

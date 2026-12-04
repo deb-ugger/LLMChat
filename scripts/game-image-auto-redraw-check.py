@@ -83,6 +83,26 @@ def test_auto_layout():
     output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
     assert np.array_equal(output[23:44, 88:126], gradient[23:44, 88:126]), "Black outline must also be removed from Alpha"
     assert np.array_equal(output[55:], np.asarray(banner)[55:]), "Keep distinct subtitles unchanged"
+
+    logo = Image.new("RGBA", (420, 180))
+    pen = ImageDraw.Draw(logo)
+    pen.rectangle((28, 24, 389, 102), fill="#513559")
+    pen.rectangle((134, 80, 153, 156), fill="#513559")
+    for x in (169, 200, 231, 262, 293, 324):
+        pen.rectangle((x, 124, x + 18, 144), fill="#888888")
+        pen.rectangle((x + 4, 127, x + 14, 141), fill="#eaeaea")
+    result = auto_layout(logo, [{"box": [142, 130, 350, 150], "text": "サブタイトル", "translation": "测试标题"}],
+                         {"assetName": "sample_logo.png"})
+    output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
+    expected = np.asarray(logo)
+    left, top, right, bottom = result["renderedBoxes"][0]
+    assert top < 130 and result["methods"] == ["透明 Logo 小字排版"]
+    allowed = np.zeros(expected.shape[:2], dtype=bool)
+    allowed[top:bottom, left:right] = True
+    assert np.array_equal(output[~allowed], expected[~allowed]), "The export rectangle must cover all visible changes"
+    assert np.array_equal(output[:, :160], expected[:, :160]), "The original wordmark crosses the OCR box"
+    assert not output[124, 169, 3] and not output[124, 324, 3], "The clipped OCR box must not leave old glyphs"
+    assert np.any(output[top:bottom, left:right, 3] > 128), "The complete replacement must contain visible glyphs"
     try:
         auto_layout(original, source, {**profile, "assetName": "title_logo.png"})
     except ValueError as error:
@@ -130,7 +150,7 @@ def main():
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
     test_auto_layout()
-    print("PASS mixed-model dispatch, clipped artwork rejection, transparent annotations, opaque labels and logo review")
+    print("PASS mixed-model dispatch, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 
 
 if __name__ == "__main__":

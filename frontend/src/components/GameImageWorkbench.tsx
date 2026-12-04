@@ -877,9 +877,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       regions: translationRegions,
       translateAnnotation: source => (annotationTranslator ??= createTranslator(controller.signal, "initial")).translate(source),
       read: image => readImage(image, false, false, controller.signal),
-      write: (image, blob) => measureGameAsync(promptState.scope + ":images", "saveMs", () => write(image, blob,
-        renderedConfirmation(image, translationRegions(image).filter(region => (!region.error || isImageRenderIssue(region.error)) &&
-          (!region.translationTarget || region.translationTarget === target)), target, true))),
+      write: (image, blob, renderedRegions) => measureGameAsync(promptState.scope + ":images", "saveMs", () =>
+        write(image, blob, renderedConfirmation(image, renderedRegions, target, true))),
       persist,
     }, publishProgress, onMessage).finally(() => { annotationTranslator?.dispose(); setRedrawingId(undefined); });
     if (result.failed) throw new Error(`${result.failed} / ${result.total} 张重绘失败，失败项仍可重试`);

@@ -1467,7 +1467,7 @@ def line_bands(mask, minimum):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def outlined_translation(text, size, height, font_path, protected=None):
+def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035"):
     from PIL import ImageDraw, ImageFont
     font_path = font_for_lettering(font_path, text)
     layer = Image.new("RGBA", size)
@@ -1479,8 +1479,9 @@ def outlined_translation(text, size, height, font_path, protected=None):
         left, top, right, bottom = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
         if right - left > width or bottom - top > available:
             continue
-        draw.text((-left, (available - bottom - top) // 2), text, font=font, fill="white",
-                  stroke_width=stroke, stroke_fill="#252035")
+        x = (width - (right - left)) // 2 - left if centered else -left
+        draw.text((x, (available - bottom - top) // 2), text, font=font, fill="white",
+                  stroke_width=stroke, stroke_fill=outline)
         if protected is None or not np.any((np.asarray(layer.getchannel("A")) > 32) & protected):
             return layer
         layer.paste((0, 0, 0, 0), (0, 0, width, available))
@@ -1582,8 +1583,74 @@ def opaque_label(source, box):
     return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a
 
 
+def detached_logo_caption(original, regions, font_path):
+    from scipy import ndimage
+
+    if len(regions) != 1 or regions[0].get("manualWorkflow"):
+        return None
+    region = regions[0]
+    x, y, right, bottom = region["box"]
+    width, height = right - x, bottom - y
+    if not 8 <= height <= min(65, original.height / 4) or width < 2 * height:
+        return None
+
+    source = np.asarray(original)
+    alpha = source[:, :, 3]
+    labels, count = ndimage.label(alpha > 40, np.ones((3, 3)))
+    if count < 4:
+        return None
+    sizes = np.bincount(labels.ravel())
+    artwork = sizes[1:].argmax() + 1
+    margin = max(3, min(12, height // 3))
+    glyphs = []
+    for label, bounds in enumerate(ndimage.find_objects(labels), 1):
+        rows, columns = bounds
+        w, h = columns.stop - columns.start, rows.stop - rows.start
+        if (label != artwork and sizes[label] >= 4 and w <= 1.7 * height and h <= 1.3 * height
+                and x - margin <= columns.start < right and x < columns.stop <= right + margin
+                and y - margin <= rows.start < bottom and y < rows.stop <= bottom + margin):
+            glyphs.append(label)
+    if len(glyphs) < 3 or sizes[artwork] < 4 * sum(sizes[glyphs]):
+        return None
+
+    distance, nearest = ndimage.distance_transform_edt(labels == 0, return_indices=True)
+    erase = (alpha > 0) & (distance <= 2) & np.isin(labels[tuple(nearest)], glyphs)
+    ys, xs = np.nonzero(erase)
+    if np.ptp(xs) < width * .55 or np.ptp(ys) > height * 1.35:
+        return None
+    left, top = max(0, int(xs.min()) - 2), max(0, int(ys.min()) - 2)
+    end, low = min(original.width, int(xs.max()) + 3), min(original.height, int(ys.max()) + 3)
+    protected = ((alpha > 0) & ~erase)[top:low, left:end]
+    local_erase = erase[top:low, left:end]
+    patch = source[top:low, left:end].copy()
+    edge_color = tuple(map(int, np.percentile(patch[local_erase & (patch[:, :, 3] > 40), :3], 30, axis=0)))
+    lettering_height = int(np.ptp(ys)) + 1
+    text = region["translation"].strip()
+    if re.fullmatch(r"[\u3400-\u9fff]{2,6}", text) and len(text) * lettering_height * 1.35 <= end - left:
+        text = "  ".join(text)
+    regular = Path(font_path).with_name("msyh.ttc")
+    try:
+        layer = outlined_translation(text, (end - left, low - top), lettering_height,
+                                     str(regular) if regular.is_file() else font_path, protected,
+                                     centered=True, outline=edge_color)
+    except ValueError:
+        return None
+    if np.any((np.asarray(layer.getchannel("A")) > 0) & protected):
+        return None
+    patch[local_erase] = 0
+    repaired = Image.fromarray(patch)
+    repaired.alpha_composite(layer)
+    output = original.copy()
+    output.paste(repaired, (left, top))
+    return {"image": base64.b64encode(png(output)).decode("ascii"), "methods": ["透明 Logo 小字排版"],
+            "renderedBoxes": [[left, top, end, low]]}
+
+
 def automatic_layout(original, regions, profile, font_path):
     if game_image_kind(original, profile.get("assetName", "")) == "logo":
+        caption = detached_logo_caption(original, regions, font_path)
+        if caption:
+            return caption
         raise ValueError("标题文字与装饰需要复核。请确认所有文字范围，再手动重绘或替换译图")
     source = np.asarray(original)
     peers = []

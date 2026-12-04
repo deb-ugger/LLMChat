@@ -176,7 +176,7 @@ type ImageRedrawIO = {
   regions: (image: UnityImage) => UnityImageRegion[];
   translateAnnotation?: (source: string) => Promise<string>;
   read: (image: UnityImage) => Promise<Blob>;
-  write: (image: UnityImage, blob: Blob) => Promise<{ path: string; hash: string }>;
+  write: (image: UnityImage, blob: Blob, renderedRegions: UnityImageRegion[]) => Promise<{ path: string; hash: string }>;
   persist: (image: UnityImage) => Promise<void>;
 };
 
@@ -222,7 +222,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     completed++;
     update(image.name);
   };
-  const finish = async (image: UnityImage, generate: () => Promise<{ blob: Blob; regions: UnityImageRegion[] }>) => {
+  const finish = async (image: UnityImage, generate: () => Promise<{
+    blob: Blob; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[];
+  }>) => {
     let saved: { path: string; hash: string };
     let regions: UnityImageRegion[];
     try {
@@ -230,7 +232,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       const output = await generate();
       regions = output.regions;
       signal.throwIfAborted();
-      saved = await io.write(image, output.blob);
+      saved = await io.write(image, output.blob, output.renderedRegions ?? regions);
     } catch (error) {
       await fail(image, error);
       return;
@@ -325,7 +327,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           box: [x0, y0, x1, y1] as Box, text, translation, manualWorkflow: !!redrawWorkflow,
         }));
         const automaticProfile = { assetName: image.name, referenceImages };
-        type LayoutResult = { image?: string; methods?: string[]; annotations?: { index: number; source: string }[] };
+        type LayoutResult = { image?: string; methods?: string[]; annotations?: { index: number; source: string }[]; renderedBoxes?: Box[] };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, report, 1, directory);
         let layout = await output(automaticProfile);
@@ -346,7 +348,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           const bytes = Uint8Array.from(atob(layout.image), char => char.charCodeAt(0));
           const blob = await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" }));
           report(`${image.name} · ${[...new Set(layout.methods)].join(" · ")}`, "info");
-          return { blob, regions: selected };
+          const renderedRegions = layout.renderedBoxes?.map(([x0, y0, x1, y1], index) => ({ ...selected[index], x0, y0, x1, y1 }));
+          return { blob, regions: selected, renderedRegions };
         }
       }
       const digest = await gameImageDigest(await input.arrayBuffer());
