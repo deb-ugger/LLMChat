@@ -1710,6 +1710,66 @@ def opaque_label(source, box):
     return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a, reference is not None
 
 
+def outlined_panel_label(source, region, font_path):
+    import cv2
+
+    box = region["box"]
+    x, y, right, bottom = box
+    crop = source[y:bottom, x:right]
+    height, width = crop.shape[:2]
+    original = region.get("text", "").strip()
+    if (not original or not 12 <= height <= 56 or width < height * 1.8
+            or np.any(crop[:, :, 3] != 255)):
+        return None
+
+    rgb = crop[:, :, :3]
+    luminance = rgb @ np.array([.299, .587, .114])
+    edge = np.concatenate((luminance[0], luminance[-1], luminance[:, 0], luminance[:, -1]))
+    if np.ptp(np.percentile(edge, [5, 95])) > 34:
+        return None
+    delta = luminance - np.median(edge)
+    low, high = np.percentile(delta, [7, 93])
+    polarity = 1 if high > -low else -1
+    peak, opposite = (high, -low) if polarity > 0 else (-low, high)
+    if peak < 54 or peak < 1.55 * opposite:
+        return None
+    strength = polarity * delta
+    body = strength >= max(34, .47 * peak)
+    if not .035 < body.mean() < .36:
+        return None
+    shapes = cv2.connectedComponentsWithStats(body.astype(np.uint8), connectivity=8)[2][1:]
+    if (sum(shape[4] >= 4 for shape in shapes) < 2
+            or any(shape[2] >= width * .48 or shape[3] >= height - 3 for shape in shapes)):
+        return None
+
+    erase = cv2.dilate(body.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))).astype(bool)
+    if erase[[0, -1]].any() or erase[:, [0, -1]].any():
+        return None
+    bands = line_bands(body, 2)
+    heights = [end - start for start, end in bands]
+    if len(bands) != len(original.splitlines()) or min(heights) < 6:
+        return None
+    rows, columns = np.nonzero(body)
+    left = max(0, int(columns.min()) - 1)
+    top, low = max(0, int(rows.min()) - 2), min(height, int(rows.max()) + 3)
+    fill = tuple(map(int, np.median(rgb[body & (strength >= .84 * peak)], axis=0)))
+    regular = Path(font_path).with_name("msyh.ttc")
+    if regular.is_file():
+        font_path = str(regular)
+    try:
+        stamp = game_layout_stamp(region["translation"], (width - left, low - top), font_path, fill,
+                                  source_size=int(np.median(heights)) + 2, compact=True)
+    except GameLayoutFitError:
+        return None
+
+    restored = cv2.inpaint(np.ascontiguousarray(rgb), erase.astype(np.uint8), 3, cv2.INPAINT_NS)
+    patch = crop.copy()
+    patch[erase, :3] = restored[erase]
+    output = Image.fromarray(patch)
+    output.alpha_composite(stamp, (left, top))
+    return (x, y), output
+
+
 def compact_control_label(source, region, font_path):
     import cv2
 
@@ -2029,17 +2089,21 @@ def automatic_layout(original, regions, profile, font_path):
             patches.append((index, *control, "原像素控件文字排版"))
             continue
         repaired = opaque_label(source, box)
-        if repaired is None:
-            continue
-        origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
-        try:
-            layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
-                                         scale=2 if gradient else 1, compact=height <= 10 and not gradient)
-        except GameLayoutFitError:
-            continue
-        patch = Image.fromarray(pixels)
-        patch.alpha_composite(layer, (x, y))
-        patches.append((index, origin, patch, "渐变横幅修补与排字" if gradient else "文字蒙版修补与排字"))
+        if repaired is not None:
+            origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
+            try:
+                layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
+                                             scale=2 if gradient else 1, compact=height <= 10 and not gradient)
+            except GameLayoutFitError:
+                pass
+            else:
+                patch = Image.fromarray(pixels)
+                patch.alpha_composite(layer, (x, y))
+                patches.append((index, origin, patch, "渐变横幅修补与排字" if gradient else "文字蒙版修补与排字"))
+                continue
+        outlined = outlined_panel_label(source, region, font_path)
+        if outlined:
+            patches.append((index, *outlined, "文字蒙版补底与排字"))
     if requests:
         return {"annotations": requests}
     output = source.copy()

@@ -176,6 +176,33 @@ def test_auto_layout():
         raise AssertionError("stylized title must wait for review")
 
 
+def test_outlined_panel_repairs_only_selected_text():
+    rows, cols = np.indices((110, 300))
+    texture = 7 * np.sin(cols / 7) + 6 * np.cos(rows / 5 + cols / 15)
+    base = np.clip(np.array([76, 45, 24]) + texture[:, :, None], 0, 255).astype(np.uint8)
+    source = Image.fromarray(base).convert("RGBA")
+    draw = ImageDraw.Draw(source)
+    draw.multiline_text((37, 41), "扉は内側から\n閉ざされている", spacing=2,
+                        font=ImageFont.truetype("C:/Windows/Fonts/YuGothM.ttc", 14),
+                        fill=(252, 229, 164), stroke_width=1, stroke_fill=(20, 17, 28))
+    draw.rectangle((146, 51, 154, 57), fill=(252, 229, 164))
+    box = [31, 37, 139, 86]
+    regions = [{"box": box, "text": "扉は内側から\n閉ざされている", "translation": "门从里面\n被锁住了"}]
+    profile = {"assetName": "tooltip.png", "protectBoxes": [[144, 48, 156, 60]]}
+    result = auto_layout(source, regions, profile)
+    assert result["methods"] == ["文字蒙版补底与排字"], result.get("methods")
+    output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
+    delta = np.any(output != np.asarray(source), axis=2)
+    x, y, right, bottom = box
+    changed = int(delta[y:bottom, x:right].sum())
+    assert changed and changed == int(delta.sum()), "only selected glyphs and their background may change"
+    assert changed < (right - x) * (bottom - y) / 2, "the crop background must stay visible"
+
+    clipped = source.copy()
+    ImageDraw.Draw(clipped).rectangle((right - 2, y + 3, right - 1, bottom - 3), fill=(252, 229, 164))
+    assert not auto_layout(clipped, regions, profile).get("image"), "a border crossing the crop must block local lettering"
+
+
 def test_mixed_local_and_model():
     source = Image.new("RGBA", (160, 65), "#211624")
     draw = ImageDraw.Draw(source)
@@ -406,6 +433,7 @@ def main():
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
     test_auto_layout()
+    test_outlined_panel_repairs_only_selected_text()
     test_mixed_local_and_model()
     test_grouped_panel_uses_one_masked_repair()
     test_resume_cached_text_regions()
