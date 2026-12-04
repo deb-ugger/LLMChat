@@ -29,6 +29,16 @@ type MountPorts<T extends MountCheckpoint> = {
   waitForTaskWrites: () => Promise<unknown>;
 };
 
+export function parseLegacyUnityTask(raw: string | null): object | null {
+  if (!raw) return null;
+  try {
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return null;
+    const task = saved as Partial<MountCheckpoint>;
+    return typeof task.projectFolder === "string" || typeof task.scanFolder === "string" ? task : null;
+  } catch { return null; }
+}
+
 export function useProjectMount<T extends MountCheckpoint>(root: string, ports: MountPorts<T>) {
   const { run, outputDirectory, readLegacyTask, removeLegacyTask, resetView, resetScreening, setLoadingDetail,
     setRestoring, setInspection, setInspectionError, reportError, reportRestore, setWorkspaceFolders, loadProject,
@@ -44,7 +54,6 @@ export function useProjectMount<T extends MountCheckpoint>(root: string, ports: 
     resetView();
     if (!root || !isTauri()) { setRestoring(false); return; }
     let cancelled = false;
-    const saved = readLegacyTask();
     setLoadingDetail("正在读取工作目录与任务检查点…");
     resetScreening();
     setRestoring(true);
@@ -53,7 +62,9 @@ export function useProjectMount<T extends MountCheckpoint>(root: string, ports: 
       try {
         const outputRoot = await outputDirectory();
         if (cancelled) return;
-        const workspace = await run<UnityWorkspace<T>>("workspace", { root, outputRoot, task: saved ? JSON.parse(saved) : null },
+        let legacyTask: object | null = null;
+        try { legacyTask = parseLegacyUnityTask(readLegacyTask()); } catch { /* Native checkpoints remain accessible. */ }
+        const workspace = await run<UnityWorkspace<T>>("workspace", { root, outputRoot, task: legacyTask },
           progress => loading(progress.detail));
         if (cancelled) return;
         setWorkspaceFolders(workspace);
@@ -78,7 +89,7 @@ export function useProjectMount<T extends MountCheckpoint>(root: string, ports: 
         if (p && !sameUnityGamePath(p.root, root)) throw new Error("检查点不属于当前游戏");
         restoreView(workspace, p, value);
         await waitForTaskWrites();
-        if (!cancelled) removeLegacyTask();
+        if (!cancelled) try { removeLegacyTask(); } catch { /* The native checkpoint is already restored. */ }
       } catch (e) { if (!cancelled) reportError(`恢复检查点失败：${e instanceof Error ? e.message : String(e)}`); }
       finally { if (!cancelled) setRestoring(false); }
     })();

@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -89,22 +90,45 @@ inline Json checkpoint(const Json& request) {
     write(base / "text-checkpoints" / (std::to_string(sequence) + ".json"), batch);
     return {{"ok", true}};
 }
+
+inline std::string imageSourceRevision(const fs::path& file) {
+    if (!fs::is_regular_file(file)) return "image-sources-v1:none";
+    const auto project = read(file);
+    Json sources = Json::object();
+    for (const auto& image : project.at("images"))
+        sources[image.at("id").get<std::string>()] = image.value("sourceHash", "");
+    uint64_t digest = 14695981039346656037ull;
+    for (const unsigned char byte : sources.dump()) {
+        digest ^= byte;
+        digest *= 1099511628211ull;
+    }
+    return "image-sources-v1:" + std::to_string(digest);
+}
+
 inline Json workflow(const Json& request) {
     std::lock_guard lock(mutex);
     const auto base = storage(request), file = base / "workflow.json";
-    auto value = fs::is_regular_file(file) ? read(file) : Json::object();
-    const auto imageFile = base / "images/project.json";
-    const auto imageRevision = fs::is_regular_file(imageFile) ? std::to_string(fs::last_write_time(imageFile).time_since_epoch().count()) : "";
+    const auto exists = fs::is_regular_file(file);
+    const auto saved = exists ? read(file) : Json::object();
+    auto value = saved;
+    const auto imageRevision = imageSourceRevision(base / "images/project.json");
+    const auto previousImageRevision = saved.value("imageRevision", "");
+    const auto previousSourcePath = saved.value("sourcePath", "");
     auto sourcePath = request.value("sourcePath", "");
-    if (sourcePath.empty()) sourcePath = value.value("sourcePath", "");
-    if (sourcePath != value.value("sourcePath", "")) value["textSkipped"] = false;
-    if (imageRevision != value.value("imageRevision", "")) value["imagesSkipped"] = false;
+    if (sourcePath.empty()) sourcePath = previousSourcePath;
+    if (!previousSourcePath.empty() && sourcePath != previousSourcePath) {
+        std::error_code error;
+        if (!fs::equivalent(utf8path::pathFromUtf8(sourcePath), utf8path::pathFromUtf8(previousSourcePath), error)) value["textSkipped"] = false;
+    }
+    // The old value was a file timestamp. It cannot establish a change in source images.
+    if (previousImageRevision.starts_with("image-sources-v1:") && imageRevision != previousImageRevision)
+        value["imagesSkipped"] = false;
     value["sourcePath"] = sourcePath; value["imageRevision"] = imageRevision;
     for (const auto key : {"textSkipped", "imagesSkipped"}) {
         if (request.contains(key)) value[key] = request.at(key).get<bool>();
         else if (!value.contains(key)) value[key] = false;
     }
-    if (request.contains("textSkipped") || request.contains("imagesSkipped")) write(file, value);
+    if ((exists && value != saved) || request.contains("textSkipped") || request.contains("imagesSkipped")) write(file, value);
     return value;
 }
 inline void resetForScan(const fs::path& game) {
@@ -115,6 +139,7 @@ inline void resetForScan(const fs::path& game) {
         auto value = fs::is_regular_file(file) ? read(file) : Json{{"entries", Json::array()}};
         for (auto& entry : value["entries"]) { entry["translation"] = ""; entry["error"] = ""; entry.erase("layoutDraft"); entry.erase("screeningDraft"); entry.erase("importPartial"); entry.erase("translationResult"); entry.erase("rejectedTranslation"); }
         if (!batches.empty()) value["checkpointSequence"] = batches.rbegin()->first;
+        value.erase("sourcePath");
         value.erase("sceneTranslations");
         for (auto& entry : value["entries"]) entry.erase("semanticReview");
         value["workflow"] = Json{{"screened", false}}; write(file, value);
@@ -248,7 +273,17 @@ inline DialogueContexts collectDialogueContexts(const fs::path& directory, const
 
 inline Json load(const Json& request) {
     std::lock_guard lock(mutex);
-    const auto base = storage(request), path = source(base, request.value("sourcePath", ""));
+    const auto base = storage(request), projectFile = base / "text-project.json";
+    auto saved = fs::is_regular_file(projectFile) ? read(projectFile) : Json::object();
+    auto requestedSource = request.value("sourcePath", "");
+    if (requestedSource.empty()) {
+        const auto savedSource = saved.value("sourcePath", "");
+        if (!savedSource.empty()) {
+            try { requestedSource = utf8path::pathUtf8(source(base, savedSource)); }
+            catch (const std::exception&) { /* The saved scan is missing or no longer belongs to this project. */ }
+        }
+    }
+    const auto path = source(base, requestedSource);
     if (path.empty()) return {{"entries", Json::array()}, {"sourcePath", ""}, {"translationPath", ""}, {"options", Json::object()}};
     const auto originals = dictionary(path);
     auto contextData = path.parent_path() / "source";
@@ -314,7 +349,6 @@ inline Json load(const Json& request) {
     const auto layout = rpgmessage::messageLayout(base.parent_path());
     const bool messageCore = layout.enabled;
     const auto linkedNames = messageCore ? linkedDialogueNames(contextData) : std::set<std::string>{};
-    auto saved = fs::is_regular_file(base / "text-project.json") ? read(base / "text-project.json") : Json::object();
     Json previous = Json::object(), rows = Json::array();
     if (saved.contains("entries")) for (const auto& row : saved.at("entries")) previous[row.at("source").get<std::string>()] = row;
     bool sameSource = previous.size() == originals.size();

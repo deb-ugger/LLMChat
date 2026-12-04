@@ -48,6 +48,7 @@ public static class GameWorkspace
         if (task["imageConfidenceThreshold"] != null) result["imageConfidenceThreshold"] = task["imageConfidenceThreshold"]!.DeepClone();
         if (task["imageOcrBudget"] != null) result["imageOcrBudget"] = task["imageOcrBudget"]!.DeepClone();
         if (task["imageOcrBudgetSnapshot"] != null) result["imageOcrBudgetSnapshot"] = task["imageOcrBudgetSnapshot"]!.DeepClone();
+        if (task["imageRedrawProfile"] != null) result["imageRedrawProfile"] = task["imageRedrawProfile"]!.DeepClone();
         if (task["scanElapsedMs"] != null) result["scanElapsedMs"] = task["scanElapsedMs"]!.DeepClone();
         if (task["includeContext"] != null) result["includeContext"] = task["includeContext"]!.DeepClone();
         foreach (var key in new[] { "step", "endStep", "automatic", "finished", "partial", "imageOnly", "imageScreeningOptions", "imageChain", "imageOcrMode", "imageConcurrency", "imageTask", "imageVisionModel", "imageLayoutModel", "translationRuns", "projectFolder", "scanFolder", "patchFolder", "previousProjectFolder", "scopeVersion", "translationKind", "llmModel", "dialogueModel", "nameModel", "imageModel", "imageReviewModel", "engine", "source", "target", "onlySourceLanguage", "skipTargetLanguage", "textScreenModel", "includeCode", "fontPath", "joinLines", "wrapMode", "lineMode", "lineModel", "layoutOnly", "textMode", "codeAssemblies", "typeDirectory", "extraCharacters", "translationFailure", "progress", "patch" })

@@ -11,6 +11,7 @@ const result = await build({
     export * as structure from './gameTextStructure';
     export * as display from './gameDisplayText';
     export * as project from './gameTextProject';
+    export {parseLegacyUnityTask} from './components/unity-offline/projectMount';
     export * as prompts from './gamePrompts';
     export * as output from './appOutput';
     export * as filters from './components/GameTextFilterMenu';
@@ -24,7 +25,7 @@ const result = await build({
   define: { "import.meta.env.VITE_API_BASE": '""' },
   loader: { ".css": "empty" },
 });
-const { structure, display, project, prompts, output, filters, failures, session, layout, translation: translationModule, scenes, glossary, reviewGameText, gameTextReviewPrompt, semantics, dialogueContext, params } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
+const { structure, display, project, parseLegacyUnityTask, prompts, output, filters, failures, session, layout, translation: translationModule, scenes, glossary, reviewGameText, gameTextReviewPrompt, semantics, dialogueContext, params } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 
 assert.equal(project.gameTextScanDecision({ loading: true, sourcePath: "", loadResult: undefined }), "restoring");
 assert.equal(project.gameTextScanDecision({ loading: false, sourcePath: "", loadResult: undefined }), "restoring");
@@ -32,6 +33,10 @@ assert.equal(project.gameTextScanDecision({ sourcePath: "", loadResult: { error:
 assert.equal(project.gameTextScanDecision({ sourcePath: "work/existing/MTool.json", loadResult: { path: "" } }), "reuse");
 assert.equal(project.gameTextScanDecision({ sourcePath: "", loadResult: {} }), "scan");
 console.log("PASS automatic scan waits for recovery, preserves a restored source, and only scans an empty project after a successful check");
+assert.equal(parseLegacyUnityTask('{"projectFolder":'), null);
+assert.equal(parseLegacyUnityTask("[]"), null);
+assert.equal(parseLegacyUnityTask('{"projectFolder":false}'), null);
+assert.deepEqual(parseLegacyUnityTask('{"projectFolder":"saved","scanFolder":""}'), { projectFolder: "saved", scanFolder: "" });
 
 const source = "\\P[1]は穴に『\\P[1]の母乳』を流し込んだ";
 const wrong = "\\P[1]往洞口灌入『\\P[1]灌入『的母乳』";
