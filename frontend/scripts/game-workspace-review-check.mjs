@@ -42,15 +42,19 @@ assert.deepEqual(parseLegacyUnityTask('{"projectFolder":"saved","scanFolder":""}
   const target = "zh-CN";
   const source = String.raw`\C[2]\I[1]12`;
   const draft = { id: "1", source, selected: true, translation: source, translationTarget: target, error: "", screeningDraft: source };
-  const accepted = project.acceptGameTextTranslation(draft, target);
+  const oldLayout = { layoutDraft: source, layoutDraftTarget: target };
+  const accepted = project.acceptGameTextTranslation({ ...draft, ...oldLayout }, target);
   assert.equal(accepted.screeningDraft, undefined);
-  const persisted = { ...accepted, screeningDraft: source };
+  assert.equal(accepted.layoutDraft, undefined);
+  const persisted = { ...accepted, ...oldLayout, screeningDraft: source };
   const game = { entries: [persisted], options: { target, onlySourceLanguage: false, skipTargetLanguage: false } };
   for (let open = 0; open < 2; open++) {
     const restored = JSON.parse(JSON.stringify(game));
     project.restoreGameTextScreeningDrafts(restored);
     assert.equal(restored.entries[0].translation, source);
     assert.equal(restored.entries[0].screeningDraft, undefined);
+    assert.equal(restored.entries[0].layoutDraft, undefined);
+    assert.equal(restored.entries[0].layoutDraftTarget, undefined);
     assert.equal(session.unityTranslationStats(restored.entries, project.createGameTextValidator(false, target), undefined, target).coverageCompleted, 1);
   }
   const screened = { ...persisted };
@@ -64,7 +68,11 @@ assert.deepEqual(parseLegacyUnityTask('{"projectFolder":"saved","scanFolder":""}
     assert.equal(legacy.entries[0].translation, "", "unfinished screening templates must still be identified");
     assert.equal(legacy.entries[0].screeningDraft, source);
   }
-  console.log("PASS repeated reopen keeps accepted source-identical translations and removes stale screening drafts");
+  const layoutOnly = { ...draft, ...oldLayout, screeningDraft: undefined, translation: "" };
+  const unfinished = { entries: [layoutOnly], options: game.options };
+  project.restoreGameTextScreeningDrafts(unfinished);
+  assert.equal(unfinished.entries[0].layoutDraft, source, "保留尚未完成排版的草稿");
+  console.log("PASS repeated reopen keeps accepted source-identical translations and removes stale screening and layout drafts");
 }
 
 const source = "\\P[1]は穴に『\\P[1]の母乳』を流し込んだ";

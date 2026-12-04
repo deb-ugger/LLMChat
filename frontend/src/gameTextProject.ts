@@ -24,7 +24,8 @@ export function acceptGameTextTranslation(entry: GameTextEntry, target: string, 
   if (!entry.translation.trim()) throw new Error("译文为空");
   const problem = createGameTextValidator(messageCore, target)(entry.source, entry.translation);
   if (problem) throw new Error(problem);
-  return { ...entry, translationTarget: target, error: "", screeningDraft: undefined, importPartial: undefined, rejectedTranslation: undefined,
+  return { ...entry, translationTarget: target, error: "", screeningDraft: undefined, layoutDraft: undefined, layoutDraftTarget: undefined,
+    importPartial: undefined, rejectedTranslation: undefined,
     translationResult: { translation: entry.translation, target } };
 }
 export type GameTextProject = { dialoguePages?: import("./gameTranslationContext").GameDialoguePage[]; glossary?: GameProjectTerm[]; sceneTranslations?: GameSceneTranslation[]; entries: GameTextEntry[]; sourcePath: string; translationPath: string; options: Partial<GameTextOptions>; workflow?: { screened: boolean; screenedIds?: string[]; skippedIds?: string[]; supplementalIds?: string[]; version?: number; freshTerms?: boolean; configurationChanges?: {screen?: boolean; translate?: boolean; review?: boolean} }; messageCore?: boolean; positionRepairs?: number };
@@ -34,9 +35,11 @@ export const gameTextScreeningVersion = 2;
 export function restoreGameTextScreeningDrafts(project: GameTextProject) {
   const target = project.options.target || "zh-CN";
   const legacyEntries = project.entries.filter(entry => {
-    if (entry.screeningDraft === undefined) return false;
+    if (entry.screeningDraft === undefined && entry.layoutDraft === undefined) return false;
     if (hasAcceptedGameTextTranslation(entry, target)) {
       delete entry.screeningDraft;
+      delete entry.layoutDraft;
+      delete entry.layoutDraftTarget;
       return false;
     }
     return project.options.screeningModel === undefined && entry.screeningDraft === entry.source &&
