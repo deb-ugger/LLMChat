@@ -366,13 +366,14 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
         draft_input = Image.alpha_composite(backdrop, draft).convert("RGB")
     else:
         draft_input = draft.convert("RGB")
+    emit("status", f"{label} · 正在上传重绘输入")
     draft_name = await upload_image(session, draft_input)
     await check_mosaic_cancel(session, cancel_path)
     # A complete Japanese reference tends to replace the Chinese draft on transparent sprites.
     ref_name = None if matte and profile["kind"] == "turbo" else await upload_image(session, reference)
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
     raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times,
-                                   cancel_path=cancel_path, gpu_endpoint=gpu_endpoint)
+                                   cancel_path=cancel_path, gpu_endpoint=gpu_endpoint, report_stages=True)
     await check_mosaic_cancel(session, cancel_path)
     with Image.open(io.BytesIO(raw)) as output:
         return extract(output, matte, crop.size)
@@ -454,13 +455,14 @@ async def recover_image_graph(session, prompt_id, output_id, label, workflow_tim
 
 
 async def run_image_graph(session, graph, output_id, label, workflow_times, prompt_ids=None,
-                          resume_id=None, old_history=None, cancel_path=None, trace=False, gpu_endpoint=None):
+                          resume_id=None, old_history=None, cancel_path=None, trace=False, gpu_endpoint=None,
+                          report_stages=False):
     client = uuid.uuid4().hex
     submitted = []
     async with comfy_gpu_slot(gpu_endpoint, cancel_path, label):
         try:
             return await submit_image_graph(session, graph, output_id, label, workflow_times, prompt_ids,
-                                            resume_id, old_history, cancel_path, trace, client, submitted)
+                                            resume_id, old_history, cancel_path, trace, client, submitted, report_stages)
         except Exception:
             if gpu_endpoint and submitted:
                 try:
@@ -470,8 +472,18 @@ async def run_image_graph(session, graph, output_id, label, workflow_times, prom
             raise
 
 
+REDRAW_SAMPLER_NODES = {"KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"}
+REDRAW_GRAPH_STAGES = {
+    "UNETLoader": "正在加载重绘模型", "UnetLoaderGGUF": "正在加载重绘模型",
+    "CLIPLoader": "正在加载文字编码器", "VAELoader": "正在加载图像编码器",
+    "TextEncodeQwenImageEditPlus": "正在编码参考图与重绘指令", "TextEncodeQwenImage21": "正在编码参考图与重绘指令",
+    "VAEEncode": "正在编码图像", "VAEDecode": "正在解码重绘结果",
+    **dict.fromkeys(REDRAW_SAMPLER_NODES, "正在准备采样"),
+}
+
+
 async def submit_image_graph(session, graph, output_id, label, workflow_times, prompt_ids,
-                             resume_id, old_history, cancel_path, trace, client, submitted):
+                             resume_id, old_history, cancel_path, trace, client, submitted, report_stages):
     outputs = [key for key,n in graph.items() if n["class_type"] in ("PreviewImage","SaveImage","SaveImageAdvanced")]
     output_id = output_id or (outputs[0] if len(outputs)==1 else "")
     if output_id not in graph:
@@ -504,6 +516,7 @@ async def submit_image_graph(session, graph, output_id, label, workflow_times, p
         last_activity = time.monotonic()
         deadline = last_activity + 3600
         node_type = None
+        shown_stage = None
         first_progress = True
         stalled = False
         while time.monotonic() < deadline:
@@ -529,15 +542,22 @@ async def submit_image_graph(session, graph, output_id, label, workflow_times, p
                 if data.get("prompt_id") != pid:
                     continue
                 kind = event["type"]
+                if kind in ("executing", "progress"):
+                    node_type = graph.get(str(data.get("node")), {}).get("class_type") or node_type
+                if report_stages and kind in ("execution_start", "executing"):
+                    stage = "ComfyUI 已开始处理" if kind == "execution_start" else REDRAW_GRAPH_STAGES.get(node_type)
+                    if stage and stage != shown_stage:
+                        emit("status", f"{label} · {stage}")
+                        shown_stage = stage
                 if trace and kind in ("execution_start", "executing", "progress"):
                     last_activity = time.monotonic()
-                    node_type = graph.get(str(data.get("node")), {}).get("class_type") or node_type
                     if kind == "execution_start":
                         log("execution_start")
                     if kind == "progress" and first_progress:
                         log("first_progress", nodeType=node_type, step=data["value"], totalSteps=data["max"])
                         first_progress = False
-                if kind == "progress":
+                sampling = node_type in REDRAW_SAMPLER_NODES or node_type not in REDRAW_GRAPH_STAGES
+                if kind == "progress" and (not report_stages or sampling):
                     emit("status", f"{label} · 采样 {data['value']} / {data['max']}")
                 if kind == "execution_error":
                     log("execution_error", nodeType=node_type)

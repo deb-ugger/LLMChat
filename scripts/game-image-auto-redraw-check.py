@@ -6,7 +6,8 @@ import json
 import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -333,6 +334,39 @@ def test_category_graphs():
     assert np.array_equal(final[:, 41:], np.asarray(source)[:, 41:])
 
 
+def test_graph_progress_reports_real_stages():
+    native = worker.__globals__
+    session = MagicMock()
+    socket = session.ws_connect.return_value.__aenter__.return_value
+
+    def packet(kind, **data):
+        return SimpleNamespace(type=native["aiohttp"].WSMsgType.TEXT,
+                               json=lambda: {"type": kind, "data": {"prompt_id": "redraw", **data}})
+
+    socket.receive = AsyncMock(side_effect=[
+        packet("execution_start"),
+        packet("executing", node="1"),
+        packet("executing", node="2"),
+        packet("progress", node="2", value=1, max=3),
+        packet("executing", node="3"),
+        packet("progress", node="3", value=1, max=16),
+        packet("executing", node="4"),
+        packet("execution_success"),
+    ])
+    graph = {str(index): {"class_type": name} for index, name in enumerate(
+        ("UnetLoaderGGUF", "TextEncodeQwenImageEditPlus", "KSampler", "VAEDecode", "PreviewImage"), 1)}
+    with patch.dict(native, {"request": AsyncMock(return_value={"prompt_id": "redraw"}),
+                             "read_graph_history": AsyncMock(return_value={"status": {"status_str": "success"}}),
+                             "graph_history_image": AsyncMock(return_value=b"png"), "emit": emit}):
+        start = len(events)
+        result, _ = asyncio.run(native["run_image_graph"](session, graph, "5", "区域 1 / 1", [], report_stages=True))
+    assert result == b"png"
+    assert [message.split(" · ")[-1] for kind, message in events[start:] if kind == "status"] == [
+        "已提交，等待 ComfyUI", "ComfyUI 已开始处理", "正在加载重绘模型",
+        "正在编码参考图与重绘指令", "正在准备采样", "采样 1 / 16", "正在解码重绘结果",
+    ]
+
+
 def main():
     source = Image.new("RGBA", (18, 12), "white")
     payload = {
@@ -377,6 +411,7 @@ def main():
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
+    test_graph_progress_reports_real_stages()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 
 
