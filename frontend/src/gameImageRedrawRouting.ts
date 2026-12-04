@@ -19,6 +19,32 @@ const artwork = /(?:^|[\/_. -])(?:logo|wordmark|emblem|banner|calligraphy|花字
 const regionHeight = (region: Region) => region.y1 - region.y0;
 const regionWidth = (region: Region) => region.x1 - region.x0;
 
+function numberedRedrawAsset(image: UnityImage) {
+  const file = (image.file || image.name).replace(/\\/g, "/").toLowerCase();
+  const slash = file.lastIndexOf("/") + 1;
+  const match = /^(.*?\D)(\d+)(\.[^.]+)$/.exec(file.slice(slash));
+  if (!match) return undefined;
+  const index = Number(match[2]);
+  if (!Number.isSafeInteger(index)) return undefined;
+  return { family: file.slice(0, slash) + match[1] + match[3], index };
+}
+
+export function gameRedrawFamilyPeers(image: UnityImage, images: readonly UnityImage[]): UnityImage[] {
+  const asset = numberedRedrawAsset(image);
+  if (!asset) return [];
+  const peers = new Map<number, UnityImage>();
+  for (const peer of images) {
+    if (peer.id === image.id || !peer.sourceFile.trim() || peer.container !== image.container ||
+        peer.width !== image.width || peer.height !== image.height) continue;
+    const variant = numberedRedrawAsset(peer);
+    if (variant?.family === asset.family && variant.index !== asset.index && !peers.has(variant.index)) {
+      peers.set(variant.index, peer);
+    }
+  }
+  if (peers.size < 2) return [];
+  return [...peers].sort(([left], [right]) => left - right).slice(0, 7).map(([, peer]) => peer);
+}
+
 function shortLine(text: string) {
   return !!text.trim() && !/[\r\n]/.test(text.trim()) && [...text.trim()].length <= 24;
 }
