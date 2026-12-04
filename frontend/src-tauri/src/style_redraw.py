@@ -1516,31 +1516,34 @@ def line_bands(mask, minimum):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", fill="white", scale=1):
+def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", fill="white", scale=1, compact=False):
     from PIL import ImageDraw, ImageFont
     font_path = font_for_lettering(font_path, text)
     width, available = (dimension * scale for dimension in size)
-    for font_size in range(min(48, max(10, height)), 9, -1):
-        layer = Image.new("RGBA", (width, available))
-        draw = ImageDraw.Draw(layer)
+    minimum = 8 if compact else 10
+    for font_size in range(min(48, max(10, height)), minimum - 1, -1):
         font = ImageFont.truetype(font_path, font_size * scale)
-        stroke = max(1, round(font_size * scale / 10))
-        left, top, right, bottom = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
-        if right - left > width or bottom - top > available:
-            continue
-        x = (width - (right - left)) // 2 - left if centered else -left
-        draw.text((x, (available - bottom - top) // 2), text, font=font, fill=fill,
-                  stroke_width=stroke, stroke_fill=outline)
-        if scale != 1:
-            layer = layer.resize(size, Image.Resampling.LANCZOS)
-        if protected is None:
-            return layer
-        ink = np.array(layer.getchannel("A"))
-        if not np.any((ink > 32) & protected):
-            ink[protected] = 0
-            layer.putalpha(Image.fromarray(ink))
-            return layer
-    raise ValueError("译文放不进可用范围，请调整选区或缩短译文")
+        outline_width = max(1, round(font_size * scale / 10))
+        # The original ink is already small. Prefer retaining its legibility without a thick outline.
+        for stroke in (outline_width, 0) if compact else (outline_width,):
+            layer = Image.new("RGBA", (width, available))
+            draw = ImageDraw.Draw(layer)
+            left, top, right, bottom = draw.textbbox((0, 0), text, font=font, stroke_width=stroke)
+            if right - left > width or bottom - top > available:
+                continue
+            x = (width - (right - left)) // 2 - left if centered else -left
+            draw.text((x, (available - bottom - top) // 2), text, font=font, fill=fill,
+                      stroke_width=stroke, stroke_fill=outline)
+            if scale != 1:
+                layer = layer.resize(size, Image.Resampling.LANCZOS)
+            if protected is None:
+                return layer
+            ink = np.array(layer.getchannel("A"))
+            if not np.any((ink > 32) & protected):
+                ink[protected] = 0
+                layer.putalpha(Image.fromarray(ink))
+                return layer
+    raise GameLayoutFitError(f"译文无法以可读字号放入区域（{size[0]} × {size[1]} 像素），请扩大选区或使用较短的译文")
 
 
 def family_annotation(source, peers, box):
@@ -1822,7 +1825,10 @@ def automatic_layout(original, regions, profile, font_path):
                 requests.append({"index": index, "source": label[1]})
                 continue
             text = translations.get(str(index), text).lstrip(" -‐‑–—−")
-            layer = outlined_translation("- " + text, (right - left, bottom - top), height, font_path)
+            try:
+                layer = outlined_translation("- " + text, (right - left, bottom - top), height, font_path)
+            except GameLayoutFitError as exc:
+                raise GameLayoutFitError(f"区域 {index + 1}「{text[:40]}」：{exc}") from exc
             patches.append(((left, top), layer))
             modes.append("透明说明排字")
             continue
@@ -1835,8 +1841,11 @@ def automatic_layout(original, regions, profile, font_path):
         if repaired is None:
             return {}
         origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
-        layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
-                                     scale=2 if gradient else 1)
+        try:
+            layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
+                                         scale=2 if gradient else 1, compact=height <= 10 and not gradient)
+        except GameLayoutFitError as exc:
+            raise GameLayoutFitError(f"区域 {index + 1}「{text[:40]}」：{exc}") from exc
         patch = Image.fromarray(pixels)
         patch.alpha_composite(layer, (x, y))
         patches.append((origin, patch))

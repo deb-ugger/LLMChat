@@ -73,6 +73,20 @@ def test_auto_layout():
     assert output.crop((0, 50, 150, 80)).tobytes() == panel.crop((0, 50, 150, 80)).tobytes()
     assert result["methods"] == ["文字蒙版修补与排字"]
 
+    small_font = str(Path("C:/Windows/Fonts/msyhbd.ttc"))
+    compact = worker.__globals__["outlined_translation"]
+    protected = np.zeros((13, 39), dtype=bool)
+    protected[:, -1] = True
+    label = compact("能力确认", (39, 13), 9, small_font, protected, compact=True)
+    alpha = np.asarray(label.getchannel("A"))
+    assert alpha.any() and not alpha[protected].any(), "compact text must fit without touching protected pixels"
+    try:
+        compact("能力确认", (8, 4), 9, small_font, compact=True)
+    except worker.__globals__["GameLayoutFitError"] as error:
+        assert "8 × 4" in str(error)
+    else:
+        raise AssertionError("unreadable text should fail rather than shrink without a lower limit")
+
     gradient = np.zeros((80, 150, 4), dtype=np.uint8)
     gradient[:, :, 3] = np.linspace(218, 35, 150).astype(np.uint8)
     banner = Image.fromarray(gradient.copy())
