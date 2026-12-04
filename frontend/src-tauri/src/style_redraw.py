@@ -365,21 +365,28 @@ def preserve_smooth_lettering_background(crop, layer):
     return Image.fromarray(source)
 
 
-def share_qwen_edit_reference_latents(graph):
+def text_redraw_reference_area(crop, profile, translation, transparent):
+    if (profile["kind"] == "2511" and profile.get("category") == "texture" and not transparent
+            and 17 <= crop.height <= 36 and len(translation.splitlines()) == 1 and len(translation) <= 24):
+        return .25
+    return 1.0
+
+
+def share_qwen_edit_reference_latents(graph, megapixels=1.0):
     positive = graph["6"]["inputs"]
     vae = positive.pop("vae")
     del graph["7"]["inputs"]["vae"]
     references = []
     next_id = 40
     # TextEncodeQwenImageEditPlus normally builds the same reference latents for both prompts.
-    # Preserve its area resize, 1024² pixel budget, and reference order.
+    # Keep the same resize method and reference order for both prompts.
     for key in ("image1", "image2", "image3"):
         if key not in positive:
             continue
         scale_id, encode_id = str(next_id), str(next_id + 1)
         next_id += 2
         graph[scale_id] = {"class_type": "ImageScaleToTotalPixels", "inputs": {
-            "image": positive[key], "upscale_method": "area", "megapixels": 1.0, "resolution_steps": 8}}
+            "image": positive[key], "upscale_method": "area", "megapixels": megapixels, "resolution_steps": 8}}
         graph[encode_id] = {"class_type": "VAEEncode", "inputs": {"pixels": [scale_id, 0], "vae": vae}}
         references.append([encode_id, 0])
     for encoder, conditioner in (("6", "8"), ("7", "9")):
@@ -407,7 +414,7 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
     ref_name = None if matte and profile["kind"] == "turbo" else await upload_image(session, reference)
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
     if profile["kind"] == "2511":
-        share_qwen_edit_reference_latents(graph)
+        share_qwen_edit_reference_latents(graph, text_redraw_reference_area(crop, profile, translation, matte is not None))
     raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times,
                                    cancel_path=cancel_path, gpu_endpoint=gpu_endpoint, report_stages=True)
     await check_mosaic_cancel(session, cancel_path)
@@ -1322,6 +1329,10 @@ def text_redraw_cache_paths(directory, profile, steps, translation, crop, draft,
         return cache_dir / (digest.hexdigest() + ".patch")
 
     # A neighbouring caption can change the image-level seed without changing this crop.
+    reference_area = text_redraw_reference_area(crop, profile, translation, transparent)
+    if reference_area != 1.0:
+        current["referenceMegapixels"] = reference_area
+        return (cache_path("text-redraw-region-v2", current),)
     return cache_path("text-redraw-region-v2", current), cache_path("text-redraw-region-v1", previous)
 
 

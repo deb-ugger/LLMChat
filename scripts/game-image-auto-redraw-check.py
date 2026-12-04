@@ -393,11 +393,11 @@ def test_category_graphs():
     assert np.array_equal(final[:, 41:], np.asarray(source)[:, 41:])
 
 
-def test_native_text_redraw_reuses_identical_references():
+def test_native_text_redraw_reuses_identical_references(height, category, reference_area):
     native = worker.__globals__
-    crop = Image.new("RGBA", (47, 11), "white")
+    crop = Image.new("RGBA", (47, height), "white")
     profile = {"kind": "2511", "model": "model", "clip": "clip", "vae": "vae", "seed": 142,
-               "category": "texture", "resolution": 768, "cfg": 3.2, "denoise": .62}
+               "category": category, "resolution": 768, "cfg": 3.2, "denoise": .62}
     names = iter(("draft", "original"))
     captured = {}
 
@@ -432,7 +432,8 @@ def test_native_text_redraw_reuses_identical_references():
         assert encode["class_type"] == "VAEEncode" and encode["inputs"]["vae"] == ["3", 0]
         resize = captured[encode["inputs"]["pixels"][0]]
         assert resize["inputs"] == {"image": [source_node, 0], "upscale_method": "area",
-                                    "megapixels": 1.0, "resolution_steps": 8}
+                                    "megapixels": reference_area, "resolution_steps": 8}
+    assert captured["5"]["inputs"]["megapixels"] == (768 / 1024) ** 2
     assert captured["13"]["inputs"]["latent_image"] == ["12", 0]
     assert captured["13"]["inputs"]["steps"] == 16
 
@@ -516,7 +517,9 @@ def main():
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
-    test_native_text_redraw_reuses_identical_references()
+    test_native_text_redraw_reuses_identical_references(11, "texture", 1.0)
+    test_native_text_redraw_reuses_identical_references(23, "lettering", 1.0)
+    test_native_text_redraw_reuses_identical_references(23, "texture", .25)
     test_graph_progress_reports_real_stages()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 
