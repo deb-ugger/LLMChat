@@ -325,6 +325,45 @@ def refine_transparent_lettering(draft, layer, protected):
     return Image.fromarray(result)
 
 
+def preserve_smooth_lettering_background(crop, layer):
+    from scipy import ndimage
+
+    def surface_and_ink(rgb):
+        h, w = rgb.shape[:2]
+        n = max(1, min(3, h // 5, w // 5))
+        upper_left = np.median(rgb[:n, :n], axis=(0, 1))
+        upper_right = np.median(rgb[:n, -n:], axis=(0, 1))
+        lower_left = np.median(rgb[-n:, :n], axis=(0, 1))
+        lower_right = np.median(rgb[-n:, -n:], axis=(0, 1))
+        left_to_right = np.linspace(0, 1, w)[None, :, None]
+        top_to_bottom = np.linspace(0, 1, h)[:, None, None]
+        upper = upper_left + left_to_right * (upper_right - upper_left)
+        lower = lower_left + left_to_right * (lower_right - lower_left)
+        surface = upper + top_to_bottom * (lower - upper)
+        contrast = np.abs(rgb - surface).max(axis=2)
+        edge = np.r_[contrast[0], contrast[-1], contrast[:, 0], contrast[:, -1]]
+        if np.percentile(edge, 95) > 11:
+            return None
+        groups, _ = ndimage.label(contrast > 14, np.ones((3, 3)))
+        letters = np.unique(groups[contrast > 37])
+        ink = np.isin(groups, letters[letters != 0])
+        if not ink.any() or ink.mean() > .45 or ink[[0, -1]].any() or ink[:, [0, -1]].any():
+            return None
+        return surface, ink
+
+    source = np.array(crop)
+    candidate = np.asarray(layer)[:, :, :3].astype(np.float32)
+    old = surface_and_ink(source[:, :, :3].astype(np.float32))
+    new = surface_and_ink(candidate)
+    if old is None or new is None:
+        return layer
+    original_surface, erase = old
+    candidate_surface, ink = new
+    source[erase, :3] = np.rint(original_surface[erase]).astype(np.uint8)
+    source[ink, :3] = np.clip(np.rint(original_surface[ink] + candidate[ink] - candidate_surface[ink]), 0, 255).astype(np.uint8)
+    return Image.fromarray(source)
+
+
 async def render(session, crop, draft, translation, steps, label, profile, workflow_times, gpu_endpoint=None):
     reference, matte = prepare(crop)
     if matte:
@@ -1477,7 +1516,7 @@ def line_bands(mask, minimum):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", scale=1):
+def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", fill="white", scale=1):
     from PIL import ImageDraw, ImageFont
     font_path = font_for_lettering(font_path, text)
     width, available = (dimension * scale for dimension in size)
@@ -1490,7 +1529,7 @@ def outlined_translation(text, size, height, font_path, protected=None, *, cente
         if right - left > width or bottom - top > available:
             continue
         x = (width - (right - left)) // 2 - left if centered else -left
-        draw.text((x, (available - bottom - top) // 2), text, font=font, fill="white",
+        draw.text((x, (available - bottom - top) // 2), text, font=font, fill=fill,
                   stroke_width=stroke, stroke_fill=outline)
         if scale != 1:
             layer = layer.resize(size, Image.Resampling.LANCZOS)
@@ -1599,6 +1638,84 @@ def opaque_label(source, box):
     return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a, reference is not None
 
 
+def compact_control_label(source, region, font_path):
+    import cv2
+
+    x, y, right, bottom = region["box"]
+    width, height = right - x, bottom - y
+    original, translation = region.get("text", "").strip(), region["translation"].strip()
+    if source.shape[0] > 64 or not 8 <= height <= 28 or width < height * 1.6:
+        return None
+    if not original.isalpha() or len(original) > 12 or original == translation:
+        return None
+    margin = min(5, height // 3)
+    top, end = max(0, y - margin), min(source.shape[0], bottom + margin + 1)
+    tile = source[top:end, x:right].copy()
+    if not np.all(tile[:, :, 3] == 255):
+        return None
+
+    rgb = tile[:, :, :3]
+    intensity = rgb.min(axis=2).astype(np.float32)
+    row_level = np.percentile(intensity, 25, axis=1)
+    foreground = (intensity - row_level[:, None] > 52) & (np.ptp(rgb, axis=2) < 65)
+    bands = line_bands(foreground, 2)
+    a, b = max(bands, key=lambda band: foreground[band[0]:band[1]].sum(), default=(0, 0))
+    if not 7 <= b - a <= height + margin or max(top + a, y) >= min(top + b, bottom):
+        return None
+    foreground[:a] = foreground[b:] = False
+    _, xs = np.nonzero(foreground)
+    if len(xs) < 25 or np.ptp(xs) < width * .35:
+        return None
+    left, end_x = max(0, int(xs.min()) - 2), min(width, int(xs.max()) + 3)
+
+    # Keep common characters in place when narrow low-ink column boundaries
+    # separate a simplified character from the neighboring glyphs.
+    differing = [i for i, (old, new) in enumerate(zip(original, translation)) if old != new]
+    partial = len(original) == len(translation) and 0 < len(differing) < len(original)
+    if partial:
+        first, last = differing[0], differing[-1] + 1
+        advance = (int(np.ptp(xs)) + 1) / len(original)
+        columns = foreground.sum(axis=0)
+        edges = [left]
+        for index in (first, last):
+            if 0 < index < len(original):
+                expected = round(int(xs.min()) + index * advance)
+                candidates = range(max(left + 1, expected - 2), min(end_x, expected + 3))
+                if not candidates:
+                    return None
+                edges.append(min(candidates, key=lambda col: (columns[col - 1] + columns[col], abs(col - expected))))
+        edges.append(end_x)
+        left, end_x = edges[0 if first == 0 else 1], edges[-1 if last == len(original) else -2]
+        if end_x - left < 8:
+            return None
+        translation = translation[first:last]
+    foreground[:, :left] = foreground[:, end_x:] = False
+    if not foreground.any():
+        return None
+    fill = tuple(map(int, np.percentile(rgb[foreground], 90, axis=0)))
+    mask = cv2.dilate(foreground.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    mask[:, :left] = mask[:, end_x:] = 0
+    if partial:
+        cleaned = cv2.inpaint(np.ascontiguousarray(rgb), mask, 3, cv2.INPAINT_TELEA)
+        tile[mask != 0, :3] = cleaned[mask != 0]
+    else:
+        for index, line in enumerate(mask):
+            replaced, clean = np.flatnonzero(line), np.flatnonzero(line == 0)
+            if len(replaced) and len(clean) < 2:
+                return None
+            for channel in range(3):
+                tile[index, replaced, channel] = np.rint(np.interp(replaced, clean, rgb[index, clean, channel])).astype(np.uint8)
+    lift = max(0, a - 2)
+    try:
+        layer = outlined_translation(translation, (end_x - left, min(len(tile), b + 3) - lift),
+                                     b - a + 1, font_path, fill=fill, outline="#211925")
+    except ValueError:
+        return None
+    patch = Image.fromarray(tile)
+    patch.alpha_composite(layer, (left, lift))
+    return (x, top), patch
+
+
 def detached_logo_caption(original, regions, font_path):
     from scipy import ndimage
 
@@ -1696,6 +1813,11 @@ def automatic_layout(original, regions, profile, font_path):
             patches.append(((left, top), layer))
             modes.append("透明说明排字")
             continue
+        control = compact_control_label(source, region, font_path)
+        if control:
+            patches.append(control)
+            modes.append("原像素控件文字排版")
+            continue
         repaired = opaque_label(source, box)
         if repaired is None:
             return {}
@@ -1719,8 +1841,8 @@ def automatic_layout(original, regions, profile, font_path):
             raise ValueError("文字选框与邻近区域重叠，请复核选区")
         output_pixels[changed] = pixels[changed]
         ys, xs = np.nonzero(changed)
-        rendered_boxes.append([x + int(xs.min()), y + int(ys.min()), x + int(xs.max()) + 1, y + int(ys.max()) + 1]
-                              if len(xs) else [x, y, x + patch.width, y + patch.height])
+        bounds = [x + xs.min(), y + ys.min(), x + xs.max() + 1, y + ys.max() + 1] if len(xs) else [x, y, x + patch.width, y + patch.height]
+        rendered_boxes.append([int(coordinate) for coordinate in bounds])
     return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,
             "renderedBoxes": rendered_boxes}
 
@@ -2858,6 +2980,8 @@ async def run(data):
                                      workflow_times, gpu_endpoint)
                 if transparent:
                     layer = refine_transparent_lettering(draft, layer, protected)
+                elif automatic and chosen.get("category") in {"ui", "texture", "lettering"}:
+                    layer = preserve_smooth_lettering_background(crop, layer)
                 layer.paste(crop, (0,0), Image.fromarray(protected))
             except Exception as exc:
                 raise RuntimeError(f"{label}：{exc}") from exc

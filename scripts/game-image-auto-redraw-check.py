@@ -2,12 +2,13 @@
 import asyncio
 import base64
 import io
+import json
 import runpy
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 worker_file = Path(__file__).resolve().parents[1] / "frontend/src-tauri/src/style_redraw.py"
 worker = runpy.run_path(str(worker_file))["run"]
@@ -26,6 +27,7 @@ async def render(_session, crop, _draft, translation, steps, _label, profile, ti
 
 
 def emit(kind, value):
+    json.dumps(value)
     events.append((kind, value))
 
 
@@ -103,6 +105,17 @@ def test_auto_layout():
     assert np.array_equal(output[:, :160], expected[:, :160]), "The original wordmark crosses the OCR box"
     assert not output[124, 169, 3] and not output[124, 324, 3], "The clipped OCR box must not leave old glyphs"
     assert np.any(output[top:bottom, left:right, 3] > 128), "The complete replacement must contain visible glyphs"
+
+    control = Image.new("RGBA", (180, 46), "#211624")
+    pen = ImageDraw.Draw(control)
+    pen.rounded_rectangle((6, 8, 173, 38), radius=3, outline="#bb39a2", width=2)
+    font = ImageFont.truetype(r"C:\Windows\Fonts\msgothic.ttc", 16)
+    pen.text((18, 13), "すべて", font=font, fill="#818181")
+    result = auto_layout(control, [{"box": [13, 14, 83, 27], "text": "すべて", "translation": "全部"}], {"assetName": "sort.png"})
+    output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
+    expected = np.asarray(control)
+    assert result["methods"] == ["原像素控件文字排版"]
+    assert np.array_equal(output[np.ptp(expected[:, :, :3], axis=2) > 66], expected[np.ptp(expected[:, :, :3], axis=2) > 66])
     try:
         auto_layout(original, source, {**profile, "assetName": "title_logo.png"})
     except ValueError as error:
@@ -130,6 +143,15 @@ def test_category_graphs():
         assert [graph["13"]["inputs"][k] for k in ("steps", "cfg", "denoise")] == [steps, cfg, denoise]
     manual = build("draft", "original", "保存", 20, None, {**common, "kind": "2511"})
     assert manual["5"]["class_type"] == "FluxKontextImageScale" and manual["13"]["inputs"]["denoise"] == 1
+
+    source = Image.new("RGBA", (80, 44), "#ada699")
+    result = Image.new("RGBA", source.size, "#8d7584")
+    ImageDraw.Draw(source).rectangle((7, 9, 20, 25), fill="#342730")
+    ImageDraw.Draw(result).rectangle((30, 12, 40, 29), fill="#36222e")
+    final = np.asarray(worker.__globals__["preserve_smooth_lettering_background"](source, result))
+    assert np.array_equal(final[9:26, 7:21], np.tile([173, 166, 153, 255], (17, 14, 1)))
+    assert not np.array_equal(final[12:30, 30:41], np.asarray(source)[12:30, 30:41])
+    assert np.array_equal(final[:, 41:], np.asarray(source)[:, 41:])
 
 
 def main():
