@@ -2164,10 +2164,64 @@ def multiline_panel_patch(source, region, occupied, font_path):
     font = str(regular) if regular.is_file() else font_path
     color = tuple(map(int, np.median(window[inside][:, :, :3][mask], axis=0)))
     try:
-        stamp = game_layout_stamp(translation, (width, height), font, color, source_size=8, compact=True)
+        stamp = game_layout_stamp(translation, (width, height), font, color, source_size=8, compact=True, preserve_lines=True)
     except GameLayoutFitError:
         return None
     return (x, y), Image.alpha_composite(Image.fromarray(clean), stamp)
+
+
+def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font_path):
+    pending = []
+    for index, region in enumerate(regions):
+        x, y, right, bottom = region["box"]
+        text, translation = region.get("text", "").strip(), region["translation"].strip()
+        if (rendered_boxes[index] is None and not region.get("manualWorkflow") and right - x >= 64
+                and 6 <= bottom - y <= 14 and len(text.splitlines()) == len(translation.splitlines()) == 1):
+            pending.append(index)
+
+    def follows(first, second):
+        x, _y, right, bottom = regions[first]["box"]
+        left, top, end, _low = regions[second]["box"]
+        widths = right - x, end - left
+        return abs(x - left) <= 2 and 0 <= top - bottom <= 2 and min(widths) >= .80 * max(widths)
+
+    applied = False
+    for first in sorted(pending, key=lambda index: regions[index]["box"][1]):
+        if rendered_boxes[first] is not None:
+            continue
+        matches = [index for index in pending if rendered_boxes[index] is None and follows(first, index)]
+        if len(matches) != 1:
+            continue
+        second = matches[0]
+        # A lower line near two possible upper lines is not a reliable pair.
+        if sum(rendered_boxes[index] is None and follows(index, second) for index in pending) != 1:
+            continue
+        upper, lower = regions[first], regions[second]
+        a, b = upper["box"], lower["box"]
+        x, y, right, bottom = min(a[0], b[0]), a[1], max(a[2], b[2]), b[3]
+        area = np.s_[y:bottom, x:right]
+        if np.any(output[area] != source[area]):
+            continue
+        pair = {"box": [x, y, right, bottom],
+                "text": upper["text"].strip() + "\n" + lower["text"].strip(),
+                "translation": upper["translation"].strip() + "\n" + lower["translation"].strip()}
+        protected = [box for index, box in enumerate(occupied) if index not in (first, second)]
+        patch = multiline_panel_patch(source, pair, protected, font_path)
+        if patch is None:
+            continue
+        pixels = np.asarray(patch[1])
+        changed = np.any(pixels != source[area], axis=2)
+        split = (a[3] + b[1]) // 2 - y
+        first_half, second_half = changed[:split], changed[split:]
+        if not first_half.any() or not second_half.any():
+            continue
+        for index, mask, top in ((first, first_half, y), (second, second_half, y + split)):
+            rows, cols = np.nonzero(mask)
+            rendered_boxes[index] = [int(x + cols.min()), int(top + rows.min()),
+                                     int(x + cols.max() + 1), int(top + rows.max() + 1)]
+        output[area] = pixels
+        applied = True
+    return applied
 
 
 def automatic_layout(original, regions, profile, font_path):
@@ -2267,6 +2321,8 @@ def automatic_layout(original, regions, profile, font_path):
     if dense_panel:
         if grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes, protected_boxes, font_path):
             modes.append("联合补底与原位排字")
+        if adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font_path):
+            modes.append("相邻双行联合补底与排字")
     if not any(rendered_boxes):
         return {}
     return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,
@@ -2663,7 +2719,8 @@ def game_layout_plan(translation, size, font_path, logo=False, heading=False, so
     raise GameLayoutFitError(f"译文无法以可读字号放入区域（{w} × {h} 像素），请扩大选区或使用较短的译文")
 
 
-def game_layout_stamp(translation, size, font_path, color, logo=False, heading=False, centered=False, source_size=None, compact=False):
+def game_layout_stamp(translation, size, font_path, color, logo=False, heading=False, centered=False, source_size=None, compact=False,
+                      preserve_lines=False):
     from PIL import ImageDraw, ImageFont, ImageFilter
 
     w,h=size
@@ -2672,6 +2729,8 @@ def game_layout_stamp(translation, size, font_path, color, logo=False, heading=F
     font_path = font_for_lettering(font_path, translation if logo else translation.replace("♡", ""))
     plan = game_layout_plan(translation, size, font_path, logo, heading, source_size, compact)
     font, fsize, stroke, lines = (plan[key] for key in ("font", "size", "stroke", "lines"))
+    if preserve_lines and lines != translation.splitlines():
+        raise GameLayoutFitError("译文放不进原有行数")
     text = "\n".join(lines)
     bounds=draw.multiline_textbbox((0,0),text,font=font,stroke_width=stroke,spacing=0)
     x=2*stroke-bounds[0] if heading else (w-bounds[2]-bounds[0])/2 if logo or centered else stroke-bounds[0]

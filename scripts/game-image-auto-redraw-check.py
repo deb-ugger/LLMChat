@@ -542,6 +542,27 @@ def test_multiline_panel_recovers_gradient_under_old_letters():
     crossing[y - 1, x + 48] = [205, 195, 213, 255]
     assert native["multiline_panel_patch"](crossing, region, [box], font) is None
 
+    first = {"box": [x, y, right, y + 10], "text": "なまえ", "translation": "名称"}
+    second = {"box": [x, y + 10, right, bottom], "text": "せつめい", "translation": "说明"}
+    occupied = [r["box"] for r in (first, second)]
+    local = image.copy()
+    rendered = [None, None]
+    pack = native["adjacent_panel_lines"]
+    assert pack(image, local, [first, second], occupied, rendered, font)
+    assert rendered[0][3] <= rendered[1][1]
+    assert np.array_equal(local[y:bottom, x:right], changed)
+    outside = np.ones(image.shape[:2], dtype=bool)
+    outside[y:bottom, x:right] = False
+    assert np.array_equal(local[outside], image[outside])
+
+    for lower, neighbors in (({**second, "manualWorkflow": True}, occupied),
+                              ({**second, "translation": "内容" * 60}, occupied),
+                              (second, [*occupied, overlap])):
+        local = image.copy()
+        rendered = [None, None]
+        assert not pack(image, local, [first, lower], neighbors, rendered, font)
+        assert rendered == [None, None] and np.array_equal(local, image)
+
 
 def main():
     source = Image.new("RGBA", (18, 12), "white")
