@@ -91,16 +91,17 @@ for (const mode of ["complete", "recover", "mixedLabels", "failure", "abort", "g
     return { canvas: { width: 1200, height: 420, toDataURL: () => "larger-original" } };
   };
   mocks["./gameImagePlacement"].prepareGameOcrSheet = () => { assert.fail("the second pass reads the complete image"); };
-  mocks["./gameModelRequest"].requestGameModelJson = async (_settings, _model, prompt, _signal, input) => {
+  mocks["./gameModelRequest"].requestGameModelJson = async (_settings, _model, prompt, _signal, input, _endpoint, _report, execution) => {
     calls++;
     assert.equal(input, "larger-original");
+    assert.equal(execution.redrawImageOcr, true);
     assert.match(prompt, /检查菜单、按钮和低对比度的小字/);
     await Promise.resolve();
     assert.equal(bitmapClosed, false);
     return { regions: [{ text: "開始", confidence: 95, x0: 100, y0: 200, x1: 200, y1: 400 }] };
   };
   const result = await recognizeGameImage({}, "vision", new Blob(), new AbortController().signal, "recognize", undefined,
-    { assetName: "command.png", imageOcrBudget: "adaptive", verifyMissingText: true });
+    { assetName: "command.png", imageOcrBudget: "adaptive", redrawRead: "verify" });
   assert.deepEqual(result.map(({ x0, y0, x1, y1 }) => [x0, y0, x1, y1]), [[60, 42, 120, 84]]);
   assert.equal(calls, 1);
   assert.equal(bitmapClosed, true);

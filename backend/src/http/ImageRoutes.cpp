@@ -206,6 +206,8 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                             "text":{"type":"string","minLength":1},"confidence":{"type":"number","minimum":0,"maximum":100}}
                     }}}})schema"));
             } else if ((request.nativeOllama || llamaReview) && !imageClassification && !image.empty() && body.value("imageOcr", false)) {
+                if (body.value("redrawImageOcr", false) && body.value("gameModelRole", "") == "recognize")
+                    request.options["temperature"] = 0;
                 setReviewFormat("game_image_ocr", json::parse(R"schema({
                     "type":"object","required":["regions"],"additionalProperties":false,
                     "properties":{"regions":{"type":"array","items":{

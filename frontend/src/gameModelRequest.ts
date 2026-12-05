@@ -14,7 +14,11 @@ export async function prepareMosaicReviewModel(settings: Settings, model: string
   await prepareGameOllamaParallel(connection, lanes, signal, report);
 }
 
-export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string, endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: { selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; maxOutputTokens?: number; outputItems?: number; localApiUrl?: string }): Promise<unknown> {
+export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string,
+  endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: {
+    selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; redrawImageOcr?: boolean;
+    maxOutputTokens?: number; outputItems?: number; localApiUrl?: string;
+  }): Promise<unknown> {
   if (!model) throw new Error("请选择处理模型");
   const profiles = loadLocalModelProfiles();
   const connection = { ...resolveFeatureLlm(settings, model, profiles),
@@ -45,6 +49,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
           ...(hunyuanOcr && { imageOcrProtocol: "hunyuan-1.5" }),
           imageLayout: execution?.role === "layout",
           imageOcr: !!image && !execution?.imageClassification && (execution?.role === "recognize" || execution?.role === "screen" || execution?.role === "refine"),
+          redrawImageOcr: execution?.redrawImageOcr === true,
           ollamaNative: !llamaCpp && gameOllamaNative({ ...connection, localModel }), ...(localModel && !llamaCpp ? ollamaRequestContext(connection.apiUrl) : {}),
           maxOutputTokens: limit }) });
       const result = await response.json();

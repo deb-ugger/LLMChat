@@ -176,7 +176,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
         prepare: (image, blob, report) => prepareGameImageRedraw(image, controller.signal, {
           recognize: verifyMissingText => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, gameModels), blob, controller.signal,
             "recognize", promptState.selection, { source: run.source, target: run.target, assetName: image.name, names,
-              imageOcrBudget: run.imageOcrBudgetSnapshot, verifyMissingText }, report),
+              imageOcrBudget: run.imageOcrBudgetSnapshot, redrawRead: verifyMissingText ? "verify" : "initial" }, report),
           translate, validate: (source, output) => gameImageTranslationProblem(source, output, run.target),
           include, target: run.target, confidence: run.imageConfidenceThreshold ?? imageConfidenceThreshold,
           onProgress: detail => report(detail, "info"),

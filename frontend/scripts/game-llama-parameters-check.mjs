@@ -79,8 +79,13 @@ try {
   await requestGameModelJson(settings, model, "核对译文", new AbortController().signal, undefined, "game-images",
     undefined, { selection, role: "review" });
   assert.equal(calls.at(-1).body.llamaCpp, true);
+  assert.equal(calls.at(-1).body.redrawImageOcr, false);
   assert.deepEqual(calls.at(-1).body.llamaParameters, values);
   assert.equal(calls.at(-1).body.maxOutputTokens, 768);
+  await requestGameModelJson(settings, model, "识别原图文字", new AbortController().signal, "data:image/png;base64,AA==",
+    "game-images", undefined, { selection, role: "recognize", redrawImageOcr: true });
+  assert.equal(calls.at(-1).body.imageOcr, true);
+  assert.equal(calls.at(-1).body.redrawImageOcr, true);
   await requestGameModelJson(settings, model, "判定筛选", new AbortController().signal, undefined, "game-text",
     undefined, { selection, role: "textScreen" });
   assert.deepEqual(calls.slice(-2).map(call => call.body.maxOutputTokens), [512, 2048]);

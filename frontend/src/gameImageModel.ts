@@ -167,7 +167,7 @@ export function mergeGameImageFieldLines<T extends GameOcrLine>(lines: T[], comp
 export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal,
   scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection,
   variables?: GameImagePlacement & { source?: string; target?: string; names?: ImageNameMemory;
-    imageOcrBudget?: GameOcrInputBudget; verifyMissingText?: boolean },
+    imageOcrBudget?: GameOcrInputBudget; redrawRead?: "initial" | "verify" },
   report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<GameOcrLine[]> {
   const hunyuan = isLocalHunyuanOcr(model, loadLocalModelProfiles()[model]);
   if (hunyuan && scene !== "recognize") throw new Error("HunyuanOCR-1.5 仅用于识字与定位，请为筛选和复筛选择对应模型");
@@ -176,7 +176,8 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
   try {
     const logo = scene === "recognize" && isGameLogoName(variables?.assetName);
     const nameHint = scene === "recognize" ? gameImageNameHint(variables?.names,logo) : "";
-    const verifyMissingText = scene === "recognize" && !!variables?.verifyMissingText;
+    const redrawImageOcr = scene === "recognize" && !!variables?.redrawRead;
+    const verifyMissingText = redrawImageOcr && variables?.redrawRead === "verify";
     const useAdaptive = !verifyMissingText && scene === "recognize" && !logo && !variables?.cleanBase && variables?.imageOcrBudget === "adaptive";
     const prepared = !verifyMissingText && scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
       useAdaptive ? prepareAdaptiveGameVisionOcrInput(bitmap) : prepareGameOcrCrop(bitmap)) : undefined;
@@ -365,7 +366,8 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     const prompt = gameTaskPrompt(scene, selection, variables) + '\n识别图片全部可读文字及位置，不翻译、不推测。仅返回包含 regions 数组的 JSON 对象。每项的 text 是原文字符串，confidence、x0、y0、x1、y1 是数值。坐标以收到的图片左上角为原点，横纵均归一化至0–1000，必须满足 0<=x0<x1<=1000、0<=y0<y1<=1000。confidence 必须为0–100的数值，不带百分号。无文字返回 {"regions":[]}，不要输出说明。' + (scene === "recognize" ? "同一段落或同一标签的内容因排版换行时，用一个区域包住整段，合成完整原文。不同列、独立标题或下一个带标签的字段分别返回。" : "");
     const recognize = async (instruction: string) => {
       const { canvas, crop, image } = input;
-      const value = await requestGameModelJson(settings, model, instruction, signal, image, "game-images", report, { selection, role: scene });
+      const value = await requestGameModelJson(settings, model, instruction, signal, image, "game-images", report,
+        { selection, role: scene, redrawImageOcr });
       const recognized = measureGameWork(execution, "processingMs", () => {
         const lines = parseGameImageRegions(value, crop ? canvas.width : bitmap.width, crop ? canvas.height : bitmap.height, edges => {
           const detail = edges.length === 1 ? edges[0] : `已裁正 ${edges.length} 个越界坐标（${edges[0]}）`;
