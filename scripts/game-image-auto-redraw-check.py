@@ -108,6 +108,15 @@ def test_auto_layout():
     assert auto_layout(with_clipped_art, [unchanged, clipped], profile) == {"retainedTransparentIndices": [1]}
     assert not auto_layout(with_clipped_art, [{**clipped, "manualWorkflow": True}], profile)
 
+    backed = Image.new("RGBA", (150, 48))
+    ImageDraw.Draw(backed).rectangle((3, 14, 146, 34), fill=(0, 0, 0, 176))
+    ImageDraw.Draw(backed).rectangle((16, 20, 64, 26), fill=(255, 255, 255, 255))
+    with patch.dict(worker.__globals__, {"paint_opaque_label": lambda *_: None, "recover_opaque_label": lambda *_: None}):
+        on_panel = {**clipped, "box": [10, 16, 129, 33]}
+        panel_profile = {"assetName": "panel.png"}
+        assert auto_layout(backed, [on_panel], panel_profile) == {"retainedTransparentIndices": [0]}
+        assert not auto_layout(backed, [{**on_panel, "manualWorkflow": True}], panel_profile)
+
     misplaced = [{"box": [100, 22, 170, 40], "text": "使う", "translation": "使用"}]
     recovered = auto_layout(original, misplaced, profile)
     assert recovered["methods"] == ["透明说明排字"]

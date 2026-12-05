@@ -1633,6 +1633,14 @@ def transparent_box_cuts_ink(alpha, box):
     return False
 
 
+def transparent_box_needs_local_layout(alpha, box):
+    left, top, right, bottom = box
+    coverage = alpha[top:bottom, left:right]
+    # The transparent model path replaces the whole patch with a glyph layer.
+    # A continuous semitransparent backing must stay on the original image.
+    return (128 <= coverage.min() < 255) or transparent_box_cuts_ink(alpha, box)
+
+
 def line_bands(mask, minimum):
     edges = np.flatnonzero(np.diff(np.r_[False, mask.sum(axis=1) >= minimum, False]))
     return list(zip(edges[::2], edges[1::2]))
@@ -2426,7 +2434,7 @@ def automatic_layout(original, regions, profile, font_path):
                 apply_local_patch(index, origin, patch, "文字定位校正与排字")
     retained = [index for index, region in enumerate(regions)
                 if rendered_boxes[index] is None and not region.get("manualWorkflow")
-                and transparent_box_cuts_ink(source[:, :, 3], region["box"])]
+                and transparent_box_needs_local_layout(source[:, :, 3], region["box"])]
     result = {"retainedTransparentIndices": retained} if retained else {}
     handled = sum(box is not None for box in rendered_boxes)
     if retained and handled + len(retained) == len(regions) and np.array_equal(output, source):

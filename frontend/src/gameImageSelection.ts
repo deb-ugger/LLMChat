@@ -1,10 +1,11 @@
 import type { UnityImage } from "./unityOffline";
 
 export const retainedTinyRedrawReason = "选区过小，无法安全补底和排字，已保留原字";
-export const retainedTransparentRedrawReason = "选框截断透明图的笔画或装饰，已保留原字";
+export const retainedTransparentRedrawReason = "无法安全分离透明图的文字与底图，已保留原字";
 
 export function retainedGameRedrawCount(regions: UnityImage["regions"]) {
   return regions.filter(region => region.reviewReason === retainedTinyRedrawReason ||
+    region.reviewReason === "选框截断透明图的笔画或装饰，已保留原字" ||
     region.reviewReason === retainedTransparentRedrawReason).length;
 }
 

@@ -635,7 +635,7 @@ assert.match(sheet, /33\.33/);
       },
       persist: async updated => { croppedResult = updated; },
     }, () => {}, () => {}), { total: 1, failed: 0 });
-    assert.match(croppedResult.regions[1].reviewReason, /截断透明图的笔画或装饰/);
+    assert.match(croppedResult.regions[1].reviewReason, /无法安全分离透明图的文字与底图/);
     assert.match(gameImageListStatus(croppedResult, { target: "zh-CN" }).label, /保留原字 1 区/);
   } finally {
     finishModel({ image: "aW1hZ2U=" });
