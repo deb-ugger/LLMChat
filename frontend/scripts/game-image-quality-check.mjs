@@ -597,6 +597,28 @@ assert.match(sheet, /33\.33/);
       },
       persist: async () => {},
     }, () => {}, () => {}), { total: 1, failed: 0 });
+
+    let denseResult;
+    const panelRows = [
+      untouched, { ...untouched, x1: 35, y0: 17, y1: 27 },
+      { ...tiny, text: "短い剣", translation: "短剑", x0: 60, x1: 90, y0: 1, y1: 14 },
+      { ...tiny, text: "見た目は剣", translation: "外观看上去像剑。", x0: 45, x1: 96, y0: 18, y1: 31 },
+    ];
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "run_style_redraw") return;
+      assert.equal(args.mode, "auto-layout");
+      return { image: "bG9jYWw=", renderedBoxes: [[1, 1, 42, 12], [1, 17, 35, 27], null, null] };
+    };
+    assert.deepEqual(await redrawGameImages([panel], "auto", "zh-CN", signal, {
+      read: async () => input, prepare: async () => panelRows,
+      write: async (_image, _output, rendered) => {
+        assert.equal(rendered.length, 2);
+        return { path: "rendered/dense.png", hash: "dense" };
+      },
+      persist: async (updated) => { denseResult = updated; },
+    }, () => {}, () => {}), { total: 1, failed: 0 });
+    assert.deepEqual(denseResult.regions.filter(row => row.reviewReason?.includes("保留原字")).map(row => row.text),
+      ["短い剣", "見た目は剣"]);
   } finally {
     finishModel({ image: "aW1hZ2U=" });
     delete globalThis.createImageBitmap;

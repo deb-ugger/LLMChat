@@ -490,11 +490,14 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       const digest = modelIndices.length ? await gameImageDigest(await input.arrayBuffer()) : "";
       const resolved = profileId === "auto" && modelIndices.length
         ? await resolveAutomaticRedraw(image, selected, modelIndices, input, digest, io.classification, signal, reportImage) : undefined;
+      const densePanel = selected.length >= 4 && Math.max(image.width, image.height) <= 1024;
       const retainedIndices = new Set<number>();
       const remaining = modelIndices.flatMap((index, ordinal) => {
         const region = selected[index];
         const workflow = resolved?.[ordinal];
-        if (workflow === "texture" && !region.redrawWorkflow && region.y1 - region.y0 <= 11) {
+        const height = region.y1 - region.y0;
+        const smallLabel = height <= 11 || (densePanel && height <= 13 && region.x1 - region.x0 <= 64);
+        if (workflow === "texture" && !region.redrawWorkflow && smallLabel) {
           retainedIndices.add(index);
           return [];
         }
