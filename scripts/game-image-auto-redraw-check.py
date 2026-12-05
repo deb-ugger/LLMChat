@@ -95,6 +95,17 @@ def test_auto_layout():
     assert output.crop((0, 0, 97, 140)).tobytes() == original.crop((0, 0, 97, 140)).tobytes()
     assert result["methods"] == ["透明说明排字"] and output.tobytes() != original.tobytes()
 
+    with_clipped_art = original.copy()
+    ImageDraw.Draw(with_clipped_art).rectangle((194, 85, 258, 115), fill="#6b579e")
+    clipped = {"box": [180, 80, 220, 119], "text": "装備", "translation": "装备"}
+    trial = auto_layout(with_clipped_art, [source[0], clipped], {**profile, "annotationTranslations": {"0": "使用"}})
+    assert trial["retainedTransparentIndices"] == [1]
+    assert trial["renderedBoxes"][0] and trial["renderedBoxes"][1] is None
+    trial_image = Image.open(io.BytesIO(base64.b64decode(trial["image"])))
+    assert trial_image.crop((180, 80, 270, 125)).tobytes() == with_clipped_art.crop((180, 80, 270, 125)).tobytes()
+    assert auto_layout(with_clipped_art, [clipped], profile) == {"retainedTransparentIndices": [0]}
+    assert not auto_layout(with_clipped_art, [{**clipped, "manualWorkflow": True}], profile)
+
     misplaced = [{"box": [100, 22, 170, 40], "text": "使う", "translation": "使用"}]
     recovered = auto_layout(original, misplaced, profile)
     assert recovered["methods"] == ["透明说明排字"]
@@ -632,6 +643,32 @@ def test_recovers_only_stable_opaque_ink():
     assert native["opaque_label"](clipped, [35, 25, 91, 37]) is None, "a visible partial band must not count as a local success"
 
 
+def test_keeps_caption_pixels_when_banner_shadow_overlaps():
+    native = worker.__globals__
+    original = np.full((82, 104, 4), (32, 23, 38, 255), dtype=np.uint8)
+    original[29:33, 12:44] = (0, 0, 0, 90)
+    source = Image.fromarray(original)
+    candidate = original.copy()
+    candidate[23:27, 14:42] = (245, 245, 245, 255)
+    candidate[29:33, 12:44, 3] = 140
+    region = {"box": [8, 14, 78, 34], "text": "町の外", "translation": "城外"}
+    profile = {"assetName": "town.png", "protectBoxes": [[10, 29, 64, 46]]}
+
+    def prepared(*_):
+        return (0, 0), Image.fromarray(candidate), "渐变横幅修补与排字"
+
+    with patch.dict(native, {"paint_opaque_label": prepared}):
+        result = native["automatic_layout"](source, [region], profile, "")
+        assert result["renderedBoxes"] == [[14, 23, 42, 27]]
+        with Image.open(io.BytesIO(base64.b64decode(result["image"]))) as output:
+            assert np.array_equal(np.asarray(output)[29:46], original[29:46])
+        candidate[23:27, 14:42] = original[23:27, 14:42]
+        assert native["automatic_layout"](source, [region], profile, "") == {}
+        candidate[23:27, 14:42] = (245, 245, 245, 255)
+        candidate[30, 15, :3] = (220, 220, 220)
+        assert native["automatic_layout"](source, [region], profile, "") == {}
+
+
 def test_multiregion_position_recovery_preserves_other_text():
     native = worker.__globals__
     source = Image.new("RGBA", (104, 68), (30, 22, 32, 255))
@@ -699,6 +736,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_recovers_only_stable_opaque_ink()
+    test_keeps_caption_pixels_when_banner_shadow_overlaps()
     test_multiregion_position_recovery_preserves_other_text()
     test_outlined_panel_repairs_only_selected_text()
     test_draft_lettering_uses_fill_instead_of_outline()

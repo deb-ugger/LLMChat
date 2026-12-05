@@ -2388,8 +2388,19 @@ def automatic_layout(original, regions, profile, font_path):
                 continue
             a, b = max(0, left - x), max(0, top - y)
             c, d = min(patch.width, right - x), min(patch.height, bottom - y)
-            if a < c and b < d and np.any(changed[b:d, a:c]):
-                break
+            if a < c and b < d:
+                overlap = changed[b:d, a:c]
+                if not overlap.any():
+                    continue
+                # A loose subtitle box can overlap the banner's black alpha shadow.
+                # Keep those pixels verbatim while still applying the title above them.
+                if (mode != "渐变横幅修补与排字"
+                        or np.any(original_pixels[b:d, a:c, :3][overlap])
+                        or np.any(pixels[b:d, a:c, :3][overlap])):
+                    break
+                overlap[:] = False
+                if not changed.any():
+                    return
         else:
             output_pixels[changed] = pixels[changed]
             ys, xs = np.nonzero(changed)
@@ -2413,10 +2424,14 @@ def automatic_layout(original, regions, profile, font_path):
             if recovered is not None:
                 origin, patch, _ = recovered
                 apply_local_patch(index, origin, patch, "文字定位校正与排字")
-    if not any(rendered_boxes):
-        return {}
-    return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,
-            "renderedBoxes": rendered_boxes}
+    retained = [index for index, region in enumerate(regions)
+                if rendered_boxes[index] is None and not region.get("manualWorkflow")
+                and transparent_box_cuts_ink(source[:, :, 3], region["box"])]
+    result = {"retainedTransparentIndices": retained} if retained else {}
+    if any(rendered_boxes):
+        result.update(image=base64.b64encode(png(Image.fromarray(output))).decode("ascii"),
+                      methods=modes, renderedBoxes=rendered_boxes)
+    return result
 
 
 def opaque_draft_fill(rgb, ink, background, dominant):

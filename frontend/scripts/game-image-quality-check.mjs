@@ -619,6 +619,24 @@ assert.match(sheet, /33\.33/);
     }, () => {}, () => {}), { total: 1, failed: 0 });
     assert.deepEqual(denseResult.regions.filter(row => row.reviewReason?.includes("保留原字")).map(row => row.text),
       ["短い剣", "見た目は剣"]);
+
+    let croppedResult;
+    const cropped = { ...tiny, y1: 20, text: "画面表示", translation: "画面显示" };
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "run_style_redraw") return;
+      assert.equal(args.mode, "auto-layout");
+      return { image: "bG9jYWw=", renderedBoxes: [[1, 1, 42, 12], null], retainedTransparentIndices: [1] };
+    };
+    assert.deepEqual(await redrawGameImages([panel], "auto", "zh-CN", signal, {
+      read: async () => input, prepare: async () => [untouched, cropped],
+      write: async (_image, _output, rendered) => {
+        assert.equal(rendered.length, 1);
+        return { path: "rendered/cropped.png", hash: "cropped" };
+      },
+      persist: async updated => { croppedResult = updated; },
+    }, () => {}, () => {}), { total: 1, failed: 0 });
+    assert.match(croppedResult.regions[1].reviewReason, /截断透明图的笔画或装饰/);
+    assert.match(gameImageListStatus(croppedResult, { target: "zh-CN" }).label, /保留原字 1 区/);
   } finally {
     finishModel({ image: "aW1hZ2U=" });
     delete globalThis.createImageBitmap;

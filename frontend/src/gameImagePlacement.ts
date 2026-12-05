@@ -5,7 +5,7 @@ import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerform
 import { createRedrawSamplingTracker, type RedrawSampling } from "./gameRedrawSampling";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
-import { retainedGameRedrawCount, retainedTinyRedrawReason } from "./gameImageSelection";
+import { retainedGameRedrawCount, retainedTinyRedrawReason, retainedTransparentRedrawReason } from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
 import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
@@ -441,6 +441,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       const selected = imageRedrawRegions(image, prepared, target);
       let localImage: string | undefined;
       const localRegions: UnityImageRegion[] = [];
+      const retained = new Map<number, string>();
       let modelIndices = selected.map((_, index) => index);
       if (profileId === "auto") {
         update(image.name + " · 正在检查能否原位排字");
@@ -454,7 +455,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         }));
         const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
         const automaticProfile = { assetName: image.name, referenceImages, protectBoxes };
-        type LayoutResult = { image?: string; annotations?: { index: number; source: string }[]; renderedBoxes?: (Box | null)[] };
+        type LayoutResult = { image?: string; annotations?: { index: number; source: string }[];
+          renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[] };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
         let layout = await output(automaticProfile);
@@ -471,6 +473,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           }
           layout = await output({ ...automaticProfile, annotationTranslations });
         }
+        for (const index of layout?.retainedTransparentIndices ?? []) {
+          if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedTransparentRedrawReason);
+        }
         if (layout?.image) {
           localImage = layout.image;
           modelIndices = [];
@@ -482,6 +487,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
               localRegions.push({ ...region, x0, y0, x1, y1 });
             } else localRegions.push(region);
           }
+        }
+        modelIndices = modelIndices.filter(index => !retained.has(index));
+        if (localImage) {
           redrawFraction = localRegions.length / selected.length;
           reportImage(`本地已处理 ${localRegions.length} 区${modelIndices.length ? `，${modelIndices.length} 区待判定工作流` : ""}`, "info");
         }
@@ -491,22 +499,21 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       const resolved = profileId === "auto" && modelIndices.length
         ? await resolveAutomaticRedraw(image, selected, modelIndices, input, digest, io.classification, signal, reportImage) : undefined;
       const densePanel = selected.length >= 4 && Math.max(image.width, image.height) <= 1024;
-      const retainedIndices = new Set<number>();
       const remaining = modelIndices.flatMap((index, ordinal) => {
         const region = selected[index];
         const workflow = resolved?.[ordinal];
         const height = region.y1 - region.y0;
         const smallLabel = height <= 11 || (densePanel && height <= 13 && region.x1 - region.x0 <= 64);
         if (workflow === "texture" && !region.redrawWorkflow && smallLabel) {
-          retainedIndices.add(index);
+          retained.set(index, retainedTinyRedrawReason);
           return [];
         }
         return [{ region, workflow }];
       });
       let selectedIndex = 0;
-      const preparedRegions = retainedIndices.size ? prepared.map(region => {
-        if (!region.selected || !retainedIndices.has(selectedIndex++)) return region;
-        return { ...region, reviewReason: retainedTinyRedrawReason };
+      const preparedRegions = retained.size ? prepared.map(region => {
+        const reason = region.selected ? retained.get(selectedIndex++) : undefined;
+        return reason ? { ...region, reviewReason: reason } : region;
       }) : prepared;
       if (!remaining.length) {
         const bytes = localImage && Uint8Array.from(atob(localImage), char => char.charCodeAt(0));
@@ -515,14 +522,14 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       }
       const modelRegions = remaining.map(({ region }) => region);
       const choices = resolved?.length ? remaining.map(({ workflow }) => workflow!) : undefined;
-      if (retainedIndices.size) redrawFraction = (localRegions.length + retainedIndices.size) / selected.length;
+      if (retained.size) redrawFraction = (localRegions.length + retained.size) / selected.length;
       const regions = modelRegions.map(({ x0, y0, x1, y1, translation }, index) => ({
         box: [x0, y0, x1, y1] as Box, translation, ...(choices ? { workflow: choices[index] } : {}),
       }));
       const categoryKeys = [...new Set(choices)];
       const profile = profileId === "auto"
         ? { workflows: Object.fromEntries(categoryKeys.map(key => [key, { ...profiles[automaticRedrawProfiles[key].kind], ...automaticRedrawProfiles[key], category: key }])),
-          ...(retainedIndices.size && { protectBoxes: [...retainedIndices].map(index => imageRedrawBox(image, selected[index])) }) }
+          ...(retained.size && { protectBoxes: [...retained.keys()].map(index => imageRedrawBox(image, selected[index])) }) }
         : profiles[profileId];
       if (choices) reportImage(categoryKeys.map(key => {
         const config = automaticRedrawProfiles[key];
