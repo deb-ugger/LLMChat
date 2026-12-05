@@ -2010,12 +2010,11 @@ def compact_control_label(source, region, font_path):
     return (x, top), patch
 
 
-def detached_logo_caption(original, regions, font_path):
+def detached_logo_caption(original, region, font_path):
     from scipy import ndimage
 
-    if len(regions) != 1 or regions[0].get("manualWorkflow"):
+    if region.get("manualWorkflow"):
         return None
-    region = regions[0]
     x, y, right, bottom = region["box"]
     width, height = right - x, bottom - y
     if not 8 <= height <= min(65, original.height / 4) or width < 2 * height:
@@ -2067,10 +2066,46 @@ def detached_logo_caption(original, regions, font_path):
     patch[local_erase] = 0
     repaired = Image.fromarray(patch)
     repaired.alpha_composite(layer)
-    output = original.copy()
-    output.paste(repaired, (left, top))
-    return {"image": base64.b64encode(png(output)).decode("ascii"), "methods": ["透明 Logo 小字排版"],
-            "renderedBoxes": [[left, top, end, low]]}
+    return (left, top, end, low), repaired
+
+
+def automatic_logo_layout(original, regions, protected_boxes, font_path):
+    alpha = np.asarray(original.getchannel("A"))
+    clipped = [region for region in regions if transparent_box_cuts_ink(alpha, region["box"])]
+    if any(region.get("manualWorkflow") for region in clipped):
+        raise ValueError("标题文字与装饰需要复核。请确认所有文字范围，再手动重绘或替换译图")
+
+    result = {}
+    output = None
+    rendered = [None] * len(regions)
+    for index, region in enumerate(regions):
+        caption = detached_logo_caption(original, region, font_path)
+        if caption is None:
+            continue
+        (left, top, right, bottom), patch = caption
+        neighbors = [other["box"] for i, other in enumerate(regions) if i != index]
+        neighbors.extend(box for box in rendered if box is not None)
+        # Existing single-caption detection protects the underlying artwork by pixel.
+        # Multiple requested lines must also have independent export rectangles.
+        if len(regions) > 1:
+            neighbors.extend(protected_boxes)
+        if any(max(left, x) < min(right, end) and max(top, y) < min(bottom, low)
+               for x, y, end, low in neighbors):
+            continue
+        if output is None:
+            output = original.copy()
+        output.paste(patch, (left, top))
+        rendered[index] = [left, top, right, bottom]
+
+    if clipped:
+        retained = [index for index, region in enumerate(regions)
+                    if rendered[index] is None and not region.get("manualWorkflow")]
+        if retained:
+            result["retainedLogoIndices"] = retained
+    if output is not None:
+        result.update(image=base64.b64encode(png(output)).decode("ascii"),
+                      methods=["透明 Logo 小字排版"], renderedBoxes=rendered)
+    return result
 
 
 def panel_text_strokes(window, protected, text):
@@ -2316,13 +2351,7 @@ def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font
 def automatic_layout(original, regions, profile, font_path):
     image_kind = game_image_kind(original, profile.get("assetName", ""))
     if image_kind == "logo":
-        caption = detached_logo_caption(original, regions, font_path)
-        if caption:
-            return caption
-        alpha = np.asarray(original.getchannel("A"))
-        if all(not transparent_box_cuts_ink(alpha, region["box"]) for region in regions):
-            return {}
-        raise ValueError("标题文字与装饰需要复核。请确认所有文字范围，再手动重绘或替换译图")
+        return automatic_logo_layout(original, regions, profile.get("protectBoxes", []), font_path)
     source = np.asarray(original)
     peers = []
     for encoded in profile.get("referenceImages", [])[:7]:

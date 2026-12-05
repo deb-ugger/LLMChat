@@ -5,7 +5,7 @@ import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerform
 import { createRedrawSamplingTracker, type RedrawSampling } from "./gameRedrawSampling";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
-import { retainedGameRedrawCount, retainedTinyRedrawReason, retainedTransparentRedrawReason } from "./gameImageSelection";
+import { retainedGameRedrawCount, retainedLogoRedrawReason, retainedTinyRedrawReason, retainedTransparentRedrawReason } from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
 import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
@@ -456,7 +456,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
         const automaticProfile = { assetName: image.name, referenceImages, protectBoxes };
         type LayoutResult = { image?: string; annotations?: { index: number; source: string }[];
-          renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[] };
+          renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[]; retainedLogoIndices?: number[] };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
         let layout = await output(automaticProfile);
@@ -475,6 +475,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         }
         for (const index of layout?.retainedTransparentIndices ?? []) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedTransparentRedrawReason);
+        }
+        for (const index of layout?.retainedLogoIndices ?? []) {
+          if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedLogoRedrawReason);
         }
         if (layout?.image || layout?.renderedBoxes) {
           localImage = layout.image;

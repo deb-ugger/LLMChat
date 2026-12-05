@@ -188,8 +188,9 @@ def test_auto_layout():
     for x in (169, 200, 231, 262, 293, 324):
         pen.rectangle((x, 124, x + 18, 144), fill="#888888")
         pen.rectangle((x + 4, 127, x + 14, 141), fill="#eaeaea")
-    result = auto_layout(logo, [{"box": [142, 130, 350, 150], "text": "サブタイトル", "translation": "测试标题"}],
-                         {"assetName": "sample_logo.png"})
+    caption = {"box": [142, 130, 350, 150], "text": "サブタイトル", "translation": "测试标题"}
+    logo_profile = {"assetName": "sample_logo.png"}
+    result = auto_layout(logo, [caption], logo_profile)
     output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
     expected = np.asarray(logo)
     left, top, right, bottom = result["renderedBoxes"][0]
@@ -201,6 +202,13 @@ def test_auto_layout():
     assert not output[124, 169, 3] and not output[124, 324, 3], "The clipped OCR box must not leave old glyphs"
     assert np.any(output[top:bottom, left:right, 3] > 128), "The complete replacement must contain visible glyphs"
 
+    title = {"box": [15, 20, 375, 115], "text": "主題", "translation": "主标题"}
+    partial = auto_layout(logo, [title, caption], logo_profile)
+    assert partial["retainedLogoIndices"] == [0] and partial["renderedBoxes"] == [None, [left, top, right, bottom]]
+    assert partial["image"] == result["image"], "The main wordmark stays intact when a detached caption can be rendered"
+    overlapping = {**title, "box": [15, 20, 375, 132]}
+    assert auto_layout(logo, [overlapping, caption], logo_profile) == {"retainedLogoIndices": [0, 1]}
+
     control = Image.new("RGBA", (180, 46), "#211624")
     pen = ImageDraw.Draw(control)
     pen.rounded_rectangle((6, 8, 173, 38), radius=3, outline="#bb39a2", width=2)
@@ -211,12 +219,14 @@ def test_auto_layout():
     expected = np.asarray(control)
     assert result["methods"] == ["原像素控件文字排版"]
     assert np.array_equal(output[np.ptp(expected[:, :, :3], axis=2) > 66], expected[np.ptp(expected[:, :, :3], axis=2) > 66])
+    title_profile = {**profile, "assetName": "title_logo.png"}
+    assert auto_layout(original, source, title_profile) == {"retainedLogoIndices": [0]}
     try:
-        auto_layout(original, source, {**profile, "assetName": "title_logo.png"})
+        auto_layout(original, [{**source[0], "manualWorkflow": True}], title_profile)
     except ValueError as error:
         assert "复核" in str(error)
     else:
-        raise AssertionError("stylized title must wait for review")
+        raise AssertionError("a clipped manual region still needs a corrected selection")
 
 
 def test_outlined_panel_repairs_only_selected_text():
