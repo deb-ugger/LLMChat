@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image
 
 BASE = "http://127.0.0.1:8188"
+EASY_CACHE_SETTINGS = {"reuse_threshold": .20, "start_percent": .15, "end_percent": .95}
 
 
 def emit(kind, value):
@@ -44,6 +45,17 @@ async def request(session, method, route, **kwargs):
         if route == "/view":
             return await response.read()
         return await response.json()
+
+
+async def supports_easy_cache(session):
+    try:
+        data = await asyncio.wait_for(request(session, "GET", "/object_info/EasyCache"), 3)
+    except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    inputs = data.get("EasyCache", {}).get("input", {}).get("required", {})
+    return {"model", "verbose", *EASY_CACHE_SETTINGS}.issubset(inputs)
 
 
 def mosaic_cancelled(cancel_path):
@@ -415,6 +427,10 @@ async def render(session, crop, draft, translation, steps, label, profile, workf
     graph = workflow(draft_name, ref_name, translation, steps, matte, profile)
     if profile["kind"] == "2511":
         share_qwen_edit_reference_latents(graph, text_redraw_reference_area(crop, profile, translation, matte is not None))
+        if profile.get("reuseSamplerSteps"):
+            model = graph["13"]["inputs"]["model"]
+            graph["70"] = {"class_type": "EasyCache", "inputs": {"model": model, **EASY_CACHE_SETTINGS, "verbose": False}}
+            graph["13"]["inputs"]["model"] = ["70", 0]
     raw, _ = await run_image_graph(session, graph, profile.get("output"), label, workflow_times,
                                    cancel_path=cancel_path, gpu_endpoint=gpu_endpoint, report_stages=True)
     await check_mosaic_cancel(session, cancel_path)
@@ -1293,7 +1309,7 @@ def trim_mosaic_patch_cache(cache):
         emit("status", f"无法整理局部重绘缓存：{error}")
 
 
-def text_redraw_cache_paths(directory, profile, steps, translation, crop, draft, protected, transparent):
+def text_redraw_cache_paths(directory, profile, steps, translation, crop, draft, protected, transparent, step_reuse=False):
     kind = profile["kind"]
     if kind not in ("2511", "2511-lightning", "turbo") or "seed" not in profile or profile.get("benchmark"):
         return ()
@@ -1332,7 +1348,10 @@ def text_redraw_cache_paths(directory, profile, steps, translation, crop, draft,
     reference_area = text_redraw_reference_area(crop, profile, translation, transparent)
     if reference_area != 1.0:
         current["referenceMegapixels"] = reference_area
-        return (cache_path("text-redraw-region-v2", current),)
+        standard = cache_path("text-redraw-region-v2", current)
+        if step_reuse:
+            return standard, cache_path("text-redraw-region-v2", {**current, "easyCache": EASY_CACHE_SETTINGS})
+        return (standard,)
     return cache_path("text-redraw-region-v2", current), cache_path("text-redraw-region-v1", previous)
 
 
@@ -3414,6 +3433,7 @@ async def run(data):
         gpu_config = data.get("gpuScheduling")
         gpu_endpoint = None
         backend_ready = False
+        easy_cache = None
         # Group requests by model, then paste in the original region order.
         work = sorted(drafts, key=lambda draft: workflows[regions[draft[0]-1]["workflow"]]["kind"] != "turbo") if automatic else drafts
         layers = {}
@@ -3426,8 +3446,10 @@ async def run(data):
                 label += " · " + chosen.get("label", chosen["kind"])
             try:
                 model_input = lettering if transparent else draft
+                try_step_reuse = (automatic and not chosen.get("benchmark")
+                                  and text_redraw_reference_area(crop, chosen, translation, transparent) == .25)
                 cache = text_redraw_cache_paths(data["directory"], chosen, region_steps, translation,
-                                                crop, model_input, protected, transparent) if automatic else ()
+                                                crop, model_input, protected, transparent, try_step_reuse) if automatic else ()
                 cached = cache[0] if cache else None
                 layer = None
                 for path in cache:
@@ -3446,6 +3468,13 @@ async def run(data):
                         await ready(session, Path(data["directory"]), cancel_path, False, gpu_config)
                         gpu_endpoint = gpu_config["endpoint"] if gpu_config and gpu_config.get("confirmed") else None
                         backend_ready = True
+                    if try_step_reuse:
+                        if easy_cache is None:
+                            easy_cache = await supports_easy_cache(session)
+                        if easy_cache:
+                            chosen = {**chosen, "reuseSamplerSteps": True}
+                            cached = cache[1] if cache else None
+                            emit("status", f"{label} · 已启用采样步复用")
                     layer = await render(session, crop, model_input, translation, region_steps, label, chosen,
                                          workflow_times, gpu_endpoint, cancel_path)
                     if transparent:

@@ -393,11 +393,11 @@ def test_category_graphs():
     assert np.array_equal(final[:, 41:], np.asarray(source)[:, 41:])
 
 
-def test_native_text_redraw_reuses_identical_references(height, category, reference_area):
+def test_native_text_redraw_reuses_identical_references(height, category, reference_area, reuse_steps=False):
     native = worker.__globals__
     crop = Image.new("RGBA", (47, height), "white")
     profile = {"kind": "2511", "model": "model", "clip": "clip", "vae": "vae", "seed": 142,
-               "category": category, "resolution": 768, "cfg": 3.2, "denoise": .62}
+               "category": category, "resolution": 768, "cfg": 3.2, "denoise": .62, "reuseSamplerSteps": reuse_steps}
     names = iter(("draft", "original"))
     captured = {}
 
@@ -436,6 +436,51 @@ def test_native_text_redraw_reuses_identical_references(height, category, refere
     assert captured["5"]["inputs"]["megapixels"] == (768 / 1024) ** 2
     assert captured["13"]["inputs"]["latent_image"] == ["12", 0]
     assert captured["13"]["inputs"]["steps"] == 16
+    if reuse_steps:
+        assert captured["13"]["inputs"]["model"] == ["70", 0]
+        assert captured["70"] == {"class_type": "EasyCache", "inputs": {
+            "model": ["11", 0], "reuse_threshold": .20, "start_percent": .15, "end_percent": .95, "verbose": False,
+        }}
+    else:
+        assert captured["13"]["inputs"]["model"] == ["11", 0]
+
+
+def test_auto_step_reuse_requires_supported_node_and_compact_reference():
+    native = worker.__globals__
+    source = Image.new("RGBA", (57, 65), "white")
+    work = {"kind": "2511", "category": "texture", "steps": 16, "model": "model", "clip": "clip", "vae": "vae"}
+    payload = {
+        "image": base64.b64encode(native["png"](source)).decode("ascii"), "mode": "model", "directory": "", "steps": 16,
+        "profile": {"kind": "auto", "seed": 42, "workflows": {"texture": work}},
+        "regions": [{"box": [0, start, 55, end], "translation": "名称", "workflow": "texture"}
+                    for start,end in ((0,23),(25,36),(40,64))],
+    }
+    options = []
+
+    async def render_capture(_session, crop, _draft, _text, _steps, _label, profile, *_rest):
+        options.append(bool(profile.get("reuseSamplerSteps")))
+        return crop
+
+    for supported in (True,False):
+        options.clear()
+        probe = AsyncMock(return_value=supported)
+        with patch.dict(native, {"ready": ready, "render":render_capture, "emit":emit, "program_layer":draft,
+                                 "supports_easy_cache":probe}):
+            asyncio.run(worker(payload))
+        assert options == [supported,False,supported]
+        probe.assert_awaited_once()
+
+    with TemporaryDirectory() as root:
+        for folder, filename in (("diffusion_models","model"),("text_encoders","clip"),("vae","vae")):
+            target = Path(root) / "ComfyUI/models" / folder / filename
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"model")
+        crop = source.crop((0,0,55,23))
+        before = native["text_redraw_cache_paths"](root, {**work,"seed":42}, 16, "名称", crop, crop,
+                                                  np.zeros((23,55),dtype=bool), False)
+        later = native["text_redraw_cache_paths"](root, {**work,"seed":42}, 16, "名称", crop, crop,
+                                                 np.zeros((23,55),dtype=bool), False, True)
+        assert before == later[:1] and before[0] != later[1]
 
 
 def test_graph_progress_reports_real_stages():
@@ -548,6 +593,8 @@ def main():
     test_native_text_redraw_reuses_identical_references(11, "texture", 1.0)
     test_native_text_redraw_reuses_identical_references(23, "lettering", 1.0)
     test_native_text_redraw_reuses_identical_references(23, "texture", .25)
+    test_native_text_redraw_reuses_identical_references(23, "texture", .25, True)
+    test_auto_step_reuse_requires_supported_node_and_compact_reference()
     test_graph_progress_reports_real_stages()
     print("PASS model dispatch and category parameters, clipped artwork rejection, transparent annotations, opaque labels and detached logo captions")
 
