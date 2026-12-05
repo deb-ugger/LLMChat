@@ -209,6 +209,21 @@ def test_auto_layout():
     overlapping = {**title, "box": [15, 20, 375, 132]}
     assert auto_layout(logo, [overlapping, caption], logo_profile) == {"retainedLogoIndices": [0, 1]}
 
+    flat = Image.new("RGBA", (540, 340), "#090d10")
+    flat.alpha_composite(logo, (30, 50))
+    flat_caption = {**caption, "box": [142 + 30, 130 + 50, 350 + 30, 150 + 50]}
+    rendered_flat = auto_layout(flat, [flat_caption], logo_profile)
+    assert rendered_flat["methods"] == ["纯色底 Logo 小字排版"]
+    flat_output = np.asarray(Image.open(io.BytesIO(base64.b64decode(rendered_flat["image"]))))
+    flat_expected = np.asarray(flat)
+    assert np.all(flat_output[:, :, 3] == 255)
+    assert np.array_equal(flat_output[:, :190], flat_expected[:, :190]), "The main logo pixels must be preserved"
+    assert not np.array_equal(flat_output, flat_expected)
+    assert tuple(flat_output[124 + 50, 169 + 30]) == (9, 13, 16, 255), "Old strokes must be replaced with pure background"
+    flat.putpixel((0, 60), (49, 13, 16, 255))
+    matte = worker.__globals__["flat_logo_caption"]
+    assert matte(flat, flat_caption, small_font) is None
+
     control = Image.new("RGBA", (180, 46), "#211624")
     pen = ImageDraw.Draw(control)
     pen.rounded_rectangle((6, 8, 173, 38), radius=3, outline="#bb39a2", width=2)

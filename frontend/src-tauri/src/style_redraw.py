@@ -2108,6 +2108,31 @@ def automatic_logo_layout(original, regions, protected_boxes, font_path):
     return result
 
 
+def flat_logo_caption(original, region, font_path):
+    source = np.asarray(original)
+    if np.any(source[:, :, 3] != 255):
+        return None
+    background = source[0, 0]
+    foreground = np.any(source[:, :, :3] != background[:3], axis=2)
+    if (foreground[[0, -1]].any() or foreground[:, [0, -1]].any() or foreground.mean() > 1 / 3):
+        return None
+
+    # The same flat color surrounds the artwork and fills gaps between glyphs.
+    # Use the temporary alpha mask to identify components, keeping their original RGB.
+    transparent = source.copy()
+    transparent[:, :, 3] = foreground.astype(np.uint8) * 255
+    caption = detached_logo_caption(Image.fromarray(transparent), region, font_path)
+    if caption is None:
+        return None
+    bounds, lettering = caption
+    patch = Image.new("RGBA", lettering.size, tuple(map(int, background)))
+    patch.alpha_composite(lettering)
+    output = original.copy()
+    output.paste(patch, bounds[:2])
+    return {"image": base64.b64encode(png(output)).decode("ascii"), "methods": ["纯色底 Logo 小字排版"],
+            "renderedBoxes": [list(bounds)]}
+
+
 def panel_text_strokes(window, protected, text):
     import cv2
 
@@ -2349,9 +2374,14 @@ def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font
 
 
 def automatic_layout(original, regions, profile, font_path):
-    image_kind = game_image_kind(original, profile.get("assetName", ""))
+    name = profile.get("assetName", "")
+    image_kind = game_image_kind(original, name)
     if image_kind == "logo":
         return automatic_logo_layout(original, regions, profile.get("protectBoxes", []), font_path)
+    if image_kind == "background" and game_logo_asset(name) and len(regions) == 1:
+        caption = flat_logo_caption(original, regions[0], font_path)
+        if caption is not None:
+            return caption
     source = np.asarray(original)
     peers = []
     for encoded in profile.get("referenceImages", [])[:7]:
@@ -2557,12 +2587,16 @@ def program_layer(crop, translation, font_path, protected, writing_mode="auto"):
     return base, lettering
 
 
+def game_logo_asset(name):
+    return any(word in name.lower().replace("_", "") for word in ("logo", "title", "wordmark"))
+
+
 def game_image_kind(original, name):
     alpha = np.asarray(original)[:, :, 3]
     clear_ratio = np.mean(alpha < 16)
     if clear_ratio < .10:
         return "background"
-    if any(word in name.lower().replace("_", "") for word in ("logo", "title", "wordmark")):
+    if game_logo_asset(name):
         return "logo"
     return "lettering" if np.mean(alpha > 40) < .06 else "background"
 
