@@ -95,6 +95,25 @@ def test_auto_layout():
     assert output.crop((0, 0, 97, 140)).tobytes() == original.crop((0, 0, 97, 140)).tobytes()
     assert result["methods"] == ["透明说明排字"] and output.tobytes() != original.tobytes()
 
+    misplaced = [{"box": [100, 22, 170, 40], "text": "使う", "translation": "使用"}]
+    recovered = auto_layout(original, misplaced, profile)
+    assert recovered["methods"] == ["透明说明排字"]
+    with Image.open(io.BytesIO(base64.b64decode(recovered["image"]))) as repaired:
+        assert repaired.crop((0, 0, 97, 140)).tobytes() == original.crop((0, 0, 97, 140)).tobytes()
+        assert repaired.crop((0, 0, 300, 42)).tobytes() == original.crop((0, 0, 300, 42)).tobytes()
+    find_caption = worker.__globals__["family_annotation"]
+    peers = [np.asarray(peer)] * 2
+    assert find_caption(np.asarray(original), peers, [100, 3, 170, 20]) is None
+    marked = original.copy()
+    ImageDraw.Draw(marked).rectangle((100, 31, 104, 35), fill="#50e060")
+    assert find_caption(np.asarray(marked), peers, misplaced[0]["box"]) is None
+
+    double_peer = peer.copy()
+    ImageDraw.Draw(double_peer).rectangle((12, 70, 96, 90), fill="#332241")
+    double = original.copy()
+    double.paste(original.crop((0, 42, 300, 63)), (0, 70))
+    assert find_caption(np.asarray(double), [np.asarray(double_peer)] * 2, [100, 63, 170, 70]) is None
+
     panel = Image.new("RGBA", (150, 80), "#211624")
     pen = ImageDraw.Draw(panel)
     pen.rectangle((8, 16, 141, 48), outline="#b53ea2", width=2)

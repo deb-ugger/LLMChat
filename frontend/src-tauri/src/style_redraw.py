@@ -1670,32 +1670,57 @@ def outlined_translation(text, size, height, font_path, protected=None, *, cente
 
 def family_annotation(source, peers, box):
     from collections import Counter
-    height, width, _ = source.shape
+    alpha = source[:, :, 3]
     x, y, right, bottom = box
-    bands = line_bands(source[:, :, 3] > 16, 12)
-    top, end = max(bands, key=lambda band: max(0, min(bottom, band[1]) - max(y, band[0])), default=(0, 0))
-    if not max(0, min(bottom, end) - max(y, top)) or not 10 <= end - top <= min(88, height * .45):
+    bands = line_bands(alpha > 16, 12)
+
+    def caption_in_band(top, end):
+        if not 10 <= end - top <= min(88, alpha.shape[0] * .45):
+            return None
+        source_band = alpha[top:end]
+        # An unchanged button in two variants establishes the edge independently of its active color.
+        peer_masks = [peer[top:end, :, 3] > 16 for peer in peers]
+        most_common, votes = Counter(mask.tobytes() for mask in peer_masks).most_common(1)[0]
+        if votes < 2:
+            return None
+        fixed = np.frombuffer(most_common, dtype=bool).reshape(source_band.shape)
+        present = np.flatnonzero(fixed.any(axis=0))
+        if not len(present) or (fixed & (source_band > 16)).sum() < fixed.sum() * .90:
+            return None
+        fence = int(present[-1]) + 1
+        ys, xs = np.where(source_band[:, fence:] > 0)
+        if len(xs) < 90 or xs.min() > max(16, (end - top) * .65) or right < fence - 8:
+            return None
+        left, last = fence + int(xs.min()), fence + int(xs.max()) + 1
+        if x >= last or last - left < 25:
+            return None
+        return (left, top, last, end), int(np.ptp(ys)) + 1
+
+    def vertical_overlap(band):
+        return max(0, min(bottom, band[1]) - max(y, band[0]))
+
+    primary = max(bands, key=vertical_overlap, default=(0, 0))
+    has_primary_band = vertical_overlap(primary) > 0
+    if has_primary_band:
+        caption = caption_in_band(*primary)
+        if caption is not None:
+            return caption
+    if np.count_nonzero(alpha[y:bottom, x:right] > 48) >= 2:
         return None
-    source_band = source[top:end]
-    # The unchanged button must exist in at least two variants. Compare Alpha so
-    # hidden RGB and a different active color cannot change the inferred edge.
-    peer_masks = [peer[top:end, :, 3] > 16 for peer in peers]
-    most_common, votes = Counter(mask.tobytes() for mask in peer_masks).most_common(1)[0]
-    if votes < 2:
-        return None
-    fixed = np.frombuffer(most_common, dtype=bool).reshape(source_band.shape[:2])
-    present = np.flatnonzero(fixed.any(axis=0))
-    if not len(present) or (fixed & (source_band[:, :, 3] > 16)).sum() < fixed.sum() * .90:
-        return None
-    fence = int(present[-1]) + 1
-    ys, xs = np.where(source_band[:, fence:, 3] > 0)
-    if len(xs) < 90 or xs.min() > max(16, (end - top) * .65) or right < fence - 8:
-        return None
-    left = fence + int(xs.min())
-    last = fence + int(xs.max()) + 1
-    if x >= last or last - left < 25:
-        return None
-    return (left, top, last, end), int(np.ptp(ys)) + 1
+
+    max_gap = min(12, max(4, (bottom - y) // 2))
+    candidates = []
+    for top, end in bands:
+        if ((top, end) == primary and has_primary_band) or max(top - bottom, y - end, 0) > max_gap:
+            continue
+        caption = caption_in_band(top, end)
+        if caption is None:
+            continue
+        (left, _, last, _), _ = caption
+        overlap = min(last, right) - max(left, x)
+        if overlap >= .65 * min(last - left, right - x):
+            candidates.append(caption)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def opaque_label(source, box):
