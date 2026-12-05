@@ -2095,8 +2095,65 @@ def grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes
     return accepted
 
 
+def multiline_panel_patch(source, region, occupied, font_path):
+    x, y, right, bottom = region["box"]
+    width, height = right - x, bottom - y
+    translation = region["translation"].strip()
+    if (width < 64 or not 17 <= height <= 30 or len(translation.splitlines()) != 2
+            or len(region.get("text", "").strip().splitlines()) != 2):
+        return None
+
+    left, top = max(0, x - 4), max(0, y - 4)
+    end, low = min(source.shape[1], right + 4), min(source.shape[0], bottom + 4)
+    window = source[top:low, left:end]
+    green = window[:, :, 1].astype(np.int16)
+    protected = window[:, :, 3] != 255
+    inside = np.s_[y - top:bottom - top, x - left:right - left]
+    for a, b, c, d in occupied:
+        if (a, b, c, d) != (x, y, right, bottom) and max(a, left) < min(c, end) and max(b, top) < min(d, low):
+            protected[max(b, top) - top:min(d, low) - top, max(a, left) - left:min(c, end) - left] = True
+    if protected[inside].any():
+        return None
+    dark = green[~protected & (green < 85)]
+    if not dark.size:
+        return None
+    level = int(np.bincount(dark).argmax())
+    anchors = (np.abs(green - level) <= 2) & ~protected
+    if level > 65 or anchors.sum() < .30 * (~protected).sum():
+        return None
+    bright = (green > level + 6) & ~protected
+    mask = bright[inside]
+    rows = np.flatnonzero(mask.sum(axis=1) >= 3)
+    bands = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+    if len(bands) != 2 or any(not 4 <= len(band) <= 10 for band in bands) or mask.sum() > .58 * mask.size:
+        return None
+    if (bright[max(0, y - top - 1):y - top, x - left:right - left].any()
+            or bright[bottom - top:bottom - top + 1, x - left:right - left].any()):
+        return None
+
+    clean = window[inside].copy()
+    # Interpolate each colour along columns where both sides of the ink still show the panel.
+    for column in np.flatnonzero(mask.any(axis=0)):
+        local = x - left + column
+        known = np.flatnonzero(anchors[:, local])
+        before = np.flatnonzero(mask[:, column]) + y - top
+        if len(known) < 3 or known[0] >= before[0] or known[-1] <= before[-1]:
+            return None
+        for channel in range(3):
+            clean[mask[:, column], column, channel] = np.rint(np.interp(before, known, window[known, local, channel]))
+    regular = Path(font_path).with_name("msyh.ttc")
+    font = str(regular) if regular.is_file() else font_path
+    color = tuple(map(int, np.median(window[inside][:, :, :3][mask], axis=0)))
+    try:
+        stamp = game_layout_stamp(translation, (width, height), font, color, source_size=8, compact=True)
+    except GameLayoutFitError:
+        return None
+    return (x, y), Image.alpha_composite(Image.fromarray(clean), stamp)
+
+
 def automatic_layout(original, regions, profile, font_path):
-    if game_image_kind(original, profile.get("assetName", "")) == "logo":
+    image_kind = game_image_kind(original, profile.get("assetName", ""))
+    if image_kind == "logo":
         caption = detached_logo_caption(original, regions, font_path)
         if caption:
             return caption
@@ -2115,6 +2172,8 @@ def automatic_layout(original, regions, profile, font_path):
     rendered_boxes = [None] * len(regions)
     original_boxes = [region["box"] for region in regions]
     protected_boxes = profile.get("protectBoxes", [])
+    occupied = [*original_boxes, *protected_boxes]
+    dense_panel = len(regions) >= 4 and max(original.size) <= 1024 and image_kind == "background"
     for index, region in enumerate(regions):
         if region.get("manualWorkflow"):
             continue
@@ -2158,6 +2217,10 @@ def automatic_layout(original, regions, profile, font_path):
         outlined = outlined_panel_label(source, region, font_path)
         if outlined:
             patches.append((index, *outlined, "文字蒙版补底与排字"))
+        elif dense_panel:
+            panel = multiline_panel_patch(source, region, occupied, font_path)
+            if panel:
+                patches.append((index, *panel, "面板渐变补底与双行排字"))
     if requests:
         return {"annotations": requests}
     output = source.copy()
@@ -2169,7 +2232,7 @@ def automatic_layout(original, regions, profile, font_path):
         if np.any(changed & np.any(output_pixels != original_pixels, axis=2)):
             continue
         # A local edit may extend past its own OCR box, but it must leave every other box intact.
-        for other, (left, top, right, bottom) in enumerate([*original_boxes, *protected_boxes]):
+        for other, (left, top, right, bottom) in enumerate(occupied):
             if other == index:
                 continue
             a, b = max(0, left - x), max(0, top - y)
@@ -2182,7 +2245,7 @@ def automatic_layout(original, regions, profile, font_path):
             bounds = [x + xs.min(), y + ys.min(), x + xs.max() + 1, y + ys.max() + 1] if len(xs) else original_boxes[index]
             rendered_boxes[index] = [int(coordinate) for coordinate in bounds]
             modes.append(mode)
-    if len(regions) >= 4 and max(original.size) <= 1024 and game_image_kind(original, profile.get("assetName", "")) == "background":
+    if dense_panel:
         if grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes, protected_boxes, font_path):
             modes.append("联合补底与原位排字")
     if not any(rendered_boxes):

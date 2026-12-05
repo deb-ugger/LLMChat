@@ -471,6 +471,33 @@ def test_graph_progress_reports_real_stages():
     ]
 
 
+def test_multiline_panel_recovers_gradient_under_old_letters():
+    native = worker.__globals__
+    x, y, right, bottom = box = [12, 8, 112, 28]
+    source = np.empty((37, 128, 4), dtype=np.uint8)
+    source[:] = [35, 29, 40, 255]
+    source[:, :, 0] += np.arange(128, dtype=np.uint8) // 4
+    source[:, :, 2] += np.arange(128, dtype=np.uint8) // 4
+    image = source.copy()
+    old_letters = np.zeros((20, 100), dtype=bool)
+    for top in (2, 11):
+        for col in range(42, 75, 5):
+            old_letters[top:top + 6, col:col + 3] = True
+    image[y:bottom, x:right][old_letters] = [205, 195, 213, 255]
+    region = {"box": box, "text": "なまえ\nせつめい", "translation": "名称\n说明"}
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    origin, patch = native["multiline_panel_patch"](image, region, [box], font)
+    assert origin == (x, y)
+    changed = np.asarray(patch)
+    assert np.array_equal(changed[:, 35:], source[y:bottom, x+35:right]), "the erased side matches the clean gradient"
+    assert not np.array_equal(changed[:, :35], source[y:bottom, x:x+35]), "the new text was drawn"
+    overlap = [x + 44,y + 2,x + 46,y + 5]
+    assert native["multiline_panel_patch"](image, region, [box, overlap], font) is None
+    crossing = image.copy()
+    crossing[y - 1, x + 48] = [205, 195, 213, 255]
+    assert native["multiline_panel_patch"](crossing, region, [box], font) is None
+
+
 def main():
     source = Image.new("RGBA", (18, 12), "white")
     payload = {
@@ -514,6 +541,7 @@ def main():
     test_draft_lettering_uses_fill_instead_of_outline()
     test_mixed_local_and_model()
     test_grouped_panel_uses_one_masked_repair()
+    test_multiline_panel_recovers_gradient_under_old_letters()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
