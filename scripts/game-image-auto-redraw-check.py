@@ -564,6 +564,44 @@ def test_multiline_panel_recovers_gradient_under_old_letters():
         assert rendered == [None, None] and np.array_equal(local, image)
 
 
+def test_recovers_only_stable_opaque_ink():
+    native = worker.__globals__
+    original = np.empty((76, 112, 4), dtype=np.uint8)
+    original[:] = [42, 32, 45, 255]
+    original[30:41, 34:62, :3] = 190
+    attempted = []
+
+    def background(source, box):
+        x, y, right, bottom = box
+        attempted.append(y)
+        patch = source[y:bottom, x:right].copy()
+        visible = patch[:, :, 0] == 190
+        patch[visible, :3] = (42, 32, 45)
+        return (x, y), patch, (0, 0, right - x, bottom - y), np.zeros(visible.shape, dtype=bool), 11, False
+
+    def paint(repaired, *_):
+        origin, picture, *_ = repaired
+        return origin, Image.fromarray(picture), "文字蒙版补底与排字"
+
+    with patch.dict(native, {"opaque_label": background, "paint_opaque_label": paint}):
+        result = native["recover_opaque_label"](original, [39, 39, 69, 53], "状态", "")
+        assert result is not None
+        assert attempted == [37, 35, 33, 31, 29, 27], "partial ink can fit before the full footprint stabilizes"
+        (x, y), picture, _ = result
+        restored = original.copy()
+        restored[y:y + picture.height, x:x + picture.width] = np.asarray(picture)
+        assert np.all(restored[:, :, :3] == (42, 32, 45))
+        assert native["recover_opaque_label"](original, [69, 39, 98, 53], "状态", "") is None
+
+    clipped = np.empty((64, 96, 4), dtype=np.uint8)
+    clipped[:] = [42, 32, 45, 255]
+    for left in (40, 51, 62):
+        clipped[20:34, left:left + 5, :3] = 210
+    assert native["opaque_label"](clipped, [35, 18, 91, 36]) is not None
+    assert native["opaque_label"](clipped, [35, 24, 91, 36]) is not None, "a clean preceding row leaves the band intact"
+    assert native["opaque_label"](clipped, [35, 25, 91, 37]) is None, "a visible partial band must not count as a local success"
+
+
 def main():
     source = Image.new("RGBA", (18, 12), "white")
     payload = {
@@ -603,6 +641,7 @@ def main():
             raise AssertionError("automatic redraw must reject a box that cuts visible artwork")
     assert not calls, calls
     test_auto_layout()
+    test_recovers_only_stable_opaque_ink()
     test_outlined_panel_repairs_only_selected_text()
     test_draft_lettering_uses_fill_instead_of_outline()
     test_mixed_local_and_model()

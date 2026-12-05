@@ -1709,11 +1709,20 @@ def opaque_label(source, box):
     end_x, end_y = min(width, right + 2), min(height, bottom + margin)
     tile = source[top:end_y, left:end_x]
     rgb = tile[:, :, :3]
-    white = (rgb.min(axis=2) > 135) & (np.ptp(rgb, axis=2) < 70) & (tile[:, :, 3] > 128)
+
+    def light_ink(pixels):
+        color = pixels[..., :3]
+        return (color.min(axis=-1) > 135) & (np.ptp(color, axis=-1) < 70) & (pixels[..., 3] > 128)
+
+    white = light_ink(tile)
     candidates = line_bands(white, 3)
     a, b = max(candidates, key=lambda band: white[max(y - top, band[0]):min(bottom - top, band[1]),
                                                 x-left:right-left].sum(), default=(0, 0))
     if not 7 <= b - a <= 60:
+        return None
+    # A text band cut by the search area can still look tall enough to paint.
+    if (a == 0 and top > 0 and np.any(white[0] & light_ink(source[top - 1, left:end_x]))
+            or b == len(tile) and end_y < height and np.any(white[-1] & light_ink(source[end_y, left:end_x]))):
         return None
     inset = white[a:b]
     columns = np.flatnonzero(inset.any(axis=0))
@@ -1774,6 +1783,53 @@ def opaque_label(source, box):
         repaired = cv2.inpaint(np.ascontiguousarray(rgb), mask.astype(np.uint8), 5, cv2.INPAINT_TELEA)
         patch[mask, :3] = repaired[mask]
     return (left, top), patch, (paint_left, paint_top, right-left, paint_bottom), protected, b-a, reference is not None
+
+
+def paint_opaque_label(repaired, text, font_path):
+    if repaired is None:
+        return None
+    origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
+    try:
+        layer = outlined_translation(text, (right - x, bottom - y), height, font_path, protected[y:bottom, x:right],
+                                     scale=2 if gradient else 1, compact=height <= 10 and not gradient)
+    except GameLayoutFitError:
+        return None
+    patch = Image.fromarray(pixels)
+    patch.alpha_composite(layer, (x, y))
+    mode = "渐变横幅修补与排字" if gradient else "文字蒙版修补与排字"
+    return origin, patch, mode
+
+
+def recover_opaque_label(source, box, text, font_path):
+    x, y, right, bottom = box
+    previous = None
+    for margin in range(2, 13, 2):
+        expanded = (max(0, x - margin), max(0, y - margin),
+                    min(source.shape[1], right + margin), min(source.shape[0], bottom + margin))
+        repaired = opaque_label(source, expanded)
+        if repaired is None:
+            previous = None
+            continue
+        (left, top), clean, *_ = repaired
+        erased = np.any(clean != source[top:top + clean.shape[0], left:left + clean.shape[1]], axis=2)
+        rows, columns = np.nonzero(erased)
+        if not rows.size:
+            previous = None
+            continue
+        l, t, r, b = columns.min(), rows.min(), columns.max() + 1, rows.max() + 1
+        bounds = (left + l, top + t, left + r, top + b)
+        overlap = min(right, bounds[2]) - max(x, bounds[0])
+        if overlap < .60 * min(right - x, r - l) or max(y, bounds[1]) >= min(bottom, bounds[3]):
+            previous = None
+            continue
+        ink = erased[t:b, l:r]
+        # Require the source-ink footprint to agree at two search sizes.
+        # A cropped half of the label can already fit a translated draft.
+        if previous is not None and bounds == previous[0] and np.array_equal(ink, previous[1]):
+            painted = paint_opaque_label(previous[2], text, font_path)
+            if painted is not None:
+                return painted
+        previous = bounds, ink, repaired
 
 
 def outlined_panel_label(source, region, font_path):
@@ -2274,22 +2330,17 @@ def automatic_layout(original, regions, profile, font_path):
         if control:
             patches.append((index, *control, "原像素控件文字排版"))
             continue
-        repaired = opaque_label(source, box)
+        repaired = paint_opaque_label(opaque_label(source, box), text, font_path)
         if repaired is not None:
-            origin, pixels, (x, y, right, bottom), protected, height, gradient = repaired
-            try:
-                layer = outlined_translation(text, (right-x, bottom-y), height, font_path, protected[y:bottom, x:right],
-                                             scale=2 if gradient else 1, compact=height <= 10 and not gradient)
-            except GameLayoutFitError:
-                pass
-            else:
-                patch = Image.fromarray(pixels)
-                patch.alpha_composite(layer, (x, y))
-                patches.append((index, origin, patch, "渐变横幅修补与排字" if gradient else "文字蒙版修补与排字"))
-                continue
+            patches.append((index, *repaired))
+            continue
         outlined = outlined_panel_label(source, region, font_path)
         if outlined:
             patches.append((index, *outlined, "文字蒙版补底与排字"))
+        elif len(regions) == 1:
+            recovered = recover_opaque_label(source, box, text, font_path)
+            if recovered is not None:
+                patches.append((index, recovered[0], recovered[1], "文字定位校正与排字"))
         elif dense_panel:
             panel = multiline_panel_patch(source, region, occupied, font_path)
             if panel:
