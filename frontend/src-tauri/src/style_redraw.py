@@ -2263,6 +2263,112 @@ def grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes
     return accepted
 
 
+def colored_panel_patch(source, region, occupied, font_path):
+    import cv2
+
+    x, y, right, bottom = region["box"]
+    height, width = source.shape[:2]
+    text = region.get("text", "").strip()
+    translation = region["translation"].strip()
+    if (not text or not translation or "\n" in text or "\n" in translation
+            or not 12 <= bottom - y <= 32 or right - x < 2 * (bottom - y)):
+        return None
+
+    left, top = max(0, x - 2), max(0, y - 4)
+    end, low = min(width, right + min(14, bottom - y)), min(height, bottom + 4)
+    window = source[top:low, left:end]
+    if np.any(window[:, :, 3] != 255):
+        return None
+
+    rgb = window[:, :, :3].astype(np.int16)
+    red, green, blue = rgb.transpose(2, 0, 1)
+    chromatic = (blue - red >= 30) & (blue - green >= 16) & (green >= 82)
+    bands = line_bands(chromatic, 2)
+    if len(bands) != 1:
+        return None
+    a, b = bands[0]
+    if (not 6 <= b - a <= bottom - y + 2
+            or min(top + b, bottom) - max(top + a, y) < .75 * (b - a)):
+        return None
+
+    chromatic[:a] = False
+    chromatic[b:] = False
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(chromatic.astype(np.uint8), connectivity=8)
+    core = (labels > 0) & (stats[:, cv2.CC_STAT_AREA][labels] >= 2)
+    _, xs = np.nonzero(core)
+    if (not xs.size or np.ptp(xs) < (right - x) * .37
+            or len(xs) > .56 * (right - x) * (bottom - y)):
+        return None
+    fill = tuple(map(int, np.median(rgb[core & (green >= np.percentile(green[core], 65))], axis=0)))
+
+    # White numeric suffixes on stat labels belong to the same line. Only replace
+    # them when the complete numeric suffix is carried unchanged into the translation.
+    numeric_tail = r"[+\-−]?\d+(?:[.,]\d+)?[%％]?$"
+    source_number = re.search(numeric_tail, text)
+    target_number = re.search(numeric_tail, translation)
+    digits = (red >= 120) & (np.ptp(rgb, axis=2) < 35)
+    digits[:a] = False
+    digits[b:] = False
+    digits[:, :int(xs.max()) + 1] = False
+    digit_fill = None
+    if digits.sum() >= 8:
+        if not source_number or not target_number or source_number[0] != target_number[0]:
+            return None
+        digit_fill = np.median(rgb[digits], axis=0).astype(np.uint8)
+        core |= digits
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    mask = cv2.dilate(core.astype(np.uint8), kernel).astype(bool)
+    if mask[[0, -1]].any() or mask[:, [0, -1]].any():
+        return None
+    protected = np.zeros(mask.shape, dtype=bool)
+    for l, t, r, d in occupied:
+        l, t, r, d = max(left, l), max(top, t), min(end, r), min(low, d)
+        if l < r and t < d:
+            protected[t - top:d - top, l - left:r - left] = True
+    if (mask & protected).any():
+        return None
+
+    ring = cv2.dilate(mask.astype(np.uint8), kernel).astype(bool) & ~mask & ~protected
+    if ring.sum() < 16:
+        return None
+    background_limit = np.percentile(rgb[ring].max(axis=1), 95)
+    if background_limit > 90:
+        return None
+    clean = cv2.inpaint(np.ascontiguousarray(window[:, :, :3]), mask.astype(np.uint8), 3, cv2.INPAINT_NS)
+    if np.percentile(clean[mask].max(axis=1), 95) > background_limit + 8:
+        return None
+
+    start = left + int(xs.min()) - 1
+    paint_top, paint_bottom = max(top, top + a - 1), min(low, top + b + 2)
+    size = (end - start, paint_bottom - paint_top)
+    regular = Path(font_path).with_name("msyh.ttc")
+    font_path = font_for_lettering(str(regular) if regular.is_file() else font_path, translation)
+    try:
+        plan = game_layout_plan(translation, size, font_path, source_size=b - a + 1, compact=True)
+        if len(plan["lines"]) != 1:
+            return None
+        stamp = game_layout_stamp(translation, size, font_path, fill, source_size=b - a + 1, compact=True)
+    except GameLayoutFitError:
+        return None
+
+    bounds = np.s_[paint_top - top:paint_bottom - top, start - left:end - left]
+    pixels = np.array(stamp)
+    ink = pixels[:, :, 3] > 0
+    available = ~protected[bounds] & (mask[bounds] | (rgb[bounds].max(axis=2) <= background_limit + 8))
+    if not ink.any() or (ink & ~available).any():
+        return None
+    if digit_fill is not None:
+        number_x = round(plan["inset"] + plan["font"].getlength(translation[:target_number.start()]))
+        pixels[:, number_x:, :3] = digit_fill
+
+    result = window.copy()
+    result[:, :, :3][mask] = clean[mask]
+    patch = Image.fromarray(result)
+    patch.alpha_composite(Image.fromarray(pixels), (start - left, paint_top - top))
+    return (left, top), patch
+
+
 def multiline_panel_patch(source, region, occupied, font_path):
     x, y, right, bottom = region["box"]
     width, height = right - x, bottom - y
@@ -2491,6 +2597,13 @@ def automatic_layout(original, regions, profile, font_path):
             if recovered is not None:
                 origin, patch, _ = recovered
                 apply_local_patch(index, origin, patch, "文字定位校正与排字")
+    if dense_panel:
+        for index, region in enumerate(regions):
+            if rendered_boxes[index] is not None or region.get("manualWorkflow"):
+                continue
+            patch = colored_panel_patch(source, region, occupied[:index] + occupied[index + 1:], font_path)
+            if patch is not None:
+                apply_local_patch(index, *patch, "彩色面板文字排版")
     retained = [index for index, region in enumerate(regions)
                 if rendered_boxes[index] is None and not region.get("manualWorkflow")
                 and transparent_box_needs_local_layout(source[:, :, 3], region["box"])]

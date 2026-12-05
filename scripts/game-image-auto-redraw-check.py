@@ -681,6 +681,32 @@ def test_recovers_only_stable_opaque_ink():
     assert native["opaque_label"](clipped, [35, 25, 91, 37]) is None, "a visible partial band must not count as a local success"
 
 
+def test_colored_panel_preserves_numeric_suffix_and_protected_icons():
+    native = worker.__globals__
+    rows, columns = np.indices((100, 250))
+    level = 20 + columns // 27 + rows // 17
+    backdrop = np.stack((level + 10, level, level + 11, np.full_like(level, 255)), axis=2).astype(np.uint8)
+    original = Image.fromarray(backdrop)
+    draw = ImageDraw.Draw(original)
+    font_path = r"C:\Windows\Fonts\msyh.ttc"
+    font = ImageFont.truetype(font_path, 15)
+    draw.text((24, 35), "理性", font=font, fill=(132, 170, 255, 255), stroke_width=1, stroke_fill="#100c12")
+    draw.text((59, 35), "100", font=font, fill="white", stroke_width=1, stroke_fill="#100c12")
+    draw.rectangle((111, 40, 120, 48), fill="#ff00c8")
+    original_pixels = np.asarray(original)
+    label = {"box": [22, 36, 90, 57], "text": "理性 100", "translation": "理性值：100"}
+    icon = (110, 39, 121, 49)
+    patch = native["colored_panel_patch"](original_pixels, label, [icon], font_path)
+    assert patch is not None
+    result = original.copy()
+    result.paste(patch[1], patch[0])
+    output = np.asarray(result)
+    assert np.array_equal(output[39:49, 110:121], original_pixels[39:49, 110:121])
+    assert not np.array_equal(output[36:57, 22:90], original_pixels[36:57, 22:90])
+    assert native["colored_panel_patch"](original_pixels, {**label, "translation": "理性值：90"}, [icon], font_path) is None
+    assert native["colored_panel_patch"](original_pixels, label, [(25, 38, 37, 55)], font_path) is None
+
+
 def test_keeps_caption_pixels_when_banner_shadow_overlaps():
     native = worker.__globals__
     original = np.full((82, 104, 4), (32, 23, 38, 255), dtype=np.uint8)
@@ -774,6 +800,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_recovers_only_stable_opaque_ink()
+    test_colored_panel_preserves_numeric_suffix_and_protected_icons()
     test_keeps_caption_pixels_when_banner_shadow_overlaps()
     test_multiregion_position_recovery_preserves_other_text()
     test_outlined_panel_repairs_only_selected_text()
