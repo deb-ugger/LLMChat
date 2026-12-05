@@ -476,7 +476,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         for (const index of layout?.retainedTransparentIndices ?? []) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedTransparentRedrawReason);
         }
-        if (layout?.image) {
+        if (layout?.image || layout?.renderedBoxes) {
           localImage = layout.image;
           modelIndices = [];
           for (const [index, region] of selected.entries()) {
@@ -489,7 +489,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           }
         }
         modelIndices = modelIndices.filter(index => !retained.has(index));
-        if (localImage) {
+        if (localRegions.length) {
           redrawFraction = localRegions.length / selected.length;
           reportImage(`本地已处理 ${localRegions.length} 区${modelIndices.length ? `，${modelIndices.length} 区待判定工作流` : ""}`, "info");
         }

@@ -105,7 +105,9 @@ def test_auto_layout():
     assert trial_image.crop((180, 80, 270, 125)).tobytes() == with_clipped_art.crop((180, 80, 270, 125)).tobytes()
     assert auto_layout(with_clipped_art, [clipped], profile) == {"retainedTransparentIndices": [0]}
     unchanged = {**source[0], "translation": source[0]["text"]}
-    assert auto_layout(with_clipped_art, [unchanged, clipped], profile) == {"retainedTransparentIndices": [1]}
+    unchanged_output = auto_layout(with_clipped_art, [unchanged, clipped], profile)
+    assert unchanged_output["retainedTransparentIndices"] == [1]
+    assert unchanged_output["renderedBoxes"] == [unchanged["box"], None] and "image" not in unchanged_output
     assert not auto_layout(with_clipped_art, [{**clipped, "manualWorkflow": True}], profile)
 
     backed = Image.new("RGBA", (150, 48))

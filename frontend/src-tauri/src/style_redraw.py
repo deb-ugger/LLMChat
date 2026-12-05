@@ -2437,11 +2437,10 @@ def automatic_layout(original, regions, profile, font_path):
                 and transparent_box_needs_local_layout(source[:, :, 3], region["box"])]
     result = {"retainedTransparentIndices": retained} if retained else {}
     handled = sum(box is not None for box in rendered_boxes)
-    if retained and handled + len(retained) == len(regions) and np.array_equal(output, source):
-        return result
     if handled:
-        result.update(image=base64.b64encode(png(Image.fromarray(output))).decode("ascii"),
-                      methods=modes, renderedBoxes=rendered_boxes)
+        result.update(methods=modes, renderedBoxes=rendered_boxes)
+        if not (retained and handled + len(retained) == len(regions) and np.array_equal(output, source)):
+            result["image"] = base64.b64encode(png(Image.fromarray(output))).decode("ascii")
     return result
 
 

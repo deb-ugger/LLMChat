@@ -637,6 +637,22 @@ assert.match(sheet, /33\.33/);
     }, () => {}, () => {}), { total: 1, failed: 0 });
     assert.match(croppedResult.regions[1].reviewReason, /无法安全分离透明图的文字与底图/);
     assert.match(gameImageListStatus(croppedResult, { target: "zh-CN" }).label, /保留原字 1 区/);
+
+    const unchanged = { ...untouched, translation: untouched.text };
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "run_style_redraw") return;
+      assert.equal(args.mode, "auto-layout");
+      return { renderedBoxes: [[1, 1, 42, 12], null], retainedTransparentIndices: [1] };
+    };
+    assert.deepEqual(await redrawGameImages([panel], "auto", "zh-CN", signal, {
+      read: async () => input, prepare: async () => [unchanged, cropped],
+      write: async () => assert.fail("没有像素变化时不保存译图"),
+      persist: async updated => { croppedResult = updated; },
+    }, () => {}, () => {}), { total: 1, failed: 0 });
+    assert.equal(croppedResult.screening.state, "review");
+    assert.equal(croppedResult.screening.redrawSelected, false);
+    assert.equal(croppedResult.completed, false);
+    assert.match(croppedResult.regions[1].reviewReason, /无法安全分离透明图的文字与底图/);
   } finally {
     finishModel({ image: "aW1hZ2U=" });
     delete globalThis.createImageBitmap;
