@@ -228,7 +228,7 @@ function imageRedrawRegions(image: UnityImage, regions: UnityImageRegion[], targ
 
 /** Re-read the original image and save the new text only with a successful redraw. */
 export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSignal, options: {
-  recognize: () => Promise<GameOcrLine[]>;
+  recognize: (verifyMissingText?: boolean) => Promise<GameOcrLine[]>;
   translate: (source: string) => Promise<string>;
   validate: (source: string, translation: string) => string;
   include: (source: string) => boolean;
@@ -238,8 +238,15 @@ export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSig
   onProgress?: (detail: string) => void;
 }) {
   options.onProgress?.("正在重新识字与定位");
-  const lines = await options.recognize();
+  const qualifies = (line: GameOcrLine) => line.text.trim().length > 0 && line.confidence !== null
+    && line.confidence >= options.confidence && options.include(line.text);
+  let lines = await options.recognize();
   signal.throwIfAborted();
+  if (!lines.some(qualifies) && (!lines.length || lines.some(line => line.confidence !== null))) {
+    options.onProgress?.("正在复读短标签与小字");
+    lines = await options.recognize(true);
+    signal.throwIfAborted();
+  }
   const manualWorkflows = image.regions.filter(region => region.redrawWorkflow);
   const regions = lines.filter(line => line.text.trim()).map(line => {
     // Keep a manual workflow choice only when the independently detected box matches it.
@@ -249,7 +256,7 @@ export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSig
       const area = Math.max((line.x1 - line.x0) * (line.y1 - line.y0), (region.x1 - region.x0) * (region.y1 - region.y0));
       return width > 0 && height > 0 && width * height >= area * .65;
     });
-    return { ...line, translation: "", error: "", selected: line.confidence !== null && line.confidence >= options.confidence && options.include(line.text),
+    return { ...line, translation: "", error: "", selected: qualifies(line),
       redrawWorkflow: matches.length === 1 ? matches[0].redrawWorkflow : undefined };
   });
   const candidate = { ...image, selected: true, ocrCompleted: true, screening: undefined, noTranslationNeeded: false, regions };

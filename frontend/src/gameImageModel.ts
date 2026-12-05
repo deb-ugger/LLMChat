@@ -164,7 +164,11 @@ export function mergeGameImageFieldLines<T extends GameOcrLine>(lines: T[], comp
 }
 
 /** Coordinates are normalized to 0–1000 so resized model input retains original pixel bounds. */
-export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal, scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection, variables?:GameImagePlacement & {source?:string;target?:string;names?:ImageNameMemory;imageOcrBudget?:GameOcrInputBudget}, report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<GameOcrLine[]> {
+export async function recognizeGameImage(settings: Settings, model: string, blob: Blob, signal: AbortSignal,
+  scene: "screen" | "refine" | "recognize" = "recognize", selection?: GamePromptSelection,
+  variables?: GameImagePlacement & { source?: string; target?: string; names?: ImageNameMemory;
+    imageOcrBudget?: GameOcrInputBudget; verifyMissingText?: boolean },
+  report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<GameOcrLine[]> {
   const hunyuan = isLocalHunyuanOcr(model, loadLocalModelProfiles()[model]);
   if (hunyuan && scene !== "recognize") throw new Error("HunyuanOCR-1.5 仅用于识字与定位，请为筛选和复筛选择对应模型");
   const execution = gameModelExecution(selection, scene, model);
@@ -172,8 +176,9 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
   try {
     const logo = scene === "recognize" && isGameLogoName(variables?.assetName);
     const nameHint = scene === "recognize" ? gameImageNameHint(variables?.names,logo) : "";
-    const useAdaptive = scene === "recognize" && !logo && !variables?.cleanBase && variables?.imageOcrBudget === "adaptive";
-    const prepared = scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
+    const verifyMissingText = scene === "recognize" && !!variables?.verifyMissingText;
+    const useAdaptive = !verifyMissingText && scene === "recognize" && !logo && !variables?.cleanBase && variables?.imageOcrBudget === "adaptive";
+    const prepared = !verifyMissingText && scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
       useAdaptive ? prepareAdaptiveGameVisionOcrInput(bitmap) : prepareGameOcrCrop(bitmap)) : undefined;
     const adaptive = prepared && "mode" in prepared ? prepared : undefined;
     if (hunyuan) {
@@ -197,7 +202,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
       return lines;
     }
     let emptyGroupCheckpoint: string | undefined;
-    if (scene === "recognize" && !logo && (prepared?.crop && !adaptive || variables?.cleanBase) && variables?.assetName) {
+    if (!verifyMissingText && scene === "recognize" && !logo && (prepared?.crop && !adaptive || variables?.cleanBase) && variables?.assetName) {
       const started = performance.now();
       let groupingPrepared = false;
       try {
@@ -352,7 +357,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
       }
     }
     const encodeInput = (preparedInput?: typeof prepared) => measureGameWork(execution, "processingMs", () => {
-      const input = preparedInput ?? prepareWholeGameOcrInput(bitmap);
+      const input = preparedInput ?? (verifyMissingText ? prepareWholeGameOcrInput(bitmap, 1200, 2) : prepareWholeGameOcrInput(bitmap));
       return { ...input, image: input.canvas.toDataURL("image/png") };
     });
     let input = encodeInput(prepared);
@@ -378,6 +383,8 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
       : scene === "recognize"
       ? prompt + "\n斜排、弧形或竖排的连续文字按阅读顺序抄成一个区域，不要逐字分框；不能辨认的笔画或装饰不要猜成假名。置信度按该区域字形是否清楚分别估计。" + nameHint
       : prompt;
+    if (verifyMissingText) return await recognize(instruction +
+      "\n逐处检查菜单、按钮和低对比度的小字。每个独立短标签分别定位，只抄录清晰可见的原字，图标和装饰不要猜成文字。");
     let retryInstruction = instruction;
     try {
       const recognized = await recognize(instruction);

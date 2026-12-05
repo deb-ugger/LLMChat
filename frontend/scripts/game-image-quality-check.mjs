@@ -441,6 +441,34 @@ assert.match(sheet, /33\.33/);
   }
 }
 {
+  const picture = image("command", "command-hash", "旧译文");
+  const line = { text: "開始", confidence: 95, x0: 1, y0: 1, x1: 43, y1: 12 };
+  const scope = new AbortController().signal;
+  const check = (first, second) => {
+    const calls = [], translations = [];
+    const result = prepareGameImageRedraw(picture, scope, {
+      recognize: async verify => { calls.push(verify); return verify ? second : first; },
+      translate: async text => { translations.push(text); return "开始"; },
+      validate: () => "", include: text => text === "開始", target: "zh-CN", confidence: 50,
+    });
+    return { result, calls, translations };
+  };
+  const initial = check([line], []);
+  assert.equal((await initial.result)[0].translation, "开始");
+  assert.deepEqual(initial.calls, [undefined]);
+  const missed = check([{ ...line, confidence: 30 }], [line]);
+  assert.equal((await missed.result)[0].translation, "开始");
+  assert.deepEqual(missed.calls, [undefined, true]);
+  assert.deepEqual(missed.translations, ["開始"]);
+  const stillMissing = check([], [{ ...line, text: "START" }, { ...line, confidence: 30 }]);
+  await assert.rejects(stillMissing.result, /没有识别到符合当前语言和置信度/);
+  assert.deepEqual(stillMissing.calls, [undefined, true]);
+  assert.deepEqual(stillMissing.translations, []);
+  const unscored = check([{ ...line, confidence: null }], [line]);
+  await assert.rejects(unscored.result, /没有识别到符合当前语言和置信度/);
+  assert.deepEqual(unscored.calls, [undefined]);
+}
+{
   const picture = { ...image("marker", "marker-hash", "开始"), name: "marker01.png_", width: 100, height: 40,
     screening: { redrawOnly: true, redrawSelected: true } };
   const region = { ...picture.regions[0], translation: "开始", selected: true, x0: 1, y0: 1, x1: 40, y1: 11 };
@@ -483,7 +511,9 @@ assert.match(sheet, /33\.33/);
     try {
       await Promise.race([sampled, run.then(() => assert.fail("Must receive model progress before saving: " + log.map(([message]) => message).join(" | ")))]);
       const current = snapshots.at(-1);
-      assert.equal(current.detail, "marker01.png_ · 区域 2 / 2 · 采样 4 / 8 · 「終了」");
+      assert.equal(current.detail, "marker01.png_ · 区域 2 / 2 · 「終了」");
+      assert.equal(current.redrawSampling?.current, 4);
+      assert.equal(current.redrawSampling?.total, 8);
       assert.equal(current.completed, 0);
       assert.equal(gameImageRedrawSummary(current, false, true).percent, 25);
       assert.equal(gameImageRedrawSummary(current, false).percent, 0, "A stopped attempt has no in-flight progress");

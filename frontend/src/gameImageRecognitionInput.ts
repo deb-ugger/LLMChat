@@ -60,12 +60,14 @@ export function prepareGameOcrCrop(bitmap: ImageBitmap, sample = sampleGameOcrIm
   return { canvas, crop };
 }
 
-export function prepareWholeGameOcrInput(bitmap: ImageBitmap, maxSide = wholeImageSide) {
+export function prepareWholeGameOcrInput(bitmap: ImageBitmap, maxSide = wholeImageSide, maxScale = 1) {
   const canvas = document.createElement("canvas");
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(maxScale, maxSide / Math.max(bitmap.width, bitmap.height));
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const context = canvas.getContext("2d")!;
+  if (scale > 1) context.imageSmoothingQuality = "high";
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return { canvas, crop: undefined };
 }
 

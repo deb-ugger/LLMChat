@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const mocks = {
-  "./gameImageRecognitionInput": { prepareGameOcrCrop: () => ({ canvas: {}, crop: {} }), recognizeLocalGameImage: (blob, fallback) => fallback(blob) },
+  "./gameImageRecognitionInput": { prepareGameOcrCrop: () => ({ canvas: {}, crop: {} }), prepareWholeGameOcrInput: null,
+    recognizeLocalGameImage: (blob, fallback) => fallback(blob) },
   "./gameImageCheckpoints": {
     gameImageDigest: async () => "sheet", readImageCheckpoint: async () => undefined,
     saveImageCheckpoint: async () => {}, removeImageCheckpoint: async () => {},
@@ -80,6 +81,30 @@ async function run(mode) {
   assert.equal(sourceClosed, 1);
 }
 for (const mode of ["complete", "recover", "mixedLabels", "failure", "abort", "group-timeout", "tile-timeout", "timeout-no-text"]) await run(mode);
+{
+  let calls = 0, bitmapClosed = false;
+  globalThis.createImageBitmap = async () => ({ width: 600, height: 210, close() { bitmapClosed = true; } });
+  mocks["./gameImageRecognitionInput"].prepareWholeGameOcrInput = (bitmap, maxSide, maxScale) => {
+    assert.equal(bitmap.width, 600);
+    assert.equal(maxSide, 1200);
+    assert.equal(maxScale, 2);
+    return { canvas: { width: 1200, height: 420, toDataURL: () => "larger-original" } };
+  };
+  mocks["./gameImagePlacement"].prepareGameOcrSheet = () => { assert.fail("the second pass reads the complete image"); };
+  mocks["./gameModelRequest"].requestGameModelJson = async (_settings, _model, prompt, _signal, input) => {
+    calls++;
+    assert.equal(input, "larger-original");
+    assert.match(prompt, /检查菜单、按钮和低对比度的小字/);
+    await Promise.resolve();
+    assert.equal(bitmapClosed, false);
+    return { regions: [{ text: "開始", confidence: 95, x0: 100, y0: 200, x1: 200, y1: 400 }] };
+  };
+  const result = await recognizeGameImage({}, "vision", new Blob(), new AbortController().signal, "recognize", undefined,
+    { assetName: "command.png", imageOcrBudget: "adaptive", verifyMissingText: true });
+  assert.deepEqual(result.map(({ x0, y0, x1, y1 }) => [x0, y0, x1, y1]), [[60, 42, 120, 84]]);
+  assert.equal(calls, 1);
+  assert.equal(bitmapClosed, true);
+}
 const image = new Blob(["image"]);
 mocks["./gameModelRequest"].requestGameModelJson = async () => { throw Object.assign(Error("model timed out"), { code:"TIMEOUT" }); };
 const reports = [];

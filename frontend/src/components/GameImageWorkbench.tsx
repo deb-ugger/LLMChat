@@ -914,8 +914,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       timingScope: promptState.scope + ":images",
       classification: { settings, model: visionModel, selection: promptState.selection },
       prepare: (image, blob, report) => prepareGameImageRedraw(image, controller.signal, {
-        recognize: () => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, models), blob, controller.signal,
-          "recognize", promptState.selection, { source, target, assetName: image.name, names, imageOcrBudget },
+        recognize: verifyMissingText => recognizeGameImage(settings, gameImageVisionForAsset(visionModel, image.name, models), blob, controller.signal,
+          "recognize", promptState.selection, { source, target, assetName: image.name, names, imageOcrBudget, verifyMissingText },
           report),
         translate: translator.translate, validate: validateImageTranslation, include: includesRegion, target, confidence,
         concurrency: translator.regions, onProgress: detail => report(detail, "info"),
