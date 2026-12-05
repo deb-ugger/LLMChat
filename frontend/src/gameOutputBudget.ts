@@ -1,9 +1,10 @@
 import type { GameLlamaParameters } from "./gameLlamaParameters";
 
 export function gameOutputBudget(role: string | undefined, maximum: number, params?: GameLlamaParameters,
-  { grouped = false, items = 1 }: { grouped?: boolean; items?: number } = {}) {
+  { grouped = false, localRedraw = false, items = 1 }: { grouped?: boolean; localRedraw?: boolean; items?: number } = {}) {
   if (params && typeof params.max_tokens === "number") return { limit: params.max_tokens };
   if (maximum > 0) return { limit: maximum };
+  if (role === "recognize" && localRedraw && !grouped) return { limit: 2048 };
   const base = role === "textScreen" || role === "recognize" && !grouped ? 512
     : role === "textReview" ? 1024 : role === "screen" ? 384
     : role === "layout" ? Math.max(128, items * 40)

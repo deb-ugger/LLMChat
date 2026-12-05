@@ -32,7 +32,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
   if (hunyuanOcr && (endpoint !== "game-images" || execution?.role !== "recognize" || !image || execution.groupedImageOcr))
     throw new Error("HunyuanOCR-1.5 仅用于图片识字与定位，请为其他步骤选择对应模型");
   const output = gameOutputBudget(execution?.role, execution?.maxOutputTokens ?? loadLlmRuntime().maxOutputTokens, connection.llamaParameters,
-    { grouped: execution?.groupedImageOcr, items: execution?.outputItems });
+    { grouped: execution?.groupedImageOcr, localRedraw: localModel && !!execution?.redrawImageOcr, items: execution?.outputItems });
   const request = (limit: number) => runModelRequest({ ...connection, localModel }, signal, async signal => {
     const taskId = crypto.randomUUID();
     const cancel = () => { void fetch(`${API_BASE}/api/translate/cancel`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId})}).catch(() => {}); };

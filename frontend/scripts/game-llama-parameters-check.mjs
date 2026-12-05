@@ -62,6 +62,10 @@ assert.deepEqual(params.gameLlamaInputKey("layout", model, { reasoning_effort: "
 assert.deepEqual(params.gameLlamaInputKey("image", model, values), [values]);
 assert.deepEqual(gameOutputBudget("textReview", 0, { reasoning_budget_tokens: 128 }), { limit: 1152, retry: 4224 });
 assert.deepEqual(gameOutputBudget("recognize", 0, undefined, { grouped: true }), { limit: 256, retry: 1024 });
+assert.deepEqual(gameOutputBudget("recognize", 0, undefined, { localRedraw: true }), { limit: 2048 });
+assert.deepEqual(gameOutputBudget("recognize", 0, undefined, { localRedraw: true, grouped: true }), { limit: 256, retry: 1024 });
+assert.deepEqual(gameOutputBudget("recognize", 640, undefined, { localRedraw: true }), { limit: 640 });
+assert.deepEqual(gameOutputBudget("recognize", 640, { max_tokens: 768 }, { localRedraw: true }), { limit: 768 });
 assert.deepEqual(gameOutputBudget("layout", 0, undefined, { items: 14 }), { limit: 560, retry: 2240 });
 assert.deepEqual(gameOutputBudget("textScreen", 256), { limit: 256 }, "a manually set global limit is explicit");
 assert.deepEqual(gameOutputBudget("textScreen", 256, values), { limit: 768 }, "role setting takes precedence");
@@ -86,6 +90,7 @@ try {
     "game-images", undefined, { selection, role: "recognize", redrawImageOcr: true });
   assert.equal(calls.at(-1).body.imageOcr, true);
   assert.equal(calls.at(-1).body.redrawImageOcr, true);
+  assert.equal(calls.at(-1).body.maxOutputTokens, 2048);
   await requestGameModelJson(settings, model, "判定筛选", new AbortController().signal, undefined, "game-text",
     undefined, { selection, role: "textScreen" });
   assert.deepEqual(calls.slice(-2).map(call => call.body.maxOutputTokens), [512, 2048]);
