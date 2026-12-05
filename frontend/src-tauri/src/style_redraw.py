@@ -2348,13 +2348,15 @@ def automatic_layout(original, regions, profile, font_path):
     if requests:
         return {"annotations": requests}
     output = source.copy()
-    for index, (x, y), patch, mode in patches:
+
+    def apply_local_patch(index, origin, patch, mode):
+        x, y = origin
         selection = (slice(y, y + patch.height), slice(x, x + patch.width))
         pixels = np.asarray(patch)
         original_pixels, output_pixels = source[selection], output[selection]
         changed = np.any(pixels != original_pixels, axis=2)
         if np.any(changed & np.any(output_pixels != original_pixels, axis=2)):
-            continue
+            return
         # A local edit may extend past its own OCR box, but it must leave every other box intact.
         for other, (left, top, right, bottom) in enumerate(occupied):
             if other == index:
@@ -2369,11 +2371,23 @@ def automatic_layout(original, regions, profile, font_path):
             bounds = [x + xs.min(), y + ys.min(), x + xs.max() + 1, y + ys.max() + 1] if len(xs) else original_boxes[index]
             rendered_boxes[index] = [int(coordinate) for coordinate in bounds]
             modes.append(mode)
+
+    for index, origin, patch, mode in patches:
+        apply_local_patch(index, origin, patch, mode)
     if dense_panel:
         if grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes, protected_boxes, font_path):
             modes.append("联合补底与原位排字")
         if adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font_path):
             modes.append("相邻双行联合补底与排字")
+    if len(regions) > 1:
+        # Keep the complete lines already fitted together, then try the remaining labels.
+        for index, region in enumerate(regions):
+            if rendered_boxes[index] is not None or region.get("manualWorkflow"):
+                continue
+            recovered = recover_opaque_label(source, region["box"], region["translation"].strip(), font_path)
+            if recovered is not None:
+                origin, patch, _ = recovered
+                apply_local_patch(index, origin, patch, "文字定位校正与排字")
     if not any(rendered_boxes):
         return {}
     return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"), "methods": modes,

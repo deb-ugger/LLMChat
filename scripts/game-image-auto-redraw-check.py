@@ -602,6 +602,33 @@ def test_recovers_only_stable_opaque_ink():
     assert native["opaque_label"](clipped, [35, 25, 91, 37]) is None, "a visible partial band must not count as a local success"
 
 
+def test_multiregion_position_recovery_preserves_other_text():
+    native = worker.__globals__
+    source = Image.new("RGBA", (104, 68), (30, 22, 32, 255))
+    boxes = [[2, 2, 20, 14], [24, 2, 45, 14], [48, 2, 69, 14], [77, 2, 98, 14]]
+    regions = [{"box": box, "text": "変更", "translation": "变更"} for box in boxes]
+    regions[-1]["manualWorkflow"] = True
+    attempts = []
+
+    def existing_lines(_source, output, _regions, _occupied, rendered, _font):
+        output[2:13, 3:4] = (210, 210, 210, 255)
+        rendered[0] = [3, 2, 4, 13]
+        return 1
+
+    def recover(_source, box, _text, _font):
+        attempts.append(box)
+        left = 26 if box == boxes[1] else 68
+        return (left, 3), Image.new("RGBA", (4, 5), (190, 190, 190, 255)), "位置校正"
+
+    with patch.dict(native, {"adjacent_panel_lines": existing_lines, "recover_opaque_label": recover}):
+        result = native["automatic_layout"](source, regions, {"assetName": "panel.png", "protectBoxes": [[70, 2, 75, 12]]},
+                                            "C:/Windows/Fonts/msyhbd.ttc")
+    assert attempts == boxes[1:3]
+    assert result["renderedBoxes"] == [[3, 2, 4, 13], [26, 3, 30, 8], None, None]
+    with Image.open(io.BytesIO(base64.b64decode(result["image"]))) as output:
+        assert output.getpixel((71, 5)) == source.getpixel((71, 5))
+
+
 def main():
     source = Image.new("RGBA", (18, 12), "white")
     payload = {
@@ -642,6 +669,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_recovers_only_stable_opaque_ink()
+    test_multiregion_position_recovery_preserves_other_text()
     test_outlined_panel_repairs_only_selected_text()
     test_draft_lettering_uses_fill_instead_of_outline()
     test_mixed_local_and_model()
