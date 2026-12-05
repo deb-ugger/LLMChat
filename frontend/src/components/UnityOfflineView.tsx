@@ -1732,6 +1732,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const progressState = visibleGeneration && localActivity?.value === visibleGeneration && visibleGeneration.state === "running"
     ? "running" : activeStep === 2 ? flowProgressState : visibleGeneration?.state ?? (activeStep === 3 ? applied ? "done" : "pending" : activeStep <= completedThrough ? "done" : "pending");
   const redrawSummary = activeStep === 2 && redrawPhase ? gameImageRedrawSummary(visibleGeneration, progressState === "error", progressState === "running") : undefined;
+  const showRedrawProgress = activeStep === 2 && redrawPhase && progressState === "running";
   const showProgressCount = !(activeStep === 2 && redrawPhase && progressState === "error" && !redrawSummary);
   const scanTiming = activeStep === 1 && progressState === "done" ? project?.scanMetrics : undefined;
   const scanThroughput = activeStep === 1 && progressState === "done" && project
@@ -1782,7 +1783,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   </>;
   const cardProgressDetails = <StepProgressDetails
     manualReviewCount={activeStep === 2 && imagePart && !readiness.imagesSkipped ? readiness.manualReviewImages : undefined}
-    scanResource={scanResource} taskDetail={(activeStep !== 2 || imagePart) && taskDetail} scanThroughput={scanThroughput} scanTiming={scanTiming}
+    scanResource={scanResource} taskDetail={!showRedrawProgress && (activeStep !== 2 || imagePart) && taskDetail} scanThroughput={scanThroughput} scanTiming={scanTiming}
     translation={activeStep === 2 && !imagePart && !progressIsImage && generation?.step === 2 ? {
       progress: generation, running: progressRunning, failure: generation.state === "error" ? generation.failure || generation.detail : undefined,
       overview: runningFlowStep !== "translate" ? "full" : progressRunning ? "stages" : "none",
@@ -1795,7 +1796,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     actions: cardActions,
     progress: {
       unit: activeStep === 2 ? imagePart ? "张" : "条" : "个",
-      sample: scanResource?.[1],
+      sample: showRedrawProgress ? visibleGeneration?.detail : scanResource?.[1],
+      sampling: showRedrawProgress ? visibleGeneration?.redrawSampling : undefined,
       current: !redrawSummary && showProgressCount && visibleGeneration?.total ? visibleGeneration.completed : undefined,
       total: !redrawSummary && showProgressCount ? visibleGeneration?.total || undefined : undefined,
       count: redrawSummary?.count,
@@ -2517,10 +2519,12 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                 {imageLayoutModelField && <GameFlowParameterGroup kind="models">{imageLayoutModelField}</GameFlowParameterGroup>}
               </>}
               {flowConfig === "redraw" && <GameFlowParameterGroup kind="generation">
-                <label>重绘工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
-                  {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-                </select></label>
-                <p className="hint">{redrawTranslationHelp}{imageRedrawProfile === "auto" && automaticRedrawHelp}</p>
+                <div className="game-flow-group-fields">
+                  <label>重绘工作流<select value={imageRedrawProfile} disabled={flowConfigLocked} onChange={event => setImageRedrawProfile(event.target.value as GameImageRedrawProfileId)}>
+                    {Object.entries(gameImageRedrawLabels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select></label>
+                  <p className="hint">{imageRedrawProfile === "auto" ? automaticRedrawHelp : redrawTranslationHelp}</p>
+                </div>
               </GameFlowParameterGroup>}
             </div>}
           </div>

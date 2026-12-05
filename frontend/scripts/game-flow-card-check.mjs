@@ -14,13 +14,13 @@ const performance = { name: "card-performance-format", setup(builder) {
   }));
 } };
 const output = await build({
-  stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard'; export {UnityTranslationProgress} from './components/UnityTranslationProgress';", resolveDir: src, loader: "tsx" },
+  stdin: { contents: "export {GameFlowCard} from './components/GameFlowCard'; export {UnityTranslationProgress} from './components/UnityTranslationProgress'; export {createRedrawSamplingTracker} from './gameRedrawSampling';", resolveDir: src, loader: "tsx" },
   jsx: "automatic", bundle: true, write: false, platform: "node", format: "esm", packages: "external", plugins: [performance],
   loader: { ".css": "empty" },
 });
 const code = output.outputFiles[0].text.replace(/from "(react(?:\/[^" ]+)?|react-dom(?:\/[^" ]+)?)"/g,
   (_, name) => `from ${JSON.stringify(import.meta.resolve(name))}`);
-const { GameFlowCard, UnityTranslationProgress } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+const { GameFlowCard, UnityTranslationProgress, createRedrawSamplingTracker } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
 const first = "qwen3-vl:2b-instruct", second = "qwen3.5:4b", file = "Dungeon_C.png";
 const meter = model => ({ model, concurrency: 2, tokens: 100, requestMs: 1000, generationTokens: 100, generationMs: 500, requests: 1 });
 const measured = { elapsedMs: 10000, models: { first: meter(first), second: meter(second) } };
@@ -101,6 +101,32 @@ check(scan.includes('class="game-flow-inline-progress"') && scan.includes("45 / 
   scan.includes("预计剩余") && !scan.includes('class="game-flow-progress"'),
   "non-translation cards reuse the compact bar and retain the sample and remaining time");
 
+const redrawProgress = { percent: 43, count: "已完成 14 / 34 张 · 失败 3 张", sample: "marker01.png · 区域 2 / 8 · 纹理面板" };
+const redrawCard = (expanded, sampling) => render({ title: "AI 风格重绘", statusLine: undefined, liveModelRates: new Map([[second, 56.9]]),
+  progress: { ...redrawProgress, sampling }, disclosure: { expanded, toggle() {} } });
+for (const expanded of [false, true]) {
+  const sampling = redrawCard(expanded, { current: 4, total: 16, stepsPerSecond: .0625 });
+  check((sampling.match(/class="game-flow-sampling"/g)?.length === 1) && sampling.includes("4 / 16") &&
+    sampling.includes("0.0625 步/s") && sampling.includes(redrawProgress.sample) && !sampling.includes("tok/s"),
+    `redraw replaces live tokens with sampling metrics when expanded=${expanded}`);
+}
+check(redrawCard(false).includes("56.9 tok/s"), "folded redraw shows the active text model's live rate");
+check(redrawCard(true, { current: 1, total: 16 }).includes("实时速度 <b>—</b>"), "one sampling event does not give a rate");
+
+let clock = 12_000;
+const samplingTracker = createRedrawSamplingTracker(() => clock);
+const sample = (current, region = 2) => samplingTracker(`区域 ${region} / 8 · 纹理面板 · 采样 ${current} / 16`)?.sampling;
+assert.deepEqual(sample(1), { current: 1, total: 16, stepsPerSecond: undefined });
+clock += 400;
+assert.equal(sample(2).stepsPerSecond, 2.5);
+clock += 200;
+assert.equal(sample(2).stepsPerSecond, 2.5);
+clock += 600;
+assert.equal(sample(4).stepsPerSecond, 2.5);
+assert.equal(sample(1, 3).stepsPerSecond, undefined);
+assert.equal(samplingTracker("区域 3 / 8 · 纹理面板 · 正在解码重绘结果"), undefined);
+assert.equal(sample(3, 3).stepsPerSecond, undefined);
+
 const meterBundle = await build({
   stdin: { contents: 'export * from "./gameModelPerformance"; export { runModelRequest } from "./llmRuntime";', resolveDir: src, loader: "ts" },
   bundle: true, write: false, format: "esm", platform: "node",
@@ -141,6 +167,32 @@ try {
   finishOther("cancelled");
 } finally { tracker.finishGameStep(scope, true); }
 assert.equal(tracker.liveGameModelRates(scope, step), undefined);
+
+for (const redrawScope of ["rpg-fixture:images", "unity-fixture:unity:images"]) {
+  const selection = {};
+  tracker.rememberPromptSelection(selection, redrawScope.replace(/:images$/, ""));
+  tracker.beginGameStep(redrawScope, "redraw", {});
+  try {
+    const classify = tracker.gameModelExecution(selection, "redrawClassify", first);
+    for (const role of ["recognize", "image", "review"]) {
+      const model = role === "recognize" ? first : second;
+      const context = tracker.gameModelExecution(selection, role, model);
+      assert.equal(tracker.gameRequestTaskId(context), tracker.gameRequestTaskId(classify));
+      const finish = tracker.trackGameModel(context, model);
+      assert.equal(tracker.isGameModelRoleActive(redrawScope, "redraw", role, model), true);
+      tracker.recordGameRequest(context, model, 114, 2000);
+      assert.equal(tracker.liveGameModelRates(redrawScope, "redraw").get(model), 57);
+      finish("succeeded");
+      assert.equal(tracker.liveGameModelRates(redrawScope, "redraw").has(model), false);
+      const finishNext = tracker.trackGameModel(context, model);
+      assert.equal(tracker.liveGameModelRates(redrawScope, "redraw").get(model), 57);
+      finishNext("cancelled");
+    }
+    assert.equal(Object.keys(tracker.stepPerformance(redrawScope, "redraw").models).length, 2);
+    assert.deepEqual(tracker.stepPerformance(redrawScope, "recognize").models, {});
+    assert.deepEqual(tracker.stepPerformance(redrawScope, "translate").models, {});
+  } finally { tracker.finishGameStep(redrawScope, true); }
+}
 
 const roleScope = "role-fixture:unity:images";
 const modelFor = (gameRole, performanceStep = "translate") => ({

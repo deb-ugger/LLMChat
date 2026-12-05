@@ -661,11 +661,14 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
         const stepDetails = !testMetrics && (liveActivity?.details ?? (!step.groupedParameters && !Object.keys(measured.models).length && !configuredModels.length && step.summary &&
           <small className="game-flow-model-rates">{step.summary}</small>));
         const textTranslation = !imageFlow && step.id === "translate";
-        const liveRates = configuredModels.length || modelRows.length
+        const redraw = step.id === "redraw";
+        const sampling = redraw && state === "running" && liveActivity?.progress?.sampling;
+        const liveRates = !sampling && (configuredModels.length || modelRows.length)
           ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? null : undefined;
         return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
           textTranslation={textTranslation}
-          groupedParameters={step.groupedParameters} headerSummary={step.summary} stepMeasurement={measured}
+          groupedParameters={step.groupedParameters} headerSummary={redraw && stepConfiguration ? undefined : step.summary}
+          stepMeasurement={measured} liveModelRates={redraw ? liveRates : undefined}
           disclosure={{ expanded, toggle }}
           label={statusLabel ?? ((state === "current" || state === "done") && step.stateLabel ? step.stateLabel : stateLabels[state])}
           elapsed={elapsed}

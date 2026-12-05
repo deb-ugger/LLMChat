@@ -6,6 +6,7 @@ import { deriveFlowMetrics } from "../gameFlowMetrics";
 import { gameDuration, type StepPerformance } from "../gameModelPerformance";
 import { GameProgressBar } from "./GameStepProgress";
 import { showAppNotice } from "./AppNotice";
+import type { RedrawSampling } from "../gameRedrawSampling";
 
 type FoldModelLane = { model: string; rate?: string };
 
@@ -63,6 +64,7 @@ export type GameFlowProgress = {
   count?: string;
   percent?: number | null;
   remainingMs?: number;
+  sampling?: RedrawSampling;
   details?: ReactNode;
 };
 
@@ -326,6 +328,7 @@ type CardProps = GameFlowActivity & {
   saveConfiguration?: { run: () => void; cancel: () => void; disabled: boolean; saving?: boolean };
   disclosure?: { expanded: boolean; toggle: () => void };
   stepMeasurement?: StepPerformance;
+  liveModelRates?: ReadonlyMap<string, number> | null;
 };
 
 export function StandaloneGameFlowCard({ stepId, ...props }: Omit<CardProps, "disclosure"> & { stepId: string }) {
@@ -336,7 +339,7 @@ export function StandaloneGameFlowCard({ stepId, ...props }: Omit<CardProps, "di
 
 export function GameFlowCard({ title, state, current, benchmark, label, elapsed, progress, details, statusLine, performance, textTranslation,
   actions, onConfigure, body, resultLine, configurationNotice, configuration, configurationActions, runningParameters, information, foldedSummary,
-  parametersLocked, saveConfiguration, disclosure, groupedParameters = false, headerSummary, stepMeasurement }: CardProps) {
+  parametersLocked, saveConfiguration, disclosure, groupedParameters = false, headerSummary, stepMeasurement, liveModelRates }: CardProps) {
   const detailsId = useId();
   const settingsId = useId();
   const statusId = useId();
@@ -427,12 +430,19 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
   </span>;
   const actionDisplay = actions && <div className="game-flow-actions">{actions}</div>;
   const showFoldedCompact = groupedParameters && !expanded && active && !!activeProgress;
-  const foldedLanes = showFoldedCompact && !textTranslation && !preparePhase
+  const sampling = activeProgress?.sampling;
+  const samplingMetrics = sampling && <div className="game-flow-sampling" role="group" aria-label="ComfyUI 采样">
+    <span>采样 <b>{sampling.current} / {sampling.total}</b></span>
+    <span>实时速度 <b>{sampling.stepsPerSecond === undefined ? "—" :
+      sampling.stepsPerSecond.toLocaleString(undefined, { maximumSignificantDigits: 3 }) + " 步/s"}</b></span>
+  </div>;
+  const foldedLanes = showFoldedCompact && !textTranslation && !preparePhase && !sampling
     ? foldModelLanes(stepMeasurement, foldedSummary?.models) : [];
   // Samples may be filenames. Only known models can select a lane; the live status takes precedence.
   const activeModel = [statusLine, benchmark?.detail, progressSample].map(statusModelHead)
     .find(head => foldedLanes.some(lane => modelMatchesStatus(head, lane.model)));
-  const activeLaneIndex = Math.max(0, foldedLanes.findIndex(lane => modelMatchesStatus(activeModel, lane.model)));
+  const activeLaneIndex = Math.max(0, foldedLanes.findIndex(lane => activeModel
+    ? modelMatchesStatus(activeModel, lane.model) : liveModelRates?.has(lane.model)));
   const foldedStatus = foldedStatusLine(cardStateLine ?? progressSample, foldedLanes[activeLaneIndex]?.model);
   const positionChip = progressPosition && <span className="game-flow-progress-chip">{progressPosition}</span>;
   const progressBar = percent === undefined
@@ -462,16 +472,20 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
       </div>
     </div>
     {!textTranslation && progressSample && <div className="game-flow-inline-progress-sample" data-tooltip={progressSample}>{progressSample}</div>}
+    {samplingMetrics}
   </div>;
   const foldedProgress = showFoldedCompact && !textTranslation && <div className="game-flow-folded-compact" role="group" aria-label={title + "进度"}>
     {foldedLanes.length > 0 && <div className="game-flow-fold-model-row" aria-label="当前模型与生成速度">
       <div className={"game-flow-fold-model-slot" + (foldedLanes.length === 1 ? " is-single" : "")} aria-live="polite">
-        {foldedLanes.map((lane, index) => <div key={lane.model}
-          className={"game-flow-fold-lane" + (index === activeLaneIndex ? " is-active" : "")}
-          aria-hidden={index !== activeLaneIndex}>
-          <span className="game-flow-fold-model" data-tooltip={lane.model}>{shortModelName(lane.model)}</span>
-          {lane.rate && <span className="game-flow-fold-speed">纯生成 <b>{lane.rate}</b> tok/s</span>}
-        </div>)}
+        {foldedLanes.map((lane, index) => {
+          const live = liveModelRates?.get(lane.model);
+          return <div key={lane.model} className={"game-flow-fold-lane" + (index === activeLaneIndex ? " is-active" : "")}
+            aria-hidden={index !== activeLaneIndex}>
+            <span className="game-flow-fold-model" data-tooltip={lane.model}>{shortModelName(lane.model)}</span>
+            {liveModelRates !== undefined ? <span className="game-flow-fold-speed">实时 <b>{live === undefined ? "—" : live.toFixed(1) + " tok/s"}</b></span>
+              : lane.rate && <span className="game-flow-fold-speed">纯生成 <b>{lane.rate}</b> tok/s</span>}
+          </div>;
+        })}
       </div>
     </div>}
     <div className="game-flow-fold-primary">
@@ -490,6 +504,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
         {positionChip}
       </>}
     </div>}
+    {samplingMetrics}
   </div>;
   return <article className={`game-flow-item is-${state}${benchmark ? " is-benchmark" : ""}${benchmark?.state === "running" ? " is-benchmark-running" : ""}${current ? " is-current-step" : ""}${configured ? " is-configured" : ""}${groupedParameters ? " has-grouped-parameters" : ""}${showFoldedCompact ? " has-folded-progress" : ""}${textTranslation ? " is-text-translation" : ""}`} data-benchmark={benchmark?.state}>
     <div className={"game-flow-step" + (showFoldedCompact ? " is-folded-compact" : "")}>

@@ -3952,6 +3952,17 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   white-space: nowrap;
   font-size: var(--fs-caption);
 }
+.game-flow-sampling {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-block-start: 4px;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+.game-flow-sampling > span { white-space: nowrap; }
+.game-flow-sampling b { color: var(--text); font-weight: 600; }
 .game-flow-inline-progress-failed,
 .is-text-translation .game-flow-folded-failure .game-flow-folded-value { color: var(--danger); }
 .game-flow-progress-count{flex:none;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}

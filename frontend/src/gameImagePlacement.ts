@@ -2,6 +2,7 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { UnityImage, UnityImageRegion, UnityProgress } from "./unityOffline";
 import type { OllamaOutput } from "./gameOllama";
 import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerformance";
+import { createRedrawSamplingTracker, type RedrawSampling } from "./gameRedrawSampling";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
 import type { GameImageActivity } from "./gameImageListStatus";
@@ -27,8 +28,8 @@ export const styleRedrawLabels: Record<StyleRedrawProfileId, string> = {
 export const gameImageRedrawLabels: Record<GameImageRedrawProfileId, string> = {
   auto: "自动选择工作流", ...styleRedrawLabels, jasna: "Jasna · 修复文字背景",
 };
-export const automaticRedrawHelp = "透明按钮、横幅和 Logo 小字优先按原像素重排。规则界面、纹理面板和复杂花字使用各自的模型参数。";
-export const redrawTranslationHelp = "从原图独立识字、翻译和重绘，使用当前配置的视觉模型、翻译引擎和语言。";
+export const automaticRedrawHelp = "从原图重新识字和翻译，按素材类型选择原像素排版或模型重绘。";
+export const redrawTranslationHelp = "从原图重新识字和翻译，使用所选工作流重绘。";
 export function loadStyleRedrawProfiles(): Record<StyleRedrawProfileId, StyleRedrawProfile> {
   const defaults = {
     "2511": { model: "qwen-image-edit-2511-Q4_K_M.gguf", clip: "qwen_2.5_vl_7b_fp8_scaled.safetensors", vae: "qwen_image_vae.safetensors" },
@@ -274,14 +275,17 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
   signal: AbortSignal, io: ImageRedrawIO, progress: (value: UnityProgress) => void, report: OllamaOutput) {
   const queue = images.filter(gameImageRedrawSelected);
   let failed = 0, completed = 0, redrawFraction = 0;
-  const update = (detail: string) => progress({ completed, total: queue.length, detail, redrawFailed: failed, redrawFraction });
+  const update = (detail: string, redrawSampling?: RedrawSampling) =>
+    progress({ completed, total: queue.length, detail, redrawFailed: failed, redrawFraction, redrawSampling });
   const imageReport = (image: UnityImage, regions?: readonly UnityImageRegion[], localFraction = 0): OllamaOutput => {
     let regionId: number | undefined;
     let renderedRegions = 0;
+    const trackSampling = createRedrawSamplingTracker();
     return (message, level) => {
       if (signal.aborted) return;
       const detail = image.name + " · " + message;
       if (level === "info") {
+        const sample = regions && trackSampling(message);
         const region = regions && /^区域 (\d+) \/ (\d+)\b/.exec(message);
         if (region && Number(region[2]) > 0) {
           const id = Number(region[1]);
@@ -289,12 +293,12 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             if (regionId !== undefined) renderedRegions++;
             regionId = id;
           }
-          const step = / · 采样 (\d+) \/ (\d+)$/.exec(message);
-          const fraction = message.endsWith(" · 已复用区域结果") ? 1 : step && Number(step[2]) > 0 ? Number(step[1]) / Number(step[2]) : 0;
+          const fraction = message.endsWith(" · 已复用区域结果") ? 1 : sample ? sample.sampling.current / sample.sampling.total : 0;
           const modelFraction = (renderedRegions + fraction) / Number(region[2]);
           redrawFraction = Math.max(redrawFraction, localFraction + modelFraction * (1 - localFraction));
           const text = regions?.[id - 1]?.text.replace(/\s+/g, " ").trim().slice(0, 48);
-          update(text ? detail + " · 「" + text + "」" : detail);
+          const preview = sample ? image.name + " · " + sample.detail : detail;
+          update(text ? preview + " · 「" + text + "」" : preview, sample?.sampling);
         } else update(detail);
       }
       report(detail, level);

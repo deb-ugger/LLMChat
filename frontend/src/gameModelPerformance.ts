@@ -290,6 +290,9 @@ function requestMeter(execution: Partial<Execution>) {
   if (!execution.performanceScope || !execution.performanceStep) return;
   const scope = execution.performanceScope, all = records(scope);
   const active = Object.entries(all).find(([, value]) => value.started !== undefined)?.[0];
+  if (active === "redraw" && scope.endsWith(":images") && ["recognize", "translate", "review"].includes(execution.performanceStep)) {
+    return all.redraw;
+  }
   const step = scope.endsWith(":unity:images") && active === "translate" && ["review", "render"].includes(execution.performanceStep) ? active : execution.performanceStep;
   return all[step];
 }
