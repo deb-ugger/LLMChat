@@ -550,6 +550,53 @@ assert.match(sheet, /33\.33/);
     }, value => snapshots.push(value), () => {}), { total: 1, failed: 0 });
     assert.deepEqual(regionsToWrite.map(({x0, x1}) => [x0, x1]), [[1, 42], [44, 96]]);
     assert.ok(snapshots.some(({detail, redrawFraction}) => detail.includes("本地已处理 1 区") && redrawFraction === 0.5));
+
+    const tiny = { ...needsModel, y1: 10, redrawWorkflow: undefined };
+    const panel = { ...picture, file: "img/pictures/tips/marker01.png_" };
+    for (const partial of [true, false]) {
+      let persisted, writes = 0;
+      const notices = [];
+      window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command !== "run_style_redraw") return;
+        assert.equal(args.mode, "auto-layout");
+        return partial ? { image: "bG9jYWw=", renderedBoxes: [[1, 1, 42, 12], null] } : {};
+      };
+      const done = await redrawGameImages([panel], "auto", "zh-CN", signal, {
+        read: async () => input, prepare: async () => partial ? [untouched, tiny] : [tiny],
+        write: async (_image, output, rendered) => {
+          writes++;
+          assert.equal(await output.text(), "local");
+          assert.equal(rendered.length, 1);
+          return { path: "rendered/partial.png", hash: "partial" };
+        },
+        persist: async image => { persisted = image; },
+      }, () => {}, (text, level) => notices.push([text, level]));
+      assert.deepEqual(done, { total: 1, failed: 0 }, notices.map(([line]) => line).join("\n"));
+      assert.equal(writes, partial ? 1 : 0);
+      assert.equal(persisted.completed, partial);
+      assert.equal(persisted.screening.redrawSelected, false);
+      assert.match(persisted.regions.at(-1).reviewReason, /保留原字/);
+      assert.ok(notices.some(([text, level]) => level === "warning" && text.includes("保留原字 1 区")));
+      const view = gameImageListStatus(persisted, { target: "zh-CN" });
+      assert.equal(view.group, partial ? "output" : "confirm");
+      assert.match(view.label, /保留原字 1 区/);
+    }
+
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "run_style_redraw") return;
+      if (args.mode === "auto-layout") return {};
+      assert.deepEqual(args.profile.protectBoxes, [[45, 1, 67, 10]]);
+      assert.deepEqual(args.regions, [{ box: [70, 1, 95, 11], translation: "结束", workflow: "texture" }]);
+      return { image: "Y29tYmluZWQ=", renderedBoxes: [[70, 1, 95, 11]] };
+    };
+    assert.deepEqual(await redrawGameImages([panel], "auto", "zh-CN", signal, {
+      read: async () => input, prepare: async () => [{ ...tiny, x1: 67 }, { ...needsModel, x0: 70 }],
+      write: async (_image, _output, rendered) => {
+        assert.equal(rendered.length, 1);
+        return { path: "rendered/protected.png", hash: "protected" };
+      },
+      persist: async () => {},
+    }, () => {}, () => {}), { total: 1, failed: 0 });
   } finally {
     finishModel({ image: "aW1hZ2U=" });
     delete globalThis.createImageBitmap;

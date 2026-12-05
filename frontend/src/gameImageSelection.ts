@@ -1,5 +1,11 @@
 import type { UnityImage } from "./unityOffline";
 
+export const retainedTinyRedrawReason = "选区过小，无法安全补底和排字，已保留原字";
+
+export function retainedGameRedrawCount(regions: UnityImage["regions"]) {
+  return regions.filter(region => region.reviewReason === retainedTinyRedrawReason).length;
+}
+
 export function isImportedGameImageResult(image: UnityImage) {
   return image.renderedKind === "imported" && image.completed && !!image.renderedFile && !image.error;
 }

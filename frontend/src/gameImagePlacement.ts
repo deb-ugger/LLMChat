@@ -5,6 +5,7 @@ import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerform
 import { createRedrawSamplingTracker, type RedrawSampling } from "./gameRedrawSampling";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
+import { retainedGameRedrawCount, retainedTinyRedrawReason } from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
 import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
@@ -279,7 +280,8 @@ async function checkedRedrawSize(image: UnityImage, blob: Blob) {
 }
 
 export async function redrawGameImages(images: UnityImage[], profileId: GameImageRedrawProfileId, target: string,
-  signal: AbortSignal, io: ImageRedrawIO, progress: (value: UnityProgress) => void, report: OllamaOutput) {
+  signal: AbortSignal, io: ImageRedrawIO, progress: (value: UnityProgress) => void,
+  report: (message: string, level: Parameters<OllamaOutput>[1] | "warning") => void) {
   const queue = images.filter(gameImageRedrawSelected);
   let failed = 0, completed = 0, redrawFraction = 0;
   const update = (detail: string, redrawSampling?: RedrawSampling) =>
@@ -328,32 +330,38 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     io.onActivity?.(image.id, false);
     update(image.name + " · 重绘失败");
   };
-  const finish = async (image: UnityImage, generate: () => Promise<{
-    blob: Blob; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[];
-  }>) => {
-    let saved: { path: string; hash: string };
-    let regions: UnityImageRegion[];
+  type RedrawOutput = { blob?: Blob; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[] };
+  const finish = async (image: UnityImage, generate: () => Promise<RedrawOutput>) => {
+    let saved: { path: string; hash: string } | undefined;
+    let output: RedrawOutput;
     try {
       signal.throwIfAborted();
-      const output = await generate();
-      regions = output.regions;
+      output = await generate();
       signal.throwIfAborted();
-      update(image.name + " · 正在保存重绘结果");
-      saved = await io.write(image, output.blob, output.renderedRegions ?? regions);
+      if (output.blob) {
+        update(image.name + " · 正在保存重绘结果");
+        saved = await io.write(image, output.blob, output.renderedRegions ?? output.regions);
+      }
     } catch (error) {
       await fail(image, error);
       return;
     }
-    const screening = savedGameImageRedraw(image, saved.hash);
+    const { regions } = output;
+    const retained = retainedGameRedrawCount(regions);
+    const screening = saved ? savedGameImageRedraw(image, saved.hash)
+      : { ...gameImageRedrawScreening(image), redrawSelected: false, redrawError: undefined };
+    const detail = retained ? `保留原字 ${retained} 区，待核对` : "已完成 AI 风格重绘";
     await io.persist({ ...image, regions, ocrCompleted: true,
-      renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated", renderedInput: undefined,
-      renderedTarget: target, noTranslationNeeded: false, completed: true, error: "",
-      screening: { ...screening, state: "candidate", reason: "已完成 AI 风格重绘", boxes: regions.length,
+      ...(saved ? { renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated" as const,
+        renderedInput: undefined, renderedTarget: target } : { selected: false }),
+      noTranslationNeeded: false, completed: !!saved, error: "",
+      screening: { ...screening, state: saved ? "candidate" : "review", reason: detail, boxes: regions.length,
         sourceSkip: undefined, manualGroup: undefined, refineFailed: undefined, reviewSelected: false } });
+    if (retained) report(image.name + " · " + detail, "warning");
     completed++;
     redrawFraction = 0;
     io.onActivity?.(image.id, false);
-    update(image.name + " · 已保存重绘结果");
+    update(image.name + " · " + (retained ? detail : "已保存重绘结果"));
   };
   update("正在载入重绘配置");
   if (!queue.length) return { total: 0, failed };
@@ -475,25 +483,43 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             } else localRegions.push(region);
           }
           redrawFraction = localRegions.length / selected.length;
-          reportImage(`本地已处理 ${localRegions.length} 区${modelIndices.length ? `，剩余 ${modelIndices.length} 区交给重绘模型` : ""}`, "info");
-          if (!modelIndices.length) {
-            const bytes = Uint8Array.from(atob(localImage), char => char.charCodeAt(0));
-            const blob = await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" }));
-            return { blob, regions: prepared, renderedRegions: localRegions };
-          }
+          reportImage(`本地已处理 ${localRegions.length} 区${modelIndices.length ? `，${modelIndices.length} 区待判定工作流` : ""}`, "info");
         }
       }
-      update(image.name + " · 正在匹配重绘工作流");
-      const digest = await gameImageDigest(await input.arrayBuffer());
-      const choices = profileId === "auto"
+      if (modelIndices.length) update(image.name + " · 正在匹配重绘工作流");
+      const digest = modelIndices.length ? await gameImageDigest(await input.arrayBuffer()) : "";
+      const resolved = profileId === "auto" && modelIndices.length
         ? await resolveAutomaticRedraw(image, selected, modelIndices, input, digest, io.classification, signal, reportImage) : undefined;
-      const modelRegions = modelIndices.map(index => selected[index]);
+      const retainedIndices = new Set<number>();
+      const remaining = modelIndices.flatMap((index, ordinal) => {
+        const region = selected[index];
+        const workflow = resolved?.[ordinal];
+        if (workflow === "texture" && !region.redrawWorkflow && region.y1 - region.y0 <= 11) {
+          retainedIndices.add(index);
+          return [];
+        }
+        return [{ region, workflow }];
+      });
+      let selectedIndex = 0;
+      const preparedRegions = retainedIndices.size ? prepared.map(region => {
+        if (!region.selected || !retainedIndices.has(selectedIndex++)) return region;
+        return { ...region, reviewReason: retainedTinyRedrawReason };
+      }) : prepared;
+      if (!remaining.length) {
+        const bytes = localImage && Uint8Array.from(atob(localImage), char => char.charCodeAt(0));
+        const blob = bytes ? await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" })) : undefined;
+        return { blob, regions: preparedRegions, renderedRegions: localRegions };
+      }
+      const modelRegions = remaining.map(({ region }) => region);
+      const choices = resolved?.length ? remaining.map(({ workflow }) => workflow!) : undefined;
+      if (retainedIndices.size) redrawFraction = (localRegions.length + retainedIndices.size) / selected.length;
       const regions = modelRegions.map(({ x0, y0, x1, y1, translation }, index) => ({
         box: [x0, y0, x1, y1] as Box, translation, ...(choices ? { workflow: choices[index] } : {}),
       }));
       const categoryKeys = [...new Set(choices)];
       const profile = profileId === "auto"
-        ? { workflows: Object.fromEntries(categoryKeys.map(key => [key, { ...profiles[automaticRedrawProfiles[key].kind], ...automaticRedrawProfiles[key], category: key }])) }
+        ? { workflows: Object.fromEntries(categoryKeys.map(key => [key, { ...profiles[automaticRedrawProfiles[key].kind], ...automaticRedrawProfiles[key], category: key }])),
+          ...(retainedIndices.size && { protectBoxes: [...retainedIndices].map(index => imageRedrawBox(image, selected[index])) }) }
         : profiles[profileId];
       if (choices) reportImage(categoryKeys.map(key => {
         const config = automaticRedrawProfiles[key];
@@ -528,7 +554,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         const [x0, y0, x1, y1] = box;
         return { ...region, x0, y0, x1, y1 };
       });
-      return { blob: checkpoint.image, regions: prepared, renderedRegions: [...localRegions, ...renderedRegions] };
+      return { blob: checkpoint.image, regions: preparedRegions, renderedRegions: [...localRegions, ...renderedRegions] };
     });
   }
   return { total: queue.length, failed };

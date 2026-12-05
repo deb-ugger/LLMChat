@@ -1,5 +1,5 @@
 import { imageSemanticReviewPending } from "./gameImageSemanticReview";
-import { gameImageRedrawSelected, gameImageUsesRedrawOnly, isImportedGameImageResult } from "./gameImageSelection";
+import { gameImageRedrawSelected, gameImageUsesRedrawOnly, isImportedGameImageResult, retainedGameRedrawCount } from "./gameImageSelection";
 import { isImageRenderIssue, selectedGameImageRegions, unityImageResultGroup } from "./unityImages";
 import type { UnityImage, UnityImageRegion } from "./unityOffline";
 import { unityImageReadyForTarget } from "./unityWorkflow";
@@ -56,6 +56,8 @@ export function gameImageListStatus(image: UnityImage, options: GameImageListOpt
   if (installedVersion === undefined && screening?.manualGroup && (screening.state === "no-text" || screening.state === "not-needed"))
     return { group: "original", label: screening.state === "no-text" ? "未检测到文字" : "无需翻译" };
   if (screening?.manualGroup && screening.state === "review") return { group: "confirm", stage: "recognize", label: "文字区域需核对" };
+  const retained = retainedGameRedrawCount(image.regions);
+  if (retained && screening?.state === "review") return { group: "confirm", stage: "redraw", label: `保留原字 ${retained} 区` };
 
   if (failure && !isImportedGameImageResult(image)) {
     const errors = image.regions.filter(region => region.selected && region.error && region.error !== imageSemanticReviewPending);
@@ -72,7 +74,7 @@ export function gameImageListStatus(image: UnityImage, options: GameImageListOpt
       image.renderedKind === "imported" ? "导入译图" : image.renderedKind === "generated" ? "普通排版" : "已有译图";
     const label = installedVersion && installedVersion === image.renderedHash ? "已应用" :
       installedVersion !== undefined ? "旧版已应用" : !image.selected ? "未勾选写回" : applied ? "待应用" : "写回状态待核对";
-    return { group: "output", label, source };
+    return { group: "output", label: retained && source === "AI 风格重绘" ? `${label} · 保留原字 ${retained} 区` : label, source };
   }
   if (gameImageUsesRedrawOnly(image)) return { group: "confirm", stage: "redraw", label: "核对重绘结果" };
   if (image.selectionManual && !image.selected && screening?.reviewSelected !== true)

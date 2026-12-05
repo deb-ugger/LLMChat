@@ -3518,9 +3518,13 @@ async def run(data):
             local_pixels = np.asarray(local_image.convert("RGBA"))
         local_mask = np.any(local_pixels != np.asarray(original), axis=2)
 
-    def overlaps_local(box):
+    protect_boxes = profile.get("protectBoxes", []) if automatic else []
+
+    def overlaps_prepared(box):
         left, top, right, bottom = box
-        return local_mask is not None and np.any(local_mask[top:bottom, left:right])
+        return (any(max(left, x) < min(right, end) and max(top, y) < min(bottom, low)
+                    for x, y, end, low in protect_boxes)
+                or local_mask is not None and np.any(local_mask[top:bottom, left:right]))
 
     if automatic:
         workflows = {}
@@ -3539,8 +3543,8 @@ async def run(data):
     for index, region in enumerate(regions, 1):
         await check_mosaic_cancel(None, cancel_path)
         box = occupied[index-1]
-        if overlaps_local(box):
-            raise ValueError(f"区域 {index}：重绘选框与已排字区域重叠，请复核选区")
+        if overlaps_prepared(box):
+            raise ValueError(f"区域 {index}：重绘选框与已排字或保留原字范围重叠，请复核选区")
         crop = original.crop(box)
         transparent = crop.getchannel("A").getextrema()[0] < 255
         protected = ink_components(crop) if transparent else np.zeros((crop.height,crop.width),dtype=bool)
@@ -3549,9 +3553,9 @@ async def run(data):
         try:
             draft, lettering = program_layer(crop, region["translation"], font, protected, writing_mode)
         except InsufficientInk as exc:
-            peers = occupied[:index-1] + occupied[index:]
+            peers = occupied[:index-1] + occupied[index:] + protect_boxes
             corrected = None if transparent else nearby_opaque_ink(original, box, peers)
-            if corrected and overlaps_local(corrected):
+            if corrected and overlaps_prepared(corrected):
                 corrected = None
             if corrected:
                 crop = original.crop(corrected)

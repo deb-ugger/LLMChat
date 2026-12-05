@@ -283,6 +283,17 @@ def test_mixed_local_and_model():
     changed[18:41, 92:145] = True
     assert np.array_equal(final[~changed], original[~changed])
 
+    calls.clear()
+    payload["profile"]["protectBoxes"] = [[88, 26, 96, 36]]
+    with patch.dict(worker.__globals__, {"ready": ready, "render": render, "emit": emit, "program_layer": draft}):
+        try:
+            asyncio.run(worker(payload))
+        except ValueError as error:
+            assert "保留原字范围重叠" in str(error)
+        else:
+            raise AssertionError("sampling may not overlap a retained label")
+    assert not calls
+
 
 def test_grouped_panel_uses_one_masked_repair():
     import cv2
