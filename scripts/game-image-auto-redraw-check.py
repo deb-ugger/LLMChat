@@ -104,6 +104,8 @@ def test_auto_layout():
     trial_image = Image.open(io.BytesIO(base64.b64decode(trial["image"])))
     assert trial_image.crop((180, 80, 270, 125)).tobytes() == with_clipped_art.crop((180, 80, 270, 125)).tobytes()
     assert auto_layout(with_clipped_art, [clipped], profile) == {"retainedTransparentIndices": [0]}
+    unchanged = {**source[0], "translation": source[0]["text"]}
+    assert auto_layout(with_clipped_art, [unchanged, clipped], profile) == {"retainedTransparentIndices": [1]}
     assert not auto_layout(with_clipped_art, [{**clipped, "manualWorkflow": True}], profile)
 
     misplaced = [{"box": [100, 22, 170, 40], "text": "使う", "translation": "使用"}]

@@ -2428,7 +2428,10 @@ def automatic_layout(original, regions, profile, font_path):
                 if rendered_boxes[index] is None and not region.get("manualWorkflow")
                 and transparent_box_cuts_ink(source[:, :, 3], region["box"])]
     result = {"retainedTransparentIndices": retained} if retained else {}
-    if any(rendered_boxes):
+    handled = sum(box is not None for box in rendered_boxes)
+    if retained and handled + len(retained) == len(regions) and np.array_equal(output, source):
+        return result
+    if handled:
         result.update(image=base64.b64encode(png(Image.fromarray(output))).decode("ascii"),
                       methods=modes, renderedBoxes=rendered_boxes)
     return result
