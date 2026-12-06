@@ -2,6 +2,7 @@ import { API_BASE } from "./api";
 import { gameDisplayTermInputs, gameSpeakerNames, translateGameDisplayText } from "./gameDisplayText";
 import type { UnityEntry } from "./unityOffline";
 import type { GameOcrLine } from "./imageTextRules";
+import { mergeGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 
 type Term = { src: string; dst: string; enabled?: boolean };
 export type ImageNameMemory = {
@@ -20,14 +21,19 @@ const japaneseUiTerms = new Map([
   ["入手順", "获取顺序"], ["バックラー", "小圆盾"], ["解読率", "解读率"], ["発情", "发情"],
 ]);
 
-export function collectGameImageNames(entries: UnityEntry[], gamePath: string, target: string, glossary?: string): ImageNameMemory {
+export function collectGameImageNames(entries: UnityEntry[], gamePath: string, target: string, glossary?: string,
+  projectGlossary?: readonly GameProjectTerm[]): ImageNameMemory {
   const terms = new Map<string, string>();
   try {
     const configured = JSON.parse(glossary || "[]") as Term[];
     for (const row of configured) if (row.enabled !== false && row.src?.trim() && row.dst?.trim())
       terms.set(row.src.trim(), row.dst.trim());
   } catch { /* A malformed optional glossary cannot supply reliable names. */ }
-  const confirmedTerms = new Map(terms);
+  // RPG projects have their own explicitly confirmed, language-specific glossary.
+  const projectTerms = projectGlossary === undefined ? undefined : mergeGameGlossary(undefined, projectGlossary, target);
+  for (const { src, dst } of projectTerms ?? []) terms.set(src, dst);
+  const confirmedTerms = new Map(projectTerms?.map(({ src, dst }) => [compact(src), dst] as const)
+    ?? [...terms].map(([src, dst]) => [compact(src), dst] as const));
   const alignTitle = (text: string) => compact(text.normalize("NFKC").replace(/\s*\([^()]+\)\s*$/u, ""));
   const gameTitle = alignTitle(gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "");
   const eligible = entries.filter(entry => !entry.error && entry.translation.trim() &&
@@ -79,7 +85,8 @@ export async function readRpgGameImageNames(gamePath: string, target: string, gl
   });
   if (!response.ok) throw new Error("无法读取工程现有译名");
   const project = await response.json();
-  return collectGameImageNames(Array.isArray(project?.entries) ? project.entries : [], gamePath, target, glossary);
+  return collectGameImageNames(Array.isArray(project?.entries) ? project.entries : [], gamePath, target, glossary,
+    Array.isArray(project?.glossary) ? project.glossary : []);
 }
 
 export function gameImageNameHint(memory?: ImageNameMemory, logo = false) {

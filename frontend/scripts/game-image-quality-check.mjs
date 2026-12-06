@@ -736,6 +736,15 @@ assert.match(sheet, /33\.33/);
   assert.deepEqual(names.checkGameWordmark(pair), { reading: reading.text, candidate: "格雷格里德", confirmed: "" });
   assert.equal(names.checkGameWordmark([[reading], [{ ...reading, text: "グレイグリッド" }]]).candidate, "");
   assert.equal(names.checkGameWordmark(pair, new Map([[reading.text, "格雷格里德"]])).confirmed, "格雷格里德");
+  const misleadingGlobal = '[{"src":"グレイグリード","dst":"灰色网格"}]';
+  const pendingProject = names.collectGameImageNames([], "rpg-mz", "zh-CN", misleadingGlobal, []);
+  assert.equal(names.checkGameWordmark(pair, pendingProject.confirmedTerms).confirmed, "");
+  const savedProject = names.collectGameImageNames([], "rpg-mz", "zh-CN", misleadingGlobal, [
+    {src: reading.text, dst: "格雷格里德", target: "zh-CN"},
+    {src: reading.text, dst: "グレイグリード", target: "ja"},
+  ]);
+  assert.equal(names.checkGameWordmark(pair, savedProject.confirmedTerms).confirmed, "格雷格里德");
+  assert.equal(savedProject.terms.get(reading.text), "格雷格里德");
   const first = { text: "はじめから", translation: "开始新游戏", x0: 20, x1: 135, y0: 100, y1: 121 };
   const next = { text: "つづきから", translation: "继续游戏", x0: 21, x1: 113, y0: 145, y1: 165 };
   const art = { text: "タイトル", translation: "旅行记", x0: 236, x1: 740, y0: 5, y1: 146 };
