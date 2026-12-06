@@ -702,6 +702,28 @@ def test_single_outline_requires_intact_border_and_background():
     connected_draw = ImageDraw.Draw(connected)
     connected_draw.line((29, 29, 35, 29), fill=rim, width=1)
     assert auto_layout(connected, [region], profile) == {"retainedOutlineIndices": [0]}
+    prior = original.copy()
+    ImageDraw.Draw(prior).rectangle((100, 20, 110, 26), fill="red")
+    retry = auto_layout(original, [region], {**profile, "outlineRetry": True,
+        "priorLocalImage": base64.b64encode(worker.__globals__["png"](prior)).decode("ascii")})
+    assert retry["outlineRepairs"] == result["outlineRepairs"]
+    recovered = Image.open(io.BytesIO(base64.b64decode(retry["image"])))
+    assert recovered.crop((99, 19, 112, 28)).tobytes() == prior.crop((99, 19, 112, 28)).tobytes()
+
+    matches = worker.__globals__["verified_outline_reference"]
+    blank = np.asarray(Image.new("RGBA", (60, 26), (36, 25, 38, 255))).copy()
+    annotated = blank.astype(np.int16).copy()
+    annotated[8:18, 12:42, :3] = 230
+    clean = np.s_[5:22, 7:49]
+    allowed = np.zeros(blank.shape[:2], dtype=bool)
+    fit = matches(annotated, allowed, blank, clean)
+    assert fit is not None and fit[0] == 0
+    wrong_border = blank.copy()
+    wrong_border[:2, :, :3] = (72, 33, 78)
+    assert matches(annotated, allowed, wrong_border, clean) is None
+    other_caption = blank.copy()
+    other_caption[7:16, 10:17, :3] = 220
+    assert matches(annotated, allowed, other_caption, clean) is None
     damaged_holdout = original.copy()
     bad_draw = ImageDraw.Draw(damaged_holdout)
     bad_draw.line((28, 14, 85, 14), fill="#a02099", width=1)

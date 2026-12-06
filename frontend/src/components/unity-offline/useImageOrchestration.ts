@@ -3,7 +3,7 @@ import type { Settings, TranslateProvider } from "../../api";
 import type { OutputLevel } from "../../appOutput";
 import type { GameTestImageOptions } from "../../gameModelPreset";
 import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gameOllama";
-import { gameImageTranslationProblem, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
+import { gameImageTranslationProblem, rereadGameRedrawRows, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
 import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, prepareGameImageRedraw, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
@@ -188,6 +188,8 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
           onProgress: detail => report(detail, "info"),
         }),
         translateAnnotation: translate,
+        rereadOutline: (blob, rows, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
+          controller.signal, promptState.selection, report),
         read: image => readUnitySourceImage(p, image, controller.signal),
         write: (image, blob) => measureGameAsync(scope, "saveMs", () => writeImage(p, image, blob)),
         persist: async image => {

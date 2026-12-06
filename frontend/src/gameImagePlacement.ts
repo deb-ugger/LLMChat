@@ -96,6 +96,18 @@ export function gameImageCleanBase(image: UnityImage, images: UnityImage[], read
   return alternative ? () => read(alternative) : undefined;
 }
 
+function gameOutlineReference(image: UnityImage, images: UnityImage[], read: (source: UnityImage) => Promise<Blob>) {
+  const clean = gameImageCleanBase(image, images, read);
+  if (clean) return clean;
+  const stem = image.file.replaceAll("\\", "/").replace(/\.[^./]+$/, "").toLowerCase();
+  const base = stem.replace(/\d+$/, "");
+  if (stem === base) return undefined;
+  const sibling = images.find(row => row.sourceFile && row.id !== image.id && row.container === image.container &&
+    row.width === image.width && row.height === image.height &&
+    row.file.replaceAll("\\", "/").replace(/\.[^./]+$/, "").toLowerCase() === base);
+  return sibling ? () => read(sibling) : undefined;
+}
+
 function dataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -203,6 +215,7 @@ type ImageRedrawIO = {
   };
   prepare: (image: UnityImage, blob: Blob, report: OllamaOutput) => Promise<UnityImageRegion[]>;
   translateAnnotation?: (source: string) => Promise<string>;
+  rereadOutline?: (blob: Blob, rows: readonly GameOcrLine[], report: OllamaOutput) => Promise<(GameOcrLine | undefined)[]>;
   read: (image: UnityImage) => Promise<Blob>;
   write: (image: UnityImage, blob: Blob, renderedRegions: UnityImageRegion[]) => Promise<{ path: string; hash: string }>;
   persist: (image: UnityImage) => Promise<void>;
@@ -504,7 +517,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           box: [x0, y0, x1, y1] as Box, text, translation, manualWorkflow: !!redrawWorkflow,
         }));
         const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
-        const automaticProfile = { assetName: image.name, referenceImages, protectBoxes };
+        const clean = gameOutlineReference(image, images, io.read);
+        const outlineReference = clean && await toBase64(await clean());
+        const automaticProfile = { assetName: image.name, referenceImages, protectBoxes, outlineReference };
         type LayoutResult = { image?: string; unchanged?: boolean; annotations?: { index: number; source: string }[];
           renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[]; retainedLogoIndices?: number[];
           retainedOutlineIndices?: number[];
@@ -525,6 +540,60 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             annotationTranslations[index] = translated;
           }
           layout = await output({ ...automaticProfile, annotationTranslations });
+        }
+        if (layout?.retainedOutlineIndices?.length && selected.length >= 8 && !wordmarkRegions && io.rereadOutline) {
+          const pending = layout.retainedOutlineIndices;
+          try {
+            reportImage("正在局部复读 " + pending.length + " 行", "info");
+            const readings = await io.rereadOutline(input, pending.map(index => selected[index]), reportImage);
+            const approved: { index: number; region: UnityImageRegion }[] = [];
+            const digits = (text: string) => JSON.stringify(text.normalize("NFKC").match(/[+\-−]?\d+(?:[.,]\d+)?%?/g) || []);
+            for (const [ordinal, index] of pending.entries()) {
+              const row = readings[ordinal], previous = selected[index];
+              if (!row || digits(row.text) !== digits(previous.text)) continue;
+              const changedText = row.text.trim() !== previous.text.trim();
+              if (changedText && !io.translateAnnotation) continue;
+              const translation = changedText ? (await io.translateAnnotation!(row.text)).trim() : previous.translation;
+              if (!translation || digits(translation) !== digits(row.text) ||
+                gameImageJapaneseTextIssue(row.text, translation, target) || isTranslationRefusal(row.text, translation)) continue;
+              const box = imageRedrawBox(image, { ...previous, ...row });
+              if (box[0] >= box[2] || box[1] >= box[3]) continue;
+              if (!changedText && box.every((coordinate, i) => coordinate === layoutRegions[index].box[i])) continue;
+              approved.push({ index, region: { ...previous, ...row, x0: box[0], y0: box[1], x1: box[2], y1: box[3], translation } });
+            }
+            if (approved.length) {
+              const retryIndices = new Set(approved.map(({ index }) => index));
+              const guarded = [...protectBoxes, ...layoutRegions.flatMap(({ box }, index) => retryIndices.has(index) ? [] : [box]),
+                ...(layout.renderedBoxes || []).filter((box): box is Box => !!box)];
+              const retry = await runProgram<LayoutResult>(input, "auto-layout",
+                { ...automaticProfile, protectBoxes: guarded, outlineRetry: true, priorLocalImage: layout.image },
+                approved.map(({ region }) => ({ box: imageRedrawBox(image, region), text: region.text, translation: region.translation })),
+                signal, reportImage, 1, directory);
+              if (retry?.image) {
+                const repaired = new Set<number>();
+                const nextBoxes = [...(layout.renderedBoxes ?? selected.map(() => null))];
+                const preparedIndices = prepared.flatMap((region, index) => region.selected ? [index] : []);
+                for (const [ordinal, { index, region }] of approved.entries()) {
+                  const rect = retry.renderedBoxes?.[ordinal];
+                  if (!rect) continue;
+                  repaired.add(index);
+                  nextBoxes[index] = rect;
+                  selected[index] = region;
+                  prepared[preparedIndices[index]] = region;
+                }
+                if (repaired.size) {
+                  layout = { ...layout, image: retry.image, unchanged: false, renderedBoxes: nextBoxes,
+                    retainedOutlineIndices: pending.filter(index => !repaired.has(index)),
+                    outlineRepairs: [...(layout.outlineRepairs || []), ...(retry.outlineRepairs || [])
+                      .map(check => ({ ...check, index: approved[check.index].index }))] };
+                  reportImage("局部复读后已通过描边验收 " + repaired.size + " 行", "info");
+                }
+              }
+            }
+          } catch (error) {
+            signal.throwIfAborted();
+            reportImage("局部复读未能补齐原字：" + (error instanceof Error ? error.message : String(error)), "info");
+          }
         }
         for (const index of layout?.retainedTransparentIndices ?? []) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedTransparentRedrawReason);
@@ -552,7 +621,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           }
         }
         if (wordmarkRegions) for (const index of modelIndices) retained.set(index, retainedLogoRedrawReason);
-      modelIndices = modelIndices.filter(index => !retained.has(index));
+        modelIndices = modelIndices.filter(index => !retained.has(index));
         if (localRegions.length) {
           redrawFraction = localRegions.length / selected.length;
           reportImage(`本地已处理 ${localRegions.length} 区${modelIndices.length ? `，${modelIndices.length} 区待判定工作流` : ""}`, "info");

@@ -121,6 +121,80 @@ export function parseGameImageRegions(value: unknown, width: number, height: num
   return lines;
 }
 
+type RedrawReadTile = {
+  left: number; top: number; width: number; height: number;
+  x: number; y: number; drawnWidth: number; drawnHeight: number;
+};
+
+export function locateRedrawReadLine(lines: readonly GameOcrLine[], tile: RedrawReadTile, prior: GameOcrLine) {
+  const candidates: { score: number; line: GameOcrLine }[] = [];
+  for (const line of lines) {
+    if ((line.confidence ?? 0) < 75 || !/\p{L}/u.test(line.text) || /[\r\n]/.test(line.text) ||
+      line.x0 < tile.x || line.y0 < tile.y || line.x1 > tile.x + tile.drawnWidth || line.y1 > tile.y + tile.drawnHeight) continue;
+    const x0 = tile.left + (line.x0 - tile.x) * tile.width / tile.drawnWidth;
+    const x1 = tile.left + (line.x1 - tile.x) * tile.width / tile.drawnWidth;
+    const y0 = tile.top + (line.y0 - tile.y) * tile.height / tile.drawnHeight;
+    const y1 = tile.top + (line.y1 - tile.y) * tile.height / tile.drawnHeight;
+    const width = Math.min(prior.x1, x1) - Math.max(prior.x0, x0);
+    const height = Math.min(prior.y1, y1) - Math.max(prior.y0, y0);
+    const priorArea = (prior.x1 - prior.x0) * (prior.y1 - prior.y0);
+    const area = (x1 - x0) * (y1 - y0);
+    if (width <= 0 || height < .55 * Math.min(y1 - y0, prior.y1 - prior.y0) ||
+      width * height < .55 * Math.min(area, priorArea) || area > priorArea * 2.5) continue;
+    const score = width * height / (area + priorArea - width * height);
+    if (score >= .30) candidates.push({ score, line: { ...line, x0, y0, x1, y1 } });
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  if (candidates.length > 1 && candidates[0].score - candidates[1].score < .15) return undefined;
+  return candidates[0]?.line;
+}
+
+/** Only enlarge unresolved rows. Keep the neighbouring game art as context. */
+export async function rereadGameRedrawRows(settings: Settings, model: string, input: Blob, rows: readonly GameOcrLine[],
+  signal: AbortSignal, selection: GamePromptSelection, report: OllamaOutput) {
+  const bitmap = await createImageBitmap(input);
+  const result: (GameOcrLine | undefined)[] = [];
+  try {
+    for (let start = 0; start < rows.length; start += 8) {
+      signal.throwIfAborted();
+      const batch = rows.slice(start, start + 8);
+      const boxes = batch.map(region => {
+        const left = Math.max(0, Math.floor(region.x0) - 7), top = Math.max(0, Math.floor(region.y0) - 4);
+        const width = Math.min(bitmap.width, Math.ceil(region.x1) + 7) - left;
+        const height = Math.min(bitmap.height, Math.ceil(region.y1) + 4) - top;
+        const scale = Math.min(4, 320 / width, 88 / height);
+        return { left, top, width, height, drawnWidth: Math.round(width * scale), drawnHeight: Math.round(height * scale) };
+      });
+      const columns = batch.length >= 2 ? 2 : 1;
+      const columnWidth = Math.max(...boxes.map(box => box.drawnWidth)) + 12;
+      const rowHeight = Math.max(...boxes.map(box => box.drawnHeight)) + 22;
+      const canvas = document.createElement("canvas");
+      canvas.width = columns * columnWidth;
+      canvas.height = Math.ceil(boxes.length / columns) * rowHeight;
+      const context = canvas.getContext("2d", { alpha: false })!;
+      context.fillStyle = "#d6d7d9";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.imageSmoothingEnabled = false;
+      context.font = "11px sans-serif";
+      const tiles = boxes.map((box, index) => {
+        const x = index % columns * columnWidth + 6, y = Math.floor(index / columns) * rowHeight + 17;
+        context.fillStyle = "#222";
+        context.fillText("[" + (index + 1) + "]", x, y - 4);
+        context.drawImage(bitmap, box.left, box.top, box.width, box.height, x, y, box.drawnWidth, box.drawnHeight);
+        return { ...box, x, y };
+      });
+      const prompt = "逐个查看拼图中的编号裁剪图，抄录每张裁剪图中心最近的一整行可读游戏文字。保留实际字形、数字、正负号和百分号。" +
+        "框出整行笔画，排除邻近文字、图标、窗框、背景纹理和编号。看不清的裁剪图不输出。只返回 JSON regions；每项包含 text、confidence（0–100）" +
+        "和 x0、y0、x1、y1（相对整个拼图、归一化到 0–1000）。";
+      const raw = await requestGameModelJson(settings, model, prompt, signal, canvas.toDataURL("image/png"), "game-images", report,
+        { selection, role: "recognize", redrawImageOcr: true, outputItems: batch.length });
+      const lines = parseGameImageRegions(raw, canvas.width, canvas.height);
+      result.push(...tiles.map((tile, index) => locateRedrawReadLine(lines, tile, batch[index])));
+    }
+    return result;
+  } finally { bitmap.close(); }
+}
+
 // Join wrapped fields and clearly continuous CJK lines while keeping separate boxes intact.
 export function mergeGameImageFieldLines<T extends GameOcrLine>(lines: T[], compatible?: (first: T, next: T) => boolean): T[] {
   const fieldStart = /^[^：:\r\n。！？]{1,24}[:：]/u;

@@ -11,7 +11,7 @@ import { gameLlamaInputKey } from "../gameLlamaParameters";
 import { UnityProjectLoading } from "./UnityProjectLoading";
 import { translateGameWithOllama, prepareGameOllamaModels, prepareGameOllamaParallel, reportRefinementGpu } from "../gameOllama";
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt } from "../gamePrompts";
-import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageFieldLines, recognizeGameImage, renderGameImage } from "../gameImageModel";
+import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageFieldLines, recognizeGameImage, renderGameImage, rereadGameRedrawRows } from "../gameImageModel";
 import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameImageRecognitionInput";
 import { useImageListActivity } from "../hooks/useImageListActivity";
 import { gameImageStages, type GameImageAppliedVersions, type GameImageStage } from "../gameImageListStatus";
@@ -930,6 +930,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         concurrency: translator.regions, onProgress: detail => report(detail, "info"),
       }),
       translateAnnotation: translator.translate,
+      rereadOutline: (blob, rows, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
+        controller.signal, promptState.selection, report),
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob, renderedRegions) => measureGameAsync(promptState.scope + ":images", "saveMs", () =>
         write(image, blob, renderedConfirmation(image, renderedRegions, target, true))),

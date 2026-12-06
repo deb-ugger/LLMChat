@@ -2590,7 +2590,40 @@ def shared_outline_background(actual, protected):
     return min(fits, key=lambda fit: fit[0]) if fits else None
 
 
-def shared_outline_patch(source, region, occupied, font_path):
+def read_outline_reference(original, profile):
+    encoded = profile.get("outlineReference")
+    if not encoded:
+        return None
+    with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as reference:
+        return np.array(reference.convert("RGBA")) if reference.size == original.size else None
+
+
+def verified_outline_reference(actual, protected, reference, inner):
+    if reference is None:
+        return None
+    diff = np.max(np.abs(actual - reference), axis=2)
+    edges = (np.s_[:2], np.s_[-2:], np.s_[:, :2], np.s_[:, -2:])
+    errors = []
+    for side in edges:
+        residual = diff[side][~protected[side]]
+        if residual.size < 10:
+            return None
+        errors.append(float(np.percentile(residual, 95)))
+    if max(errors) > 1:
+        return None
+    # A sibling can contain its own captions. Independently verify that the
+    # candidate's interior follows its own clean substrate before copying it.
+    fit = shared_outline_background(reference.astype(np.int16), protected)
+    if fit is None:
+        return None
+    _, expected, supported = fit
+    difference = np.max(np.abs(reference.astype(np.int16) - expected), axis=2)
+    if not supported[inner].all() or (difference[inner] > 1).any():
+        return None
+    return (max(errors), reference, supported)
+
+
+def shared_outline_patch(source, region, occupied, font_path, clean_reference=None):
     from scipy import ndimage
 
     x, y, right, bottom = region["box"]
@@ -2611,7 +2644,9 @@ def shared_outline_patch(source, region, occupied, font_path):
         if l < r and t < b:
             protected[t-top:b-top, l-left:r-left] = True
 
-    fit = shared_outline_background(actual, protected)
+    area = np.s_[y-top:bottom-top, x-left:right-left]
+    reference = clean_reference[top:low, left:end] if clean_reference is not None else None
+    fit = verified_outline_reference(actual, protected, reference, area) or shared_outline_background(actual, protected)
     if fit is None:
         return None
     p95, background, supported = fit
@@ -2621,7 +2656,6 @@ def shared_outline_patch(source, region, occupied, font_path):
     rgb = actual[:, :, :3]
     luminance = rgb @ np.array([.299, .587, .114])
     brightness = delta[:, :, :3] @ np.array([.299, .587, .114])
-    area = np.s_[y-top:bottom-top, x-left:right-left]
     core = (delta[:, :, :3].max(axis=2) >= 20) & (brightness >= 12) & (window[:, :, 3] >= 128)
     in_box = np.zeros_like(protected)
     in_box[area] = True
@@ -2693,7 +2727,44 @@ def shared_outline_patch(source, region, occupied, font_path):
     return (left, top), patch, {"p95": p95, "backgroundErased": background_erased, "remainingOutline": old_outline}
 
 
+def retry_outline_layout(original, regions, profile, font_path):
+    source = np.asarray(original)
+    output = source.copy()
+    prior = profile.get("priorLocalImage")
+    if prior:
+        with Image.open(io.BytesIO(base64.b64decode(prior, validate=True))) as image:
+            if image.size != original.size:
+                return {}
+            output = np.array(image.convert("RGBA"))
+    protect_boxes = profile.get("protectBoxes", [])
+    original_boxes = [region["box"] for region in regions]
+    reference = read_outline_reference(original, profile)
+    boxes = [None] * len(regions)
+    checks = []
+    for index, region in enumerate(regions):
+        guarded = protect_boxes + original_boxes[:index] + original_boxes[index+1:]
+        result = shared_outline_patch(source, region, guarded, font_path, reference)
+        if result is None:
+            continue
+        (x, y), patch, check = result
+        view = np.s_[y:y+patch.height, x:x+patch.width]
+        pixels = np.asarray(patch)
+        changed = np.any(pixels != source[view], axis=2)
+        if not changed.any() or (changed & np.any(output[view] != source[view], axis=2)).any():
+            continue
+        rows, columns = np.nonzero(changed)
+        output[view][changed] = pixels[changed]
+        boxes[index] = [x+int(columns.min()), y+int(rows.min()), x+int(columns.max())+1, y+int(rows.max())+1]
+        checks.append({"index": index, **check})
+    if not checks:
+        return {}
+    return {"image": base64.b64encode(png(Image.fromarray(output))).decode("ascii"),
+            "renderedBoxes": boxes, "outlineRepairs": checks}
+
+
 def automatic_layout(original, regions, profile, font_path):
+    if profile.get("outlineRetry"):
+        return retry_outline_layout(original, regions, profile, font_path)
     name = profile.get("assetName", "")
     image_kind = game_image_kind(original, name)
     if image_kind == "logo":
@@ -2836,11 +2907,12 @@ def automatic_layout(original, regions, profile, font_path):
                 apply_local_patch(index, *patch, "彩色面板文字排版")
     if outline_dense:
         outline_rows.update(index for index, region in enumerate(regions) if not region.get("manualWorkflow"))
+    reference = read_outline_reference(original, profile) if outline_rows else None
     outline_checks = []
     for index in sorted(outline_rows):
         if rendered_boxes[index] is not None:
             continue
-        candidate = shared_outline_patch(source, regions[index], occupied[:index] + occupied[index+1:], font_path)
+        candidate = shared_outline_patch(source, regions[index], occupied[:index] + occupied[index+1:], font_path, reference)
         if candidate is not None:
             origin, patch, check = candidate
             apply_local_patch(index, origin, patch, "整行文字与描边排版")
