@@ -2841,6 +2841,13 @@ def retry_outline_layout(original, regions, profile, font_path):
             "renderedBoxes": boxes, "outlineRepairs": checks}
 
 
+def same_panel_stat_text(source, translation):
+    stat = r"[\u3400-\u9fff]+[ \t]*[:：]?[ \t]*[+\-−]?[0-9]+(?:[.,][0-9]+)?%?"
+    line = rf"{stat}(?:[ \t]*[/／][ \t]*{stat})+"
+    return (bool(re.fullmatch(line, source) and re.fullmatch(line, translation))
+            and re.sub(r"[ \t:：]", "", source) == re.sub(r"[ \t:：]", "", translation))
+
+
 def automatic_layout(original, regions, profile, font_path):
     if profile.get("outlineRetry"):
         return retry_outline_layout(original, regions, profile, font_path)
@@ -2874,7 +2881,8 @@ def automatic_layout(original, regions, profile, font_path):
         box = region["box"]
         related = family_annotation(source, peers, box) if len(peers) >= 2 and np.mean(source[:, :, 3] < 16) > .18 else None
         text = region["translation"].strip()
-        if text == region.get("text", "").strip():
+        origin_text = region.get("text", "").strip()
+        if text == origin_text or (outline_dense and same_panel_stat_text(origin_text, text)):
             rendered_boxes[index] = box
             modes.append("保留原字")
             continue

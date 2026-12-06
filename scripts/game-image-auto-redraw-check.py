@@ -675,6 +675,20 @@ def test_connected_outline_requires_two_intact_rows():
     assert draw(source, pair[0], {**pair[1], "translation": "说明" * 80}, [], font) is None
 
 
+def test_dense_panel_keeps_already_translated_stats():
+    source = Image.new("RGBA", (150, 90), (36, 26, 42, 255))
+    regions = [{"box": [5, y, 120, y+7], "text": "速度 5 / 平均 1", "translation": "速度：5 / 平均：1"}
+               for y in range(4, 84, 10)]
+    result = auto_layout(source, regions, {"assetName": "window-panel.png"})
+    assert result.get("unchanged") is True and "retainedOutlineIndices" not in result
+    same = worker.__globals__["same_panel_stat_text"]
+    assert same("回避 +13% / 攻击 -2", "回避: +13% / 攻击：-2")
+    for alternative in ("回避 13% / 攻击 -2", "回避 +13 / 攻击 -2", "回避 +13% / 攻击 2",
+                        "回避 +13% / 防御 -2", "回避 :+13% / 攻击 -3"):
+        assert not same("回避 +13% / 攻击 -2", alternative)
+    assert not same("时间 12:34 / 上限 5", "时间 1234 / 上限 5")
+
+
 def test_recovers_only_stable_opaque_ink():
     native = worker.__globals__
     original = np.empty((76, 112, 4), dtype=np.uint8)
@@ -915,6 +929,7 @@ def main():
     test_grouped_panel_uses_one_masked_repair()
     test_multiline_panel_recovers_gradient_under_old_letters()
     test_connected_outline_requires_two_intact_rows()
+    test_dense_panel_keeps_already_translated_stats()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
