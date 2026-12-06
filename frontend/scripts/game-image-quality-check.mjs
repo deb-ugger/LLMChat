@@ -469,6 +469,35 @@ assert.match(sheet, /33\.33/);
   assert.deepEqual(unscored.calls, [undefined]);
 }
 {
+  const picture = { ...image("crafting", "crafting-hash", ""), width: 269, height: 103 };
+  const line = (text, x0, y0, x1, y1) => ({ text, confidence: 90, x0, y0, x1, y1 });
+  const base = line("ベース", 11, 8, 30, 14);
+  const sub = line("サブ", 11, 58, 24, 64);
+  const completed = line("完品", 161, 8, 180, 14);
+  const stat = line("攻撃力 11", 13, 31, 38, 37);
+  const lines = [base, completed, stat, sub];
+  const run = async (rows, confirmedTerms, target = "zh-CN") => {
+    const called = [];
+    const regions = await prepareGameImageRedraw(picture, new AbortController().signal, {
+      recognize: async () => rows,
+      translate: async text => { called.push(text); return text === stat.text ? "攻击力 11" : "候选译文"; },
+      validate: () => "", include: () => true, target, confidence: 50, confirmedTerms,
+    });
+    return { regions, called };
+  };
+  const translated = await run(lines);
+  assert.deepEqual(translated.regions.map(region => [region.text, region.translation]), [
+    ["ベース", "主材"], ["完品", "成品"], ["攻撃力 11", "攻击力 11"], ["サブ", "副材"],
+  ]);
+  assert.deepEqual(translated.called, ["攻撃力 11"]);
+  const confirmed = await run(lines, new Map([["ベース", "底材"], ["完成品", "合成品"]]));
+  assert.equal(confirmed.regions[0].translation, "底材");
+  assert.equal(confirmed.regions[1].translation, "合成品");
+  assert.equal(names.gameImageCraftingTerms([base, sub, { ...completed, x0: 11 }], "zh-CN").size, 0);
+  assert.deepEqual((await run([base])).called, ["ベース"]);
+  assert.equal((await run(lines, undefined, "zh-TW")).called.length, 4);
+}
+{
   const picture = { ...image("marker", "marker-hash", "开始"), name: "marker01.png_", width: 100, height: 40,
     screening: { redrawOnly: true, redrawSelected: true } };
   const region = { ...picture.regions[0], translation: "开始", selected: true, x0: 1, y0: 1, x1: 40, y1: 11 };

@@ -184,6 +184,33 @@ export function withVisibleGameImageNames(names: ImageNameMemory | undefined, vi
   return { title: [], conflicts: [], lettering: new Set<string>(), ...names, terms: new Map([...visible, ...(names?.terms ?? [])]) };
 }
 
+export function gameImageCraftingTerms(lines: readonly GameOcrLine[], target: string,
+  confirmedTerms?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  if (target !== "zh-CN") return new Map();
+  const unique = (...names: string[]) => {
+    const matches = lines.filter(line => names.includes(compact(line.text)));
+    return matches.length === 1 && (matches[0].confidence ?? 0) >= 85 ? matches[0] : undefined;
+  };
+  const base = unique("ベース");
+  const sub = unique("サブ");
+  const result = unique("完成品", "完品");
+  if (!base || !sub || !result) return new Map();
+
+  // These short labels are ambiguous on their own. Require both material
+  // slots in one column and the result to the right of the first slot.
+  const baseHeight = base.y1 - base.y0;
+  if (baseHeight <= 0 || Math.abs(base.x0 - sub.x0) > baseHeight ||
+      sub.y0 < base.y1 + baseHeight || result.x0 < base.x1 + baseHeight ||
+      Math.abs(base.y0 - result.y0) > baseHeight) return new Map();
+  const completed = confirmedTerms?.get("完成品") || confirmedTerms?.get("完品") || "成品";
+  return new Map([
+    ["ベース", confirmedTerms?.get("ベース") || "主材"],
+    ["サブ", confirmedTerms?.get("サブ") || "副材"],
+    ["完成品", confirmedTerms?.get("完成品") || completed],
+    ["完品", confirmedTerms?.get("完品") || completed],
+  ]);
+}
+
 const wordmarkKana = /^[\p{Script=Katakana}ー・]{3,32}$/u;
 const kanaNamePieces = [
   ["アイウエオ", "阿 伊 乌 埃 奥"],
