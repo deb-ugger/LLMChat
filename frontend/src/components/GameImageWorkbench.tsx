@@ -17,7 +17,7 @@ import { useImageListActivity } from "../hooks/useImageListActivity";
 import { gameImageStages, type GameImageAppliedVersions, type GameImageStage } from "../gameImageListStatus";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
 import { adoptGameImageImport, createGameImageOcrReuse, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, redrawTranslationHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
-import { readRpgGameImageNames, translateNamedImageText, type ImageNameMemory } from "../gameImageNames";
+import { readRpgGameImageNames, translateNamedImageText, withVisibleGameImageNames, type ImageNameMemory } from "../gameImageNames";
 import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
 import { GameFlowNumberChip, GameFlowParameterGroup } from "./GameFlowCard";
 import { GameFlowSequence, type GameFlowStep, type GameStepConfigurationCommit } from "./GameFlowSequence";
@@ -464,7 +464,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     image => unityImageTranslationRegions(image.regions, confidence, image)
       .map(region => includesRegion(region.text) ? region : { ...region, selected: false }), signal);
   const createTranslator=(signal:AbortSignal, stage: "combined" | "initial" | "review" = "combined", names?: ImageNameMemory)=>{
-    const request=async(engine:typeof provider,text:string)=>{
+    const request=async(engine:typeof provider,text:string,visible?: ReadonlyMap<string, string>)=>{
       if (engine === "llm" && !models.includes(stage === "review" ? reviewModel : translationModel)) throw new Error("请选择图片文字翻译模型");
       const model = stage === "review" && reviewModel ? reviewModel : translationModel;
       const options = buildUnityTranslateOptions(settings, engine, source, target, model, false, !!loadLocalModelProfiles()[model],engine==="llm"?gameTaskPrompt(stage==="review"?"review":"image",promptState.selection,{source,target}):undefined, "keep", {selection:promptState.selection,role:stage==="review"?"review":"image"});
@@ -473,7 +473,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         if (!result.ok) throw Object.assign(new Error(result.error || result.code || "图片文字翻译失败"), { code: result.code });
         return result.translation;
       };
-      const translate = (config: typeof options) => translateNamedImageText(text,input => translateInput(config,input),target,names);
+      const translate = (config: typeof options) => translateNamedImageText(text, input => translateInput(config, input),
+        target, withVisibleGameImageNames(names, visible));
       const translated = await translate(options);
       if (stage !== "combined" || engine !== "llm" || !reviewModel) return translated;
       if (!validateImageTranslation(text, translated)) return translated;
@@ -483,7 +484,9 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     const translationLanes = modelConcurrency(promptState.scope, "image", translationModel || settings.model);
     const reviewLanes = modelConcurrency(promptState.scope, "review", reviewModel);
     const lanes = pool ? Math.max(1, pool.concurrency) : stage === "review" ? reviewLanes : translationLanes;
-    return {translate:(text:string)=>pool?pool.translate(text):request("llm",text),
+    return {translate:(text:string, visible?: ReadonlyMap<string, string>) => pool
+      ? (visible?.size ? translateNamedImageText(text, input => pool.translate(input), target, withVisibleGameImageNames(names, visible)) : pool.translate(text))
+      : request("llm", text, visible),
       reviewModel: reviewModel || undefined,
       reviewPrompt: gameTaskPrompt("review", promptState.selection, { target }),
       review: reviewModel ? (image: UnityImage, region: UnityImageRegion) => reviewGameImageTranslation(settings, reviewModel, image, region, target, signal, promptState.selection, onMessage) : undefined,

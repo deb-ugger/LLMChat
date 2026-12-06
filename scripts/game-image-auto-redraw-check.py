@@ -681,6 +681,26 @@ def test_recovers_only_stable_opaque_ink():
     assert native["opaque_label"](clipped, [35, 25, 91, 37]) is None, "a visible partial band must not count as a local success"
 
 
+def test_bright_control_removes_clipped_strokes_and_protects_outline():
+    original = Image.new("RGBA", (220, 60))
+    painter = ImageDraw.Draw(original)
+    painter.rounded_rectangle((6, 17, 212, 55), radius=9, fill="black", outline="#cc00a8", width=3)
+    painter.rounded_rectangle((66, 4, 155, 47), radius=10, fill="black", outline="#cc00a8", width=3)
+    font_path = r"C:\Windows\Fonts\msyhbd.ttc"
+    painter.text((80, 8), "解読率", fill="white", font=ImageFont.truetype(font_path, 17))
+    region = {"box": [77, 7, 141, 24], "text": "解読率", "translation": "解读率"}
+    profile = {"assetName": "gauge.png"}
+    result = auto_layout(original, [region], profile)
+    assert result["methods"] == ["深色界面高对比字标排版"]
+    after = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
+    before = np.asarray(original)
+    graphic = (np.ptp(before[..., :3], axis=2) > 43) | (before[..., 3] == 0)
+    assert np.array_equal(after[graphic], before[graphic])
+    assert np.count_nonzero(np.any(before != after, axis=2)) > 0
+    same = auto_layout(original, [{**region, "translation": region["text"]}], profile)
+    assert same["unchanged"] and "image" not in same
+
+
 def test_colored_panel_preserves_numeric_suffix_and_protected_icons():
     native = worker.__globals__
     rows, columns = np.indices((100, 250))
@@ -800,6 +820,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_recovers_only_stable_opaque_ink()
+    test_bright_control_removes_clipped_strokes_and_protects_outline()
     test_colored_panel_preserves_numeric_suffix_and_protected_icons()
     test_keeps_caption_pixels_when_banner_shadow_overlaps()
     test_multiregion_position_recovery_preserves_other_text()

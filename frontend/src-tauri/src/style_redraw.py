@@ -2479,6 +2479,68 @@ def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font
     return applied
 
 
+def bright_control_label(source, region, occupied, font_path, min_clip=3):
+    import cv2
+    from scipy import ndimage
+
+    x, y, right, bottom = region["box"]
+    text = region.get("text", "").strip()
+    target = region["translation"].strip()
+    if (not re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff]{2,4}", text)
+            or not 2 <= len(target) <= 7 or "\n" in target
+            or not 12 <= bottom - y <= 28 or not 25 <= right - x <= 90):
+        return None
+    left, top = max(0, x - 5), max(0, y - 9)
+    end, low = min(source.shape[1], right + 6), min(source.shape[0], bottom + 7)
+    window = source[top:low, left:end]
+    rgb, alpha = window[..., :3].astype(np.int16), window[..., 3]
+    high, low_rgb = rgb.max(axis=2), rgb.min(axis=2)
+    spread = high - low_rgb
+    visible = (low_rgb >= 120) & (spread <= 28) & (alpha >= 210)
+    bands = [(a, b) for a, b in line_bands(visible, 2) if b - a >= 7 and max(a+top, y) < min(b+top, bottom)]
+    if len(bands) != 1:
+        return None
+    a, b = bands[0]
+    if (a < 1 or b >= low - top - 1 or max(y - (a + top), b + top - bottom) < min_clip):
+        return None
+
+    core = np.zeros_like(visible)
+    core[a:b] = visible[a:b]
+    _, columns = np.nonzero(core)
+    start, finish = int(columns.min()), int(columns.max()) + 1
+    if start < 2 or finish + 2 > end - left or finish - start < .40 * (right - x):
+        return None
+    protected = (spread > 43) | (alpha < 175) | (visible & ~core)
+    # OCR boxes can touch the adjacent percent line. A disjoint bright line stays
+    # protected by its pixels, even if its loose rectangle begins a few rows early.
+    for l, t, r, d in occupied:
+        l, t, r, d = max(left, l), max(top, t), min(end, r), min(low, d)
+        if l < r and t < d and t < y + (bottom - y) / 2 < d:
+            protected[t-top:d-top, l-left:r-left] = True
+    if (core & protected).any():
+        return None
+    mask = cv2.dilate(core.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    mask &= (high > 16) & ~protected
+    background = (high <= 95) & ~mask & ~protected
+    distances, nearest = ndimage.distance_transform_edt(~background, return_indices=True)
+    if not background.any() or np.percentile(distances[mask], 95) > 6:
+        return None
+
+    write_left, write_top = max(0, start - 1), a - 1
+    write_right, write_bottom = min(end-left, max(finish + 1, right-left)), b + 1
+    size = (write_right - write_left, write_bottom - write_top)
+    try:
+        stamp = outlined_translation(target, size, b - a + 1, font_path,
+                                     protected[write_top:write_bottom, write_left:write_right], centered=True, compact=True)
+    except GameLayoutFitError:
+        return None
+    pixels = window.copy()
+    pixels[mask, :3] = window[tuple(nearest)][mask, :3]
+    patch = Image.fromarray(pixels)
+    patch.alpha_composite(stamp, (write_left, write_top))
+    return (left, top), patch
+
+
 def automatic_layout(original, regions, profile, font_path):
     name = profile.get("assetName", "")
     image_kind = game_image_kind(original, name)
@@ -2528,6 +2590,10 @@ def automatic_layout(original, regions, profile, font_path):
         if control:
             patches.append((index, *control, "原像素控件文字排版"))
             continue
+        bright = bright_control_label(source, region, occupied[:index] + occupied[index + 1:], font_path)
+        if bright:
+            patches.append((index, *bright, "深色界面高对比字标排版"))
+            continue
         repaired = paint_opaque_label(opaque_label(source, box), text, font_path)
         if repaired is not None:
             patches.append((index, *repaired))
@@ -2565,6 +2631,9 @@ def automatic_layout(original, regions, profile, font_path):
                 overlap = changed[b:d, a:c]
                 if not overlap.any():
                     continue
+                original_top, original_bottom = original_boxes[index][1], original_boxes[index][3]
+                if mode == "深色界面高对比字标排版" and (original_bottom <= top or bottom <= original_top):
+                    continue
                 # A loose subtitle box can overlap the banner's black alpha shadow.
                 # Keep those pixels verbatim while still applying the title above them.
                 if (mode != "渐变横幅修补与排字"
@@ -2597,6 +2666,10 @@ def automatic_layout(original, regions, profile, font_path):
             if recovered is not None:
                 origin, patch, _ = recovered
                 apply_local_patch(index, origin, patch, "文字定位校正与排字")
+            if rendered_boxes[index] is None:
+                bright = bright_control_label(source, region, occupied[:index] + occupied[index + 1:], font_path, min_clip=0)
+                if bright:
+                    apply_local_patch(index, *bright, "深色界面高对比字标排版")
     if dense_panel:
         for index, region in enumerate(regions):
             if rendered_boxes[index] is not None or region.get("manualWorkflow"):
@@ -2611,8 +2684,11 @@ def automatic_layout(original, regions, profile, font_path):
     handled = sum(box is not None for box in rendered_boxes)
     if handled:
         result.update(methods=modes, renderedBoxes=rendered_boxes)
-        if not (retained and handled + len(retained) == len(regions) and np.array_equal(output, source)):
+        pixels_unchanged = handled + len(retained) == len(regions) and np.array_equal(output, source)
+        if not pixels_unchanged:
             result["image"] = base64.b64encode(png(Image.fromarray(output))).decode("ascii")
+        elif not retained:
+            result["unchanged"] = True
     return result
 
 

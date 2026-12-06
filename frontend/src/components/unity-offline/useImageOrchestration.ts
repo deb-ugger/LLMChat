@@ -7,7 +7,7 @@ import { gameImageTranslationProblem, type recognizeGameImage, type renderGameIm
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
 import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
 import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, prepareGameImageRedraw, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
-import { translateNamedImageText, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
+import { translateNamedImageText, withVisibleGameImageNames, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
 import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../../gameImageScreening";
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
   type refineUnityImagesLocally, type recognizeUnityReviewCrops, type UnityImageScreeningOptions } from "../../unityImageFiltering";
@@ -161,11 +161,11 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     const names = collectGameImageNames(p.entries, root, run.target, settings.textGlossary);
     let next = p;
     let translationConfiguration: Promise<ImageTranslationOptions> | undefined;
-    const translate = async (source: string) => {
+    const translate = async (source: string, visible?: ReadonlyMap<string, string>) => {
       const options = await (translationConfiguration ??= translationOptions(run, true));
       return translateNamedImageText(source,
         input => runImageRegionTranslation(options, options.engineIds?.[0] || options.provider || "llm", input, controller.signal, undefined, ports),
-        run.target, names);
+        run.target, withVisibleGameImageNames(names, visible));
     };
     try {
       const result = await redrawGameImages(images, run.imageRedrawProfile ?? "auto", run.target, controller.signal, {

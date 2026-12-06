@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary} from './gameImagePlacement'; export {unityImageReadyForTarget} from './unityWorkflow'; export {redrawWorkflowFromLayout,resolveAutomaticRedraw} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
+  stdin: { contents: "export * as names from './gameImageNames'; export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary} from './gameImagePlacement'; export {unityImageReadyForTarget} from './unityWorkflow'; export {redrawWorkflowFromLayout,resolveAutomaticRedraw} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], loader: { ".css": "empty" },
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, unityImageReadyForTarget, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary, redrawWorkflowFromLayout, resolveAutomaticRedraw, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { names, screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, unityImageReadyForTarget, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary, redrawWorkflowFromLayout, resolveAutomaticRedraw, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -669,6 +669,20 @@ assert.match(sheet, /33\.33/);
     assert.deepEqual(croppedResult.regions.map(region => region.translation), [untouched.translation, cropped.translation]);
     assert.equal(gameImageListStatus(croppedResult, { target: "zh-CN" }).label, "保留原字 2 区");
     assert.match(croppedResult.regions[0].reviewReason, /标题文字与装饰无法安全分离/);
+
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "run_style_redraw") return;
+      assert.equal(args.mode, "auto-layout");
+      return { renderedBoxes: [[1, 1, 42, 12]], unchanged: true };
+    };
+    assert.deepEqual(await redrawGameImages([panel], "auto", "zh-CN", signal, {
+      read: async () => input, prepare: async () => [unchanged],
+      write: async () => assert.fail("原图像素完全一致时不创建译图"),
+      persist: async updated => { croppedResult = updated; },
+    }, () => {}, () => {}), { total: 1, failed: 0 });
+    assert.equal(croppedResult.screening.state, "not-needed");
+    assert.equal(croppedResult.noTranslationNeeded, true);
+    assert.equal(croppedResult.completed, false);
   } finally {
     finishModel({ image: "aW1hZ2U=" });
     delete globalThis.createImageBitmap;
@@ -680,6 +694,14 @@ assert.match(sheet, /33\.33/);
 }
 {
   const asset = { file: "assets/unknown.png", width: 1000, height: 500 };
+  const top = { text: "合成屋シトウラ", confidence: 90, x0: 8, x1: 324, y0: 9, y1: 54 };
+  const roman = { text: "MergeCraft - Situla", confidence: 90, x0: 50, x1: 277, y0: 59, y1: 83 };
+  const bilingual = names.visibleGameImageNames([top, roman]);
+  assert.deepEqual([...bilingual], [["シトウラ", "Situla"]]);
+  assert.equal(names.visibleGameImageNames([top, { ...roman, text: "MergeCraft - Garnet" }]).size, 0);
+  const glossary = names.collectGameImageNames([], "fixture", "zh-CN", '[{"src":"シトウラ","dst":"西图拉"}]');
+  assert.equal(names.withVisibleGameImageNames(glossary, bilingual).terms.get("シトウラ"), "西图拉");
+  assert.equal(await names.translateNamedImageText("入手順", () => assert.fail("已知界面术语不应重译"), "zh-CN", glossary), "获取顺序");
   const first = { text: "はじめから", translation: "开始新游戏", x0: 20, x1: 135, y0: 100, y1: 121 };
   const next = { text: "つづきから", translation: "继续游戏", x0: 21, x1: 113, y0: 145, y1: 165 };
   const art = { text: "タイトル", translation: "旅行记", x0: 236, x1: 740, y0: 5, y1: 146 };

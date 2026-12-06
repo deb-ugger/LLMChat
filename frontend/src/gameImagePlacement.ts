@@ -8,6 +8,7 @@ import { gameImageRedrawSelected } from "./gameImageArtifacts";
 import { retainedGameRedrawCount, retainedLogoRedrawReason, retainedTinyRedrawReason, retainedTransparentRedrawReason } from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
+import { visibleGameImageNames } from "./gameImageNames";
 import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
@@ -230,7 +231,7 @@ function imageRedrawRegions(image: UnityImage, regions: UnityImageRegion[], targ
 /** Re-read the original image and save the new text only with a successful redraw. */
 export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSignal, options: {
   recognize: (verifyMissingText?: boolean) => Promise<GameOcrLine[]>;
-  translate: (source: string) => Promise<string>;
+  translate: (source: string, visible?: ReadonlyMap<string, string>) => Promise<string>;
   validate: (source: string, translation: string) => string;
   include: (source: string) => boolean;
   target: string;
@@ -262,7 +263,8 @@ export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSig
   });
   const candidate = { ...image, selected: true, ocrCompleted: true, screening: undefined, noTranslationNeeded: false, regions };
   options.onProgress?.("正在翻译图片文字");
-  const translated = await translateCurrentUnityImage(candidate, signal, options.translate,
+  const visibleNames = options.target.startsWith("zh") ? visibleGameImageNames(lines) : undefined;
+  const translated = await translateCurrentUnityImage(candidate, signal, text => options.translate(text, visibleNames),
     options.validate, options.confidence, options.concurrency, undefined, options.target);
   const failures = translated.regions.flatMap((region, index) => region.selected && region.error
     ? [`区域 ${index + 1}「${region.text.slice(0, 40)}」：${region.error}`] : []);
@@ -330,7 +332,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     io.onActivity?.(image.id, false);
     update(image.name + " · 重绘失败");
   };
-  type RedrawOutput = { blob?: Blob; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[] };
+  type RedrawOutput = { blob?: Blob; unchanged?: boolean; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[] };
   const finish = async (image: UnityImage, generate: () => Promise<RedrawOutput>) => {
     let saved: { path: string; hash: string } | undefined;
     let output: RedrawOutput;
@@ -346,22 +348,23 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       await fail(image, error);
       return;
     }
-    const { regions } = output;
+    const { regions, unchanged } = output;
     const retained = retainedGameRedrawCount(regions);
     const screening = saved ? savedGameImageRedraw(image, saved.hash)
       : { ...gameImageRedrawScreening(image), redrawSelected: false, redrawError: undefined };
-    const detail = retained ? `保留原字 ${retained} 区，待核对` : "已完成 AI 风格重绘";
+    const detail = retained ? `保留原字 ${retained} 区，待核对` : unchanged ? "译文与原图一致，保留原图" : "已保存重绘结果";
     await io.persist({ ...image, regions, ocrCompleted: true,
       ...(saved ? { renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated" as const,
         renderedInput: undefined, renderedTarget: target } : { selected: false }),
-      noTranslationNeeded: false, completed: !!saved, error: "",
-      screening: { ...screening, state: saved ? "candidate" : "review", reason: detail, boxes: regions.length,
+      noTranslationNeeded: !!unchanged, completed: !!saved, error: "",
+      screening: { ...screening, state: saved ? "candidate" : unchanged ? "not-needed" : "review", reason: detail, boxes: regions.length,
+        ...(unchanged && { redrawOnly: false, redrawResultHash: undefined }),
         sourceSkip: undefined, manualGroup: undefined, refineFailed: undefined, reviewSelected: false } });
     if (retained) report(image.name + " · " + detail, "warning");
     completed++;
     redrawFraction = 0;
     io.onActivity?.(image.id, false);
-    update(image.name + " · " + (retained ? detail : "已保存重绘结果"));
+    update(image.name + " · " + detail);
   };
   update("正在载入重绘配置");
   if (!queue.length) return { total: 0, failed };
@@ -442,6 +445,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       let localImage: string | undefined;
       const localRegions: UnityImageRegion[] = [];
       const retained = new Map<number, string>();
+      let unchanged = false;
       let modelIndices = selected.map((_, index) => index);
       if (profileId === "auto") {
         update(image.name + " · 正在检查能否原位排字");
@@ -455,7 +459,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         }));
         const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
         const automaticProfile = { assetName: image.name, referenceImages, protectBoxes };
-        type LayoutResult = { image?: string; annotations?: { index: number; source: string }[];
+        type LayoutResult = { image?: string; unchanged?: boolean; annotations?: { index: number; source: string }[];
           renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[]; retainedLogoIndices?: number[] };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
@@ -479,6 +483,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         for (const index of layout?.retainedLogoIndices ?? []) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedLogoRedrawReason);
         }
+        unchanged = layout?.unchanged === true;
         if (layout?.image || layout?.renderedBoxes) {
           localImage = layout.image;
           modelIndices = [];
@@ -521,7 +526,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       if (!remaining.length) {
         const bytes = localImage && Uint8Array.from(atob(localImage), char => char.charCodeAt(0));
         const blob = bytes ? await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" })) : undefined;
-        return { blob, regions: preparedRegions, renderedRegions: localRegions };
+        return { blob, unchanged, regions: preparedRegions, renderedRegions: localRegions };
       }
       const modelRegions = remaining.map(({ region }) => region);
       const choices = resolved?.length ? remaining.map(({ workflow }) => workflow!) : undefined;

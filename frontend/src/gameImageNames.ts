@@ -1,6 +1,7 @@
 import { API_BASE } from "./api";
 import { gameDisplayTermInputs, gameSpeakerNames, translateGameDisplayText } from "./gameDisplayText";
 import type { UnityEntry } from "./unityOffline";
+import type { GameOcrLine } from "./imageTextRules";
 
 type Term = { src: string; dst: string; enabled?: boolean };
 export type ImageNameMemory = { terms: ReadonlyMap<string, string>; title: string[]; conflicts: string[]; lettering: ReadonlySet<string> };
@@ -9,6 +10,9 @@ const parts = (text: string) => text.normalize("NFKC").replace(/&/g, " & ").trim
 const shortName = (text: string) => /^[\p{Script=Katakana}ー・]{2,21}$/u.test(text) || /^[A-Z][A-Z '-]{2,24}$/.test(text);
 const validName = (text: string) => text.length <= 32 && /\p{L}/u.test(text) && !/[\r\n\\{}<>]/.test(text);
 const letteringWord = /[\p{Script=Katakana}ー]{2,8}\p{Script=Han}{1,5}/gu;
+const japaneseUiTerms = new Map([
+  ["入手順", "获取顺序"], ["バックラー", "小圆盾"], ["解読率", "解读率"], ["発情", "发情"],
+]);
 
 export function collectGameImageNames(entries: UnityEntry[], gamePath: string, target: string, glossary?: string): ImageNameMemory {
   const terms = new Map<string, string>();
@@ -54,6 +58,9 @@ export function collectGameImageNames(entries: UnityEntry[], gamePath: string, t
   for (const [source, values] of votes) {
     if (values.size === 1) terms.set(source, values.values().next().value!);
     else if (gameTitle.includes(compact(source))) conflicts.push(source);
+  }
+  if (target === "zh-CN") for (const [source, translation] of japaneseUiTerms) {
+    if (!terms.has(source)) terms.set(source, translation);
   }
   const lettering = new Set(entries.flatMap(entry => entry.source.match(letteringWord) || []));
   return { terms, title, conflicts, lettering };
@@ -109,7 +116,7 @@ const kanaRows = [
 ];
 const kanaSounds = new Map(kanaRows.flatMap(([kana,sounds]) => [...kana].map((char,i) => [char,sounds.split(" ")[i]])));
 const foreignKana = new Map([["ジェ","je"],["シェ","she"],["チェ","che"],["ティ","ti"],["ディ","di"],
-  ["ファ","fa"],["フィ","fi"],["フェ","fe"],["フォ","fo"],["クォ","kwo"],["ウィ","wi"],["ウェ","we"],["ウォ","wo"]]);
+  ["トゥ","tu"],["ファ","fa"],["フィ","fi"],["フェ","fe"],["フォ","fo"],["クォ","kwo"],["ウィ","wi"],["ウェ","we"],["ウォ","wo"]]);
 const soundKey = (roman: string) => roman.toLowerCase().replace(/[^a-z]/g, "")
   .replace(/g(?=[ei])/g,"j").replace(/r/g,"l").replace(/(.)\1+/g,"$1").replace(/([lmnpkst])u$/,"$1");
 
@@ -129,6 +136,38 @@ function katakanaSound(text: string) {
     } else result+=sound;
   }
   return soundKey(result);
+}
+
+/** Use a nearby printed Latin spelling only when it can be tied to the Japanese reading. */
+export function visibleGameImageNames(lines: readonly GameOcrLine[]): ReadonlyMap<string, string> {
+  const matches = new Map<string, Set<string>>();
+  const consonants = (text: string) => text.replace(/sh/g, "s").replace(/[aeiouy]/g, "").replace(/(.)\1+/g, "$1");
+  for (const label of lines) {
+    if (label.confidence === null || label.confidence < 85) continue;
+    const name = /\p{Script=Han}([\p{Script=Katakana}ー]{4,14})$/u.exec(label.text.trim())?.[1];
+    if (!name) continue;
+    const spoken = katakanaSound(name), key = consonants(spoken);
+    const height = label.y1 - label.y0;
+    if (key.length < 3 || height <= 0) continue;
+    for (const caption of lines) {
+      if (caption.confidence === null || caption.confidence < 85 ||
+        caption.y0 < label.y1 - height * .15 || caption.y0 > label.y1 + height * .55 ||
+        Math.min(label.x1, caption.x1) - Math.max(label.x0, caption.x0) < (caption.x1 - caption.x0) * .65) continue;
+      const roman = /^[a-z][a-zA-Z ]{2,32}\s[-–—]\s([a-z][a-z'-]{3,22})$/i.exec(caption.text.trim())?.[1];
+      if (!roman) continue;
+      const spelled = soundKey(roman);
+      if (consonants(spelled) !== key || editDistance(spelled, spoken) > 2) continue;
+      const values = matches.get(name) ?? new Set<string>();
+      values.add(roman);
+      matches.set(name, values);
+    }
+  }
+  return new Map([...matches].flatMap(([name, values]) => values.size === 1 ? [[name, [...values][0]]] : []));
+}
+
+export function withVisibleGameImageNames(names: ImageNameMemory | undefined, visible: ReadonlyMap<string, string> | undefined) {
+  if (!visible?.size) return names;
+  return { title: [], conflicts: [], lettering: new Set<string>(), ...names, terms: new Map([...visible, ...(names?.terms ?? [])]) };
 }
 
 export function gameImageHeadingName(text: string, names?: ImageNameMemory) {
