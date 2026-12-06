@@ -1518,6 +1518,13 @@ select:not([hidden], [multiple], [size]):focus-visible {
 .chat-model-option-label { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
 .chat-model-option-label > span:first-child { min-width: 0; }
 .chat-model-option small, .chat-setting-model-option small { color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.chat-message-image { display: block; max-width: min(100%, 340px); max-height: 280px; object-fit: contain; border-radius: 7px; }
+.chat-image-draft { display: flex; align-items: center; gap: 8px; padding: 6px 8px 0; min-width: 0; }
+.chat-image-draft img { width: 48px; height: 40px; object-fit: cover; border-radius: 5px; }
+.chat-image-draft > div { display: grid; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
+.chat-image-draft small, .chat-image-preparing { color: var(--text-muted); font-size: 12px; }
+.chat-image-preparing { padding: 6px 8px 0; }
+.chat-attach-image { flex: none; }
 .chat-model-picker footer { border-top: 1px solid var(--border); padding-top: 3px; flex: none; }
 .chat-manage-models {
   display: inline-flex;

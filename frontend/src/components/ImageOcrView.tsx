@@ -18,6 +18,8 @@ type MouseEvent as ReactMouseEvent
 import { createPortal } from "react-dom";
 import { api,type OcrMode } from "../api";
 import { copyText } from "../clipboard";
+import { recognizeImageWithModel } from "../ocr/modelImageOcr";
+import type { ChatModelOption } from "../chatModels";
 import { toFriendlyError } from "../friendlyError";
 import { highlightSearchNodes } from "../highlightText";
 import { usePersistedWidth } from "../hooks/usePersistedWidth";
@@ -36,6 +38,7 @@ import { LangCombobox } from "./LangCombobox";
 
 type Props = {
   ocrMode: string;
+  visionModels?: readonly Pick<ChatModelOption, "id" | "label">[];
   autoTranslate: boolean;
   translateProvider: string;
   translateSource: string;
@@ -598,6 +601,7 @@ function newPageId() {
 
 export function ImageOcrView({
   ocrMode,
+  visionModels = [],
   autoTranslate,
   translateProvider,
   translateSource,
@@ -632,6 +636,13 @@ export function ImageOcrView({
   const toastTimerRef = useRef<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
   const [ocrModeMenuOpen, setOcrModeMenuOpen] = useState(false);
+  const [visionModel, setVisionModel] = useState(() => localStorage.getItem("llmchat-ocr-vision-model") || "");
+  const selectedVision = visionModels.find(option => option.id === visionModel);
+  const changeVisionModel = (id: string) => {
+    localStorage.setItem("llmchat-ocr-vision-model", id);
+    setVisionModel(id);
+    setOcrModeMenuOpen(false);
+  };
   const { status: ocrModelStatus, error: modelStatusError, refresh: refreshOcrModels, ensure: ensureOcrMode } = useOcrModels();
   const [ocrModeBusy, setOcrModeBusy] = useState<OcrMode | null>(null);
   const [ocrModeError, setOcrModeError] = useState<string | null>(null);
@@ -671,6 +682,7 @@ export function ImageOcrView({
   const srcListRef = useRef<HTMLDivElement>(null);
   const dstListRef = useRef<HTMLDivElement>(null);
   const translationTasksRef = useRef(new TaskScope());
+  const recognitionTasksRef = useRef(new TaskScope());
   const sessionGenRef = useRef(0);
   const pasteLockRef = useRef(0);
   const pagesRef = useRef<OcrPage[]>([]);
@@ -732,6 +744,7 @@ export function ImageOcrView({
     return () => {
       sessionGenRef.current += 1;
       translationTasksRef.current.cancelAll();
+      recognitionTasksRef.current.cancelAll();
       queueRef.current = [];
       drainingRef.current = false;
       for (const p of pagesRef.current) {
@@ -774,6 +787,8 @@ export function ImageOcrView({
       setOcrModeBusy(mode);
       if (mode !== "fast") await ensureOcrMode(mode);
       await onOcrModeChange?.(mode);
+      localStorage.setItem("llmchat-ocr-vision-model", "");
+      setVisionModel("");
       setOcrModeMenuOpen(false);
     } catch (modeError) {
       setOcrModeError(toFriendlyError(modeError, "识别模式切换失败"));
@@ -792,7 +807,7 @@ export function ImageOcrView({
         aria-expanded={ocrModeMenuOpen}
         onClick={() => setOcrModeMenuOpen((open) => !open)}
       >
-        识别模式 · {OCR_MODE_LABELS[normalizedOcrMode]}
+        识别模式 · {selectedVision?.label || OCR_MODE_LABELS[normalizedOcrMode]}
         <svg className="literature-ocr-trigger-arrow" viewBox="0 0 20 20" aria-hidden>
           <path d="M4 7l6 6 6-6" />
         </svg>
@@ -803,7 +818,18 @@ export function ImageOcrView({
             <strong>图片识别模式</strong>
             <span>本地 OCR</span>
           </div>
-          <OcrModeOptions options={IMAGE_OCR_MODES} selected={normalizedOcrMode} busy={ocrModeBusy} status={ocrModelStatus} onChoose={chooseImageOcrMode} />
+          <OcrModeOptions options={IMAGE_OCR_MODES} selected={selectedVision ? undefined : normalizedOcrMode}
+            busy={ocrModeBusy} status={ocrModelStatus} onChoose={chooseImageOcrMode} />
+          {!!visionModels.length && <div className="literature-ocr-options" role="group" aria-label="大模型识字">
+            {visionModels.map(option => <button key={option.id} type="button" role="menuitemradio"
+              className={"literature-ocr-option" + (selectedVision?.id === option.id ? " is-selected" : "")}
+              aria-checked={selectedVision?.id === option.id} disabled={ocrModeBusy !== null}
+              onClick={() => changeVisionModel(option.id)}>
+              <span className="literature-ocr-option-mark" aria-hidden>{selectedVision?.id === option.id ? "✓" : ""}</span>
+              <span className="literature-ocr-option-copy"><strong>{option.label}</strong></span>
+              <span className="literature-ocr-option-state">大模型</span>
+            </button>)}
+          </div>}
           {ocrModeError || modelStatusError ? (
             <p className="literature-ocr-error">
               {ocrModeError || modelStatusError}
@@ -1066,14 +1092,16 @@ export function ImageOcrView({
         setTotalElapsedMs((total) => total + elapsed);
         accountedUntil = now;
       };
+      const controller = recognitionTasksRef.current.start(pageId);
+      const preparing = selectedVision ? "正在准备视觉模型…" : "正在加载本地 PaddleOCR 识别模型…";
       patchPage(pageId, {
         elapsedMs: 0,
         recognitionMs: 0,
         busy: true,
         error: null,
-        statusText: "正在加载本地 PaddleOCR 识别模型…",
+        statusText: preparing,
       });
-      setStatus("正在加载本地 PaddleOCR 识别模型…");
+      setStatus(preparing);
       setError(null);
       let taskPaddle: LocalPaddleOcr | null = null;
       let taskManga: LocalMangaOcr | null = null;
@@ -1089,9 +1117,12 @@ export function ImageOcrView({
         const { w: iw, h: ih } = await loadImageSize(page.imageUrl);
         if (!pagesRef.current.some((p) => p.id === pageId)) return;
 
-        let lineBoxes: BBoxLine[];
+        let lineBoxes: Pick<BBoxLine, "text" | "x0" | "y0" | "x1" | "y1">[];
         let recognitionEngine = `PaddleOCR ${OCR_MODE_LABELS[normalizedOcrMode]}`;
-        try {
+        if (selectedVision) {
+          recognitionEngine = selectedVision.label;
+          lineBoxes = await recognizeImageWithModel({ model, apiUrl, apiKey }, selectedVision.id, file, controller.signal, reportStage);
+        } else try {
           const cachedModeStatus = ocrModelStatus?.modes.find(
             (mode) => mode.id === normalizedOcrMode,
           );
@@ -1273,11 +1304,12 @@ export function ImageOcrView({
         }
         setStatus(null);
       } finally {
+        recognitionTasksRef.current.finish(pageId, controller);
         accountTime();
         patchPage(pageId, { elapsedMs: performance.now() - startedAt });
       }
     },
-    [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks],
+    [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks, selectedVision, model, apiUrl, apiKey],
   );
 
   const drainQueue = useCallback(async () => {
@@ -1563,6 +1595,7 @@ export function ImageOcrView({
 
   const removePage = useCallback((pageId: string) => {
     translationTasksRef.current.cancel(pageId);
+    recognitionTasksRef.current.cancel(pageId);
     queueRef.current = queueRef.current.filter((j) => j.pageId !== pageId);
     setPages((prev) => {
       const target = prev.find((p) => p.id === pageId);
@@ -1660,6 +1693,7 @@ export function ImageOcrView({
     })) return;
     sessionGenRef.current += 1;
     translationTasksRef.current.cancelAll();
+    recognitionTasksRef.current.cancelAll();
     pasteLockRef.current = 0;
     queueRef.current = [];
     drainingRef.current = false;

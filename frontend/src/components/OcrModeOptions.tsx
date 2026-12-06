@@ -3,7 +3,7 @@ import { OCR_MODE_LABELS, ocrDownloadProgress } from "../ocr/modes";
 
 type Props = {
   options: ReadonlyArray<{ id: OcrMode; description: string; warning?: string }>;
-  selected: OcrMode;
+  selected?: OcrMode;
   busy: OcrMode | null;
   status: OcrModelStatus | null;
   onChoose: (mode: OcrMode) => Promise<void>;

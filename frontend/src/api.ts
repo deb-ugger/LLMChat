@@ -14,6 +14,7 @@ export const API_BASE =
 export type ChatMessage = {
   role: string;
   content: string;
+  image?: string;
 };
 
 export type ConversationSummary = {
@@ -774,14 +775,15 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ model }),
     }),
-  chat: (conversationId: string, content: string, modelOverride: ChatModelConnection) =>
+  chat: (conversationId: string, content: string, modelOverride: ChatModelConnection,
+    attachment?: { image?: string; acceptsImages: boolean }) =>
     request<{
       ok: boolean;
       reply: string;
       conversation: Conversation;
     }>("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ conversationId, content, modelOverride, ollamaApiUrl: modelOverride.apiUrl,
+      body: JSON.stringify({ conversationId, content, modelOverride, ...attachment, ollamaApiUrl: modelOverride.apiUrl,
         ...ollamaRequestContext(modelOverride.apiUrl, modelOverride.model) }),
     }),
   translate: scheduledTranslate,

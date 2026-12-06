@@ -6,6 +6,7 @@ import { copyText } from "../clipboard";
 import { showAppNotice } from "./AppNotice";
 import { FeatureIcon } from "./FeatureIcon";
 import { RichText } from "./RichText";
+import { encodeVisionImage } from "../visionModel";
 import { StatusBadge } from "./StatusBadge";
 import { ChatConversationMetrics, type ChatMetric } from "./ChatConversationMetrics";
 import { DshChat } from "./DshChat";
@@ -28,7 +29,7 @@ type Props = {
   onToggleSidebar: () => void;
   onNewChat: () => void;
   onOpenModelSettings: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, image?: string) => void;
   onLoadEarlier: () => Promise<void>;
 };
 
@@ -133,6 +134,7 @@ export function ChatView({
                   {!user && <div className="chat-assistant-heading">
                     <span><FeatureIcon feature="chat" size={16} /></span>助手
                   </div>}
+                  {message.image && <img className="chat-message-image" src={message.image} alt="发送的图片" loading="lazy" />}
                   <RichText content={message.content} variant={user ? "user" : "ai"} />
                 </div>
                 <button type="button" className="chat-icon-button chat-copy" aria-label={copyLabel} data-tooltip={copyLabel}
@@ -148,7 +150,7 @@ export function ChatView({
 
       {empty && <div className="chat-empty-heading"><h1>开始对话</h1></div>}
       <div className="chat-compose-zone">
-        <ChatComposer sending={sending} onSend={onSend} active={active && !agent}
+        <ChatComposer conversationId={conversation?.id} sending={sending} onSend={onSend} active={active && !agent}
           model={model} models={models} modelBusy={modelBusy} onSelectModel={onSelectModel}
           onOpenModelSettings={onOpenModelSettings} statistics={conversation?.statistics} showStatistics={!empty} />
       </div>
@@ -157,12 +159,22 @@ export function ChatView({
   );
 }
 type ComposerProps = Pick<Props, "sending" | "onSend" | "active" | "model" | "models" | "modelBusy" | "onSelectModel" | "onOpenModelSettings"> & {
+  conversationId?: string;
   statistics?: ChatStatistics;
   showStatistics: boolean;
 };
 
-function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSelectModel, onOpenModelSettings, statistics, showStatistics }: ComposerProps) {
+function ChatComposer({ conversationId, sending, onSend, active, model, models, modelBusy, onSelectModel, onOpenModelSettings, statistics, showStatistics }: ComposerProps) {
   const [text, setText] = useState("");
+  const [attachment, setAttachment] = useState<{ image: string; name: string }>();
+  const [preparingImage, setPreparingImage] = useState(false);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const imageRevision = useRef(0);
+  useEffect(() => {
+    setAttachment(undefined);
+    setPreparingImage(false);
+    return () => { imageRevision.current++; };
+  }, [conversationId]);
   const [popup, setPopup] = useState<"models" | ChatMetric>();
   const [search, setSearch] = useState("");
   const [anchor, setAnchor] = useState(0);
@@ -171,7 +183,11 @@ function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSel
   const trigger = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const metricsId = useId();
-  const modelLabel = models.find(option => option.id === model)?.label || "选择模型";
+  const selectedModel = models.find(option => option.id === model);
+  const modelLabel = selectedModel?.label || "选择模型";
+  const acceptsImages = selectedModel?.vision === true;
+  const canSend = !sending && !modelBusy && !preparingImage && !!model &&
+    (attachment ? acceptsImages : !!text.trim());
   const filtered = models.filter(option => `${option.id} ${option.label} ${option.provider}`
     .toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
 
@@ -213,15 +229,41 @@ function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSel
     trigger.current?.focus();
   };
 
+  const attachImage = async (file?: File) => {
+    if (!file || !acceptsImages || sending || modelBusy || preparingImage) return;
+    const revision = ++imageRevision.current;
+    setPreparingImage(true);
+    try {
+      const { image } = await encodeVisionImage(file, "image/jpeg");
+      if (revision === imageRevision.current) setAttachment({ image, name: file.name || "粘贴的图片" });
+    } catch {
+      if (revision === imageRevision.current) showAppNotice("无法读取图片，请选择 JPEG、PNG 或 WebP 文件", "error");
+    } finally {
+      if (revision === imageRevision.current) setPreparingImage(false);
+    }
+  };
+
   const submit = () => {
-    if (!text.trim() || sending || !model || modelBusy) return;
-    onSend(text);
+    if (!canSend) return;
+    onSend(text, attachment?.image);
     setText("");
+    setAttachment(undefined);
   };
 
   return (
     <div className="chat-compose-content" ref={root}>
       <form className="chat-composer" onSubmit={event => { event.preventDefault(); submit(); }}>
+        <input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label="选择图片文件" hidden
+          onChange={event => { void attachImage(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+        {attachment && <div className="chat-image-draft">
+          <img src={attachment.image} alt="待发送图片" />
+          <div><span>{attachment.name}</span>
+            {!acceptsImages && <small role="status">请选择支持视觉的模型后发送图片</small>}
+          </div>
+          <button type="button" className="chat-icon-button" aria-label="移除待发送图片" disabled={sending || preparingImage}
+            onClick={() => setAttachment(undefined)}>×</button>
+        </div>}
+        {preparingImage && <div className="chat-image-preparing" role="status">正在准备图片…</div>}
         <textarea
           className="input-box"
           aria-label="消息"
@@ -229,6 +271,12 @@ function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSel
           value={text}
           readOnly={sending}
           onChange={(e) => setText(e.target.value)}
+          onPaste={event => {
+            const image = [...event.clipboardData.files].find(file => file.type.startsWith("image/"));
+            if (!image || !acceptsImages) return;
+            event.preventDefault();
+            void attachImage(image);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -243,8 +291,13 @@ function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSel
             disabled={modelBusy} onClick={event => toggle("models", event.currentTarget)}>
             <FeatureIcon feature="settings" size={15} /><span>{modelLabel}</span><i className="chat-model-chevron" />
           </button>
+          <button type="button" className="chat-icon-button chat-attach-image" aria-label="添加图片"
+            data-tooltip={acceptsImages ? "添加图片" : "选择支持视觉的模型后可添加图片"}
+            disabled={!acceptsImages || sending || modelBusy || preparingImage} onClick={() => imageInput.current?.click()}>
+            <FeatureIcon feature="image" size={16} />
+          </button>
           <span>Enter 发送 · Shift + Enter 换行</span>
-          <button type="submit" className="chat-send" aria-label="发送消息" disabled={sending || modelBusy || !model || !text.trim()}>
+          <button type="submit" className="chat-send" aria-label="发送消息" disabled={!canSend}>
             <FeatureIcon feature="send" size={16} />发送
           </button>
         </div>
@@ -276,6 +329,7 @@ function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSel
                     <span>{option.label}</span><StatusBadge tone="info">llama.cpp</StatusBadge>
                   </span> : option.label}
                   {!option.configured ? <small>未配置</small> : option.provider !== "llama.cpp" && <small>{option.provider}</small>}
+                  {option.vision && <small className="chat-model-vision">支持图片输入</small>}
                 </span>
                 {model === option.id && <span aria-hidden="true">✓</span>}
               </button>)}

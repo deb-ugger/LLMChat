@@ -34,7 +34,7 @@ public:
     Conversation createConversation();
     bool deleteConversation(const std::string& id);
     bool addMessage(const std::string& convId, const std::string& role, const std::string& content,
-        const ConversationModelAttempt* attempt = nullptr);
+        const ConversationModelAttempt* attempt = nullptr, const std::string& image = {});
     bool setTitle(const std::string& convId, const std::string& title);
     bool setModel(const std::string& convId, const std::string& model);
     void recordFailedAttempt(const std::string& convId, const ConversationModelAttempt& attempt);

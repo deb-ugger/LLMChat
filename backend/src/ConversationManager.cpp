@@ -358,13 +358,15 @@ bool ConversationManager::addMessage(
     const std::string& convId,
     const std::string& role,
     const std::string& content,
-    const ConversationModelAttempt* attempt)
+    const ConversationModelAttempt* attempt,
+    const std::string& image)
 {
     std::lock_guard lock(mutex_);
     auto conv = impl_->metadata(convId);
     if (!conv)
         return false;
     json message{{"role", role}, {"content", content}};
+    if (role == "user" && !image.empty()) message["image"] = image;
     if (role == "user" && conv->title == "新对话")
     {
         size_t end = std::min<size_t>(20, content.size());

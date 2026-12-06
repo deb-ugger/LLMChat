@@ -5,6 +5,7 @@ import {
 } from "./modelPresets";
 import { ollamaRequestContext } from "./ollamaContext";
 import { isLlamaCppProfile } from "./gameLlamaReview";
+import { modelReadsImages } from "./visionModel";
 
 export type ChatModelOption = {
   id: string;
@@ -12,6 +13,8 @@ export type ChatModelOption = {
   provider: string;
   local: boolean;
   configured: boolean;
+  vision?: boolean;
+  visionOcr?: boolean;
 };
 
 export function chatModelChoices(settings: Pick<Settings, "model" | "chatModelChoices">): string[] {
@@ -56,7 +59,8 @@ export function chatModelCatalog(
       id, label: preset?.label || (llama ? labelForModelId(id) : id),
       provider: llama ? "llama.cpp" :
         ollamaRequestContext(connection.apiUrl).ollamaNative ? "Ollama" : preset?.group || (local ? "本地服务" : "自定义 API"),
-      local, configured,
+      local, configured, vision: modelReadsImages(id, locals[id], connection.apiUrl),
+      visionOcr: modelReadsImages(id, locals[id], connection.apiUrl, "ocr"),
     }];
   });
 }

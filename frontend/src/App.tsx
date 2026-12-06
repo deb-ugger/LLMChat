@@ -136,7 +136,8 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [sendingStatus, setSendingStatus] = useState("");
   const [changingChatModel, setChangingChatModel] = useState(false);
-  const chatSelection = chatModelSelection(settings, current?.model, chatModelCatalog(settings));
+  const modelCatalog = chatModelCatalog(settings);
+  const chatSelection = chatModelSelection(settings, current?.model, modelCatalog);
   useLayoutEffect(() => {
     if (!backendReady) return;
     const view: AppView = { page, helpReturnPage: page === "help" ? helpReturnPage.current : undefined,
@@ -352,9 +353,11 @@ export default function App() {
     }
   };
 
-  const onSend = async (text: string) => {
+  const onSend = async (text: string, image?: string) => {
     if (!current || sending || changingChatModel || !chatSelection.model) return;
-    const content = text.trim();
+    const option = chatSelection.options.find(candidate => candidate.id === chatSelection.model);
+    if (image && !option?.vision) return;
+    const content = text.trim() || (image ? "请识别这张图片。" : "");
     if (!content) return;
 
     const id = current.id;
@@ -364,14 +367,14 @@ export default function App() {
     setSendingStatus("");
     const optimistic: Conversation = {
       ...current,
-      messages: [...current.messages, { role: "user", content }],
+      messages: [...current.messages, { role: "user", content, ...(image ? { image } : {}) }],
       title: current.title === "新对话" ? content.slice(0, 20) : current.title,
     };
     setChat({ current: optimistic, displayOffset: 0 });
 
     try {
       await prepareLocalModelService(connection, setSendingStatus);
-      const { conversation } = await api.chat(id, content, connection);
+      const { conversation } = await api.chat(id, content, connection, { image, acceptsImages: option?.vision === true });
       setChat(value => value.current?.id === id ? {
         current: { ...conversation, model: value.current.model !== previouslySavedModel ? value.current.model : conversation.model },
         displayOffset: Math.max(0, conversation.messages.length - settings.messagePageSize),
@@ -550,7 +553,7 @@ export default function App() {
                 setSettingsInitialTab("chat");
                 setPage("settings");
               }}
-              onSend={(t) => void onSend(t)}
+              onSend={(text, image) => void onSend(text, image)}
               onLoadEarlier={onLoadEarlier}
             />
           </div>
@@ -601,6 +604,7 @@ export default function App() {
         <PagePanel feature="image" active={page === "image"}><ImageOcrView
             active={page === "image"}
             ocrMode={settings.imageOcrMode}
+            visionModels={modelCatalog.filter(option => option.configured && option.visionOcr)}
             autoTranslate={settings.ocrAutoTranslate}
             onAutoTranslateChange={async (ocrAutoTranslate) => {
               await saveSettingsPatch({ ocrAutoTranslate });

@@ -19,9 +19,10 @@ const fixture = `
   import {saveLocalModelProfiles} from "./modelPresets";
   import {conversationMetrics} from "./components/ChatConversationMetrics";
   import {api} from "./api";
+  import {recognizeImageWithModel} from "./ocr/modelImageOcr";
   const llamaModel = "llama-local-Qwen4-35B-A3B-UD-Q4-K-M";
   const llamaUrl = "http://127.0.0.1:17814/v1/chat/completions";
-  const local = {[llamaModel]:{apiUrl:llamaUrl,apiKey:"",runtime:"llama.cpp"}};
+  const local = {[llamaModel]:{apiUrl:llamaUrl,apiKey:"",runtime:"llama.cpp",vision:true}};
   saveLocalModelProfiles(local);
   localStorage.setItem("llmchat-llama-cpp-directory","E:/Models");
   localStorage.setItem("llmchat-llama-cpp-slots","2");
@@ -68,11 +69,35 @@ const fixture = `
     finally{window.isTauri=false;}
     return statuses;
   };
+  async function picture(){
+    const canvas=document.createElement("canvas");
+    canvas.width=96;canvas.height=48;
+    const ctx=canvas.getContext("2d");
+    ctx.fillText("SAVE",10,22);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+    return new File([blob],"save.png",{type:"image/png"});
+  }
+  window.fixture.selectPicture=async()=>{
+    const data=new DataTransfer();
+    data.items.add(await picture());
+    const input=document.querySelector(".chat-composer input[type=file]");
+    input.files=data.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  };
+  window.fixture.recognize=async()=>{
+    return recognizeImageWithModel({model:llamaModel,apiUrl:llamaUrl,apiKey:""},llamaModel,await picture(),new AbortController().signal,()=>{});
+  };
   window.fetch=async(url,init)=>{
     if(String(url).endsWith("/api/chat")){
       window.fixture.request=JSON.parse(init.body);
       await new Promise(resolve=>{window.fixture.finishReply=resolve;});
-      return new Response(JSON.stringify({ok:true,conversation}),{headers:{"Content-Type":"application/json"}});
+      const request=window.fixture.request;
+      const messages=request.image?[...conversation.messages,{role:"user",content:request.content,image:request.image}]:conversation.messages;
+      return Response.json({ok:true,conversation:{...conversation,messages}});
+    }
+    if(String(url).endsWith("/api/game-images/model")){
+      window.fixture.ocrRequest=JSON.parse(init.body);
+      return Response.json({content:JSON.stringify({regions:[{text:"SAVE",confidence:93,x0:100,y0:250,x1:500,y1:750}]})});
     }
     throw Error("Unexpected request "+url);
   };
@@ -80,20 +105,23 @@ const fixture = `
     const [model,setModel]=useState("alpha");
     const [pending,setPending]=useState(false);
     const [status,setStatus]=useState("");
-    async function send(text){
+    const [messages,setMessages]=useState(conversation.messages);
+    async function send(text,image){
       const connection={model,apiUrl:llamaUrl,apiKey:"fixture"};
       setPending(true);
       window.isTauri=true;
       try{await prepareLocalModelService(connection,setStatus);}
       finally{window.isTauri=false;}
-      await api.chat(conversation.id,text,connection);
+      const response=await api.chat(conversation.id,text,connection,{image,acceptsImages:model===llamaModel});
+      setMessages(response.conversation.messages);
       setPending(false);
     }
     const chosen=chatModelSelection(settings,model,catalog);
-    return <div className="chat-layout"><ChatView active conversation={conversation} messages={conversation.messages} hiddenCount={0}
+    return <div className="chat-layout"><ChatView active conversation={conversation} messages={messages} hiddenCount={0}
       sending={pending} sendingStatus={status} modelBusy={false} sidebarOpen={false} model={model} models={chosen.options}
       onToggleSidebar={()=>{}} onNewChat={()=>{}} onOpenModelSettings={()=>{window.fixture.managed++;}}
-      onSelectModel={setModel} onSend={text=>{void send(text);}}
+      resolveModel={id=>({model:id,apiUrl:llamaUrl,apiKey:""})} agent={false} onAgentChange={()=>{}}
+      onSelectModel={setModel} onSend={(text,image)=>{void send(text,image);}}
       onLoadEarlier={async()=>{}}/></div>;
   }
   createRoot(document.getElementById("root")).render(<Fixture/>);
@@ -169,6 +197,7 @@ try {
   assert.equal(data.metrics.cachePercent, "93.8%");
   assert.equal(data.metrics.percent, "52%");
   assert.equal(data.otherContext, undefined);
+  assert.equal(await evaluate("document.querySelector('.chat-attach-image').disabled"), true);
   assert.match(data.localError, /^无法连接 llama\.cpp 服务 127\.0\.0\.1:17814/);
   assert.doesNotMatch(data.localError, /Ollama/);
 
@@ -200,24 +229,24 @@ try {
     const screenshot = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
     await writeFile(process.env.CHAT_VIEW_SCREENSHOT, Buffer.from(screenshot.data, "base64"));
   }
-  await click(".chat-model");
+  await click(".dsh-ordinary-chat .chat-model[data-chat-popup-trigger]");
   await until("!!document.querySelector('.chat-model-picker')");
   assert.equal(await evaluate("document.querySelectorAll('.chat-model-option').length"), 2);
   assert.equal(await evaluate("document.querySelector('.chat-model-option .app-status-badge').textContent"), "llama.cpp");
   assert.equal(await evaluate("document.querySelector('.chat-model-option-label > span:first-child').textContent"), "Qwen4-35B-A3B-UD-Q4-K-M");
   assert.equal(await evaluate("!!document.querySelector('.chat-metric-popover')"), false);
   const setDraft = evaluate(`(()=>{
-    const input=document.querySelector(".chat-composer textarea");
+    const input=document.querySelector(".dsh-ordinary-chat .chat-composer textarea");
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(input,"保留草稿");
     input.dispatchEvent(new Event("input",{bubbles:true}));
     return true;
   })()`);
   await setDraft;
   await click(".chat-model-picker section:last-child .chat-model-option");
-  await until("document.querySelector('.chat-model').textContent.includes('Qwen4-35B-A3B-UD-Q4-K-M')");
-  assert.equal(await evaluate("document.querySelector('textarea').value"), "保留草稿");
+  await until("document.querySelector('.dsh-ordinary-chat .chat-model').textContent.includes('Qwen4-35B-A3B-UD-Q4-K-M')");
+  assert.equal(await evaluate("document.querySelector('.dsh-ordinary-chat textarea').value"), "保留草稿");
   assert.equal(await evaluate("window.fixture.managed"), 0);
-  await click(".chat-send");
+  await click(".dsh-ordinary-chat .chat-send");
   await until("document.querySelector('.chat-thinking')?.textContent.includes('正在启动 llama.cpp')");
   assert.equal(await evaluate("!!window.fixture.request"), false);
   assert.deepEqual(await evaluate("window.fixture.serviceCalls"), [
@@ -236,11 +265,24 @@ try {
     ["正在检查 Ollama 服务…", "正在启动 Ollama…", "正在加载模型…"]);
   assert.equal(await evaluate("window.fixture.serviceCalls.filter(row=>row.command==='llama_cpp_start').length"), 1);
   assert.equal(await evaluate("window.fixture.request.content"), "保留草稿");
-  await click(".chat-model");
+  assert.equal(await evaluate("document.querySelector('.chat-attach-image').disabled"), false);
+  await evaluate("window.fixture.selectPicture()");
+  await until("!!document.querySelector('.chat-image-draft img')");
+  await click(".dsh-ordinary-chat .chat-send");
+  await until("!!window.fixture.request.image && !!document.querySelector('.chat-thinking')");
+  assert.match(await evaluate("window.fixture.request.image"), /^data:image\/jpeg;base64,/);
+  assert.equal(await evaluate("window.fixture.request.acceptsImages"), true);
+  await evaluate("window.fixture.finishReply()");
+  await until("!!document.querySelector('.chat-message-image') && !document.querySelector('.chat-thinking')");
+  const lines = await evaluate("window.fixture.recognize()");
+  assert.deepEqual(lines, [{text:"SAVE",confidence:93,x0:9.6,y0:12,x1:48,y1:36}]);
+  assert.equal(await evaluate("window.fixture.ocrRequest.gameModelRole"), "recognize");
+  assert.match(await evaluate("window.fixture.ocrRequest.image"), /^data:image\/png;base64,/);
+  await click(".dsh-ordinary-chat .chat-model[data-chat-popup-trigger]");
   await until("!!document.querySelector('.chat-model-picker')");
   await click(".chat-manage-models");
   assert.equal(await evaluate("window.fixture.managed"), 1);
-  console.log("Chat view checks passed: centered metrics, supported detail rows, model allowlist, draft, runtime badges and on-demand local model service.");
+  console.log("Chat view checks passed: centered metrics, supported detail rows, model allowlist, draft, runtime badges, on-demand model service, image attachments and shared OCR requests.");
 } finally {
   if (browser && browser.exitCode === null && browser.signalCode === null) {
     const exited = new Promise(resolve => browser.once("exit", resolve));

@@ -1,7 +1,7 @@
 import { gameModelExecution, gameRequestTaskId, type ModelServiceTiming } from "./gameModelPerformance";
 import { loadLlmRuntime, runModelRequest } from "./llmRuntime";
 import { withGameOllama, gameOllamaNative, prepareGameOllamaParallel, type OllamaOutput } from "./gameOllama";
-import { API_BASE, type Settings } from "./api";
+import { API_BASE, type ChatModelConnection, type Settings } from "./api";
 import { resolveFeatureLlm, loadLocalModelProfiles } from "./modelPresets";
 import { ollamaRequestContext } from "./ollamaContext";
 import { isLlamaCppProfile } from "./gameLlamaReview";
@@ -14,7 +14,7 @@ export async function prepareMosaicReviewModel(settings: Settings, model: string
   await prepareGameOllamaParallel(connection, lanes, signal, report);
 }
 
-export async function requestGameModelJson(settings: Settings, model: string, prompt: string, signal: AbortSignal, image?: string,
+export async function requestGameModelJson(settings: ChatModelConnection, model: string, prompt: string, signal: AbortSignal, image?: string,
   endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: {
     selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; redrawImageOcr?: boolean;
     maxOutputTokens?: number; outputItems?: number; localApiUrl?: string;

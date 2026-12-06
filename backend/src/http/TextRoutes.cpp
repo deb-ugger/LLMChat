@@ -21,6 +21,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <syncstream>
 #include <utility>
 
@@ -438,6 +439,48 @@ void registerTextProjectFileRoute(httplib::Server& svr)
     }));
 }
 
+static bool validChatImage(const std::string& image)
+{
+    constexpr std::string_view jpeg = "data:image/jpeg;base64,";
+    constexpr std::string_view png = "data:image/png;base64,";
+    if (!image.starts_with(jpeg) && !image.starts_with(png)) return false;
+    const auto data = std::string_view(image).substr(image.starts_with(jpeg) ? jpeg.size() : png.size());
+    if (data.empty() || data.size() > 6 * 1024 * 1024 || data.size() % 4 != 0) return false;
+    const auto padding = data.find('=');
+    if (padding != std::string_view::npos &&
+        (data.size() - padding > 2 || data.substr(padding).find_first_not_of('=') != std::string_view::npos)) return false;
+    return data.substr(0, padding).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") ==
+        std::string_view::npos;
+}
+
+static json chatModelMessages(const json& history, bool acceptsImages)
+{
+    // Keep the most recent image available for follow-up questions without resending every attachment.
+    size_t latestImage = history.size();
+    if (acceptsImages) {
+        for (size_t i = history.size(); i > 0; --i) {
+            const auto& message = history[i - 1];
+            if (message.value("role", "") == "user" && message.contains("image")) {
+                latestImage = i - 1;
+                break;
+            }
+        }
+    }
+    json messages = json::array();
+    for (size_t i = 0; i < history.size(); ++i) {
+        const auto& message = history[i];
+        json content = message.at("content");
+        if (i == latestImage) {
+            content = json::array({
+                json{{"type", "text"}, {"text", content}},
+                json{{"type", "image_url"}, {"image_url", {{"url", message.at("image")}}}},
+            });
+        }
+        messages.push_back({{"role", message.at("role")}, {"content", std::move(content)}});
+    }
+    return messages;
+}
+
 void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& config_, ConversationManager& conversations_, UsageStore& usage_, DictionaryLookup lookupDictionaryJson)
 {
     svr.Post("/api/chat", withCors([&config_, &conversations_, &usage_](const httplib::Request& req, httplib::Response& res) {
@@ -445,7 +488,12 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
         {
             const json body = json::parse(req.body);
             const std::string conversationId = body.value("conversationId", "");
-            const std::string content = body.value("content", "");
+            const auto image = body.value("image", std::string{});
+            const bool acceptsImages = body.value("acceptsImages", false);
+            if (!image.empty() && (!acceptsImages || !validChatImage(image)))
+                throw std::runtime_error(acceptsImages ? "图片格式或尺寸无效" : "当前对话模型不支持图片输入");
+            std::string content = body.value("content", "");
+            if (content.empty() && !image.empty()) content = "请识别这张图片。";
             if (conversationId.empty() || content.empty())
             {
                 res.status = 400;
@@ -467,7 +515,7 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
                 if (llmReq.apiUrl.empty() || llmReq.model.empty())
                     throw std::runtime_error("当前对话模型尚未配置");
             }
-            if (!conversations_.addMessage(conversationId, "user", content))
+            if (!conversations_.addMessage(conversationId, "user", content, nullptr, image))
             {
                 res.status = 404;
                 res.set_content(errorJson("Conversation not found").dump(), "application/json");
@@ -475,7 +523,7 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
             }
 
             auto conv = conversations_.conversation(conversationId);
-            llmReq.messages = conv.messages;
+            llmReq.messages = chatModelMessages(conv.messages, acceptsImages);
             llmReq.nativeOllama = body.value("ollamaNative", false) && llmReq.apiUrl == body.value("ollamaApiUrl", "");
             llmReq.ollamaContextLength = body.value("ollamaContextLength", 0);
             llmReq.requireComplete = llmReq.nativeOllama;
