@@ -5,6 +5,7 @@ import { copyText } from "../clipboard";
 import { showAppNotice } from "./AppNotice";
 import { FeatureIcon } from "./FeatureIcon";
 import { RichText } from "./RichText";
+import { StatusBadge } from "./StatusBadge";
 import { ChatConversationMetrics, type ChatMetric } from "./ChatConversationMetrics";
 
 type Props = {
@@ -12,6 +13,7 @@ type Props = {
   messages: ChatMessage[];
   hiddenCount: number;
   sending: boolean;
+  sendingStatus?: string;
   active: boolean;
   model: string;
   models: ChatModelOption[];
@@ -30,6 +32,7 @@ export function ChatView({
   messages,
   hiddenCount,
   sending,
+  sendingStatus,
   active,
   model,
   models,
@@ -115,7 +118,7 @@ export function ChatView({
                 </button>
               </article>;
             })}
-            {sending && <div className="chat-thinking" role="status"><span aria-hidden="true" />正在等待模型回复</div>}
+            {sending && <div className="chat-thinking" role="status"><span aria-hidden="true" />{sendingStatus || "正在等待模型回复"}</div>}
           </div>
         </div>
       )}
@@ -244,7 +247,12 @@ function ChatComposer({ sending, onSend, active, model, models, modelBusy, onSel
               <h3>{local ? "本地模型" : "在线模型"}</h3>
               {options.map(option => <button type="button" className="chat-model-option" key={option.id}
                 disabled={!option.configured} aria-pressed={model === option.id} onClick={() => choose(option)}>
-                <span>{option.label}<small>{option.configured ? option.provider : "未配置"}</small></span>
+                <span>
+                  {option.provider === "llama.cpp" ? <span className="chat-model-option-label">
+                    <span>{option.label}</span><StatusBadge tone="info">llama.cpp</StatusBadge>
+                  </span> : option.label}
+                  {!option.configured ? <small>未配置</small> : option.provider !== "llama.cpp" && <small>{option.provider}</small>}
+                </span>
                 {model === option.id && <span aria-hidden="true">✓</span>}
               </button>)}
             </section>;

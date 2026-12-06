@@ -26,6 +26,30 @@ function ollamaAddress(connection: ModelConnection) {
   } catch { return; }
 }
 
+function startOllama(address: NonNullable<ReturnType<typeof ollamaAddress>>) {
+  return invoke<void>("ollama_service_start", {
+    ...address, parallel: maximumModelConcurrency(), models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
+    proxyEnabled: localStorage.getItem("llmchat-ollama-proxy-enabled") === "true",
+    proxyUrl: localStorage.getItem("llmchat-ollama-proxy-url")?.trim() || "http://127.0.0.1:7890",
+  });
+}
+
+export async function prepareOllamaRequest(connection: ModelConnection, status: (message: string) => void, signal?: AbortSignal) {
+  const address = isTauri() && ollamaAddress(connection);
+  if (!address) return;
+  signal?.throwIfAborted();
+  status("正在检查 Ollama 服务…");
+  const runtime = await invoke<OllamaRuntime>("ollama_runtime_status", address);
+  signal?.throwIfAborted();
+  if (!runtime.running) {
+    status("正在启动 Ollama…");
+    await startOllama(address);
+    signal?.throwIfAborted();
+  }
+  if (!runtime.models.some(model => model.name === connection.model)) status("正在加载模型…");
+  else status("");
+}
+
 export async function withGameOllama<T>(connection: ModelConnection, signal: AbortSignal | undefined,
   report: OllamaOutput | undefined, request: () => Promise<T>): Promise<T> {
   try { return await request(); }
@@ -37,11 +61,7 @@ export async function withGameOllama<T>(connection: ModelConnection, signal: Abo
     let pending = starting.get(endpoint);
     if (!pending) {
       report?.(`Ollama 未运行，正在启动 ${endpoint}，所需模型：${connection.model || "默认模型"}`, "info");
-      pending = invoke<void>("ollama_service_start", {
-        ...address, parallel: maximumModelConcurrency(), models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
-        proxyEnabled: localStorage.getItem("llmchat-ollama-proxy-enabled") === "true",
-        proxyUrl: localStorage.getItem("llmchat-ollama-proxy-url")?.trim() || "http://127.0.0.1:7890",
-      }).then(() => {
+      pending = startOllama(address).then(() => {
         report?.(`Ollama 已就绪（${endpoint}），正在重试模型请求。`, "success");
       }).catch((cause: unknown) => {
         const detail = `Ollama 启动失败（${endpoint}）：${cause instanceof Error ? cause.message : String(cause)}`;

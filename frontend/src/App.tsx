@@ -43,6 +43,7 @@ import { stringifyLiteraturePromptCatalog } from "./literaturePrompt";
 import { defaultSettings, withDefaults } from "./settingsDefaults";
 import { resolveFeatureLlm, setVendorModelsOverrideCache } from "./modelPresets";
 import { chatModelCatalog, chatModelSelection } from "./chatModels";
+import { localModelConnectionError, prepareLocalModelService } from "./localModelService";
 
 const pageLabels = {
   chat: "对话",
@@ -132,6 +133,7 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [search, setSearch] = useState("");
   const [sending, setSending] = useState(false);
+  const [sendingStatus, setSendingStatus] = useState("");
   const [changingChatModel, setChangingChatModel] = useState(false);
   const chatSelection = chatModelSelection(settings, current?.model, chatModelCatalog(settings));
   useLayoutEffect(() => {
@@ -356,6 +358,7 @@ export default function App() {
     const previouslySavedModel = current.model;
     const connection = resolveFeatureLlm(settings, chatSelection.model);
     setSending(true);
+    setSendingStatus("");
     const optimistic: Conversation = {
       ...current,
       messages: [...current.messages, { role: "user", content }],
@@ -364,6 +367,7 @@ export default function App() {
     setChat({ current: optimistic, displayOffset: 0 });
 
     try {
+      await prepareLocalModelService(connection, setSendingStatus);
       const { conversation } = await api.chat(id, content, connection);
       setChat(value => value.current?.id === id ? {
         current: { ...conversation, model: value.current.model !== previouslySavedModel ? value.current.model : conversation.model },
@@ -371,7 +375,8 @@ export default function App() {
       } : value);
       writeOutput(["对话", "模型回复"], "已收到回复", "success", false, id);
     } catch (error) {
-      const detail = toFriendlyError(error);
+      const service = chatSelection.options.find(option => option.id === connection.model)?.provider;
+      const detail = localModelConnectionError(error, service) ?? toFriendlyError(error);
       const statistics = (error as { response?: { statistics?: ChatStatistics | null } } | null)?.response?.statistics;
       writeOutput(["对话", "模型回复"], detail, "error", true, id);
       setChat(value => value.current?.id === id ? {
@@ -382,6 +387,7 @@ export default function App() {
       return;
     } finally {
       setSending(false);
+      setSendingStatus("");
     }
     void refreshSidebar();
   };
@@ -525,6 +531,7 @@ export default function App() {
               messages={visibleMessages}
               hiddenCount={hiddenCount}
               sending={sending}
+              sendingStatus={sendingStatus}
               active={page === "chat"}
               model={chatSelection.model}
               models={chatSelection.options}

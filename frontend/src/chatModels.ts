@@ -1,9 +1,10 @@
 import type { ChatModelConnection, Settings } from "./api";
 import {
-  currentEffectivePresets, loadLocalModelProfiles, loadVendorProfiles, resolveFeatureLlm,
+  currentEffectivePresets, labelForModelId, loadLocalModelProfiles, loadVendorProfiles, resolveFeatureLlm,
   type ModelPreset, type ModelProfile, type VendorProfile,
 } from "./modelPresets";
 import { ollamaRequestContext } from "./ollamaContext";
+import { isLlamaCppProfile } from "./gameLlamaReview";
 
 export type ChatModelOption = {
   id: string;
@@ -50,9 +51,10 @@ export function chatModelCatalog(
     const local = isLocalChatModel(locals[id], connection.apiUrl);
     const configured = !!connection.apiUrl.trim() && (!preset || local || !!connection.apiKey.trim());
     if (!configured && !chosen.has(id)) return [];
+    const llama = isLlamaCppProfile(id, locals[id]);
     return [{
-      id, label: preset?.label || id,
-      provider: locals[id]?.runtime === "llama.cpp" ? "llama.cpp" :
+      id, label: preset?.label || (llama ? labelForModelId(id) : id),
+      provider: llama ? "llama.cpp" :
         ollamaRequestContext(connection.apiUrl).ollamaNative ? "Ollama" : preset?.group || (local ? "本地服务" : "自定义 API"),
       local, configured,
     }];

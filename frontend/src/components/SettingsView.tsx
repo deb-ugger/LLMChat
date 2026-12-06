@@ -12,6 +12,7 @@ localLlamaCppUrl, refreshLlamaCppModels, type LlamaCppCatalog } from "../gameLla
 import { LlamaCppServiceControl } from "./LlamaCppServiceControl";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { requestGameModelJson } from "../gameModelRequest";
+import { localModelConnectionError, prepareLocalModelService } from "../localModelService";
 import { showAppNotice } from "./AppNotice";
 import { loadOllamaContext, maxOllamaContext, saveOllamaContext, validOllamaContext } from "../ollamaContext";
 import { useEffect,useLayoutEffect,useMemo,useRef,useState,type ChangeEvent,type FocusEvent,type MouseEvent,type ReactNode } from "react";
@@ -659,6 +660,7 @@ export function SettingsView({
   const [cardTestMsg, setCardTestMsgState] = useState<
     Record<string, TestResult>
   >(() => readCardTestResults());
+  const [modelTestStatus, setModelTestStatus] = useState<Record<string, string>>({});
   const [batchProgress, setBatchProgress] = useState<Record<string, string>>(
     {},
   );
@@ -2049,7 +2051,8 @@ export function SettingsView({
     });
     const local = !!profiles[model] && !vendorOfModel(model, activePresets);
     const ollama = isOllamaModel(model);
-    const llamaVision = isLlamaCppProfile(model, profiles[model]) && profiles[model]?.vision;
+    const llama = isLlamaCppProfile(model, profiles[model]);
+    const llamaVision = llama && profiles[model]?.vision;
     const t0 = performance.now();
     const ac = new AbortController();
     const timer = window.setTimeout(() => ac.abort(), ollama ? 310000 : local ? 120000 : 15000);
@@ -2058,6 +2061,9 @@ export function SettingsView({
       if (!creds.apiUrl.trim()) {
         throw new Error("请先填写 API URL");
       }
+      const apiUrl = ollama ? validatedOllamaUrl() : creds.apiUrl;
+      await prepareLocalModelService({ ...creds, apiUrl, model }, message =>
+        setModelTestStatus(current => ({ ...current, [key]: message })), ac.signal);
       if (llamaVision) {
         const canvas = document.createElement("canvas");
         canvas.width = 240; canvas.height = 72;
@@ -2071,12 +2077,13 @@ export function SettingsView({
         const lines = (result as { regions?: { text?: string }[] })?.regions;
         if (!Array.isArray(lines) || !lines.some(line => /SAVE\s+GAME/i.test(line?.text || ""))) throw new Error("视觉测试未正确识别 SAVE GAME");
       }
-      const res = llamaVision ? { translation: "SAVE GAME" } : ollama ? { translation: (await api.testOllamaModel(validatedOllamaUrl(), model, ac.signal)).content } : await settingsTranslate("ping", { signal: ac.signal }, {
+      const res = llamaVision ? { translation: "SAVE GAME" } : ollama ? { translation: (await api.testOllamaModel(apiUrl, model, ac.signal)).content } : await settingsTranslate("ping", { signal: ac.signal }, {
         provider: "llm",
         localModel: local,
+        ...(llama ? { llamaCpp: true } : {}),
         source: "en",
         target: "zh-CN",
-        apiUrl: creds.apiUrl,
+        apiUrl,
         apiKey: creds.apiKey,
         model,
         maxLength: 32,
@@ -2095,7 +2102,7 @@ export function SettingsView({
       const ms = Math.round(performance.now() - t0);
       const msg = ac.signal.aborted
         ? ollama ? "模型加载或测试超过 5 分钟，请检查 Ollama 日志和显存占用" : local ? "模型测试超过 120 秒，请检查模型加载和本机资源" : "连接超时"
-        : toFriendlyError(e, "测试失败");
+        : localModelConnectionError(e, llama ? "llama.cpp" : ollama ? "Ollama" : undefined) ?? toFriendlyError(e, "测试失败");
       notify(labelForModelId(model) + " · " + msg, false);
       setCardTestMsg((m) => ({
         ...m,
@@ -2103,6 +2110,11 @@ export function SettingsView({
       }));
     } finally {
       window.clearTimeout(timer);
+      setModelTestStatus(current => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
       endTest(key);
     }
   };
@@ -2972,7 +2984,7 @@ export function SettingsView({
                           </div><div className="settings-vendor-models"><div className="settings-vendor-models-title">可用模型</div><ul className="settings-vendor-models-list">{ollamaEntries.map(model => <li key={model} className="settings-local-model" data-tooltip={model}>
                             <div className="settings-vendor-model-meta"><strong>{labelForModelId(model)}</strong>{labelForModelId(model) !== model && <span>{model}</span>}</div>
                             <div className="settings-model-actions">
-                              <button type="button" className="settings-model-action is-test" data-tooltip="按模型能力测试短文本或图片；关闭思考，限制输出，测试后释放模型。首次加载最多等待 5 分钟。" aria-label="按模型能力测试短文本或图片；关闭思考，限制输出，测试后释放模型。首次加载最多等待 5 分钟。" disabled={isTesting("ollama-all") || isCardTesting("model:" + model)} onClick={event => { event.stopPropagation(); void testOneModel(model); }}>{isCardTesting("model:" + model) ? "测试中…" : "测试模型"}</button>
+                              <button type="button" className="settings-model-action is-test" data-tooltip="按模型能力测试短文本或图片；关闭思考，限制输出，测试后释放模型。首次加载最多等待 5 分钟。" aria-label="按模型能力测试短文本或图片；关闭思考，限制输出，测试后释放模型。首次加载最多等待 5 分钟。" disabled={isTesting("ollama-all") || isCardTesting("model:" + model)} onClick={event => { event.stopPropagation(); void testOneModel(model); }}>{isCardTesting("model:" + model) ? modelTestStatus["model:" + model] || "测试中…" : "测试模型"}</button>
                               <button type="button" className="settings-model-action is-danger" data-tooltip="从软件配置移除模型，保留 Ollama 中的模型文件" aria-label="从软件配置移除模型，保留 Ollama 中的模型文件" onClick={event => { event.stopPropagation(); void deleteLocalModel(model); }}>移除</button>
                             </div>
                             {cardTestMsg["model:" + model] && <p className={cardTestMsg["model:" + model].ok ? "settings-card-test-ok" : "settings-card-test-fail"}>{cardTestMsg["model:" + model].message}</p>}
@@ -3048,7 +3060,7 @@ export function SettingsView({
                                 <div className="settings-vendor-model-meta"><strong>{labelForModelId(model)}</strong></div>
                                 <div className="settings-model-actions">
                                   <button type="button" className="settings-model-action is-test" disabled={llamaBusy || isTesting("llama-all") || isCardTesting(key)}
-                                    onClick={() => void testOneModel(model)}>{isCardTesting(key) ? "测试中…" : "测试模型"}</button>
+                                    onClick={() => void testOneModel(model)}>{isCardTesting(key) ? modelTestStatus[key] || "测试中…" : "测试模型"}</button>
                                   <button type="button" className="settings-model-action is-danger" aria-label={"移除模型配置 " + model}
                                     onClick={() => void deleteLocalModel(model)}>移除</button>
                                 </div>

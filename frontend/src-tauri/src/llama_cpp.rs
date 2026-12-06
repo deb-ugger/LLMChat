@@ -1,7 +1,7 @@
 use crate::llama_catalog::{self, LlamaCatalog};
 use crate::managed_process::{self, ManagedProcess};
 use serde_json::Value;
-use std::{fs, io::{Read, Write}, net::{SocketAddr, TcpStream}, path::{Path, PathBuf},
+use std::{fs, io::{Read, Write}, net::{SocketAddr, TcpListener, TcpStream}, path::{Path, PathBuf},
     process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
 #[cfg(windows)]
@@ -85,9 +85,11 @@ fn service_json(port: u16, endpoint: &str) -> Result<Option<Value>, String> {
 fn service_request(port: u16, endpoint: &str, body: Option<&str>) -> Result<Option<Value>, String> {
     let address = address(port)?;
     let timeout = Duration::from_secs(2);
-    let mut stream = match TcpStream::connect_timeout(&address, timeout) {
+    let mut stream = match TcpStream::connect_timeout(&address, Duration::from_millis(500)) {
         Ok(stream) => stream,
         Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(None),
+        // Windows can time out connecting to an unused loopback port.
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut && TcpListener::bind(address).is_ok() => return Ok(None),
         Err(e) => return Err(format!("无法连接 llama.cpp：{e}")),
     };
     stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
@@ -277,7 +279,7 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
 }
 
 #[tauri::command]
-pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, slots: Option<u8>, restart: Option<bool>) -> Result<(), String> {
+pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, slots: Option<u8>, restart: Option<bool>, reuse_running: Option<bool>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         managed_process::check_start_allowed()?;
         let config = ServiceConfig::new(slots, context_size)?;
@@ -285,7 +287,10 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
         let running = probe(port)?.is_some();
         let restart = restart.unwrap_or(false);
-        if running && !restart { return Err("服务已开启。更改模型目录或运行参数后，请重启服务。".into()); }
+        if running && !restart {
+            if reuse_running.unwrap_or(false) { return Ok(()); }
+            return Err("服务已开启。更改模型目录或运行参数后，请重启服务。".into());
+        }
         if let Some(service) = guard.as_mut() {
             if !(restart && service.port == port) && service.child.try_wait().map_err(|e| e.to_string())?.is_none() {
                 return Err("请先关闭已由本软件启动的 llama.cpp 服务".into());

@@ -206,7 +206,7 @@ LlmResponse winHttpPost(const std::string& url, const std::string& bearer, const
             if (error == ERROR_WINHTTP_CANNOT_CONNECT && loopback) {
                 const auto address = host == L"::1" ? "[::1]" : toUtf8(host);
                 result.error = "无法连接本地模型服务 " + std::string(address) + ":" + std::to_string(port) +
-                    "。请启动所选模型的服务（Ollama 可在「设置 → 通用 → 本地大模型」开启），再继续。";
+                    "。请检查该模型的服务地址和运行状态。";
                 result.errorCode = "LLM_LOCAL_CONNECTION_FAILED";
             } else result.error = std::string(stage == Stage::receive ? "HTTP receive failed" :
                 stage == Stage::read ? "HTTP body read failed" : "HTTP send failed") +
