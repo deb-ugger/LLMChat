@@ -504,6 +504,10 @@ assert.match(sheet, /33\.33/);
   assert.deepEqual(equipment.regions.map(region => region.translation), ["短小圆盾", "短杖", "候选译文"]);
   assert.equal((await run([shield], new Map([["バックラー", "圆盾"]]))).regions[0].translation, "短圆盾");
   assert.deepEqual((await run([shield], undefined, "zh-TW")).called, ["短いバックラー"]);
+  const price = line("売却額 540", 160, 39, 220, 47);
+  const lockedPrice = await run([price]);
+  assert.deepEqual(lockedPrice.called, []);
+  assert.equal(lockedPrice.regions[0].translation, "售价 540");
 }
 {
   const picture = { ...image("marker", "marker-hash", "开始"), name: "marker01.png_", width: 100, height: 40,
@@ -587,6 +591,37 @@ assert.match(sheet, /33\.33/);
     }, value => snapshots.push(value), () => {}), { total: 1, failed: 0 });
     assert.deepEqual(regionsToWrite.map(({x0, x1}) => [x0, x1]), [[1, 42], [44, 96]]);
     assert.ok(snapshots.some(({detail, redrawFraction}) => detail.includes("本地已处理 1 区") && redrawFraction === 0.5));
+
+    const nativeAsset = { ...picture, id: "cf26cc508ab3b678" };
+    const referencePath = "E:/Game/LLMChat-JSON/images/native-references/" + nativeAsset.id + ".json";
+    const sha = Buffer.from(await crypto.subtle.digest("SHA-256", await input.arrayBuffer())).toString("hex");
+    for (const currentSource of [true, false]) {
+      const reference = { version: 1, label: "売却額", sourceSha256: currentSource ? sha : "stale",
+        visible: "iVBORw0KGgo-before", withoutLabel: "iVBORw0KGgo-clean" };
+      const payload = new TextEncoder().encode(JSON.stringify(reference));
+      const notes = [];
+      let sentToWorker = false;
+      window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command === "file_stat" || command === "read_file_bytes") {
+          assert.equal(args.path, referencePath);
+          return command === "file_stat" ? [payload.byteLength, 1] : payload.buffer;
+        }
+        if (command !== "run_style_redraw") return;
+        assert.equal(args.mode, "auto-layout");
+        assert.deepEqual(args.profile.nativeOutlineReference, currentSource ? {
+          label: reference.label, visible: reference.visible, withoutLabel: reference.withoutLabel,
+        } : undefined);
+        sentToWorker = true;
+        return { unchanged: true, renderedBoxes: [[1, 1, 42, 12]] };
+      };
+      assert.deepEqual(await redrawGameImages([nativeAsset], "auto", "zh-CN", signal, {
+        imageProjectFolder: "E:/Game/LLMChat-JSON/images",
+        read: async () => input, prepare: async () => [untouched],
+        write: async () => assert.fail("unchanged result"), persist: async () => {},
+      }, () => {}, message => notes.push(message)), { total: 1, failed: 0 });
+      assert.ok(sentToWorker);
+      assert.equal(notes.some(message => message.includes("与当前原图不匹配")), !currentSource);
+    }
 
     const tiny = { ...needsModel, y1: 10, redrawWorkflow: undefined };
     const panel = { ...picture, file: "img/pictures/tips/marker01.png_" };

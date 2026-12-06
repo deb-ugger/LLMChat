@@ -3291,6 +3291,91 @@ def verified_panel_outline(source, region, occupied, font_path, reference, *, de
     return None, ""
 
 
+def native_outline_pair(original, profile):
+    pair = profile.get("nativeOutlineReference")
+    if not pair or max(original.size) > 1024:
+        return None
+    frames = []
+    for key in ("visible", "withoutLabel"):
+        with Image.open(io.BytesIO(base64.b64decode(pair[key], validate=True))) as frame:
+            if frame.size != original.size:
+                return None
+            frames.append(np.array(frame.convert("RGBA"), dtype=np.int16))
+    visible, clean = frames
+    changed = np.any(visible != clean, axis=2)
+    yy, xx = np.nonzero(changed)
+    if not len(xx):
+        return None
+    l, t, r, b = int(xx.min()), int(yy.min()), int(xx.max())+1, int(yy.max())+1
+    if not (2 <= l < r <= original.width-2 and 2 <= t < b <= original.height-2
+            and 4 <= b-t <= 32 and 8 <= r-l <= 160):
+        return None
+    return pair["label"], (l, t, r, b), visible, clean, changed
+
+
+def native_outline_label_patch(source, region, pair, font_path):
+    from unicodedata import normalize
+
+    label, (l, t, r, b), visible, clean, mask = pair
+    number = r"[+\-−]?\d+(?:[.,]\d+)?%?"
+    origin = normalize("NFKC", region.get("text", "")).strip()
+    translation = normalize("NFKC", region["translation"]).strip()
+    match = re.fullmatch(re.escape(label) + rf"(?:\s*({number}))?", origin)
+    if not match:
+        return None
+    if match[1]:
+        translated = re.fullmatch(r"(.+?)\s*" + re.escape(match[1]), translation)
+        if not translated:
+            return None
+        translation = translated[1].strip()
+    if not re.fullmatch(r"[\u3400-\u9fff]{1,12}", translation):
+        return None
+    x, y, right, bottom = region["box"]
+    if l < x-2 or r > right+2 or np.count_nonzero(mask[y:bottom, x:right]) * 2 < np.count_nonzero(mask):
+        return None
+    if match[1]:
+        # A numeric field needs its original value visibly separated from the label.
+        # Verify the white value on both frames so a reference that hides the whole
+        # row cannot pass just because its original pixels happen to align.
+        tail = source[t:b, r:right, :3].astype(np.int16)
+        numeric_ink = (tail.min(axis=2) >= 90) & (np.ptp(tail, axis=2) <= 25)
+        if np.count_nonzero(numeric_ink) < 6 or (np.abs(clean[t:b, r:right, :3]-tail)[numeric_ink] > 1).any():
+            return None
+
+    difference = np.abs(source.astype(np.int16)-visible).max(axis=2)
+    ring = (difference[t:b, l-2:l], difference[t:b, r:r+2],
+            difference[t-2:t, l:r], difference[b:b+2, l:r])
+    p95 = max(float(np.percentile(edge, 95)) for edge in ring)
+    if p95 > 1 or any((edge > 1).any() for edge in ring) or (difference[mask] > 1).any():
+        return None
+    area = np.s_[t:b, l:r]
+    current = source[area]
+    background = clean[area]
+    residual = np.abs(current.astype(np.int16)-background).max(axis=2)
+    erase = mask[area] & (residual > p95)
+    if not erase.any() or (current[..., 3] != 255).any() or (background[..., 3] != 255).any():
+        return None
+    ink = (visible[area][..., :3]-background[..., :3]).max(axis=2) >= 20
+    ink &= erase
+    if not ink.any():
+        return None
+    fill = tuple(map(int, np.percentile(current[..., :3][ink], 80, axis=0)))
+    allowed = mask[area] | (residual <= p95)
+    try:
+        stamp = outlined_translation(translation, (r-l, b-t), b-t, font_path, ~allowed, compact=True, fill=fill)
+    except GameLayoutFitError:
+        return None
+    patch = current.copy()
+    patch[erase] = background[erase]
+    result = Image.alpha_composite(Image.fromarray(patch), stamp)
+    visible_old_ink = mask[area] & (np.asarray(stamp.getchannel("A")) == 0)
+    remainder = int(np.count_nonzero(visible_old_ink & (np.abs(np.asarray(result)-background).max(axis=2) > p95)))
+    if remainder:
+        return None
+    return (l, t), result, {"p95": p95, "backgroundErased": 0, "remainingOutline": remainder,
+                            "method": "native_label_reference", "erasedPixels": int(erase.sum())}
+
+
 def automatic_layout(original, regions, profile, font_path):
     if profile.get("outlineRetry"):
         return retry_outline_layout(original, regions, profile, font_path)
@@ -3310,6 +3395,8 @@ def automatic_layout(original, regions, profile, font_path):
                 peers.append(np.array(image.convert("RGBA")))
     translations = profile.get("annotationTranslations", {})
     requests, patches, modes = [], [], []
+    native_pair = native_outline_pair(original, profile)
+    native_checks = {}
     rendered_boxes = [None] * len(regions)
     original_boxes = [region["box"] for region in regions]
     protected_boxes = profile.get("protectBoxes", [])
@@ -3329,6 +3416,13 @@ def automatic_layout(original, regions, profile, font_path):
             rendered_boxes[index] = box
             modes.append("保留原字")
             continue
+        if native_pair:
+            candidate = native_outline_label_patch(source, region, native_pair, font_path)
+            if candidate is not None:
+                origin, patch, proof = candidate
+                patches.append((index, origin, patch, "原生底图局部标签排版"))
+                native_checks[index] = proof
+                continue
         if index in outline_rows:
             continue
         if related:
@@ -3408,8 +3502,11 @@ def automatic_layout(original, regions, profile, font_path):
             rendered_boxes[index] = [int(coordinate) for coordinate in bounds]
             modes.append(mode)
 
+    outline_checks = []
     for index, origin, patch, mode in patches:
         apply_local_patch(index, origin, patch, mode)
+        if index in native_checks and rendered_boxes[index] is not None:
+            outline_checks.append({"index": index, **native_checks[index]})
     if dense_panel:
         if grouped_panel_layout(source, output, regions, original_boxes, rendered_boxes, protected_boxes, font_path):
             modes.append("联合补底与原位排字")
@@ -3438,7 +3535,6 @@ def automatic_layout(original, regions, profile, font_path):
     if outline_dense:
         outline_rows.update(index for index, region in enumerate(regions) if not region.get("manualWorkflow"))
     reference = read_outline_reference(original, profile) if outline_rows else None
-    outline_checks = []
     outline_rejections = {}
     compact_captions = []
     if outline_dense:

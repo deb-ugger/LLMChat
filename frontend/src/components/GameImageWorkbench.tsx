@@ -915,6 +915,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       onStart: setRedrawingId,
       onActivity: (id, running) => reportImageActivity("redraw", id, running),
       timingScope: promptState.scope + ":images",
+      imageProjectFolder: current.current?.folder,
       classification: { settings, model: visionModel, selection: promptState.selection },
       wordmark: {
         confirmedTerms: names?.confirmedTerms,

@@ -692,6 +692,42 @@ def test_dense_panel_keeps_already_translated_stats():
     assert not same("时间 12:34 / 上限 5", "时间 1234 / 上限 5")
 
 
+def test_native_outline_uses_only_an_aligned_label_pair():
+    workers = worker.__globals__
+    native = Image.new("RGBA", (120, 56), (54, 29, 57, 255))
+    art = ImageDraw.Draw(native)
+    art.rectangle((74, 19, 85, 27), fill=(221, 221, 222, 255))
+    clean = native.copy()
+    for x in (31, 40, 49):
+        art.rectangle((x - 1, 18, x + 5, 28), fill=(26, 14, 28, 255))
+        art.rectangle((x, 19, x + 4, 27), fill=(130, 174, 235, 255))
+    region = {"text": "売却額 540", "translation": "售价 540", "box": [29, 18, 89, 28]}
+    encode = lambda image: base64.b64encode(workers["png"](image)).decode("ascii")
+    reference = {"label": "売却額", "visible": encode(native), "withoutLabel": encode(clean)}
+    profile = {"nativeOutlineReference": reference, "assetName": "panel.png"}
+    result = auto_layout(native, [region], profile)
+    repair, = result["outlineRepairs"]
+    assert repair["method"] == "native_label_reference" and repair["p95"] <= 1
+    assert repair["backgroundErased"] == repair["remainingOutline"] == 0
+    output = np.asarray(Image.open(io.BytesIO(base64.b64decode(result["image"]))))
+    diff = np.any(output != np.asarray(native), axis=2)
+    assert diff.any() and not diff[:, 55:].any()
+    assert not diff[:, :30].any() and not diff[:18].any() and not diff[29:].any()
+
+    method = workers["native_outline_label_patch"]
+    pair = workers["native_outline_pair"](native, profile)
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    assert method(np.asarray(native), {**region, "translation": "售价 541"}, pair, font) is None
+    shifted = np.asarray(native).copy()
+    shifted[17, 32] = [63, 29, 57, 255]
+    assert method(shifted, region, pair, font) is None
+    mixed = clean.copy()
+    ImageDraw.Draw(mixed).rectangle((74, 19, 85, 27), fill=(54, 29, 57, 255))
+    changed_pair = {**reference, "withoutLabel": encode(mixed)}
+    rejected = auto_layout(native, [region], {**profile, "nativeOutlineReference": changed_pair})
+    assert not any(proof.get("method") == "native_label_reference" for proof in rejected.get("outlineRepairs", []))
+
+
 def test_stat_outline_only_replaces_the_changed_label():
     clean = np.full((76, 138, 4), [55, 29, 57, 255], dtype=np.uint8)
     source = clean.copy()
@@ -1074,6 +1110,7 @@ def main():
     test_connected_outline_requires_two_intact_rows()
     test_dense_panel_keeps_already_translated_stats()
     test_stat_outline_only_replaces_the_changed_label()
+    test_native_outline_uses_only_an_aligned_label_pair()
     test_outline_short_caption_keeps_existing_patches()
     test_flanked_outline_finds_the_full_colored_caption()
     test_bottom_panel_preserves_the_image_edge()

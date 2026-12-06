@@ -189,6 +189,11 @@ const shortEquipmentNames = new Map([["バックラー", "小圆盾"], ["剣", "
 export function lockedGameImageEquipmentTerm(source: string, target: string, confirmedTerms?: ReadonlyMap<string, string>) {
   if (target !== "zh-CN") return undefined;
   const text = compact(source);
+  const price = /^売却額([+−-]?\d+(?:[.,]\d+)?%?)?$/.exec(text);
+  if (price) {
+    const label = confirmedTerms?.get("売却額")?.trim() || "售价";
+    return price[1] ? `${label} ${price[1]}` : label;
+  }
   if (text === "バックラー") return confirmedTerms?.get(text)?.trim() || shortEquipmentNames.get(text);
   if (!text.startsWith("短い")) return undefined;
   const noun = text.slice("短い".length);

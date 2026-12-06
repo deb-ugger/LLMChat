@@ -18,6 +18,7 @@ import { runJasnaImageBatch } from "./jasnaImageBatch";
 import { automaticRedrawProfiles, gameRedrawFamilyPeers, resolveAutomaticRedraw, type RedrawClassification, type RedrawProfile } from "./gameImageRedrawRouting";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { isTranslationRefusal } from "./unityTokens";
+import { fileStat, readFileBytes } from "./localDocFile";
 export { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision } from "./gameModelDefaults";
 export { gameImageRedrawSelected } from "./gameImageArtifacts";
 
@@ -106,6 +107,31 @@ function gameOutlineReference(image: UnityImage, images: UnityImage[], read: (so
     row.width === image.width && row.height === image.height &&
     row.file.replaceAll("\\", "/").replace(/\.[^./]+$/, "").toLowerCase() === base);
   return sibling ? () => read(sibling) : undefined;
+}
+
+async function readNativeOutlineReference(folder: string, image: UnityImage, original: Blob, signal: AbortSignal, report: OllamaOutput) {
+  if (!/^[0-9a-f]{16}$/.test(image.id) || Math.max(image.width, image.height) > 1024) return undefined;
+  const path = `${folder}/native-references/${image.id}.json`;
+  const stat = await fileStat(path).catch(() => undefined);
+  signal.throwIfAborted();
+  if (!stat) return undefined;
+  try {
+    if (stat.size > 8 * 1024 ** 2) throw new Error("原生底图参考文件过大");
+    const reference = JSON.parse(new TextDecoder().decode(await readFileBytes(path)));
+    signal.throwIfAborted();
+    if (reference?.version !== 1 || typeof reference.label !== "string" || !reference.label.trim() ||
+        typeof reference.visible !== "string" || typeof reference.withoutLabel !== "string" ||
+        ![reference.visible, reference.withoutLabel].every(frame => frame.startsWith("iVBORw0KGgo")))
+      throw new Error("原生底图参考格式无效");
+    const sourceBytes = await original.arrayBuffer();
+    if (reference.sourceSha256 !== await gameImageDigest(sourceBytes)) throw new Error("原生底图参考与当前原图不匹配");
+    signal.throwIfAborted();
+    return { label: reference.label.trim(), visible: reference.visible, withoutLabel: reference.withoutLabel };
+  } catch (error) {
+    signal.throwIfAborted();
+    report(error instanceof Error ? error.message : String(error), "info");
+    return undefined;
+  }
 }
 
 function dataUrl(blob: Blob): Promise<string> {
@@ -208,6 +234,7 @@ type ImageRedrawIO = {
   onStart?: (id: string) => void;
   onActivity?: GameImageActivity;
   timingScope?: string;
+  imageProjectFolder?: string;
   classification?: RedrawClassification;
   wordmark?: {
     recognize: (image: UnityImage, blob: Blob, report: OllamaOutput) => Promise<GameOcrLine[]>;
@@ -526,7 +553,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
         const clean = gameOutlineReference(image, images, io.read);
         const outlineReference = clean && await toBase64(await clean());
-        const automaticProfile = { assetName: image.name, referenceImages, protectBoxes, outlineReference,
+        const nativeOutlineReference = io.imageProjectFolder &&
+          await readNativeOutlineReference(io.imageProjectFolder, image, input, signal, reportImage);
+        const automaticProfile = { assetName: image.name, referenceImages, protectBoxes, outlineReference, nativeOutlineReference,
           allowCompactOutline: !!io.compactOutline && target.startsWith("zh") };
         type LayoutResult = { image?: string; unchanged?: boolean; annotations?: { index: number; source: string }[];
           renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[]; retainedLogoIndices?: number[];
