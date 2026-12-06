@@ -682,6 +682,34 @@ assert.match(sheet, /33\.33/);
     }, () => {}, () => {}), { total: 1, failed: 0 });
     assert.equal(croppedResult.screening.state, "not-needed");
     assert.equal(croppedResult.noTranslationNeeded, true);
+
+    const wordmarks = [
+      { ...panel, id: "logo-one", file: "img/pictures/circle_logo.png", name: "circle_logo.png_" },
+      { ...panel, id: "logo-two", file: "img/titles1/circle_logo.png", name: "circle_logo.png_" },
+    ];
+    const observed = [], logoStates = [];
+    let secondReading = "グレイグリード";
+    const wordmarkIO = {
+      read: async () => input,
+      wordmark: { recognize: async image => {
+        observed.push(image.id);
+        return [{ ...untouched, text: image.id === "logo-one" ? "グレイグリード" : secondReading },
+          { ...cropped, text: image.id === "logo-one" ? "GravGreed" : "Grail Greed" }];
+      } },
+      prepare: async () => assert.fail("待核对的字标不能交给翻译模型"),
+      write: async () => assert.fail("待核对的专名不能写入译图"),
+      persist: async updated => { logoStates.push(updated); },
+    };
+    assert.deepEqual(await redrawGameImages(wordmarks, "auto", "zh-CN", signal, wordmarkIO, () => {}, () => {}),
+      { total: 2, failed: 0 });
+    assert.deepEqual(observed, ["logo-one", "logo-two"]);
+    assert.deepEqual(logoStates.map(image => image.regions[0].translation), ["格雷格里德", "格雷格里德"]);
+    assert.ok(logoStates.every(image => image.screening.state === "review" && !image.selected && !image.completed));
+    secondReading = "グレイグリッド";
+    logoStates.length = 0;
+    assert.deepEqual(await redrawGameImages(wordmarks, "auto", "zh-CN", signal, wordmarkIO, () => {}, () => {}),
+      { total: 2, failed: 0 });
+    assert.ok(logoStates.every(image => image.regions[0].translation === "" && !image.completed));
     assert.equal(croppedResult.completed, false);
   } finally {
     finishModel({ image: "aW1hZ2U=" });
@@ -702,6 +730,12 @@ assert.match(sheet, /33\.33/);
   const glossary = names.collectGameImageNames([], "fixture", "zh-CN", '[{"src":"シトウラ","dst":"西图拉"}]');
   assert.equal(names.withVisibleGameImageNames(glossary, bilingual).terms.get("シトウラ"), "西图拉");
   assert.equal(await names.translateNamedImageText("入手順", () => assert.fail("已知界面术语不应重译"), "zh-CN", glossary), "获取顺序");
+  const reading = { ...top, text: "グレイグリード" };
+  const latin = { ...roman, text: "GravGreed" };
+  const pair = [[reading, latin], [{ ...roman, text: "Grail" }, reading]];
+  assert.deepEqual(names.checkGameWordmark(pair), { reading: reading.text, candidate: "格雷格里德", confirmed: "" });
+  assert.equal(names.checkGameWordmark([[reading], [{ ...reading, text: "グレイグリッド" }]]).candidate, "");
+  assert.equal(names.checkGameWordmark(pair, new Map([[reading.text, "格雷格里德"]])).confirmed, "格雷格里德");
   const first = { text: "はじめから", translation: "开始新游戏", x0: 20, x1: 135, y0: 100, y1: 121 };
   const next = { text: "つづきから", translation: "继续游戏", x0: 21, x1: 113, y0: 145, y1: 165 };
   const art = { text: "タイトル", translation: "旅行记", x0: 236, x1: 740, y0: 5, y1: 146 };

@@ -4,7 +4,13 @@ import type { UnityEntry } from "./unityOffline";
 import type { GameOcrLine } from "./imageTextRules";
 
 type Term = { src: string; dst: string; enabled?: boolean };
-export type ImageNameMemory = { terms: ReadonlyMap<string, string>; title: string[]; conflicts: string[]; lettering: ReadonlySet<string> };
+export type ImageNameMemory = {
+  terms: ReadonlyMap<string, string>;
+  confirmedTerms?: ReadonlyMap<string, string>;
+  title: string[];
+  conflicts: string[];
+  lettering: ReadonlySet<string>;
+};
 const compact = (text: string) => text.normalize("NFKC").replace(/\s+/g, "").trim();
 const parts = (text: string) => text.normalize("NFKC").replace(/&/g, " & ").trim().split(/\s+/);
 const shortName = (text: string) => /^[\p{Script=Katakana}ー・]{2,21}$/u.test(text) || /^[A-Z][A-Z '-]{2,24}$/.test(text);
@@ -21,6 +27,7 @@ export function collectGameImageNames(entries: UnityEntry[], gamePath: string, t
     for (const row of configured) if (row.enabled !== false && row.src?.trim() && row.dst?.trim())
       terms.set(row.src.trim(), row.dst.trim());
   } catch { /* A malformed optional glossary cannot supply reliable names. */ }
+  const confirmedTerms = new Map(terms);
   const alignTitle = (text: string) => compact(text.normalize("NFKC").replace(/\s*\([^()]+\)\s*$/u, ""));
   const gameTitle = alignTitle(gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "");
   const eligible = entries.filter(entry => !entry.error && entry.translation.trim() &&
@@ -63,7 +70,7 @@ export function collectGameImageNames(entries: UnityEntry[], gamePath: string, t
     if (!terms.has(source)) terms.set(source, translation);
   }
   const lettering = new Set(entries.flatMap(entry => entry.source.match(letteringWord) || []));
-  return { terms, title, conflicts, lettering };
+  return { terms, confirmedTerms, title, conflicts, lettering };
 }
 
 export async function readRpgGameImageNames(gamePath: string, target: string, glossary: string, signal: AbortSignal) {
@@ -168,6 +175,60 @@ export function visibleGameImageNames(lines: readonly GameOcrLine[]): ReadonlyMa
 export function withVisibleGameImageNames(names: ImageNameMemory | undefined, visible: ReadonlyMap<string, string> | undefined) {
   if (!visible?.size) return names;
   return { title: [], conflicts: [], lettering: new Set<string>(), ...names, terms: new Map([...visible, ...(names?.terms ?? [])]) };
+}
+
+const wordmarkKana = /^[\p{Script=Katakana}ー・]{3,32}$/u;
+const kanaNamePieces = [
+  ["アイウエオ", "阿 伊 乌 埃 奥"],
+  ["カキクケコガギグゲゴ", "卡 基 库 凯 科 加 吉 格 盖 戈"],
+  ["サシスセソザジズゼゾ", "萨 希 斯 塞 索 扎 吉 兹 泽 佐"],
+  ["タチツテトダヂヅデド", "塔 奇 茨 特 托 达 吉 兹 德 德"],
+  ["ナニヌネノハヒフヘホ", "纳 尼 努 内 诺 哈 希 夫 赫 霍"],
+  ["バビブベボパピプペポ", "巴 比 布 贝 博 帕 皮 普 佩 波"],
+  ["マミムメモヤユヨ", "马 米 穆 梅 莫 亚 尤 约"],
+  ["ラリルレロワヲン", "拉 里 鲁 雷 罗 瓦 沃 恩"],
+] as const;
+const kanaNameSounds = new Map(kanaNamePieces.flatMap(([kana, sounds]) =>
+  [...kana].map((letter, index) => [letter, sounds.split(" ")[index]] as const)));
+const compoundNameSounds = new Map([["レイ", "雷"], ["トゥ", "图"], ["ティ", "蒂"], ["ディ", "迪"], ["ファ", "法"],
+  ["フィ", "菲"], ["フェ", "费"], ["フォ", "福"], ["シャ", "夏"], ["シュ", "修"], ["ショ", "肖"]]);
+
+function kanaWordmark(text: string) {
+  const value = compact(text);
+  return wordmarkKana.test(value) ? value : "";
+}
+
+function phoneticWordmark(reading: string) {
+  let result = "";
+  for (let index = 0; index < reading.length; index++) {
+    const letter = reading[index];
+    if (letter === "ー" || letter === "・" || letter === "ッ") continue;
+    const pair = compoundNameSounds.get(reading.slice(index, index + 2));
+    const sound = pair || kanaNameSounds.get(letter);
+    if (!sound) return "";
+    result += sound;
+    if (pair) index++;
+  }
+  return result;
+}
+
+export function checkGameWordmark(
+  readings: readonly (readonly GameOcrLine[])[], confirmedTerms?: ReadonlyMap<string, string>,
+) {
+  const marks = readings.map(lines => lines.flatMap(line => {
+    const text = kanaWordmark(line.text);
+    return text && line.confidence !== null && line.confidence >= 85 ? [text] : [];
+  }));
+  if (marks.length !== 2 || marks.some(lines => lines.length !== 1) || marks[0][0] !== marks[1][0])
+    return { reading: "", candidate: "", confirmed: "" };
+  const reading = marks[0][0];
+  // Styled Latin lettering cannot supply a glossary value. Only the user's
+  // explicit glossary entry can promote a phonetic draft into a rendered image.
+  return { reading, candidate: phoneticWordmark(reading), confirmed: confirmedTerms?.get(reading)?.trim() || "" };
+}
+
+export function isGameWordmarkReading(text: string, reading?: string) {
+  return !!kanaWordmark(text) && (!reading || kanaWordmark(text) === reading);
 }
 
 export function gameImageHeadingName(text: string, names?: ImageNameMemory) {

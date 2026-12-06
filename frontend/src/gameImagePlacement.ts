@@ -5,10 +5,13 @@ import { recordGameCacheHit, recordGameWorkflowTiming } from "./gameModelPerform
 import { createRedrawSamplingTracker, type RedrawSampling } from "./gameRedrawSampling";
 import { gameImageDigest, readImageCheckpoint, saveImageCheckpoint } from "./gameImageCheckpoints";
 import { gameImageRedrawSelected } from "./gameImageArtifacts";
-import { retainedGameRedrawCount, retainedLogoRedrawReason, retainedTinyRedrawReason, retainedTransparentRedrawReason } from "./gameImageSelection";
+import {
+  retainedGameRedrawCount, retainedLogoRedrawReason, retainedOutlineRedrawReason, retainedTinyRedrawReason, retainedTransparentRedrawReason,
+  retainedWordmarkMismatchReason, retainedWordmarkReason,
+} from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
-import { visibleGameImageNames } from "./gameImageNames";
+import { checkGameWordmark, isGameWordmarkReading, visibleGameImageNames } from "./gameImageNames";
 import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
@@ -193,6 +196,10 @@ type ImageRedrawIO = {
   onActivity?: GameImageActivity;
   timingScope?: string;
   classification?: RedrawClassification;
+  wordmark?: {
+    recognize: (image: UnityImage, blob: Blob, report: OllamaOutput) => Promise<GameOcrLine[]>;
+    confirmedTerms?: ReadonlyMap<string, string>;
+  };
   prepare: (image: UnityImage, blob: Blob, report: OllamaOutput) => Promise<UnityImageRegion[]>;
   translateAnnotation?: (source: string) => Promise<string>;
   read: (image: UnityImage) => Promise<Blob>;
@@ -332,7 +339,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     io.onActivity?.(image.id, false);
     update(image.name + " · 重绘失败");
   };
-  type RedrawOutput = { blob?: Blob; unchanged?: boolean; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[] };
+  type RedrawOutput = { blob?: Blob; unchanged?: boolean; reviewReason?: string; regions: UnityImageRegion[]; renderedRegions?: UnityImageRegion[] };
   const finish = async (image: UnityImage, generate: () => Promise<RedrawOutput>) => {
     let saved: { path: string; hash: string } | undefined;
     let output: RedrawOutput;
@@ -348,7 +355,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       await fail(image, error);
       return;
     }
-    const { regions, unchanged } = output;
+    const { regions, unchanged, reviewReason } = output;
     const retained = retainedGameRedrawCount(regions);
     const screening = saved ? savedGameImageRedraw(image, saved.hash)
       : { ...gameImageRedrawScreening(image), redrawSelected: false, redrawError: undefined };
@@ -357,14 +364,14 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       ...(saved ? { renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated" as const,
         renderedInput: undefined, renderedTarget: target } : { selected: false }),
       noTranslationNeeded: !!unchanged, completed: !!saved, error: "",
-      screening: { ...screening, state: saved ? "candidate" : unchanged ? "not-needed" : "review", reason: detail, boxes: regions.length,
+      screening: { ...screening, state: saved ? "candidate" : unchanged ? "not-needed" : "review", reason: reviewReason || detail, boxes: regions.length,
         ...(unchanged && { redrawOnly: false, redrawResultHash: undefined }),
         sourceSkip: undefined, manualGroup: undefined, refineFailed: undefined, reviewSelected: false } });
-    if (retained) report(image.name + " · " + detail, "warning");
+    if (retained || reviewReason) report(image.name + " · " + (reviewReason || detail), "warning");
     completed++;
     redrawFraction = 0;
     io.onActivity?.(image.id, false);
-    update(image.name + " · " + detail);
+    update(image.name + " · " + (reviewReason || detail));
   };
   update("正在载入重绘配置");
   if (!queue.length) return { total: 0, failed };
@@ -432,15 +439,53 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
   const profiles = loadStyleRedrawProfiles();
   if (profileId === "custom" && !profiles.custom.graph) throw new Error("请先在 AI 风格重绘中配置自定义 API 工作流");
   const steps = profileId === "turbo" ? 8 : 20;
+  const wordmarkKey = (image: UnityImage) => image.name.toLowerCase().replace(/\.[a-z0-9]+_?$/i, "");
+  const wordmarks = new Map<string, UnityImage[]>();
+  if (profileId === "auto" && io.wordmark) for (const image of images) {
+    if (!image.sourceFile || !isGameLogoName(image.name)) continue;
+    const key = wordmarkKey(image);
+    wordmarks.set(key, [...(wordmarks.get(key) || []), image]);
+  }
+  const wordmarkReads = new Map<string, GameOcrLine[]>();
   for (const image of queue) {
     signal.throwIfAborted();
     start(image, "正在读取原图");
     const reportImage = imageReport(image);
     await finish(image, async () => {
+      const input = await io.read(image);
+      const peers = wordmarks.get(wordmarkKey(image));
+      let wordmarkRegions: UnityImageRegion[] | undefined;
+      if (io.wordmark && peers?.length === 2) {
+        const recognize = io.wordmark.recognize;
+        for (const peer of peers) {
+          if (wordmarkReads.has(peer.id)) continue;
+          signal.throwIfAborted();
+          reportImage("正在核对两张原图的片假名字标", "info");
+          try {
+            const lines = await recognize(peer, peer.id === image.id ? input : await io.read(peer), reportImage);
+            wordmarkReads.set(peer.id, lines);
+          } catch (error) {
+            signal.throwIfAborted();
+            wordmarkReads.set(peer.id, []);
+            reportImage(peer.name + " 的字标读取失败：" + (error instanceof Error ? error.message : String(error)), "info");
+          }
+        }
+        const name = checkGameWordmark(peers.map(peer => wordmarkReads.get(peer.id)!), io.wordmark.confirmedTerms);
+        const reviewReason = name.reading ? retainedWordmarkReason : retainedWordmarkMismatchReason;
+        wordmarkRegions = wordmarkReads.get(image.id)!.map(line => {
+          const match = isGameWordmarkReading(line.text, name.reading);
+          return {
+            ...line, selected: match && !!name.confirmed, error: "",
+            translation: match ? name.confirmed || name.candidate : "",
+            translationTarget: match ? target : undefined,
+            reviewReason: match && !name.confirmed ? reviewReason : undefined,
+          };
+        });
+        if (!name.confirmed) return { regions: wordmarkRegions, reviewReason };
+      }
       const directory = isTauri() && await redrawProgramDirectory();
       if (!directory) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
-      const input = await io.read(image);
-      const prepared = await io.prepare(image, input, reportImage);
+      const prepared = wordmarkRegions ?? await io.prepare(image, input, reportImage);
       const selected = imageRedrawRegions(image, prepared, target);
       let localImage: string | undefined;
       const localRegions: UnityImageRegion[] = [];
@@ -460,7 +505,10 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         const protectBoxes = prepared.filter(region => !region.selected).map(region => imageRedrawBox(image, region));
         const automaticProfile = { assetName: image.name, referenceImages, protectBoxes };
         type LayoutResult = { image?: string; unchanged?: boolean; annotations?: { index: number; source: string }[];
-          renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[]; retainedLogoIndices?: number[] };
+          renderedBoxes?: (Box | null)[]; retainedTransparentIndices?: number[]; retainedLogoIndices?: number[];
+          retainedOutlineIndices?: number[];
+          outlineRepairs?: { index: number; p95: number; backgroundErased: number; remainingOutline: number }[];
+        };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
         let layout = await output(automaticProfile);
@@ -483,6 +531,12 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         for (const index of layout?.retainedLogoIndices ?? []) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedLogoRedrawReason);
         }
+        for (const index of layout?.retainedOutlineIndices ?? []) {
+          if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedOutlineRedrawReason);
+        }
+        for (const check of layout?.outlineRepairs ?? []) reportImage(
+          "区域 " + (check.index + 1) + " 描边验收 · 背景 P95 " + check.p95 +
+          " · 背景误擦 " + check.backgroundErased + " · 旧描边残留 " + check.remainingOutline, "info");
         unchanged = layout?.unchanged === true;
         if (layout?.image || layout?.renderedBoxes) {
           localImage = layout.image;
@@ -496,7 +550,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             } else localRegions.push(region);
           }
         }
-        modelIndices = modelIndices.filter(index => !retained.has(index));
+        if (wordmarkRegions) for (const index of modelIndices) retained.set(index, retainedLogoRedrawReason);
+      modelIndices = modelIndices.filter(index => !retained.has(index));
         if (localRegions.length) {
           redrawFraction = localRegions.length / selected.length;
           reportImage(`本地已处理 ${localRegions.length} 区${modelIndices.length ? `，${modelIndices.length} 区待判定工作流` : ""}`, "info");

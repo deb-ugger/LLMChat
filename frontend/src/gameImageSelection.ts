@@ -3,11 +3,16 @@ import type { UnityImage } from "./unityOffline";
 export const retainedTinyRedrawReason = "选区过小，无法安全补底和排字，已保留原字";
 export const retainedTransparentRedrawReason = "无法安全分离透明图的文字与底图，已保留原字";
 export const retainedLogoRedrawReason = "标题文字与装饰无法安全分离，已保留原字";
+export const retainedOutlineRedrawReason = "原字描边或底纹无法验证，已保留原字";
+export const retainedWordmarkReason = "字标专名待写入工程词表，已保留原字";
+export const retainedWordmarkMismatchReason = "两张字标的片假名读法未能取得一致，已保留原字";
 
 export function retainedGameRedrawCount(regions: UnityImage["regions"]) {
   return regions.filter(region => region.reviewReason === retainedTinyRedrawReason ||
     region.reviewReason === "选框截断透明图的笔画或装饰，已保留原字" ||
-    region.reviewReason === retainedTransparentRedrawReason || region.reviewReason === retainedLogoRedrawReason).length;
+    region.reviewReason === retainedTransparentRedrawReason || region.reviewReason === retainedLogoRedrawReason ||
+    region.reviewReason === retainedOutlineRedrawReason ||
+    region.reviewReason === retainedWordmarkReason || region.reviewReason === retainedWordmarkMismatchReason).length;
 }
 
 export function isImportedGameImageResult(image: UnityImage) {

@@ -681,6 +681,34 @@ def test_recovers_only_stable_opaque_ink():
     assert native["opaque_label"](clipped, [35, 25, 91, 37]) is None, "a visible partial band must not count as a local success"
 
 
+def test_single_outline_requires_intact_border_and_background():
+    original = Image.new("RGBA", (146, 53), (36, 25, 38, 255))
+    draw = ImageDraw.Draw(original)
+    rim = (103, 30, 105, 255)
+    for x in (34, 42, 60, 69):
+        draw.rectangle((x - 1, 18, x + 4, 32), fill=rim)
+        draw.rectangle((x, 19, x + 3, 31), fill="white")
+    region = {"box": [29, 16, 83, 35], "text": "短い剣", "translation": "短剑"}
+    profile = {"assetName": "status_bar.png"}
+    result = auto_layout(original, [region], profile)
+    assert result["outlineRepairs"] == [{"index": 0, "p95": 0, "backgroundErased": 0, "remainingOutline": 0}], result.keys()
+    rendered = Image.open(io.BytesIO(base64.b64decode(result["image"])))
+    before, after = np.asarray(original), np.asarray(rendered)
+    assert not np.array_equal(before, after)
+    outside = np.any(before != after, axis=2)
+    outside[16:35, 29:83] = False
+    assert not outside.any()
+    connected = original.copy()
+    connected_draw = ImageDraw.Draw(connected)
+    connected_draw.line((29, 29, 35, 29), fill=rim, width=1)
+    assert auto_layout(connected, [region], profile) == {"retainedOutlineIndices": [0]}
+    damaged_holdout = original.copy()
+    bad_draw = ImageDraw.Draw(damaged_holdout)
+    bad_draw.line((28, 14, 85, 14), fill="#a02099", width=1)
+    bad_draw.line((28, 36, 85, 36), fill="#a02099", width=1)
+    assert auto_layout(damaged_holdout, [region], profile) == {"retainedOutlineIndices": [0]}
+
+
 def test_bright_control_removes_clipped_strokes_and_protects_outline():
     original = Image.new("RGBA", (220, 60))
     painter = ImageDraw.Draw(original)
@@ -822,6 +850,7 @@ def main():
     assert not calls, calls
     test_auto_layout()
     test_recovers_only_stable_opaque_ink()
+    test_single_outline_requires_intact_border_and_background()
     test_bright_control_removes_clipped_strokes_and_protects_outline()
     test_colored_panel_preserves_numeric_suffix_and_protected_icons()
     test_keeps_caption_pixels_when_banner_shadow_overlaps()

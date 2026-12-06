@@ -2557,6 +2557,142 @@ def bright_control_label(source, region, occupied, font_path, min_clip=3):
     return (left, top), patch
 
 
+def shared_outline_status_row(name, source, box):
+    x, y, right, bottom = box
+    if not (8 <= bottom-y <= 32 and 20 <= right-x <= 160):
+        return False
+    name = name.lower()
+    return ("status" in name
+            or ("mainframe" in name and np.any(source[y:bottom, x:right, 3] <= 16)))
+
+
+def shared_outline_background(actual, protected):
+    fits = []
+    for transpose in (False, True):
+        source = actual.swapaxes(0, 1) if transpose else actual
+        blocked = protected.T if transpose else protected
+        # Use the two outer rows/columns as support. The adjacent ones are held
+        # out, so a fitted texture or nearby border cannot validate itself.
+        anchors = ~(blocked[:2].any(axis=0) | blocked[-2:].any(axis=0))
+        held_out = ~blocked[[2, -3], :] & anchors[None, :]
+        if held_out.sum() < 16:
+            continue
+        amount = np.linspace(0., 1., len(source))[:, None, None]
+        above = np.median(source[:2], axis=0)
+        below = np.median(source[-2:], axis=0)
+        predicted = np.rint(above * (1 - amount) + below * amount).astype(np.uint8)
+        error = np.max(np.abs(source[[2, -3]] - predicted[[2, -3]]), axis=2)
+        p95 = float(np.percentile(error[held_out], 95))
+        if p95 <= 1:
+            supported = np.broadcast_to(anchors, blocked.shape)
+            fits.append((p95, predicted.swapaxes(0, 1) if transpose else predicted,
+                         supported.T if transpose else supported))
+    return min(fits, key=lambda fit: fit[0]) if fits else None
+
+
+def shared_outline_patch(source, region, occupied, font_path):
+    from scipy import ndimage
+
+    x, y, right, bottom = region["box"]
+    text = region.get("text", "").strip()
+    translation = region["translation"].strip()
+    if (not text or not translation or "\n" in text or "\n" in translation
+            or not (5 <= bottom-y <= 32) or not (10 <= right-x <= 240)):
+        return None
+    left, top = max(0, x-3), max(0, y-4)
+    end, low = min(source.shape[1], right+3), min(source.shape[0], bottom+4)
+    if y-top < 3 or low-bottom < 3:
+        return None
+    window = source[top:low, left:end]
+    actual = window.astype(np.int16)
+    protected = np.zeros(window.shape[:2], dtype=bool)
+    for l, t, r, b in occupied:
+        l, t, r, b = max(l, left), max(t, top), min(r, end), min(b, low)
+        if l < r and t < b:
+            protected[t-top:b-top, l-left:r-left] = True
+
+    fit = shared_outline_background(actual, protected)
+    if fit is None:
+        return None
+    p95, background, supported = fit
+    delta = actual - background
+    residual = np.max(np.abs(delta), axis=2)
+
+    rgb = actual[:, :, :3]
+    luminance = rgb @ np.array([.299, .587, .114])
+    brightness = delta[:, :, :3] @ np.array([.299, .587, .114])
+    area = np.s_[y-top:bottom-top, x-left:right-left]
+    core = (delta[:, :, :3].max(axis=2) >= 20) & (brightness >= 12) & (window[:, :, 3] >= 128)
+    in_box = np.zeros_like(protected)
+    in_box[area] = True
+    core &= in_box
+    if not core.any():
+        return None
+    strength = np.percentile(brightness[core], 75)
+    core &= brightness >= max(18, .60 * strength)
+    if not core.any():
+        return None
+    neighbors = np.ones((3, 3), dtype=bool)
+    _, nearest_core = ndimage.distance_transform_edt(~core, return_indices=True)
+    colour = delta[:, :, :3].astype(np.float32)
+    strong = colour[tuple(nearest_core)]
+    same_ink = np.sum(colour * strong, axis=2) >= .88 * np.linalg.norm(colour, axis=2) * np.linalg.norm(strong, axis=2)
+    candidate_core = in_box & same_ink & (brightness >= 3) & (window[:, :, 3] >= 128)
+    contiguous, _ = ndimage.label(candidate_core | core, structure=neighbors)
+    # Include antialiased parts of the glyph with the same colour direction,
+    # before adding the single ring of darker outline.
+    core = np.isin(contiguous, np.unique(contiguous[core]))
+    bands = line_bands(core, 2)
+    if len(bands) != 1 or not core.any():
+        return None
+    a, b = bands[0]
+    rows, cols = np.nonzero(core)
+    if np.ptp(cols)+1 < (right-x) * .35 or b - a < 4 or (core & protected).any():
+        return None
+
+    # One pixel of connected shadow or coloured outline is allowed around the
+    # glyphs. A continuation into the original frame or icon protects the whole row.
+    around = ndimage.binary_dilation(core, structure=neighbors) & ~core
+    _, nearest = ndimage.distance_transform_edt(~core, return_indices=True)
+    magenta = (rgb[:, :, 0] - rgb[:, :, 1] >= 20) & (rgb[:, :, 2] - rgb[:, :, 1] >= 20)
+    rim = around & (residual > 1) & (luminance <= luminance[tuple(nearest)] + 1)
+    rim |= around & (residual > 1) & magenta
+    mask = core | rim
+    continuation = ndimage.binary_dilation(mask, structure=neighbors) & ~mask & (residual > 1)
+    if (not rim.any() or continuation.any() or (mask & protected).any() or (mask & ~supported).any()
+            or (mask & (residual <= 1)).any() or not in_box[mask].all()):
+        return None
+
+    rows, cols = np.nonzero(mask)
+    l, t, r, d = int(cols.min()), int(rows.min()), int(cols.max()+1), int(rows.max()+1)
+    right_pad = min(right-left, r+3)
+    box = np.s_[t:d, l:right_pad]
+    available = mask[box] | (residual[box] <= 1)
+    fill = tuple(map(int, np.median(rgb[core], axis=0)))
+    edge = tuple(map(int, np.percentile(rgb[rim], 25, axis=0)))
+    try:
+        stamp = outlined_translation(translation, (right_pad-l, d-t), d-t, font_path,
+                                     ~available | protected[box], compact=(d-t <= 12), fill=fill, outline=edge)
+    except GameLayoutFitError:
+        return None
+    rendered_ink = np.asarray(stamp.getchannel("A")) > 0
+    if (rendered_ink & (~available | protected[box])).any():
+        return None
+    cleaned = window.copy()
+    cleaned[mask] = background[mask]
+    patch = Image.fromarray(cleaned)
+    patch.alpha_composite(stamp, (l, t))
+    final = np.asarray(patch).astype(np.int16)
+    new_ink = np.zeros_like(mask)
+    new_ink[box] = rendered_ink
+    old_outline = int(np.count_nonzero(rim & ~new_ink & np.any(final != background, axis=2)))
+    background_erased = int(np.count_nonzero(mask & (residual <= 1)))
+    if (old_outline or background_erased
+            or (np.any(final != actual, axis=2) & ~(mask | new_ink)).any()):
+        return None
+    return (left, top), patch, {"p95": p95, "backgroundErased": background_erased, "remainingOutline": old_outline}
+
+
 def automatic_layout(original, regions, profile, font_path):
     name = profile.get("assetName", "")
     image_kind = game_image_kind(original, name)
@@ -2579,6 +2715,9 @@ def automatic_layout(original, regions, profile, font_path):
     protected_boxes = profile.get("protectBoxes", [])
     occupied = [*original_boxes, *protected_boxes]
     dense_panel = len(regions) >= 4 and max(original.size) <= 1024 and image_kind == "background"
+    outline_dense = dense_panel and sum(bottom - top <= 14 for _, top, _, bottom in original_boxes) >= 8
+    outline_rows = {index for index, box in enumerate(original_boxes)
+                    if not regions[index].get("manualWorkflow") and shared_outline_status_row(name, source, box)}
     for index, region in enumerate(regions):
         if region.get("manualWorkflow"):
             continue
@@ -2588,6 +2727,8 @@ def automatic_layout(original, regions, profile, font_path):
         if text == region.get("text", "").strip():
             rendered_boxes[index] = box
             modes.append("保留原字")
+            continue
+        if index in outline_rows:
             continue
         if related:
             (left, top, right, bottom), height = related
@@ -2676,7 +2817,7 @@ def automatic_layout(original, regions, profile, font_path):
     if len(regions) > 1:
         # Keep the complete lines already fitted together, then try the remaining labels.
         for index, region in enumerate(regions):
-            if rendered_boxes[index] is not None or region.get("manualWorkflow"):
+            if rendered_boxes[index] is not None or region.get("manualWorkflow") or index in outline_rows:
                 continue
             recovered = recover_opaque_label(source, region["box"], region["translation"].strip(), font_path)
             if recovered is not None:
@@ -2693,17 +2834,34 @@ def automatic_layout(original, regions, profile, font_path):
             patch = colored_panel_patch(source, region, occupied[:index] + occupied[index + 1:], font_path)
             if patch is not None:
                 apply_local_patch(index, *patch, "彩色面板文字排版")
+    if outline_dense:
+        outline_rows.update(index for index, region in enumerate(regions) if not region.get("manualWorkflow"))
+    outline_checks = []
+    for index in sorted(outline_rows):
+        if rendered_boxes[index] is not None:
+            continue
+        candidate = shared_outline_patch(source, regions[index], occupied[:index] + occupied[index+1:], font_path)
+        if candidate is not None:
+            origin, patch, check = candidate
+            apply_local_patch(index, origin, patch, "整行文字与描边排版")
+            if rendered_boxes[index] is not None:
+                outline_checks.append({"index": index, **check})
+    retained_outline = [index for index in sorted(outline_rows) if rendered_boxes[index] is None]
     retained = [index for index, region in enumerate(regions)
-                if rendered_boxes[index] is None and not region.get("manualWorkflow")
+                if rendered_boxes[index] is None and index not in outline_rows and not region.get("manualWorkflow")
                 and transparent_box_needs_local_layout(source[:, :, 3], region["box"])]
     result = {"retainedTransparentIndices": retained} if retained else {}
+    if retained_outline:
+        result["retainedOutlineIndices"] = retained_outline
+    if outline_checks:
+        result["outlineRepairs"] = outline_checks
     handled = sum(box is not None for box in rendered_boxes)
     if handled:
         result.update(methods=modes, renderedBoxes=rendered_boxes)
-        pixels_unchanged = handled + len(retained) == len(regions) and np.array_equal(output, source)
+        pixels_unchanged = handled + len(retained) + len(retained_outline) == len(regions) and np.array_equal(output, source)
         if not pixels_unchanged:
             result["image"] = base64.b64encode(png(Image.fromarray(output))).decode("ascii")
-        elif not retained:
+        elif not retained and not retained_outline:
             result["unchanged"] = True
     return result
 
