@@ -2432,7 +2432,7 @@ def multiline_panel_patch(source, region, occupied, font_path):
     return (x, y), Image.alpha_composite(Image.fromarray(clean), stamp)
 
 
-def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font_path):
+def adjacent_panel_pairs(regions, rendered_boxes):
     pending = []
     for index, region in enumerate(regions):
         x, y, right, bottom = region["box"]
@@ -2447,7 +2447,6 @@ def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font
         widths = right - x, end - left
         return abs(x - left) <= 2 and 0 <= top - bottom <= 2 and min(widths) >= .80 * max(widths)
 
-    applied = False
     for first in sorted(pending, key=lambda index: regions[index]["box"][1]):
         if rendered_boxes[first] is not None:
             continue
@@ -2458,6 +2457,12 @@ def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font
         # A lower line near two possible upper lines is not a reliable pair.
         if sum(rendered_boxes[index] is None and follows(index, second) for index in pending) != 1:
             continue
+        yield first, second
+
+
+def adjacent_panel_lines(source, output, regions, occupied, rendered_boxes, font_path):
+    applied = False
+    for first, second in adjacent_panel_pairs(regions, rendered_boxes):
         upper, lower = regions[first], regions[second]
         a, b = upper["box"], lower["box"]
         x, y, right, bottom = min(a[0], b[0]), a[1], max(a[2], b[2]), b[3]
@@ -2727,6 +2732,80 @@ def shared_outline_patch(source, region, occupied, font_path, clean_reference=No
     return (left, top), patch, {"p95": p95, "backgroundErased": background_erased, "remainingOutline": old_outline}
 
 
+def connected_panel_outline(source, upper, lower, occupied, font_path):
+    from scipy import ndimage
+
+    first, second = upper["box"], lower["box"]
+    x, y = min(first[0], second[0]), first[1]
+    right, bottom = max(first[2], second[2]), second[3]
+    left, top = max(0, x - 3), y - 4
+    end, low = min(source.shape[1], right + 3), bottom + 6
+    if top < 0 or low > source.shape[0]:
+        return None
+    window = source[top:low, left:end]
+    actual = window.astype(np.int16)
+    protected = window[..., 3] != 255
+    for l, t, r, b in occupied:
+        l, t, r, b = max(l, left), max(t, top), min(r, end), min(b, low)
+        if l < r and t < b:
+            protected[t-top:b-top, l-left:r-left] = True
+    fit = shared_outline_background(actual, protected)
+    if fit is None:
+        return None
+    p95, background, supported = fit
+    delta = actual - background
+    residual = np.max(np.abs(delta), axis=2)
+    brightness = delta[..., :3] @ np.array([.299, .587, .114])
+
+    # Follow connected foreground across the shared baseline. The search can
+    # include the antialiasing immediately outside the OCR height.
+    allowed = np.zeros_like(protected)
+    allowed[y-top-1:bottom-top+2, x-left:right-left] = True
+    core = allowed & (brightness >= 18)
+    bands = line_bands(core, 3)
+    if len(bands) != 2:
+        return None
+    split = (bands[0][1] + bands[1][0] + 1) // 2
+    lines = (slice(y-top-1, split), slice(split, bottom-top+2))
+    allowed.fill(False)
+    for (a, b), (l, t, r, d), line in zip(bands, (first, second), lines):
+        columns = np.nonzero(core[a:b])[1]
+        if (not 4 <= b-a <= 14 or a+top < t-2 or b+top > d+2
+                or np.ptp(columns)+1 < .55 * (r-l)):
+            return None
+        allowed[line, max(x, l-1)-left:min(right, r+1)-left] = True
+    components, _ = ndimage.label(residual > 1, structure=np.ones((3, 3), dtype=bool))
+    mask = np.isin(components, np.unique(components[core]))
+    dark_outline = mask & (brightness < -2)
+    if (not dark_outline.any() or (mask & (~allowed | protected | ~supported)).any()
+            or (ndimage.distance_transform_cdt(~core, metric="chessboard")[mask] > 2).any()):
+        return None
+
+    restored = window.copy()
+    restored[mask] = background[mask]
+    patch = Image.fromarray(restored)
+    ink = np.zeros_like(mask)
+    for region, (a, b), line in zip((upper, lower), bands, lines):
+        l, r = region["box"][0] - left, region["box"][2] - left
+        selection = (line, slice(l, r))
+        available = (mask[selection] | (residual[selection] <= 1)) & supported[selection] & ~protected[selection]
+        fill = tuple(map(int, np.percentile(actual[a:b, :, :3][core[a:b]], 75, axis=0)))
+        try:
+            stamp = outlined_translation(region["translation"].strip(), (r-l, line.stop-line.start), b-a+1, font_path,
+                                         ~available, compact=True, fill=fill)
+        except GameLayoutFitError:
+            return None
+        ink[selection] = np.asarray(stamp.getchannel("A")) > 0
+        patch.alpha_composite(stamp, (l, line.start))
+
+    final = np.asarray(patch)
+    old_outline = int(np.count_nonzero(dark_outline & ~ink & np.any(final != background, axis=2)))
+    background_erased = int(np.count_nonzero(mask & (residual <= 1)))
+    if old_outline or background_erased or (np.any(final != window, axis=2) & ~(mask | ink)).any():
+        return None
+    return (left, top), patch, split, {"p95": p95, "backgroundErased": background_erased, "remainingOutline": old_outline}
+
+
 def retry_outline_layout(original, regions, profile, font_path):
     source = np.asarray(original)
     output = source.copy()
@@ -2909,6 +2988,25 @@ def automatic_layout(original, regions, profile, font_path):
         outline_rows.update(index for index, region in enumerate(regions) if not region.get("manualWorkflow"))
     reference = read_outline_reference(original, profile) if outline_rows else None
     outline_checks = []
+    if outline_dense:
+        for first, second in adjacent_panel_pairs(regions, rendered_boxes):
+            guarded = [box for index, box in enumerate(occupied) if index not in (first, second)]
+            candidate = connected_panel_outline(source, regions[first], regions[second], guarded, font_path)
+            if candidate is None:
+                continue
+            (x, y), patch, split, check = candidate
+            view = np.s_[y:y+patch.height, x:x+patch.width]
+            pixels = np.asarray(patch)
+            changed = np.any(pixels != source[view], axis=2)
+            if (not changed[:split].any() or not changed[split:].any()
+                    or (changed & np.any(output[view] != source[view], axis=2)).any()):
+                continue
+            for index, mask, top in ((first, changed[:split], y), (second, changed[split:], y+split)):
+                rows, cols = np.nonzero(mask)
+                rendered_boxes[index] = [int(x+cols.min()), int(top+rows.min()), int(x+cols.max()+1), int(top+rows.max()+1)]
+                outline_checks.append({"index": index, **check})
+            output[view][changed] = pixels[changed]
+            modes.append("相连描边联合补底与分行排字")
     for index in sorted(outline_rows):
         if rendered_boxes[index] is not None:
             continue

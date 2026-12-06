@@ -643,6 +643,38 @@ def test_multiline_panel_recovers_gradient_under_old_letters():
         assert rendered == [None, None] and np.array_equal(local, image)
 
 
+def test_connected_outline_requires_two_intact_rows():
+    native = worker.__globals__
+    clean = np.full((48, 112, 4), [40, 28, 45, 255], dtype=np.uint8)
+    clean[:, :, 0] += np.arange(112, dtype=np.uint8) // 4
+    source = clean.copy()
+    for row in (12, 22):
+        for x in range(22, 92, 9):
+            source[row-1:row+9, x-1:x+6, :3] = (22, 14, 26)
+            source[row:row+8, x:x+5, :3] = (211, 207, 221)
+    pair = (
+        {"box": [20, 11, 99, 21], "text": "名前を表示", "translation": "名称"},
+        {"box": [20, 21, 95, 31], "text": "説明を表示", "translation": "说明"},
+    )
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    draw = native["connected_panel_outline"]
+    (left, top), patch, split, check = draw(source, *pair, [], font)
+    assert check["p95"] <= 1 and check["backgroundErased"] == check["remainingOutline"] == 0
+    final = source.copy()
+    final[top:top+patch.height, left:left+patch.width] = np.asarray(patch)
+    assert np.array_equal(final[11:31, 65:99], clean[11:31, 65:99])
+    changed = np.any(final != source, axis=2)
+    assert changed[10:top+split, 20:50].any() and changed[top+split:33, 20:50].any()
+    changed[10:33, 20:99] = False
+    assert not changed.any()
+    protected = [[20, 17, 24, 25]]
+    assert draw(source, *pair, protected, font) is None
+    attached_icon = source.copy()
+    attached_icon[16:19, 18:23, :3] = (22, 14, 26)
+    assert draw(attached_icon, *pair, [], font) is None
+    assert draw(source, pair[0], {**pair[1], "translation": "说明" * 80}, [], font) is None
+
+
 def test_recovers_only_stable_opaque_ink():
     native = worker.__globals__
     original = np.empty((76, 112, 4), dtype=np.uint8)
@@ -882,6 +914,7 @@ def main():
     test_mixed_local_and_model()
     test_grouped_panel_uses_one_masked_repair()
     test_multiline_panel_recovers_gradient_under_old_letters()
+    test_connected_outline_requires_two_intact_rows()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
