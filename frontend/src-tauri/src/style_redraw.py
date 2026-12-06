@@ -2283,6 +2283,13 @@ def colored_panel_patch(source, region, occupied, font_path):
     rgb = window[:, :, :3].astype(np.int16)
     red, green, blue = rgb.transpose(2, 0, 1)
     chromatic = (blue - red >= 30) & (blue - green >= 16) & (green >= 82)
+    margin = x - left
+    # Ignore an icon in the expansion margin when a clean gap separates it from the OCR box.
+    if margin >= 2 and chromatic[:, :margin].any():
+        clear = ~chromatic.any(axis=0)
+        gaps = np.flatnonzero(clear[:margin + 1] & clear[1:margin + 2])
+        if gaps.size:
+            chromatic[:, :int(gaps[-1])] = False
     bands = line_bands(chromatic, 2)
     if len(bands) != 1:
         return None
@@ -2534,6 +2541,15 @@ def bright_control_label(source, region, occupied, font_path, min_clip=3):
                                      protected[write_top:write_bottom, write_left:write_right], centered=True, compact=True)
     except GameLayoutFitError:
         return None
+    if len(text) == len(target) == 2:
+        ink = stamp.crop(stamp.getbbox())
+        source_size = (finish - start + 2, b - a + 2)
+        if all(old <= new <= 1.3 * old and new <= limit for old, new, limit in zip(ink.size, source_size, size)):
+            fitted = Image.new("RGBA", size)
+            fitted.alpha_composite(ink.resize(source_size, Image.Resampling.LANCZOS), (0, 0))
+            writable = ~protected[write_top:write_bottom, write_left:write_right]
+            if not ((np.asarray(fitted)[..., 3] > 0) & ~writable).any():
+                stamp = fitted
     pixels = window.copy()
     pixels[mask, :3] = window[tuple(nearest)][mask, :3]
     patch = Image.fromarray(pixels)

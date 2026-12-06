@@ -713,6 +713,7 @@ def test_colored_panel_preserves_numeric_suffix_and_protected_icons():
     draw.text((24, 35), "理性", font=font, fill=(132, 170, 255, 255), stroke_width=1, stroke_fill="#100c12")
     draw.text((59, 35), "100", font=font, fill="white", stroke_width=1, stroke_fill="#100c12")
     draw.rectangle((111, 40, 120, 48), fill="#ff00c8")
+    draw.line((20, 42, 20, 48), fill=(132, 170, 255, 255))
     original_pixels = np.asarray(original)
     label = {"box": [22, 36, 90, 57], "text": "理性 100", "translation": "理性值：100"}
     icon = (110, 39, 121, 49)
@@ -722,6 +723,7 @@ def test_colored_panel_preserves_numeric_suffix_and_protected_icons():
     result.paste(patch[1], patch[0])
     output = np.asarray(result)
     assert np.array_equal(output[39:49, 110:121], original_pixels[39:49, 110:121])
+    assert np.array_equal(output[:, :22], original_pixels[:, :22]), "A separate blue icon must stay intact"
     assert not np.array_equal(output[36:57, 22:90], original_pixels[36:57, 22:90])
     assert native["colored_panel_patch"](original_pixels, {**label, "translation": "理性值：90"}, [icon], font_path) is None
     assert native["colored_panel_patch"](original_pixels, label, [(25, 38, 37, 55)], font_path) is None
