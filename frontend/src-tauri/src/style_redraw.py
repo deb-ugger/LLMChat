@@ -2851,8 +2851,17 @@ def retry_outline_layout(original, regions, profile, font_path):
 def same_panel_stat_text(source, translation):
     stat = r"[\u3400-\u9fff]+[ \t]*[:：]?[ \t]*[+\-−]?[0-9]+(?:[.,][0-9]+)?%?"
     line = rf"{stat}(?:[ \t]*[/／][ \t]*{stat})+"
-    return (bool(re.fullmatch(line, source) and re.fullmatch(line, translation))
-            and re.sub(r"[ \t:：]", "", source) == re.sub(r"[ \t:：]", "", translation))
+    if not (re.fullmatch(line, source) and re.fullmatch(line, translation)):
+        return False
+    if re.sub(r"[ \t:：]", "", source) == re.sub(r"[ \t:：]", "", translation):
+        return True
+    fields = panel_stat_fields(source, translation)
+    if fields is None:
+        return False
+    before, after = fields
+    # A two-field stat often omits the repeated subject from its average.
+    return (len(before) == 2 and before[0][1] == after[0][1] and before[1][1] == "平均"
+            and after[1][1] == "平均" + before[0][1])
 
 
 def panel_column_strip(source, box, occupied, radius=24):
@@ -2896,9 +2905,9 @@ def panel_column_holdout(residual, anchors, training, rows, y, bottom, box, dist
     return max(above+below) if len(above) == len(below) == 2 else None
 
 
-def panel_stat_fields(region):
+def panel_stat_fields(source, translation):
     field = re.compile(r"([\u3040-\u30ff\u3400-\u9fff]+)[ \t]*[:：]?[ \t]*([+\-−]?[0-9]+(?:[.,][0-9]+)?%?)")
-    before, after = [[field.fullmatch(item.strip()) for item in region.get(key, "").split("/")] for key in ("text", "translation")]
+    before, after = [[field.fullmatch(item.strip()) for item in text.split("/")] for text in (source, translation)]
     if len(before) < 2 or len(before) != len(after) or not all(before + after):
         return None
     if any(a[2] != b[2] for a, b in zip(before, after)):
@@ -2910,7 +2919,7 @@ def panel_stat_outline(source, region, occupied, font_path):
     from scipy import ndimage
 
     # Permit a single changed label when the other fields already have the desired pixels.
-    fields = panel_stat_fields(region)
+    fields = panel_stat_fields(region.get("text", ""), region["translation"])
     if fields is None:
         return None
     before, after = fields
@@ -2981,7 +2990,7 @@ def flanked_panel_outline(source, region, occupied, font_path):
     source_text, translation = region.get("text", "").strip(), region["translation"].strip()
     if not (6 <= bottom-y <= 14 and 24 <= right-x <= 80):
         return None
-    fields = panel_stat_fields(region)
+    fields = panel_stat_fields(source_text, translation)
     if fields:
         after = fields[1]
         if not all(re.fullmatch(r"[\u3400-\u9fff]+", item[1]) for item in after):
@@ -3070,6 +3079,112 @@ def flanked_panel_outline(source, region, occupied, font_path):
         remainder = int(np.count_nonzero(erase & ~painted & np.any(np.asarray(final) != clean, axis=2)))
         if painted.any() and not remainder:
             return (left+l, top+t), final, {"p95": max(p95, side_p95), "backgroundErased": 0, "remainingOutline": remainder}
+    return None
+
+
+def gradient_panel_outline(source, region, occupied, font_path):
+    from scipy import ndimage
+
+    x, y, right, bottom = region["box"]
+    height, width = source.shape[:2]
+    text, translation = region.get("text", "").strip(), region["translation"].strip()
+    cropped = bottom >= height-1
+    minimum, maximum = (48, 150) if cropped else (22, 48)
+    if (not (8 <= bottom-y <= 16 and minimum <= right-x <= maximum)
+            or x < 1 or right+16 > width or y < 12
+            or not re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff]{3,18}", text)
+            or not re.search(r"[\u3040-\u30ff]", text)
+            or not re.fullmatch(r"[\u3400-\u9fff]{2,18}", translation)):
+        return None
+    left, top, end = x-1, y-11, right+4
+    low = height-1 if cropped else min(height, bottom+7)
+    if cropped:
+        border = source[-1, left:right+16]
+        if np.any((border[:, 3] != 0) & (border[:, :3].max(axis=1) > 1)):
+            return None
+    window = source[top:low, left:end]
+    actual = window.astype(np.int16)
+    forbidden = window[..., 3] != 255
+    blocked_rows = np.zeros(len(actual), dtype=bool)
+    for l, t, r, b in occupied:
+        if max(end, l) < min(right+16, r) and max(top, t) < min(b, low):
+            blocked_rows[max(top, t)-top:min(b, low)-top] = True
+        l, t, r, b = max(l, left), max(t, top), min(r, end), min(b, low)
+        if l < r and t < b:
+            forbidden[t-top:b-top, l-left:r-left] = True
+    # Alternating columns in the blank continuation independently establish the
+    # color at each height. Other rows supply the horizontal color offsets.
+    swatch = source[top:low, right+4:right+16].astype(np.int16)
+    if np.any(swatch[..., 3] != 255):
+        return None
+    level = np.rint(np.median(swatch[:, ::2], axis=1)).astype(np.int16)
+    errors = np.abs(swatch[:, 1::2]-level[:, None]).max(axis=2)
+    shade_p95 = np.percentile(errors, 95, axis=1)
+    shade_p95[blocked_rows] = np.inf
+    rows = np.arange(top, low)
+    offsets = actual-level[:, None]
+    allowed = np.zeros_like(forbidden)
+    allowed[y-top-4:min(low, bottom+3)-top, x-left:right-left+2] = True
+    training_bands = [(rows < y-3) & ((rows-y) % 2 == parity) for parity in (0, 1)] if cropped else [(rows >= y-4) & (rows < y)]
+    for band in training_bands:
+        training = band & (shade_p95 <= 1)
+        observed = training[:, None] & ~forbidden
+        counted = observed.sum(axis=0)
+        if (counted[x-left:right-left+2] < 3).any():
+            continue
+        samples = np.where(observed[..., None], offsets, np.nan)
+        samples[:, counted == 0] = 0
+        profile = np.rint(np.nanmedian(samples, axis=0)).astype(np.int16)
+        supported = ((np.abs(offsets-profile).max(axis=2) <= 1) & observed).sum(axis=0) >= 3
+        background = level[:, None]+profile
+        delta = actual-background
+        residual = np.abs(delta).max(axis=2)
+        light = delta[..., :3] @ np.array([.299, .587, .114])
+        core = allowed & (light >= 18)
+        if len(line_bands(core, 3)) != 1:
+            continue
+        zones, _ = ndimage.label(residual > 1, structure=np.ones((3, 3), dtype=bool))
+        mask = np.isin(zones, np.unique(zones[core]))
+        if ((mask & (forbidden | ~allowed | ~supported[None, :])).any()
+                or (ndimage.distance_transform_cdt(~core, metric="chessboard")[mask] > 2).any()
+                or not (mask & (light < -2)).any()):
+            continue
+        yy, xx = np.nonzero(mask)
+        l, t, r, b = int(xx.min()), int(yy.min()), int(xx.max()+1), int(yy.max()+1)
+        if b >= len(actual) or r-l < .7 * (right-x) or np.any((background[mask] < 0) | (background[mask] > 255)):
+            continue
+        perimeter = residual[t:b][:, [l-1, r]]
+        edges = float(np.percentile(perimeter, 95, axis=0).max())
+        # At a crop edge both halves of the entire remaining clean strip must
+        # pass. A complete panel must furnish two valid held-out rows on each side.
+        valid = ~training & ~forbidden[:, l:r].any(axis=1) & (shade_p95 <= 1)
+        upper = [float(np.percentile(residual[i, l:r], 95)) for i in np.flatnonzero(valid[:t])]
+        upper = [error for error in upper if error <= 1][-2:]
+        if cropped:
+            if not valid[b:].all():
+                continue
+            lower = [float(np.percentile(half, 95)) for half in np.array_split(residual[b:, l:r], 2, axis=1)]
+        else:
+            lower = [float(np.percentile(row, 95)) for row in residual[b:, l:r][valid[b:]]]
+            lower = [error for error in lower if error <= 1][:2]
+        p95 = max([edges, *upper, *lower, float(shade_p95[t:b].max())])
+        if len(upper) < 2 or len(lower) < 2 or p95 > 1 or forbidden[t:b, [l-1, r]].any():
+            continue
+        area = np.s_[t:b, l:r]
+        writable = (mask[area] | (residual[area] <= 1)) & ~forbidden[area] & supported[l:r]
+        fill = tuple(map(int, np.percentile(actual[..., :3][core], 75, axis=0)))
+        try:
+            stamp = outlined_translation(translation, (r-l, b-t), b-t, font_path, ~writable, compact=True, fill=fill)
+        except GameLayoutFitError:
+            continue
+        patch = window[area].copy()
+        erase = mask[area]
+        patch[erase] = background[area][erase]
+        final = Image.alpha_composite(Image.fromarray(patch), stamp)
+        painted = np.asarray(stamp.getchannel("A")) > 0
+        remainder = int(np.count_nonzero(erase & ~painted & np.any(np.asarray(final) != background[area], axis=2)))
+        if painted.any() and not remainder:
+            return (left+l, top+t), final, {"p95": p95, "backgroundErased": 0, "remainingOutline": remainder}
     return None
 
 
@@ -3314,6 +3429,9 @@ def automatic_layout(original, regions, profile, font_path):
         if candidate is None and outline_dense:
             candidate = flanked_panel_outline(source, regions[index], neighbors, font_path)
             method = "同面板底纹补底与原位排版"
+        if candidate is None and outline_dense:
+            candidate = gradient_panel_outline(source, regions[index], neighbors, font_path)
+            method = "渐变面板补底与原位排版"
         if candidate is None and outline_dense and profile.get("allowCompactOutline"):
             candidate = compact_outline_caption(source, regions[index], neighbors, font_path)
             method = "原位短译排版"

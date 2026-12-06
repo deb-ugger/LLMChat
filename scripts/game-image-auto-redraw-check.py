@@ -683,6 +683,9 @@ def test_dense_panel_keeps_already_translated_stats():
     assert result.get("unchanged") is True and "retainedOutlineIndices" not in result
     same = worker.__globals__["same_panel_stat_text"]
     assert same("回避 +13% / 攻击 -2", "回避: +13% / 攻击：-2")
+    assert same("速度 5 / 平均 1", "速度：5 / 平均速度：1")
+    assert not same("速度 5 / 平均 1", "速度：5 / 平均攻击：1")
+    assert not same("速度 5 / 平均 1", "速度：5 / 平均速度：2")
     for alternative in ("回避 13% / 攻击 -2", "回避 +13 / 攻击 -2", "回避 +13% / 攻击 2",
                         "回避 +13% / 防御 -2", "回避 :+13% / 攻击 -3"):
         assert not same("回避 +13% / 攻击 -2", alternative)
@@ -770,6 +773,41 @@ def test_flanked_outline_finds_the_full_colored_caption():
     stats = {"box": [24, 39, 74, 48], "text": "属性 5 / 重さ 3", "translation": "属性：5 / 重量：3"}
     assert method(numbers, stats, [], font) is not None
     assert method(numbers, {**stats, "translation": "属性：5 / 重量：8"}, [], font) is None
+
+
+def test_bottom_panel_preserves_the_image_edge():
+    source = np.full((90, 150, 4), [43, 31, 41, 255], dtype=np.uint8)
+    source[:, :, :3] -= np.arange(90, dtype=np.uint8)[:, None, None] // 4
+    source[:, :, 0] += (np.maximum(0, 96-np.arange(150)) // 5).astype(np.uint8)
+    source[-1, :, :3] = 0
+    for x in range(34, 94, 8):
+        source[75:87, x-1:x+6, :3] = (23, 10, 22)
+        source[76:86, x:x+5, :3] = (126, 124, 128)
+    source[73:88, 21:29, :3] = (99, 74, 62)
+    region = {"box": [30, 77, 101, 90], "text": "軽いバックラー", "translation": "轻型小圆盾"}
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    method = worker.__globals__["gradient_panel_outline"]
+    (x, y), patch, check = method(source, region, [[21, 73, 29, 88]], font)
+    assert check == {"p95": 0, "backgroundErased": 0, "remainingOutline": 0}
+    output = source.copy()
+    output[y:y+patch.height, x:x+patch.width] = np.asarray(patch)
+    assert np.array_equal(output[:, :30], source[:, :30])
+    assert np.array_equal(output[-3:], source[-3:])
+    assert method(source, region, [[107, 75, 112, 80]], font) is None
+    clipped = source.copy()
+    clipped[86:89, 34:38, :3] = (126, 124, 128)
+    assert method(clipped, region, [], font) is None
+
+    button = source.copy()
+    button[:] = (59, 48, 61, 255)
+    button[:, :, :3] -= np.arange(90, dtype=np.uint8)[:, None, None] // 4
+    button[:, :, 0] += (np.maximum(0, 61-np.arange(150)) // 5).astype(np.uint8)
+    for x in (37, 44, 51):
+        button[39:48, x-1:x+6, :3] = (27, 22, 29)
+        button[40:47, x:x+5, :3] = (116, 113, 118)
+    label = {"box": [33, 39, 60, 48], "text": "捨てる", "translation": "丢弃"}
+    assert method(button, label, [], font) is not None
+    assert method(button, label, [[64, 41, 68, 43]], font) is None
 
 
 def test_recovers_only_stable_opaque_ink():
@@ -1016,6 +1054,7 @@ def main():
     test_stat_outline_only_replaces_the_changed_label()
     test_outline_short_caption_keeps_existing_patches()
     test_flanked_outline_finds_the_full_colored_caption()
+    test_bottom_panel_preserves_the_image_edge()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
