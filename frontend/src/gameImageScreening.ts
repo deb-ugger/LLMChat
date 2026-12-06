@@ -31,6 +31,7 @@ export type ImageScreening = {
   redrawOnly?: boolean;
   redrawError?: string;
   redrawResultHash?: string;
+  redrawCoverageApprovedHash?: string;
   presence?: ImagePresence;
   beforeRefine?: Pick<ImageScreening, "state" | "reason" | "boxes">;
   beforeRecognition?: Pick<ImageScreening, "state" | "reason">;

@@ -250,6 +250,8 @@ class PackageGenerator {
             translation ? "translation" : "mosaic", chosen);
         const auto input = translation ? projectDir_ / "rendered" / (image.imageId + ".png") :
             RpgImageProject::mosaicImage(game_, row).lexically_relative(game_);
+        if (translation && RpgImageProject::translationCoveragePending(row))
+            throw Error("COVERAGE_NOT_CONFIRMED", "部分译图待人工确认：" + selected.name, selected.name);
         if (translation && !RpgImageProject::hasSelectedTranslation(row, image.imageId))
             throw Error("INPUT_STALE", "译图已取消选择或失效：" + selected.name, selected.name);
 

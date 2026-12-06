@@ -68,7 +68,7 @@ import { gameLocalModelConnection, type GameTranslationKind, buildUnityTranslate
 import { legacyUnityOutputDirectory, mergeUnityProject, UnityPaused, unityRun, unityTranslationError, type UnityEntry, type UnityPatch, type UnityProgress, type UnityProject, type UnityWorkspace, type UnityInspection, type UnityFontPlan, type UnityImage } from "../unityOffline";
 import { explainUnityFailure, explainUnityWarning } from "../unityOfflineFeedback";
 import { gameImageRecognitionDone, gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
-import { UNITY_STAGE_TABS, unityImageWorkDone, unityImageReadyForTarget, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, UNITY_STEPS, unityLanguageScope, unityStageState, unityEntryLanguage, unityLanguageLabel, unityScanUpdate, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
+import { UNITY_STAGE_TABS, unityImageWorkDone, unityImageCanApply, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, UNITY_STEPS, unityLanguageScope, unityStageState, unityEntryLanguage, unityLanguageLabel, unityScanUpdate, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { unityTranslationStats, unityTranslationContextKey, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { type UnityLineMode } from "../unityLineLayout";
 import { deploymentSequence, deploymentPhases, loadDeploymentPlan, saveDeploymentPlan, validateDeploymentPlan, type DeploymentActions, type DeploymentModel, type DeploymentPhase, type DeploymentPlan, type DeploymentRun, type DeploymentStep } from "./UnityDeploymentPanel";
@@ -1820,7 +1820,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     setMosaicBusy(running);
     if (running) setMosaicCompleted("");
   }, []);
-  const patchImages = (project?.images || []).filter(image => image.selected && unityImageReadyForTarget(image, picture.target));
+  const patchImages = (project?.images || []).filter(image => image.selected && unityImageCanApply(image, picture.target));
   const mosaicCount = (project?.images || []).filter(image => {
     const candidate = mosaicIndex?.[image.id];
     return !!image.sourceFile && !!candidate?.included && candidate.source === image.sourceHash;

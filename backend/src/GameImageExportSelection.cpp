@@ -241,6 +241,8 @@ class SnapshotBuilder {
         const auto& id = source.input->id;
         const auto projectFolder = RpgImageProject::folder(game_.path);
         const bool translation = kind == LayerKind::Translation;
+        if (translation && RpgImageProject::translationCoveragePending(row))
+            throw Error("COVERAGE_NOT_CONFIRMED", "部分译图待人工确认：" + source.name, source.name);
         if (translation && !RpgImageProject::hasSelectedTranslation(row, id))
             throw Error("CANDIDATE_CHANGED", "译图未选中或已失效：" + source.name, source.name);
         const auto path = translation ? projectFolder / "rendered" / (id + ".png") :

@@ -1,5 +1,5 @@
 import { imageSemanticReviewPending } from "./gameImageSemanticReview";
-import { gameImageRedrawSelected, gameImageUsesRedrawOnly, isImportedGameImageResult, retainedGameRedrawCount } from "./gameImageSelection";
+import { gameImageRedrawSelected, gameImageUsesRedrawOnly, imageNeedsRedrawCoverageReview, isImportedGameImageResult, retainedGameRedrawCount } from "./gameImageSelection";
 import { isImageRenderIssue, selectedGameImageRegions, unityImageResultGroup } from "./unityImages";
 import type { UnityImage, UnityImageRegion } from "./unityOffline";
 import { unityImageReadyForTarget } from "./unityWorkflow";
@@ -57,7 +57,7 @@ export function gameImageListStatus(image: UnityImage, options: GameImageListOpt
     return { group: "original", label: screening.state === "no-text" ? "未检测到文字" : "无需翻译" };
   if (screening?.manualGroup && screening.state === "review") return { group: "confirm", stage: "recognize", label: "文字区域需核对" };
   const retained = retainedGameRedrawCount(image.regions);
-  if (retained && screening?.state === "review") return { group: "confirm", stage: "redraw", label: `保留原字 ${retained} 区` };
+  if (retained && (screening?.state === "review" || imageNeedsRedrawCoverageReview(image))) return { group: "confirm", stage: "redraw", label: `保留原字 ${retained} 区` };
 
   if (failure && !isImportedGameImageResult(image)) {
     const errors = image.regions.filter(region => region.selected && region.error && region.error !== imageSemanticReviewPending);

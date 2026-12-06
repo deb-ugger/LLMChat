@@ -7,12 +7,12 @@ import Zip from "jszip";
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: "export * as names from './gameImageNames'; export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary} from './gameImagePlacement'; export {unityImageReadyForTarget} from './unityWorkflow'; export {redrawWorkflowFromLayout,resolveAutomaticRedraw} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
+  stdin: { contents: "export * as names from './gameImageNames'; export * as screening from './gameImageScreening'; export * as semantic from './gameImageSemanticReview'; export * as samples from './benchmark/imageSampleSet'; export {mergeGameImageFieldLines, renderGameImage} from './gameImageModel'; export {countMosaicResults} from './benchmark/mosaicScoreCounts'; export {scoreMosaicRun} from './benchmark/mosaicScore'; export {createMosaicTaskWorkbook} from './benchmark/benchmarkMosaicReport'; export {mosaicStatusLabels as categories} from './gameMosaicStatus'; export * as delivery from './benchmark/imageBenchmarkHistory'; export { createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError } from './unityImages'; export {gameImageBatchErrors} from './components/GameBatchResults'; export {adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary} from './gameImagePlacement'; export {unityImageReadyForTarget, unityImageCanApply} from './unityWorkflow'; export {approveGameImageRedrawCoverage} from './gameImageSelection'; export {redrawWorkflowFromLayout,resolveAutomaticRedraw} from './gameImageRedrawRouting'; export {gameImageListStatus, gameImageListGroups} from './gameImageListStatus';",
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"], loader: { ".css": "empty" },
   define: { "import.meta.env.VITE_API_BASE": '""', "import.meta.env.DEV": "false" },
 });
-const { names, screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, unityImageReadyForTarget, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary, redrawWorkflowFromLayout, resolveAutomaticRedraw, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { names, screening, semantic, samples, mergeGameImageFieldLines, renderGameImage, countMosaicResults, scoreMosaicRun, createMosaicTaskWorkbook, categories, createUnityImageOcr, imageStepFailureSummary, mergeUnityOcrLines, normalizeUnityImageSelection, processUnityImages, selectedGameImageRegions, translateCurrentUnityImage, UnityImageLayoutError, delivery, gameImageBatchErrors, adoptGameImageImport, gameImageRedrawBlockReason, prepareGameImageRedraw, unityImageReadyForTarget, unityImageCanApply, approveGameImageRedrawCoverage, redrawGameImages, gameImageRedrawLabels, gameImageRedrawSummary, redrawWorkflowFromLayout, resolveAutomaticRedraw, gameImageListStatus, gameImageListGroups } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const signal = new AbortController().signal;
 {
   const line = (text, x0, y0, x1, y1) => ({ text, x0, y0, x1, y1, confidence: 95 });
@@ -578,7 +578,7 @@ assert.match(sheet, /33\.33/);
       assert.match(persisted.regions.at(-1).reviewReason, /保留原字/);
       assert.ok(notices.some(([text, level]) => level === "warning" && text.includes("保留原字 1 区")));
       const view = gameImageListStatus(persisted, { target: "zh-CN" });
-      assert.equal(view.group, partial ? "output" : "confirm");
+      assert.equal(view.group, "confirm");
       assert.match(view.label, /保留原字 1 区/);
     }
 
@@ -637,6 +637,12 @@ assert.match(sheet, /33\.33/);
     }, () => {}, () => {}), { total: 1, failed: 0 });
     assert.match(croppedResult.regions[1].reviewReason, /无法安全分离透明图的文字与底图/);
     assert.match(gameImageListStatus(croppedResult, { target: "zh-CN" }).label, /保留原字 1 区/);
+    assert.equal(gameImageListStatus(croppedResult, { target: "zh-CN" }).group, "confirm");
+    assert.equal(unityImageCanApply(croppedResult, "zh-CN"), false);
+    const approvedCoverage = approveGameImageRedrawCoverage(croppedResult);
+    assert.equal(unityImageCanApply(approvedCoverage, "zh-CN"), true);
+    const nextVersion = { ...approvedCoverage, renderedHash: "later", screening: { ...approvedCoverage.screening, redrawResultHash: "later" } };
+    assert.equal(unityImageCanApply(nextVersion, "zh-CN"), false);
 
     const unchanged = { ...untouched, translation: untouched.text };
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {

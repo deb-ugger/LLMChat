@@ -28,7 +28,10 @@ import { api, type OcrMode } from "../api";
 import { showAppNotice } from "./AppNotice";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
 import { moveScreenedImageToGroup, type ManualImageGroup } from "../gameImageScreening";
-import { gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
+import {
+  approveGameImageRedrawCoverage, gameImageSelectedForTranslation, gameImageUsesRedrawOnly,
+  imageNeedsRedrawCoverageReview, retainedGameRedrawCount,
+} from "../gameImageSelection";
 import type { ImageIndexIssue } from "../gameImageGroupChanges";
 import { gameImageListGroups, gameImageListStatus, gameImageStages, type GameImageListOptions, type GameImageStage } from "../gameImageListStatus";
 import { BatchFailureContent, BatchPagination, batchFailureMessage, batchFailureSummary, gameImageBatchErrors } from "./GameBatchResults";
@@ -938,6 +941,17 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
           disabled={disabled || !!archiveBusy} onClick={() => onChange({ ...image, selected: !image.selected, selectionManual: true })}>
           {image.selected ? "排除这张译图" : "写入这张译图"}
         </button>}
+        {imageNeedsRedrawCoverageReview(image) && <div className="unity-image-failure-details">
+          <div className="unity-image-failure-body">
+            <span>这张译图仍保留 {retainedGameRedrawCount(image.regions)} 区原字。</span>
+            <button type="button" className="unity-btn" disabled={disabled || !!archiveBusy || testing}
+              onClick={async () => {
+                if (await confirm("图片中的部分原字将保留。保存这项确认后，本版译图可进入生成与应用。",
+                  { title: "确认采用部分译图", okLabel: "确认采用", cancelLabel: "取消" }))
+                  onChange(approveGameImageRedrawCoverage(image));
+              }}>确认采用部分译图</button>
+          </div>
+        </div>}
         {confirmationNotice?.(image)}
         {failureMessage && <details key={image.id} className="unity-image-failure-details" open>
           <summary className="unity-image-failure-summary"><strong>{statusByImage.get(image.id)?.group === "confirm" ? "核对原因" : "失败原因"}</strong><small>{batchFailureSummary(failureMessage)}</small></summary>

@@ -48,7 +48,7 @@ import { imageStepFailureSummary, isImageRenderIssue, selectedGameImageRegions, 
 import type { UnityImage, UnityImageRegion, UnityProgress, UnityProject } from "../unityOffline";
 import { gameImageRenderInputs, gameImageTranslationInputs, hasStaleImageTranslation, imageRenderFileExists, needsGameImageRender, isAdoptedImageRender } from "../gameImageArtifacts";
 import { gameImageRecognitionDone, isImportedGameImageResult, gameImageSelectedForTranslation, gameImageUsesRedrawOnly } from "../gameImageSelection";
-import { unityImageReadyForTarget, unityImageWorkDone, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, measureDeploymentStage } from "../unityWorkflow";
+import { unityImageCanApply, unityImageWorkDone, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, measureDeploymentStage } from "../unityWorkflow";
 import { ImagePreviewReaderContext, UnityImageWorkbench } from "./UnityImageWorkbench";
 import { reconcileImageEdit } from "../unityImageEdits";
 import type { ImageExportCandidate } from "../hooks/useGameImageExportPackage";
@@ -653,7 +653,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const manualReviewPending = images.some(image => !gameImageUsesRedrawOnly(image) && unityImageResultGroup(image) === "manual-review");
   const collectExportCandidates = (rows: UnityImage[]) => rows.filter(supportsGameImageConfirmation).map(image => ({
     imageId: image.id, sourceHash: image.sourceHash,
-    renderedHash: image.selected && unityImageReadyForTarget(image, target) ? image.renderedHash || "" : undefined,
+    renderedHash: image.selected && unityImageCanApply(image, target) ? image.renderedHash || "" : undefined,
   }));
   const exportCandidates = useMemo(() => collectExportCandidates(images), [images, target]);
   const restoringImageWorkflow = !project && progress?.state !== "error" && (existing === null || existing && !autoReadAttempted.current || busy === "读取图片工程");
@@ -666,7 +666,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       complete: !!project && (images.length === 0 || complete.filter && complete.refine && !manualReviewPending &&
         !redrawCount && selected.every(image => unityImageWorkDone(image, target))),
       count: project ? images.length : null, folder: project?.folder || "", exists: existing, loaded: !!project, dirty,
-      selected: selected.length, valid: selected.filter(image => unityImageReadyForTarget(image, target)).length, exportCandidates,
+      selected: selected.length, valid: selected.filter(image => unityImageCanApply(image, target)).length, exportCandidates,
       operation: {
         label: busy || imageOperationLabels[operationStep.current],
         detail: progress?.detail,
@@ -726,7 +726,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     }
   };
   const imageOutputIds = () => (current.current?.images || [])
-    .filter(image => image.selected && unityImageReadyForTarget(image, target)).map(image => image.id);
+    .filter(image => image.selected && unityImageCanApply(image, target)).map(image => image.id);
   const applyImages = (ids: string[]) => execute("应用译图", async () => {
     await save(true);
     const ready = new Set(imageOutputIds());

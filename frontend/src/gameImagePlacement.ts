@@ -157,7 +157,8 @@ export function gameImageRedrawScreening(image: UnityImage) {
 }
 
 export function savedGameImageRedraw(image: UnityImage, hash: string) {
-  return { ...gameImageRedrawScreening(image), redrawResultHash: hash, redrawSelected: false, redrawError: undefined };
+  return { ...gameImageRedrawScreening(image), redrawResultHash: hash, redrawSelected: false, redrawError: undefined,
+    redrawCoverageApprovedHash: undefined };
 }
 
 export function adoptGameImageImport(image: UnityImage, result: { path: string; hash: string }, modelCandidate = false): UnityImage {

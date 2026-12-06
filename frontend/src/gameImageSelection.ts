@@ -8,11 +8,19 @@ export const retainedWordmarkReason = "字标专名待写入工程词表，已�
 export const retainedWordmarkMismatchReason = "两张字标的片假名读法未能取得一致，已保留原字";
 
 export function retainedGameRedrawCount(regions: UnityImage["regions"]) {
-  return regions.filter(region => region.reviewReason === retainedTinyRedrawReason ||
-    region.reviewReason === "选框截断透明图的笔画或装饰，已保留原字" ||
-    region.reviewReason === retainedTransparentRedrawReason || region.reviewReason === retainedLogoRedrawReason ||
-    region.reviewReason === retainedOutlineRedrawReason ||
-    region.reviewReason === retainedWordmarkReason || region.reviewReason === retainedWordmarkMismatchReason).length;
+  return regions.filter(region => region.reviewReason?.endsWith("已保留原字")).length;
+}
+
+export function imageNeedsRedrawCoverageReview(image: UnityImage) {
+  const { renderedHash, screening } = image;
+  return !!renderedHash && image.renderedKind !== "imported" && !!image.renderedFile &&
+    screening?.redrawResultHash === renderedHash && screening.redrawCoverageApprovedHash !== renderedHash &&
+    retainedGameRedrawCount(image.regions) > 0;
+}
+
+export function approveGameImageRedrawCoverage(image: UnityImage): UnityImage {
+  if (!image.screening || !imageNeedsRedrawCoverageReview(image)) return image;
+  return { ...image, screening: { ...image.screening, redrawCoverageApprovedHash: image.renderedHash } };
 }
 
 export function isImportedGameImageResult(image: UnityImage) {

@@ -181,10 +181,22 @@ class RpgImageProject {
     }
 public:
     explicit RpgImageProject(Path wolfTools = {}) : wolfTools_(std::move(wolfTools)) {}
+    static bool translationCoveragePending(const Json& row) {
+        if (row.value("renderedKind", "") == "imported") return false;
+        const auto screening = row.find("screening"), regions = row.find("regions");
+        if (screening == row.end() || !screening->is_object() || regions == row.end() || !regions->is_array())
+            return false;
+        const auto version = row.value("renderedHash", "");
+        if (version.empty() || screening->value("redrawResultHash", "") != version ||
+            screening->value("redrawCoverageApprovedHash", "") == version) return false;
+        return std::any_of(regions->begin(), regions->end(), [](const Json& region) {
+            return region.is_object() && region.value("reviewReason", "").ends_with("已保留原字");
+        });
+    }
     static bool hasSelectedTranslation(const Json& row, const std::string& id) {
         return row.value("selected", false) && row.value("completed", false) &&
             (!row.value("noTranslationNeeded", false) || row.value("renderedKind", "") == "imported") &&
-            row.value("renderedFile", "") == "rendered/" + id + ".png";
+            row.value("renderedFile", "") == "rendered/" + id + ".png" && !translationCoveragePending(row);
     }
     Json currentSources(const Path& game, const Json& sources) {
         if (!sources.is_object() || sources.size() > 512) throw std::runtime_error("图片缓存校验批次无效");
@@ -410,6 +422,10 @@ public:
         const auto ids=selectedIds.is_null()?std::set<std::string>{}:selectedIds.get<std::set<std::string>>();
         if(mosaic&&ids.empty())throw std::runtime_error("请选择本组已确认的去码图");
         if(mosaic)for(const auto& imageId:ids){validId(imageId);imageIndex(game,imageId);}
+        if (!mosaic && !selectedIds.is_null())
+            for (const auto& image : catalog(game).at("images"))
+                if (ids.contains(image.at("id").get<std::string>()) && translationCoveragePending(image))
+                    throw std::runtime_error("部分译图待人工确认：" + image.at("name").get<std::string>());
         Path mosaicPatch;
         Json stagedSources;
         if (mosaic && !preparedMosaic.empty()) {
@@ -425,7 +441,7 @@ public:
         size_t updated=0,unchanged=0,composed=0;
         const auto receipt=gamefiles::applyPrepared(game,[&](const auto& stage){
             for(const auto& image:catalog(game).at("images")){
-                if(!mosaic&&(!image.value("selected",false)||!image.value("completed",false)||image.value("renderedFile","").empty())) continue;
+                if (!mosaic && (!image.value("selected",false) || !image.value("completed",false) || image.value("renderedFile","").empty() || translationCoveragePending(image))) continue;
                 const auto imageId=image.at("id").get<std::string>();
                 if(!selectedIds.is_null()&&!ids.contains(imageId)) continue;
                 validId(imageId);
