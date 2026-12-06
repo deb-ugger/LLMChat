@@ -5,8 +5,8 @@ import type { GameTestImageOptions } from "../../gameModelPreset";
 import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gameOllama";
 import { gameImageTranslationProblem, rereadGameRedrawRows, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
-import { reviewGameImageTranslation } from "../../gameImageSemanticReview";
-import { createGameImageOcrReuse, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, prepareGameImageRedraw, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
+import { compactGameImageCaption, reviewGameImageTranslation } from "../../gameImageSemanticReview";
+import { createGameImageOcrReuse, defaultGameImageReview, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, prepareGameImageRedraw, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
 import { translateNamedImageText, withVisibleGameImageNames, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
 import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../../gameImageScreening";
 import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
@@ -37,7 +37,8 @@ type ImageTranslationOptions = ReturnType<typeof buildUnityTranslateOptions> & {
 };
 type ImageRun = { source: string; target: string; onlySourceLanguage?: boolean; skipTargetLanguage?: boolean;
   translationKind: GameTranslationKind; engines?: UnityEngineChoice[]; imageTask?: UnityImagePhase;
-  imageOcrMode?: OcrMode; imageOcrBudgetSnapshot?: GameOcrInputBudget; imageVisionModel?: string; imageLayoutModel?: string; imageRedrawProfile?: GameImageRedrawProfileId;
+  imageOcrMode?: OcrMode; imageOcrBudgetSnapshot?: GameOcrInputBudget; imageVisionModel?: string; imageLayoutModel?: string;
+  imageReviewModel?: string; imageRedrawProfile?: GameImageRedrawProfileId;
   imageConfidenceThreshold?: number; imageConcurrency?: number; imageScreeningOptions?: UnityImageScreeningOptions };
 type ImageRequestPorts = { translateGameWithOllama: typeof translateGameWithOllama; imageLog: ImageLog };
 type ImageBatchPorts<T extends ImageRun> = ImageRequestPorts & {
@@ -157,6 +158,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     const scope = promptState.scope + ":images";
     const include = gameImageRegionLanguageFilter(run.source, run.target, run.onlySourceLanguage !== false, run.skipTargetLanguage !== false);
     const visionModel = run.imageVisionModel || defaultGameImageVision(gameModels);
+    const reviewModel = run.imageReviewModel || defaultGameImageReview(gameModels);
     if (!visionModel) throw new Error("请为 AI 风格重绘配置视觉识字模型");
     const names = collectGameImageNames(p.entries, root, run.target, settings.textGlossary);
     let next = p;
@@ -188,6 +190,8 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
           onProgress: detail => report(detail, "info"),
         }),
         translateAnnotation: translate,
+        compactOutline: reviewModel ? (image, region, limit, report) => compactGameImageCaption(settings, reviewModel,
+          image, region, limit, run.target, controller.signal, promptState.selection, report, names.confirmedTerms) : undefined,
         rereadOutline: (blob, rows, context, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
           context, controller.signal, promptState.selection, report),
         read: image => readUnitySourceImage(p, image, controller.signal),

@@ -15,7 +15,7 @@ import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageF
 import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameImageRecognitionInput";
 import { useImageListActivity } from "../hooks/useImageListActivity";
 import { gameImageStages, type GameImageAppliedVersions, type GameImageStage } from "../gameImageListStatus";
-import { needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
+import { compactGameImageCaption, needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
 import { adoptGameImageImport, createGameImageOcrReuse, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, redrawTranslationHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { readRpgGameImageNames, translateNamedImageText, withVisibleGameImageNames, type ImageNameMemory } from "../gameImageNames";
 import { applyGameTestRoles, captureGameTestRoles, loadGameWorkflowEngines, saveGameWorkflowEngines, type GameTestConfiguration, type GameTestConfigurationAccess } from "../gameModelPreset";
@@ -930,6 +930,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         concurrency: translator.regions, onProgress: detail => report(detail, "info"),
       }),
       translateAnnotation: translator.translate,
+      compactOutline: reviewModel ? (image, region, limit, report) => compactGameImageCaption(settings, reviewModel,
+        image, region, limit, target, controller.signal, promptState.selection, report, names?.confirmedTerms) : undefined,
       rereadOutline: (blob, rows, context, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
         context, controller.signal, promptState.selection, report),
       read: image => readImage(image, false, false, controller.signal),

@@ -3,6 +3,7 @@ import type { UnityImage, UnityImageRegion } from "./unityOffline";
 import { gameTaskPrompt, type GamePromptSelection } from "./gamePrompts";
 import type { OllamaOutput } from "./gameOllama";
 import { requestGameModelJson } from "./gameModelRequest";
+import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 
 export const imageSemanticReviewPending = "待语义复核：请运行复核与重译";
 
@@ -45,4 +46,30 @@ export async function reviewGameImageTranslation(settings: Settings, model: stri
   const value = await requestGameModelJson(settings, model, prompt, signal, undefined, "game-images", report,
     { selection, role: "review" });
   return parseImageSemanticReview(value, region.translation);
+}
+
+export async function compactGameImageCaption(settings: Settings, model: string, image: UnityImage, region: UnityImageRegion,
+  limit: number, target: string, signal: AbortSignal, selection: GamePromptSelection, report: OllamaOutput,
+  confirmedTerms?: ReadonlyMap<string, string>) {
+  if (!target.startsWith("zh")) return;
+  const fixedTerms = [...(confirmedTerms ?? [])].flatMap(([source, translated]) =>
+    region.text.includes(source) && region.translation.includes(translated) ? [translated] : []);
+  const request = (prompt: string) => requestGameModelJson(settings, model, prompt, signal, undefined, "game-images", report,
+    { selection, role: "review", maxOutputTokens: 128 }) as Promise<{ verdict?: string; translation?: unknown } | null>;
+  const value = await request([
+    "将游戏画面内的既有中译压缩成自然的单行中文，最多 " + limit + " 个汉字。",
+    "可改用短同义表达或省略句末标点，保留事件、对象及限定内容。比如“该门无法被打开”可写成“此门打不开”。",
+    "有保留词时照录。无法在限字内保持语义，用 uncertain。候选用 correct，translation 填短译，reason 写一句说明。",
+    '只返回包含 verdict、translation、reason 的 JSON。uncertain 的 translation 留空。',
+    JSON.stringify({ target, source: region.text, translation: region.translation, fixedTerms }),
+  ].join("\n"));
+  const candidate = value?.verdict === "correct" && typeof value.translation === "string" ? value.translation.trim() : "";
+  if (!candidate || candidate.length > limit || !/^\p{Script=Han}{2,}$/u.test(candidate) ||
+      candidate.length >= region.translation.length || fixedTerms.some(term => !candidate.includes(term)) ||
+      gameImageJapaneseTextIssue(region.text, candidate, target)) return;
+  const reviewRegion = { ...region, translation: candidate };
+  const reviewImage = { ...image, regions: image.regions.map(item => item === region ? reviewRegion : item) };
+  const confirmation = await request(imageSemanticReviewPrompt(reviewImage, reviewRegion, target, selection) +
+    "\n只判断上面 JSON 的候选译文是否保留原文的事实和限定，等义简写用 accept。无需给任何新的译文。");
+  return confirmation?.verdict === "accept" ? candidate : undefined;
 }

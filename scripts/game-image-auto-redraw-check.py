@@ -714,6 +714,30 @@ def test_stat_outline_only_replaces_the_changed_label():
     assert method(touching, region, [], font) is None
 
 
+def test_outline_short_caption_keeps_existing_patches():
+    src = Image.new("RGBA", (110, 65), (54, 29, 55, 255))
+    draw = ImageDraw.Draw(src)
+    for x in range(25, 66, 8):
+        draw.rectangle((x-1, 23, x+5, 32), fill=(30, 17, 32, 255))
+        draw.rectangle((x, 24, x+4, 31), fill=(208, 205, 213, 255))
+    region = {"box": [22, 22, 72, 35], "text": "見た目は盾", "translation": "从它的外观来看像一面盾牌"}
+    native = worker.__globals__
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    limit = native["compact_outline_caption"](np.asarray(src), region, [], font)
+    assert isinstance(limit, int) and 4 <= limit <= 6
+    previous = src.copy()
+    previous.putpixel((16, 27), (211, 82, 43, 255))
+    profile = {"outlineRetry": "compact",
+               "priorLocalImage": base64.b64encode(native["png"](previous)).decode("ascii")}
+    short = {**region, "translation": "外观如盾"}
+    result = native["retry_outline_layout"](src, [short], profile, font)
+    assert result["outlineRepairs"] == [{"index": 0, "p95": 0, "backgroundErased": 0, "remainingOutline": 0}]
+    final = Image.open(io.BytesIO(base64.b64decode(result["image"])))
+    assert final.getpixel((16, 27)) == previous.getpixel((16, 27))
+    assert result["renderedBoxes"][0][0] >= 22
+    assert not native["retry_outline_layout"](src, [short], {**profile, "protectBoxes": [[25, 24, 30, 29]]}, font)
+
+
 def test_recovers_only_stable_opaque_ink():
     native = worker.__globals__
     original = np.empty((76, 112, 4), dtype=np.uint8)
@@ -956,6 +980,7 @@ def main():
     test_connected_outline_requires_two_intact_rows()
     test_dense_panel_keeps_already_translated_stats()
     test_stat_outline_only_replaces_the_changed_label()
+    test_outline_short_caption_keeps_existing_patches()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
