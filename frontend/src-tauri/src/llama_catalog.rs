@@ -126,6 +126,31 @@ pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
     Ok(result)
 }
 
+fn local_weight(folder: &Path) -> Result<PathBuf, String> {
+    let single = folder.join("model.gguf");
+    if single.exists() {
+        check_gguf(&single, None)?;
+        return Ok(single);
+    }
+    let mut first = None;
+    for entry in fs::read_dir(folder).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let filename = entry.file_name();
+        let Some((stem, total)) = filename.to_str().and_then(|s| s.strip_suffix(".gguf"))
+            .and_then(|s| s.rsplit_once("-00001-of-")) else { continue };
+        if total.len() != 5 || !total.bytes().all(|b| b.is_ascii_digit()) { continue; }
+        let count = total.parse::<u32>().map_err(|e| e.to_string())?;
+        if count < 2 { continue; }
+        if first.is_some() { return Err("模型目录含有多套分片".into()); }
+        for i in 1..=count {
+            let path = folder.join(format!("{stem}-{i:05}-of-{total}.gguf"));
+            check_gguf(&path, None).map_err(|reason| format!("分片 {i}/{count}：{reason}"))?;
+        }
+        first = Some(entry.path());
+    }
+    first.ok_or_else(|| "找不到模型权重".into())
+}
+
 pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, String> {
     let mut catalog = if directory.as_os_str().is_empty() {
         LlamaCatalog { models: Vec::new(), skipped: Vec::new() }
@@ -137,16 +162,16 @@ pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, S
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))) else { continue; };
         let folder = entry.path();
-        let model = folder.join("model.gguf");
         let projector = folder.join("mmproj.gguf");
         let id = router_id(name);
         if catalog.models.iter().any(|entry| entry.id == id) { continue; }
-        if let Err(reason) = check_gguf(&model, None).and_then(|_| {
-            if projector.exists() { check_gguf(&projector, None) } else { Ok(()) }
+        let model = match local_weight(&folder).and_then(|model| {
+            if projector.exists() { check_gguf(&projector, None)?; }
+            Ok(model)
         }) {
-            catalog.skipped.push(format!("{name}：{reason}"));
-            continue;
-        }
+            Ok(model) => model,
+            Err(reason) => { catalog.skipped.push(format!("{name}：{reason}")); continue; }
+        };
         let projector = projector.is_file().then_some(projector);
         catalog.models.push(LlamaModel { id, source: name.into(), vision: projector.is_some(), model, projector });
     }
