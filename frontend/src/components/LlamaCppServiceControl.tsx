@@ -1,7 +1,7 @@
 import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { localLlamaCppUrl, type LlamaCppSlots } from "../gameLlamaReview";
 
 type WorkerState = "loaded" | "unloaded" | "loading" | "sleeping" | "unloading";
@@ -30,6 +30,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
   const [showActions, setShowActions] = useState(false);
   const [idleSeconds, setIdleSeconds] = useState("");
   const [idleReady, setIdleReady] = useState(false);
+  const idleInputId = useId();
   const port = () => Number(new URL(localLlamaCppUrl(apiUrl)).port || 80);
   useEffect(() => {
     if (!active || !isTauri()) return;
@@ -125,20 +126,20 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       description={status?.running ? "关闭或重启会中断正在使用 llama.cpp 的请求。" : undefined}
       className="confirm-dialog-details-plain"
       details={<div className="ollama-service-proxy">
-        <label className="settings-engine-field">模型休眠后退出等待（秒）
-          <input type="number" min={0} max={86400} step={1} value={idleSeconds} disabled={!idleReady || busy || disabled}
-            onChange={event => setIdleSeconds(event.target.value)} />
-        </label>
+        <div className="llama-service-idle-controls">
+          <label className="settings-engine-field" htmlFor={idleInputId}>模型休眠后退出等待（秒）</label>
+          <input id={idleInputId} className="llama-service-idle-input" type="number" min={0} max={86400} step={1} value={idleSeconds}
+            disabled={!idleReady || busy || disabled} onChange={event => setIdleSeconds(event.target.value)} />
+          <button type="button" className="game-confirm-cancel" disabled={!validIdle || busy || disabled}
+            onClick={() => void saveIdle()}>保存等待时间</button>
+        </div>
         <p>填 0 表示仅休眠。启用后，模型休眠满设定时间即退出，下次请求时自动加载。</p>
       </div>}
       disabled={busy || disabled}
       confirmLabel={status?.running ? "重启服务" : "开启服务"} confirmDisabled={!directory.trim()}
       confirmTooltip={!directory.trim() ? "请先选择模型目录并保存设置" : undefined}
       onConfirm={() => void change(status?.running ? "restart" : "start")}
-      extraActions={[
-        { label: "保存等待时间", disabled: !validIdle, onClick: () => void saveIdle() },
-        ...(status?.running ? [{ label: "关闭服务", tone: "danger" as const, onClick: () => void change("stop") }] : []),
-      ]}
+      extraActions={status?.running ? [{ label: "关闭服务", tone: "danger", onClick: () => void change("stop") }] : undefined}
       onCancel={() => setShowActions(false)} />}
   </>;
 }
