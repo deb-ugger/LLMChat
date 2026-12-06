@@ -1,7 +1,7 @@
 import { confirmAction } from "./ConfirmDialog";
 import { ContextMenu, contextMenuPoint } from "./ContextMenu";
 import { showAppNotice } from "./AppNotice";
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type MouseEvent } from "react";
 import type { ConversationSummary } from "../api";
 import { FeatureIcon } from "./FeatureIcon";
 
@@ -34,6 +34,11 @@ export function Sidebar({
 }: Props) {
   const query = search.trim().toLowerCase();
   const filtered = conversations.filter(c => c.title.toLowerCase().includes(query));
+  const today = new Date().toDateString();
+  const groups = [
+    { label: "今天", items: filtered.filter(c => c.createTime && new Date(c.createTime).toDateString() === today) },
+    { label: "更早", items: filtered.filter(c => !c.createTime || new Date(c.createTime).toDateString() !== today) },
+  ];
 
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -85,10 +90,11 @@ export function Sidebar({
         <input type="search" aria-label="搜索对话" placeholder="搜索对话"
           value={search} onChange={(e) => onSearchChange(e.target.value)} />
       </label>
-      <h2 className="recent-label">对话记录</h2>
       {filtered.length === 0 && <p className="chat-history-empty">{query ? "没有匹配的对话" : "暂无对话"}</p>}
       <ul className="conv-list" aria-label="对话列表">
-        {filtered.map((c) => (
+        {groups.filter(group => group.items.length).map(group => <Fragment key={group.label}>
+          <li className="recent-label" role="presentation"><h2>{group.label}</h2></li>
+          {group.items.map((c) => (
           <li
             key={c.id}
             className={c.id === currentId ? "conv-item active" : "conv-item"}
@@ -139,7 +145,8 @@ export function Sidebar({
               </>
             )}
           </li>
-        ))}
+          ))}
+        </Fragment>)}
       </ul>
 
       {menu && (

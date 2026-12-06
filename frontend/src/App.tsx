@@ -14,6 +14,7 @@ import { initializeAppOutput, writeOutput } from "./appOutput";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   api,
+  type ChatStatistics,
   type Conversation,
   type ConversationSummary,
   type Settings,
@@ -41,6 +42,7 @@ import { toFriendlyError } from "./friendlyError";
 import { stringifyLiteraturePromptCatalog } from "./literaturePrompt";
 import { defaultSettings, withDefaults } from "./settingsDefaults";
 import { resolveFeatureLlm, setVendorModelsOverrideCache } from "./modelPresets";
+import { chatModelCatalog, chatModelSelection } from "./chatModels";
 
 const pageLabels = {
   chat: "对话",
@@ -130,6 +132,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [search, setSearch] = useState("");
   const [sending, setSending] = useState(false);
+  const [changingChatModel, setChangingChatModel] = useState(false);
+  const chatSelection = chatModelSelection(settings, current?.model, chatModelCatalog(settings));
   useLayoutEffect(() => {
     if (!backendReady) return;
     const view: AppView = { page, helpReturnPage: page === "help" ? helpReturnPage.current : undefined,
@@ -328,12 +332,29 @@ export default function App() {
     void refreshSidebar();
   };
 
+  const onSelectChatModel = async (model: string) => {
+    if (!current || changingChatModel || !chatSelection.options.some(option => option.id === model && option.configured)) return;
+    const id = current.id;
+    setChangingChatModel(true);
+    try {
+      const saved = await api.setConversationModel(id, model);
+      setChat(value => value.current?.id === id
+        ? { ...value, current: { ...value.current, model: saved.model } } : value);
+    } catch (error) {
+      showAppNotice(toFriendlyError(error, "切换对话模型失败"), "error");
+    } finally {
+      setChangingChatModel(false);
+    }
+  };
+
   const onSend = async (text: string) => {
-    if (!current || sending) return;
+    if (!current || sending || changingChatModel || !chatSelection.model) return;
     const content = text.trim();
     if (!content) return;
 
     const id = current.id;
+    const previouslySavedModel = current.model;
+    const connection = resolveFeatureLlm(settings, chatSelection.model);
     setSending(true);
     const optimistic: Conversation = {
       ...current,
@@ -343,18 +364,20 @@ export default function App() {
     setChat({ current: optimistic, displayOffset: 0 });
 
     try {
-      const { conversation } = await api.chat(id, content, settings.apiUrl);
+      const { conversation } = await api.chat(id, content, connection);
       setChat(value => value.current?.id === id ? {
-        current: conversation,
+        current: { ...conversation, model: value.current.model !== previouslySavedModel ? value.current.model : conversation.model },
         displayOffset: Math.max(0, conversation.messages.length - settings.messagePageSize),
       } : value);
       writeOutput(["对话", "模型回复"], "已收到回复", "success", false, id);
     } catch (error) {
       const detail = toFriendlyError(error);
+      const statistics = (error as { response?: { statistics?: ChatStatistics | null } } | null)?.response?.statistics;
       writeOutput(["对话", "模型回复"], detail, "error", true, id);
       setChat(value => value.current?.id === id ? {
         ...value,
-        current: { ...value.current, messages: [...value.current.messages, { role: "assistant", content: "错误：" + detail }] },
+        current: { ...value.current, statistics: statistics ?? value.current.statistics,
+          messages: [...value.current.messages, { role: "assistant", content: "错误：" + detail }] },
       } : value);
       return;
     } finally {
@@ -446,8 +469,8 @@ export default function App() {
   }
 
   return <>
-    <WindowControls help={{ open: page === "help", toggle: toggleHelp }} />
-    <div className="app-shell" onPointerDownCapture={() => { startupInteracted.current = true; }} onKeyDownCapture={() => { startupInteracted.current = true; }}>
+    <WindowControls title={page === "chat" ? "LLMChat" : undefined} help={{ open: page === "help", toggle: toggleHelp }} />
+    <div className={page === "chat" ? "app-shell is-chat-page" : "app-shell"} onPointerDownCapture={() => { startupInteracted.current = true; }} onKeyDownCapture={() => { startupInteracted.current = true; }}>
       <nav aria-label="主导航" className={`nav-rail${navRailHidden ? " is-collapsed" : ""}`}>
         {navigation.map((group, index) => <div key={group[0]} className={index === 0 ? "nav-links" : "nav-utilities"}>
           {group.map(id => (
@@ -502,7 +525,11 @@ export default function App() {
               messages={visibleMessages}
               hiddenCount={hiddenCount}
               sending={sending}
-              model={settings.model}
+              active={page === "chat"}
+              model={chatSelection.model}
+              models={chatSelection.options}
+              modelBusy={changingChatModel}
+              onSelectModel={(id) => void onSelectChatModel(id)}
               sidebarOpen={chatSidebarOpen}
               onToggleSidebar={() => setChatSidebarOpen(open => !open)}
               onNewChat={() => void onNewChat()}

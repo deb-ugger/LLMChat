@@ -50,6 +50,7 @@ struct LlmResponse {
     int totalTokens = 0;
     /** Prompt-cache hit / read tokens (vendor-specific; 0 if unsupported). */
     int cacheReadTokens = 0;
+    bool cacheReadTokensReported = false;
     /** Prompt-cache write / creation tokens (vendor-specific; 0 if unsupported). */
     int cacheWriteTokens = 0;
     /** True only after an outbound HTTP attempt to the vendor API. */

@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 struct Conversation {
@@ -10,6 +11,19 @@ struct Conversation {
     std::string title;
     nlohmann::json messages = nlohmann::json::array();
     std::string createTime;
+    std::string model;
+    nlohmann::json statistics = nlohmann::json::object();
+};
+
+struct ConversationModelAttempt {
+    std::string model;
+    long long elapsedMs = 0;
+    std::optional<int> inputTokens;
+    std::optional<int> outputTokens;
+    std::optional<int> totalTokens;
+    std::optional<int> cacheReadTokens;
+    std::optional<double> generationMs;
+    std::optional<int> contextLimit;
 };
 
 class ConversationManager {
@@ -19,8 +33,11 @@ public:
 
     Conversation createConversation();
     bool deleteConversation(const std::string& id);
-    bool addMessage(const std::string& convId, const std::string& role, const std::string& content);
+    bool addMessage(const std::string& convId, const std::string& role, const std::string& content,
+        const ConversationModelAttempt* attempt = nullptr);
     bool setTitle(const std::string& convId, const std::string& title);
+    bool setModel(const std::string& convId, const std::string& model);
+    void recordFailedAttempt(const std::string& convId, const ConversationModelAttempt& attempt);
 
     /** Only id/title/createTime/messageCount; never loads message bodies. */
     nlohmann::json summaries() const;

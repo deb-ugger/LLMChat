@@ -336,6 +336,12 @@ LlmResponse LlmClient::parseChatResponse(const std::string& responseBody, bool r
             result.totalTokens = usage.value("total_tokens", 0);
 
             // Cache read: DeepSeek / Anthropic-style / OpenAI details
+            const auto reported = [](const json& source, const char* key) {
+                const auto it = source.find(key);
+                return it != source.end() && it->is_number_integer() && *it >= 0;
+            };
+            result.cacheReadTokensReported = reported(usage, "prompt_cache_hit_tokens")
+                || reported(usage, "cache_read_input_tokens") || reported(usage, "cached_tokens");
             result.cacheReadTokens = usage.value("prompt_cache_hit_tokens", 0);
             if (result.cacheReadTokens <= 0)
                 result.cacheReadTokens = usage.value("cache_read_input_tokens", 0);
@@ -353,6 +359,7 @@ LlmResponse LlmClient::parseChatResponse(const std::string& responseBody, bool r
                 if (!usage.contains(key) || !usage[key].is_object())
                     return;
                 const auto& d = usage[key];
+                result.cacheReadTokensReported |= reported(d, "cached_tokens") || reported(d, "cache_read_tokens");
                 if (result.cacheReadTokens <= 0)
                     result.cacheReadTokens = d.value("cached_tokens", 0);
                 if (result.cacheReadTokens <= 0)

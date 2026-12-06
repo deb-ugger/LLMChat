@@ -1,0 +1,77 @@
+import type { ChatModelConnection, Settings } from "./api";
+import {
+  currentEffectivePresets, loadLocalModelProfiles, loadVendorProfiles, resolveFeatureLlm,
+  type ModelPreset, type ModelProfile, type VendorProfile,
+} from "./modelPresets";
+import { ollamaRequestContext } from "./ollamaContext";
+
+export type ChatModelOption = {
+  id: string;
+  label: string;
+  provider: string;
+  local: boolean;
+  configured: boolean;
+};
+
+export function chatModelChoices(settings: Pick<Settings, "model" | "chatModelChoices">): string[] {
+  try {
+    const stored: unknown = JSON.parse(settings.chatModelChoices || "[]");
+    if (Array.isArray(stored)) {
+      const models = [...new Set(stored.flatMap(model => typeof model === "string" && model.trim() ? [model.trim()] : []))];
+      if (models.length) return models;
+    }
+  } catch {
+    // Older versions only stored the default chat model.
+  }
+  return settings.model.trim() ? [settings.model.trim()] : [];
+}
+
+export function isLocalChatModel(profile: ModelProfile | undefined, apiUrl: string): boolean {
+  if (profile?.runtime === "llama.cpp" || ollamaRequestContext(apiUrl).ollamaNative) return true;
+  try {
+    return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(apiUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function chatModelCatalog(
+  settings: ChatModelConnection & Pick<Settings, "chatModelChoices">,
+  presets: ModelPreset[] = currentEffectivePresets(),
+  locals: Record<string, ModelProfile> = loadLocalModelProfiles(),
+  vendors: Record<string, VendorProfile> = loadVendorProfiles(),
+): ChatModelOption[] {
+  const chosen = new Set(chatModelChoices(settings));
+  const byId = new Map(presets.map(preset => [preset.model, preset]));
+  const ids = new Set([...byId.keys(), ...Object.keys(locals), ...chosen]);
+  return [...ids].flatMap(id => {
+    const preset = byId.get(id);
+    const connection = resolveFeatureLlm(settings, id, locals, vendors, presets);
+    const local = isLocalChatModel(locals[id], connection.apiUrl);
+    const configured = !!connection.apiUrl.trim() && (!preset || local || !!connection.apiKey.trim());
+    if (!configured && !chosen.has(id)) return [];
+    return [{
+      id, label: preset?.label || id,
+      provider: locals[id]?.runtime === "llama.cpp" ? "llama.cpp" :
+        ollamaRequestContext(connection.apiUrl).ollamaNative ? "Ollama" : preset?.group || (local ? "本地服务" : "自定义 API"),
+      local, configured,
+    }];
+  });
+}
+
+export function chatModelSelection(
+  settings: Pick<Settings, "model" | "chatModelChoices">,
+  conversationModel: string | undefined,
+  catalog: readonly ChatModelOption[],
+) {
+  const selected = chatModelChoices(settings);
+  const byId = new Map(catalog.map(model => [model.id, model]));
+  const options = selected.flatMap(id => {
+    const option = byId.get(id);
+    return option ? [option] : [];
+  });
+  const available = (id: string | undefined) => !!id && options.some(option => option.id === id && option.configured);
+  const model = available(conversationModel) ? conversationModel! :
+    available(settings.model) ? settings.model : options.find(option => option.configured)?.id || "";
+  return { model, options };
+}

@@ -7,6 +7,7 @@ struct AppConfig {
     std::string apiUrl = "https://api.openai.com/v1/chat/completions";
     std::string apiKey;
     std::string model = "gpt-4o";
+    std::string chatModelChoices = "[]";
     int messagePageSize = 30;
     int port = 17800;
     /** auto = system/PAC; direct = no proxy; custom = httpProxy */

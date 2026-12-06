@@ -26,7 +26,27 @@ export type ConversationSummary = {
 export type Conversation = ConversationSummary & {
   messages: ChatMessage[];
   messageOffset?: number;
+  model?: string;
+  statistics?: ChatStatistics;
 };
+
+export type ChatStatistics = {
+  turns: number;
+  steps?: number;
+  modelTimeMs?: number;
+  totalTokens?: number;
+  usageSteps?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheInputTokens?: number;
+  generationTokens?: number;
+  generationMs?: number;
+  requestOutputTokens?: number;
+  outputRequestMs?: number;
+  context?: { model: string; used: number; limit?: number; inputTokens?: number; outputTokens?: number };
+};
+
+export type ChatModelConnection = Pick<Settings, "model" | "apiUrl" | "apiKey">;
 
 export type TranslateProvider =
   | "mymemory"
@@ -44,6 +64,7 @@ export type Settings = {
   apiKey: string;
   model: string;
   messagePageSize: number;
+  chatModelChoices?: string;
   port?: number;
   /** auto | direct | custom */
   proxyMode: "auto" | "direct" | "custom" | string;
@@ -744,14 +765,20 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ title }),
     }),
-  chat: (conversationId: string, content: string, apiUrl?: string) =>
+  setConversationModel: (id: string, model: string) =>
+    request<{ model: string }>(`/api/conversations/${encodeURIComponent(id)}/model`, {
+      method: "PUT",
+      body: JSON.stringify({ model }),
+    }),
+  chat: (conversationId: string, content: string, modelOverride: ChatModelConnection) =>
     request<{
       ok: boolean;
       reply: string;
       conversation: Conversation;
     }>("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ conversationId, content, ollamaApiUrl: apiUrl, ...ollamaRequestContext(apiUrl) }),
+      body: JSON.stringify({ conversationId, content, modelOverride, ollamaApiUrl: modelOverride.apiUrl,
+        ...ollamaRequestContext(modelOverride.apiUrl) }),
     }),
   translate: scheduledTranslate,
   beginTextRun: (runId: string, folder: string, project: unknown) => request("/api/text-projects/run", { method: "POST", body: JSON.stringify({ runId, folder, project }) }),

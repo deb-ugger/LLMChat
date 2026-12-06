@@ -388,6 +388,7 @@ void registerSettingsRoutes(httplib::Server& svr, ConfigStore& config_)
             {"apiKey", c.apiKey},
             {"model", c.model},
             {"messagePageSize", c.messagePageSize},
+            {"chatModelChoices", c.chatModelChoices},
             {"port", c.port},
             {"proxyMode", c.proxyMode},
             {"httpProxy", c.httpProxy},
@@ -455,6 +456,15 @@ void registerSettingsRoutes(httplib::Server& svr, ConfigStore& config_)
             if (body.contains("messagePageSize"))
             {
                 c.messagePageSize = body["messagePageSize"].get<int>();
+            }
+            if (body.contains("chatModelChoices"))
+            {
+                const auto choices = json::parse(body.at("chatModelChoices").get<std::string>());
+                if (!choices.is_array() || !std::all_of(choices.begin(), choices.end(), [](const json& item) {
+                    return item.is_string() && !item.get_ref<const std::string&>().empty();
+                }))
+                    throw std::runtime_error("对话可选模型必须是模型名称列表");
+                c.chatModelChoices = choices.dump();
             }
             if (body.contains("proxyMode"))
             {

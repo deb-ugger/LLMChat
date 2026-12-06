@@ -70,6 +70,7 @@ std::string serializeConfig(const AppConfig& config)
     out << "apiKey=" << config.apiKey << "\n";
     out << "model=" << config.model << "\n";
     out << "messagePageSize=" << config.messagePageSize << "\n";
+    out << "chatModelChoices=" << escapeIniValue(config.chatModelChoices) << "\n";
     out << "port=" << config.port << "\n";
     out << "proxyMode=" << config.proxyMode << "\n";
     out << "httpProxy=" << config.httpProxy << "\n";
@@ -158,6 +159,7 @@ void ConfigStore::load()
             else if (key == "apiKey") next.apiKey = value;
             else if (key == "model") next.model = value;
             else if (key == "messagePageSize") next.messagePageSize = std::stoi(value);
+            else if (key == "chatModelChoices") next.chatModelChoices = unescapeIniValue(value);
             else if (key == "port") next.port = std::stoi(value);
             else if (key == "proxyMode") next.proxyMode = value;
             else if (key == "httpProxy") next.httpProxy = value;

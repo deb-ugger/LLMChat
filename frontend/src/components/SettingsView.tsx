@@ -49,6 +49,7 @@ type VendorModelEntry,
 type VendorModelsOverride,
 type VendorProfile
 } from "../modelPresets";
+import { chatModelCatalog, chatModelChoices } from "../chatModels";
 import { OCR_MODE_LABELS,OCR_MODE_OPTIONS } from "../ocr/modes";
 import { useOcrModels } from "../ocr/useOcrModels";
 import {
@@ -162,7 +163,7 @@ const TAB_FIELDS: Record<SettingsTab, (keyof Settings)[]> = {
     "model",
     "translateEngineKeys",
   ],
-  chat: ["model", "apiUrl", "apiKey", "messagePageSize"],
+  chat: ["model", "apiUrl", "apiKey", "messagePageSize", "chatModelChoices"],
   literature: [
     "ocrMode",
     "translateProvider",
@@ -641,6 +642,7 @@ export function SettingsView({
   );
   const toastTimerRef = useRef<number | null>(null);
   const [customDraft, setCustomDraft] = useState("");
+  const [chatModelSearch, setChatModelSearch] = useState("");
   const [pickingCustom, setPickingCustom] = useState(false);
   /** Concurrent in-flight test/refresh keys (multi-test allowed). */
   const [testingKeys, setTestingKeys] = useState<string[]>([]);
@@ -1580,6 +1582,24 @@ export function SettingsView({
     formRef.current = next;
     setForm(next);
     return next;
+  };
+
+  const selectedChatModels = chatModelChoices(form);
+  const chatModelOptions = tab === "chat"
+    ? chatModelCatalog(form, activePresets, localsWithCurrent(), vendorsWithCurrent()) : [];
+  const visibleChatModels = chatModelOptions.filter(option =>
+    `${option.label} ${option.id} ${option.provider}`.toLocaleLowerCase().includes(chatModelSearch.trim().toLocaleLowerCase()));
+  const defaultChatOptions = chatModelOptions.filter(option => selectedChatModels.includes(option.id));
+  const defaultChatModel = selectedChatModels.includes(form.model) ? form.model
+    : defaultChatOptions.find(option => option.configured)?.id ?? "";
+  const toggleChatModel = (model: string, checked: boolean) => {
+    const selected = checked ? [...selectedChatModels, model] : selectedChatModels.filter(id => id !== model);
+    if (!selected.length) return;
+    const next = { ...form, chatModelChoices: JSON.stringify(selected) };
+    const nextDefault = selected.includes(form.model) ? form.model
+      : chatModelOptions.find(option => selected.includes(option.id) && option.configured)?.id;
+    if (nextDefault && nextDefault !== form.model) applyModel(nextDefault, next);
+    else commitForm(next, false);
   };
 
   const onVendorCardClick = (group: string) => {
@@ -3485,9 +3505,6 @@ export function SettingsView({
                 {isTesting("llm") ? "测试中" : "测试连接"}
               </button>
             </div>
-            <p className="hint">
-              先选厂商，再选模型；API URL / Key 请在「通用」中按厂商配置。
-            </p>
             {testMsg.llm && (
               <p
                 className={
@@ -3499,21 +3516,45 @@ export function SettingsView({
                 {testMsg.llm.message}
               </p>
             )}
-            <FeatureModelSelect
-              value={
-                activePresets.some((p) => p.model === form.model) ||
-                customModels.includes(form.model)
-                  ? form.model
-                  : customModels[0] || activePresets[0]?.model || form.model
-              }
-              customModels={customModels}
-              isConfigured={modelConfigured}
-              presets={activePresets}
-              onChange={(model) => {
-                const next = applyModel(model);
-                autoSaveTab(next);
-              }}
-            />
+            <div className="chat-setting-default">
+              <label>默认模型
+                <select value={defaultChatModel} onChange={event => applyModel(event.target.value)}>
+                  {!defaultChatModel && <option value="" disabled>请选择模型</option>}
+                  {defaultChatOptions.map(option => <option key={option.id} value={option.id} disabled={!option.configured}>
+                    {option.label}{option.configured ? "" : " · 未配置"}
+                  </option>)}
+                </select>
+              </label>
+              <p className="hint">新建对话时使用。</p>
+            </div>
+            <section className="chat-setting-models" aria-label="对话可选模型">
+              <header><h3>对话可选模型</h3><span>已选 {selectedChatModels.length} 个</span></header>
+              <p className="hint">勾选要在输入框旁快速切换的模型。</p>
+              <label className="chat-search chat-settings-search">
+                <FeatureIcon feature="search" size={16} />
+                <input type="search" aria-label="搜索已配置模型" placeholder="搜索已配置模型"
+                  value={chatModelSearch} onChange={event => setChatModelSearch(event.target.value)} />
+              </label>
+              <div className="chat-setting-model-groups">
+                {[false, true].map(local => {
+                  const options = visibleChatModels.filter(option => option.local === local);
+                  if (!options.length) return null;
+                  const label = local ? "本地模型" : "在线模型";
+                  return <section key={label} aria-label={label}>
+                    <h4>{label}</h4>
+                    {options.map(option => {
+                      const checked = selectedChatModels.includes(option.id);
+                      return <label key={option.id} className="chat-setting-model-option">
+                        <input type="checkbox" checked={checked} disabled={checked && selectedChatModels.length === 1}
+                          onChange={event => toggleChatModel(option.id, event.target.checked)} />
+                        <span>{option.label}<small>{option.configured ? option.provider : "未配置"}</small></span>
+                      </label>;
+                    })}
+                  </section>;
+                })}
+                {!visibleChatModels.length && <p className="hint">没有匹配的模型。</p>}
+              </div>
+            </section>
             <label>
               每次加载消息数
               <input

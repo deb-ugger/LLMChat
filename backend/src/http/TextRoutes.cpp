@@ -13,6 +13,8 @@
 #include "UsageStore.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -451,6 +453,20 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
                 return;
             }
 
+            const AppConfig cfg = config_.snapshot();
+            LlmRequest llmReq;
+            llmReq.apiUrl = cfg.apiUrl;
+            llmReq.apiKey = cfg.apiKey;
+            llmReq.model = cfg.model;
+            if (body.contains("modelOverride"))
+            {
+                const auto& selected = body.at("modelOverride");
+                llmReq.apiUrl = selected.at("apiUrl").get<std::string>();
+                llmReq.apiKey = selected.at("apiKey").get<std::string>();
+                llmReq.model = selected.at("model").get<std::string>();
+                if (llmReq.apiUrl.empty() || llmReq.model.empty())
+                    throw std::runtime_error("当前对话模型尚未配置");
+            }
             if (!conversations_.addMessage(conversationId, "user", content))
             {
                 res.status = 404;
@@ -459,14 +475,8 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
             }
 
             auto conv = conversations_.conversation(conversationId);
-            const AppConfig cfg = config_.snapshot();
-
-            LlmRequest llmReq;
-            llmReq.apiUrl = cfg.apiUrl;
-            llmReq.apiKey = cfg.apiKey;
-            llmReq.model = cfg.model;
             llmReq.messages = conv.messages;
-            llmReq.nativeOllama = body.value("ollamaNative", false) && cfg.apiUrl == body.value("ollamaApiUrl", "");
+            llmReq.nativeOllama = body.value("ollamaNative", false) && llmReq.apiUrl == body.value("ollamaApiUrl", "");
             llmReq.ollamaContextLength = body.value("ollamaContextLength", 0);
             llmReq.requireComplete = llmReq.nativeOllama;
             if (llmReq.nativeOllama) llmReq.proxyMode = "direct";
@@ -474,15 +484,32 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
             UsageEvent usageEv = UsageStore::makeEventSkeleton();
             usageEv.feature = "chat";
             usageEv.channel = "llm";
-            usageEv.model = cfg.model;
-            usageEv.apiHost = UsageStore::hostFromApiUrl(cfg.apiUrl);
+            usageEv.model = llmReq.model;
+            usageEv.apiHost = UsageStore::hostFromApiUrl(llmReq.apiUrl);
             usageEv.vendor = UsageStore::vendorFromHostOrModel(
-                usageEv.apiHost, cfg.model, "");
+                usageEv.apiHost, llmReq.model, "");
             usageEv.sourceChars = static_cast<int>(content.size());
             usageEv.endpoint = "chat";
 
             ScopedUsageLog usageLog(usage_, usageEv);
+            LlmHttpTrace trace;
+            llmReq.httpTrace = &trace;
+            const auto started = std::chrono::steady_clock::now();
             const LlmResponse llmRes = LlmClient::chat(llmReq);
+            ConversationModelAttempt attempt;
+            attempt.model = llmReq.model;
+            attempt.elapsedMs = trace.elapsedMs.value_or(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
+            if (llmRes.promptTokens > 0) attempt.inputTokens = llmRes.promptTokens;
+            if (llmRes.completionTokens > 0) attempt.outputTokens = llmRes.completionTokens;
+            if (llmRes.totalTokens > 0) attempt.totalTokens = llmRes.totalTokens;
+            if (attempt.inputTokens && llmRes.cacheReadTokensReported)
+                attempt.cacheReadTokens = std::clamp(llmRes.cacheReadTokens, 0, *attempt.inputTokens);
+            if (llmRes.serviceTiming && llmRes.serviceTiming->generationMs > 0)
+                attempt.generationMs = llmRes.serviceTiming->generationMs;
+            if (llmReq.nativeOllama && llmReq.apiUrl.ends_with("/v1/chat/completions")
+                && llmReq.ollamaContextLength >= 1024 && llmReq.ollamaContextLength <= 1048576)
+                attempt.contextLimit = llmReq.ollamaContextLength;
             usageLog.ev().ok = llmRes.ok;
             if (!llmRes.ok) usageLog.ev().errorCode = llmRes.errorCode.empty() ? "LLM_ERROR" : llmRes.errorCode;
             usageLog.ev().errorMessage = llmRes.ok ? "" : llmRes.error;
@@ -493,12 +520,16 @@ void registerChatAndDictionaryRoutes(httplib::Server& svr, const ConfigStore& co
             usageLog.ev().cacheWriteTokens = llmRes.cacheWriteTokens;
             if (!llmRes.ok)
             {
+                if (llmRes.externalCall)
+                    conversations_.recordFailedAttempt(conversationId, attempt);
                 res.status = 502;
-                res.set_content(json{{"error", llmRes.error}, {"code", llmRes.errorCode}}.dump(), "application/json");
+                const auto page = conversations_.page(conversationId, 1);
+                res.set_content(json{{"error", llmRes.error}, {"code", llmRes.errorCode},
+                    {"statistics", page.is_object() ? page.at("statistics") : json(nullptr)}}.dump(), "application/json");
                 return;
             }
 
-            conversations_.addMessage(conversationId, "assistant", llmRes.content);
+            conversations_.addMessage(conversationId, "assistant", llmRes.content, &attempt);
 
             res.set_content(json{
                 {"ok", true},

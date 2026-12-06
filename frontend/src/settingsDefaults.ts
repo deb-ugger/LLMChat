@@ -15,6 +15,7 @@ export const defaultSettings: Settings = {
   apiUrl: "https://api.openai.com/v1/chat/completions",
   apiKey: "",
   model: "gpt-4o",
+  chatModelChoices: "[]",
   messagePageSize: 30,
   proxyMode: "direct",
   httpProxy: "",

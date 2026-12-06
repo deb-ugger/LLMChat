@@ -87,6 +87,25 @@ void registerConversationRoutes(httplib::Server& svr, ConversationManager& conve
         }
     }));
 
+    svr.Put(R"(/api/conversations/([^/]+)/model)", withCors([&conversations_](const httplib::Request& req, httplib::Response& res) {
+        try
+        {
+            const auto model = json::parse(req.body).at("model").get<std::string>();
+            if (!conversations_.setModel(req.matches[1], model))
+            {
+                res.status = 404;
+                res.set_content(errorJson("Conversation not found").dump(), "application/json");
+                return;
+            }
+            res.set_content(json{{"model", model}}.dump(), "application/json");
+        }
+        catch (const std::exception& ex)
+        {
+            res.status = 400;
+            res.set_content(errorJson(ex.what()).dump(), "application/json");
+        }
+    }));
+
     svr.Post(R"(/api/conversations/([^/]+)/messages)", withCors([&conversations_](const httplib::Request& req, httplib::Response& res) {
         try
         {

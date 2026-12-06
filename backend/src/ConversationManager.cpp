@@ -34,6 +34,48 @@ std::string creationTime()
     return out.str();
 }
 
+void addAttempt(json& statistics, const ConversationModelAttempt& attempt, bool succeeded)
+{
+    statistics["steps"] = statistics.value("steps", 0LL) + 1;
+    statistics["modelTimeMs"] = statistics.value("modelTimeMs", 0LL) + attempt.elapsedMs;
+    if (attempt.totalTokens)
+    {
+        statistics["usageSteps"] = statistics.value("usageSteps", 0LL) + 1;
+        statistics["totalTokens"] = statistics.value("totalTokens", 0LL) + *attempt.totalTokens;
+    }
+    if (attempt.outputTokens)
+    {
+        statistics["outputTokens"] = statistics.value("outputTokens", 0LL) + *attempt.outputTokens;
+        if (attempt.elapsedMs > 0)
+        {
+            statistics["requestOutputTokens"] = statistics.value("requestOutputTokens", 0LL) + *attempt.outputTokens;
+            statistics["outputRequestMs"] = statistics.value("outputRequestMs", 0LL) + attempt.elapsedMs;
+        }
+    }
+    if (attempt.inputTokens && attempt.cacheReadTokens)
+    {
+        statistics["cacheReadTokens"] = statistics.value("cacheReadTokens", 0LL) + *attempt.cacheReadTokens;
+        statistics["cacheInputTokens"] = statistics.value("cacheInputTokens", 0LL) + *attempt.inputTokens;
+    }
+    if (attempt.outputTokens && attempt.generationMs && *attempt.generationMs > 0)
+    {
+        statistics["generationTokens"] = statistics.value("generationTokens", 0LL) + *attempt.outputTokens;
+        statistics["generationMs"] = statistics.value("generationMs", 0.) + *attempt.generationMs;
+    }
+    if (succeeded)
+    {
+        statistics.erase("context");
+        if (attempt.inputTokens && attempt.outputTokens)
+        {
+            json context{{"model", attempt.model}, {"used", static_cast<long long>(*attempt.inputTokens) + *attempt.outputTokens},
+                {"inputTokens", *attempt.inputTokens}, {"outputTokens", *attempt.outputTokens}};
+            if (attempt.contextLimit)
+                context["limit"] = *attempt.contextLimit;
+            statistics["context"] = std::move(context);
+        }
+    }
+}
+
 } // namespace
 
 struct ConversationManager::Impl {
@@ -93,7 +135,8 @@ struct ConversationManager::Impl {
     std::optional<Conversation> metadata(const std::string& id) const
     {
         Statement statement(api, db,
-            "SELECT id,title,create_time FROM conversations WHERE id=?");
+            "SELECT c.id,c.title,c.create_time,coalesce(state.model,''),coalesce(state.statistics,'{}') "
+            "FROM conversations c LEFT JOIN conversation_chat_state state ON state.conversation_id=c.id WHERE c.id=?");
         check(statement.valid() && bindText(api, statement.get(), 1, id));
         const int result = api.step(statement.get());
         if (result == kSqliteDone)
@@ -103,7 +146,44 @@ struct ConversationManager::Impl {
         conv.id = columnText(api, statement.get(), 0);
         conv.title = columnText(api, statement.get(), 1);
         conv.createTime = columnText(api, statement.get(), 2);
+        conv.model = columnText(api, statement.get(), 3);
+        conv.statistics = json::parse(columnText(api, statement.get(), 4));
         return conv;
+    }
+
+    void saveStatistics(const Conversation& conv) const
+    {
+        write("INSERT INTO conversation_chat_state(conversation_id,statistics) VALUES(?,?) "
+              "ON CONFLICT(conversation_id) DO UPDATE SET statistics=excluded.statistics",
+            {conv.id, conv.statistics.dump()});
+    }
+
+    // Older conversations contain messages but no counters. Count their replies once on first access.
+    void initializeTurns(Conversation& conv) const
+    {
+        if (conv.statistics.contains("turns"))
+            return;
+        long long turns = 0;
+        if (cached && cached->id == conv.id)
+        {
+            for (const auto& item : cached->messages)
+                if (item.is_object() && item.contains("role") && item.at("role") == "assistant") ++turns;
+        }
+        else
+        {
+            Statement rows(api, db, "SELECT payload FROM conversation_messages WHERE conversation_id=?");
+            check(rows.valid() && bindText(api, rows.get(), 1, conv.id));
+            for (int result = api.step(rows.get()); result != kSqliteDone; result = api.step(rows.get()))
+            {
+                check(result == kSqliteRow);
+                const auto item = json::parse(columnText(api, rows.get(), 0));
+                if (item.is_object() && item.contains("role") && item.at("role") == "assistant") ++turns;
+            }
+        }
+        conv.statistics["turns"] = turns;
+        saveStatistics(conv);
+        if (cached && cached->id == conv.id)
+            cached->statistics = conv.statistics;
     }
 
     std::string firstId() const
@@ -155,6 +235,9 @@ struct ConversationManager::Impl {
             "payload TEXT NOT NULL,FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)");
         execute("CREATE INDEX IF NOT EXISTS conversation_messages_parent_idx "
             "ON conversation_messages(conversation_id,seq)");
+        execute("CREATE TABLE IF NOT EXISTS conversation_chat_state("
+            "conversation_id TEXT PRIMARY KEY,model TEXT NOT NULL DEFAULT '',statistics TEXT NOT NULL DEFAULT '{}',"
+            "FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)");
         migrate(legacyPath);
     }
 
@@ -210,6 +293,7 @@ struct ConversationManager::Impl {
         auto conv = metadata(id);
         if (!conv)
             return {};
+        initializeTurns(*conv);
         Statement statement(api, db,
             "SELECT payload FROM conversation_messages WHERE conversation_id=? ORDER BY seq");
         check(statement.valid() && bindText(api, statement.get(), 1, id));
@@ -244,9 +328,11 @@ Conversation ConversationManager::createConversation()
     conv.id = generateId();
     conv.title = "新对话";
     conv.createTime = creationTime();
+    conv.statistics["turns"] = 0;
     Impl::Transaction transaction(*impl_);
     impl_->write("DELETE FROM conversations WHERE message_count=0");
     impl_->insert(conv);
+    impl_->saveStatistics(conv);
     transaction.commit();
     currentConvId_ = conv.id;
     impl_->cached = conv;
@@ -271,7 +357,8 @@ bool ConversationManager::deleteConversation(const std::string& id)
 bool ConversationManager::addMessage(
     const std::string& convId,
     const std::string& role,
-    const std::string& content)
+    const std::string& content,
+    const ConversationModelAttempt* attempt)
 {
     std::lock_guard lock(mutex_);
     auto conv = impl_->metadata(convId);
@@ -287,18 +374,55 @@ bool ConversationManager::addMessage(
             --end;
         conv->title = content.substr(0, end);
     }
+    const bool reply = role == "assistant";
+    if (reply)
+        impl_->initializeTurns(*conv);
     Impl::Transaction transaction(*impl_);
     impl_->write("INSERT INTO conversation_messages(conversation_id,payload) VALUES(?,?)",
         {convId, message.dump()});
     impl_->write("UPDATE conversations SET title=?,message_count=message_count+1 WHERE id=?",
         {conv->title, convId});
+    if (reply)
+    {
+        conv->statistics["turns"] = conv->statistics.value("turns", 0LL) + 1;
+        if (attempt)
+            addAttempt(conv->statistics, *attempt, true);
+        impl_->saveStatistics(*conv);
+    }
     transaction.commit();
     if (impl_->cached && impl_->cached->id == convId)
     {
         impl_->cached->title = conv->title;
+        if (reply) impl_->cached->statistics = conv->statistics;
         impl_->cached->messages.push_back(std::move(message));
     }
     return true;
+}
+
+bool ConversationManager::setModel(const std::string& convId, const std::string& model)
+{
+    std::lock_guard lock(mutex_);
+    if (!impl_->metadata(convId))
+        return false;
+    impl_->write("INSERT INTO conversation_chat_state(conversation_id,model) VALUES(?,?) "
+                 "ON CONFLICT(conversation_id) DO UPDATE SET model=excluded.model",
+        {convId, model});
+    if (impl_->cached && impl_->cached->id == convId)
+        impl_->cached->model = model;
+    return true;
+}
+
+void ConversationManager::recordFailedAttempt(const std::string& convId, const ConversationModelAttempt& attempt)
+{
+    std::lock_guard lock(mutex_);
+    if (auto conv = impl_->metadata(convId))
+    {
+        impl_->initializeTurns(*conv);
+        addAttempt(conv->statistics, attempt, false);
+        impl_->saveStatistics(*conv);
+        if (impl_->cached && impl_->cached->id == convId)
+            impl_->cached->statistics = conv->statistics;
+    }
 }
 
 bool ConversationManager::setTitle(const std::string& convId, const std::string& title)
@@ -345,8 +469,9 @@ Conversation ConversationManager::conversation(const std::string& id) const
 json ConversationManager::page(const std::string& id, int limit, int before) const
 {
     std::lock_guard lock(mutex_);
-    const auto conv = impl_->metadata(id);
+    auto conv = impl_->metadata(id);
     if (!conv) return nullptr;
+    impl_->initializeTurns(*conv);
     Statement count(impl_->api, impl_->db, "SELECT message_count FROM conversations WHERE id=?");
     impl_->check(count.valid() && bindText(impl_->api, count.get(), 1, id) && impl_->api.step(count.get()) == kSqliteRow);
     const int total = static_cast<int>(impl_->api.columnInt64(count.get(), 0));
@@ -356,7 +481,8 @@ json ConversationManager::page(const std::string& id, int limit, int before) con
     impl_->check(rows.valid() && bindText(impl_->api, rows.get(), 1, id) && bindText(impl_->api, rows.get(), 2, std::to_string(end - start)) && bindText(impl_->api, rows.get(), 3, std::to_string(start)));
     json messages = json::array();
     for (;;) { const int result = impl_->api.step(rows.get()); if (result == kSqliteDone) break; impl_->check(result == kSqliteRow); messages.push_back(json::parse(columnText(impl_->api, rows.get(), 0))); }
-    return {{"id", conv->id}, {"title", conv->title}, {"createTime", conv->createTime}, {"messages", messages}, {"messageCount", total}, {"messageOffset", start}};
+    return {{"id", conv->id}, {"title", conv->title}, {"createTime", conv->createTime}, {"messages", messages},
+        {"messageCount", total}, {"messageOffset", start}, {"model", conv->model}, {"statistics", conv->statistics}};
 }
 
 std::string ConversationManager::currentConversationId() const
@@ -378,7 +504,11 @@ json ConversationManager::toJson(const Conversation& conv, bool includeMessages)
         {"id", conv.id}, {"title", conv.title}, {"createTime", conv.createTime},
     };
     if (includeMessages)
+    {
         obj["messages"] = conv.messages;
+        obj["model"] = conv.model;
+        obj["statistics"] = conv.statistics;
+    }
     else
         obj["messageCount"] = conv.messages.size();
     return obj;
