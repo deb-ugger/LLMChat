@@ -1646,7 +1646,8 @@ def line_bands(mask, minimum):
     return list(zip(edges[::2], edges[1::2]))
 
 
-def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", fill="white", scale=1, compact=False):
+def outlined_translation(text, size, height, font_path, protected=None, *, centered=False, outline="#252035", fill="white",
+                         scale=1, compact=False, accents=()):
     from PIL import ImageDraw, ImageFont
     font_path = font_for_lettering(font_path, text)
     width, available = (dimension * scale for dimension in size)
@@ -1662,8 +1663,12 @@ def outlined_translation(text, size, height, font_path, protected=None, *, cente
             if right - left > width or bottom - top > available:
                 continue
             x = (width - (right - left)) // 2 - left if centered else -left
-            draw.text((x, (available - bottom - top) // 2), text, font=font, fill=fill,
+            y = (available - bottom - top) // 2
+            draw.text((x, y), text, font=font, fill=fill,
                       stroke_width=stroke, stroke_fill=outline)
+            for start, end, color in accents:
+                draw.text((x + font.getlength(text[:start]), y), text[start:end], font=font, fill=color,
+                          stroke_width=stroke, stroke_fill=outline)
             if scale != 1:
                 layer = layer.resize(size, Image.Resampling.LANCZOS)
             if protected is None:
@@ -2850,10 +2855,10 @@ def same_panel_stat_text(source, translation):
             and re.sub(r"[ \t:：]", "", source) == re.sub(r"[ \t:：]", "", translation))
 
 
-def panel_column_strip(source, box, occupied):
+def panel_column_strip(source, box, occupied, radius=24):
     x, y, right, bottom = box
-    left, top = max(0, x-4), max(0, y-24)
-    end, low = min(source.shape[1], right+4), min(source.shape[0], bottom+24)
+    left, top = max(0, x-4), max(0, y-radius)
+    end, low = min(source.shape[1], right+4), min(source.shape[0], bottom+radius)
     window = source[top:low, left:end]
     forbidden = window[..., 3] != 255
     anchors = forbidden.copy()
@@ -2880,29 +2885,35 @@ def panel_column_modes(actual, anchors, rows, y, bottom):
         yield background, supported, training
 
 
-def panel_column_holdout(residual, anchors, training, rows, y, bottom, box):
+def panel_column_holdout(residual, anchors, training, rows, y, bottom, box, distance=12):
     l, t, r, b = box
     # Test two unused rows above and below at every edited column.
     valid = np.flatnonzero(~training & ~anchors[:, l:r].any(axis=1))
     errors = {i: float(np.percentile(residual[i, l:r], 95)) for i in valid
-              if y-12 <= rows[i] < bottom+12 and not t <= i < b}
+              if y-distance <= rows[i] < bottom+distance and not t <= i < b}
     above = [errors[i] for i in sorted(errors, reverse=True) if i < t and errors[i] <= 1][:2]
     below = [errors[i] for i in sorted(errors) if i >= b and errors[i] <= 1][:2]
     return max(above+below) if len(above) == len(below) == 2 else None
 
 
-def panel_stat_outline(source, region, occupied, font_path):
-    from scipy import ndimage
-
-    # Permit a single changed label when all numeric fields and the other
-    # labels already have the desired pixels.
+def panel_stat_fields(region):
     field = re.compile(r"([\u3040-\u30ff\u3400-\u9fff]+)[ \t]*[:：]?[ \t]*([+\-−]?[0-9]+(?:[.,][0-9]+)?%?)")
-    parts = [[field.fullmatch(item.strip()) for item in region.get(key, "").split("/")] for key in ("text", "translation")]
-    before, after = parts
+    before, after = [[field.fullmatch(item.strip()) for item in region.get(key, "").split("/")] for key in ("text", "translation")]
     if len(before) < 2 or len(before) != len(after) or not all(before + after):
         return None
     if any(a[2] != b[2] for a, b in zip(before, after)):
         return None
+    return before, after
+
+
+def panel_stat_outline(source, region, occupied, font_path):
+    from scipy import ndimage
+
+    # Permit a single changed label when the other fields already have the desired pixels.
+    fields = panel_stat_fields(region)
+    if fields is None:
+        return None
+    before, after = fields
     changed = [i for i, (a, b) in enumerate(zip(before, after)) if a[1] != b[1]]
     if len(changed) != 1:
         return None
@@ -2960,6 +2971,105 @@ def panel_stat_outline(source, region, occupied, font_path):
         remainder = int(np.count_nonzero(erase & ~painted & np.any(np.asarray(final) != clean, axis=2)))
         if not remainder and painted.any():
             return (left+l, top+t), final, {"p95": p95, "backgroundErased": 0, "remainingOutline": remainder}
+    return None
+
+
+def flanked_panel_outline(source, region, occupied, font_path):
+    from scipy import ndimage
+
+    x, y, right, bottom = region["box"]
+    source_text, translation = region.get("text", "").strip(), region["translation"].strip()
+    if not (6 <= bottom-y <= 14 and 24 <= right-x <= 80):
+        return None
+    fields = panel_stat_fields(region)
+    if fields:
+        after = fields[1]
+        if not all(re.fullmatch(r"[\u3400-\u9fff]+", item[1]) for item in after):
+            return None
+        lettering = "/".join(a[1] + a[2] for a in after)
+    elif (re.fullmatch(r"[\u3040-\u30ff\u3400-\u9fff]{3,8}", source_text)
+          and re.fullmatch(r"[\u3400-\u9fff]{2,6}", translation)):
+        lettering = translation
+    else:
+        return None
+    left, top, window, forbidden, anchors = panel_column_strip(source, region["box"], occupied, radius=60)
+    if x-1 < left or right+2 >= left+window.shape[1]:
+        return None
+    actual = window.astype(np.int16)
+    rows = np.arange(top, top+len(actual))
+    flanks = [x-1-left, right+2-left]
+    fence = actual[:, flanks]
+    beside_text = fence[y-top:bottom-top]
+    reference = np.rint(np.median(beside_text, axis=0)).astype(np.int16)
+    side_error = np.abs(fence-reference).max(axis=(1, 2))
+    if np.percentile(side_error[y-top:bottom-top], 95) > 1:
+        return None
+    # The two guards identify the same flat substrate at different heights,
+    # even when another label covers the nearest samples in some columns.
+    related_rows = (side_error <= 1) & ~anchors[:, flanks].any(axis=1)
+    contour_domain = np.zeros_like(forbidden)
+    contour_domain[max(0, y-top-2):bottom-top+2, x-left:right-left+2] = True
+    core_domain = np.zeros_like(forbidden)
+    core_domain[y-top:bottom-top, x-left:right-left] = True
+    red, green, blue = actual[..., :3].transpose(2, 0, 1)
+    green_ink = (green-red >= 24) & (green-blue >= 18)
+    blue_ink = (blue-red >= 22) & (green >= 57)
+    if not fields and (green_ink & core_domain).sum() < 16:
+        return None
+    training_anchors = anchors | ~related_rows[:, None]
+    for background, supported, training in panel_column_modes(actual, training_anchors, rows, y, bottom):
+        delta = actual-background
+        residual = np.max(np.abs(delta), axis=2)
+        brightness = delta[..., :3] @ np.array([.299, .587, .114])
+        core = core_domain & (brightness >= 18)
+        if not fields:
+            core &= green_ink
+        if len(line_bands(core, 3)) != 1:
+            continue
+        labels, _ = ndimage.label(residual > 1, structure=np.ones((3, 3), dtype=bool))
+        mask = np.isin(labels, np.unique(labels[core]))
+        if ((mask & (forbidden | ~contour_domain | ~supported[None, :])).any()
+                or (ndimage.distance_transform_cdt(~core, metric="chessboard")[mask] > 2).any()
+                or not (mask & (brightness < -2)).any()):
+            continue
+        ys, xs = np.nonzero(mask)
+        l, t, r, b = int(xs.min()), int(ys.min()), int(xs.max()+1), int(ys.max()+1)
+        # Check the actual edges of the closed component independently of the
+        # more distant columns used to select the reference rows.
+        fences = [l-1, r]
+        side_p95 = float(np.percentile(residual[t:b, fences], 95, axis=0).max())
+        p95 = panel_column_holdout(residual, anchors, training, rows, y, bottom, (l, t, r, b), distance=60)
+        if p95 is None or side_p95 > 1 or forbidden[t:b, fences].any():
+            continue
+        area = np.s_[t:b, l:r]
+        available = (mask[area] | (residual[area] <= 1)) & ~forbidden[area] & supported[l:r]
+        accents = []
+        if fields:
+            chromatic = actual[..., :3][core & blue_ink]
+            neutral = actual[..., :3][core & (np.ptp(actual[..., :3], axis=2) < 24)]
+            if len(chromatic) < 12 or len(neutral) < 8:
+                continue
+            fill = tuple(map(int, np.percentile(chromatic, 75, axis=0)))
+            number_color = tuple(map(int, np.percentile(neutral, 80, axis=0)))
+            separator_color = tuple(map(int, np.percentile(neutral, 30, axis=0)))
+            for part in re.finditer(r"[+\-−]?\d+(?:[.,]\d+)?%?|/", lettering):
+                accents.append((*part.span(), separator_color if part[0] == "/" else number_color))
+        else:
+            fill = tuple(map(int, np.percentile(actual[..., :3][core], 75, axis=0)))
+        try:
+            ink = outlined_translation(lettering, (r-l, b-t), b-t, font_path, ~available,
+                                       compact=True, fill=fill, accents=accents)
+        except GameLayoutFitError:
+            continue
+        patch = window[area].copy()
+        clean = np.broadcast_to(background[l:r], patch.shape)
+        erase = mask[area]
+        patch[erase] = clean[erase]
+        final = Image.alpha_composite(Image.fromarray(patch), ink)
+        painted = np.asarray(ink.getchannel("A")) > 0
+        remainder = int(np.count_nonzero(erase & ~painted & np.any(np.asarray(final) != clean, axis=2)))
+        if painted.any() and not remainder:
+            return (left+l, top+t), final, {"p95": max(p95, side_p95), "backgroundErased": 0, "remainingOutline": remainder}
     return None
 
 
@@ -3201,6 +3311,9 @@ def automatic_layout(original, regions, profile, font_path):
         if candidate is None and outline_dense:
             candidate = panel_stat_outline(source, regions[index], neighbors, font_path)
             method = "保留数值的局部标签排版"
+        if candidate is None and outline_dense:
+            candidate = flanked_panel_outline(source, regions[index], neighbors, font_path)
+            method = "同面板底纹补底与原位排版"
         if candidate is None and outline_dense and profile.get("allowCompactOutline"):
             candidate = compact_outline_caption(source, regions[index], neighbors, font_path)
             method = "原位短译排版"

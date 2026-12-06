@@ -738,6 +738,40 @@ def test_outline_short_caption_keeps_existing_patches():
     assert not native["retry_outline_layout"](src, [short], {**profile, "protectBoxes": [[25, 24, 30, 29]]}, font)
 
 
+def test_flanked_outline_finds_the_full_colored_caption():
+    source = np.full((96, 105, 4), [55, 29, 56, 255], dtype=np.uint8)
+    source[:, :, 0] += np.arange(source.shape[1], dtype=np.uint8) // 8
+    # The outline reaches beyond the OCR right edge. The nearby icon never
+    # participates in the background samples or the paint.
+    for x in (33, 41, 49, 57):
+        source[39:51, x-1:x+5, :3] = (37, 20, 37)
+        source[40:50, x:x+4, :3] = (78, 169, 79)
+    source[36:52, 23:29, :3] = (68, 92, 129)
+    region = {"box": [30, 38, 60, 50], "text": "短い剣", "translation": "短剑"}
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    method = worker.__globals__["flanked_panel_outline"]
+    (x, y), patch, proof = method(source, region, [[23, 36, 29, 52]], font)
+    assert proof == {"p95": 0, "backgroundErased": 0, "remainingOutline": 0}
+    assert x >= 30 and x+patch.width == 62
+    output = source.copy()
+    output[y:y+patch.height, x:x+patch.width] = np.asarray(patch)
+    assert np.array_equal(output[:, :30], source[:, :30])
+    assert np.array_equal(output[:, 62:], source[:, 62:])
+    crossing = source.copy()
+    crossing[44, 61:65, :3] = (37, 20, 37)
+    assert method(crossing, region, [], font) is None
+
+    numbers = np.full((96, 105, 4), [55, 29, 56, 255], dtype=np.uint8)
+    for l, r, color in ((26, 38, (90, 135, 205)), (40, 44, (211, 210, 208)),
+                        (46, 49, (95, 92, 97)), (51, 64, (90, 135, 205)),
+                        (65, 71, (214, 214, 215))):
+        numbers[39:48, l-1:r+1, :3] = (36, 17, 36)
+        numbers[40:47, l:r, :3] = color
+    stats = {"box": [24, 39, 74, 48], "text": "属性 5 / 重さ 3", "translation": "属性：5 / 重量：3"}
+    assert method(numbers, stats, [], font) is not None
+    assert method(numbers, {**stats, "translation": "属性：5 / 重量：8"}, [], font) is None
+
+
 def test_recovers_only_stable_opaque_ink():
     native = worker.__globals__
     original = np.empty((76, 112, 4), dtype=np.uint8)
@@ -981,6 +1015,7 @@ def main():
     test_dense_panel_keeps_already_translated_stats()
     test_stat_outline_only_replaces_the_changed_label()
     test_outline_short_caption_keeps_existing_patches()
+    test_flanked_outline_finds_the_full_colored_caption()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()
