@@ -716,6 +716,19 @@ def test_stat_outline_only_replaces_the_changed_label():
     touching[29, 42:52, :3] = (34, 17, 35)
     assert method(touching, region, [], font) is None
 
+    single = {**region, "box": [17, 26, 59, 36], "text": "攻撃力 11", "translation": "攻击力 11"}
+    present = Image.fromarray(source)
+    prior = present.copy()
+    ImageDraw.Draw(prior).rectangle((106, 41, 113, 46), fill="red")
+    retry = auto_layout(present, [single], {"outlineRetry": True, "protectBoxes": [[50, 27, 59, 36]],
+        "priorLocalImage": base64.b64encode(worker.__globals__["png"](prior)).decode("ascii")})
+    assert retry["outlineRepairs"] == [{"index": 0, **proof}]
+    result = np.asarray(Image.open(io.BytesIO(base64.b64decode(retry["image"]))))
+    assert np.array_equal(np.asarray(prior)[:, 50:], result[:, 50:])
+    assert not np.array_equal(source[26:36, 17:45], result[26:36, 17:45])
+    assert method(source, {**single, "translation": "攻击力 12"}, [], font) is None
+    assert method(touching, single, [[50, 27, 59, 36]], font) is None
+
 
 def test_outline_short_caption_keeps_existing_patches():
     src = Image.new("RGBA", (110, 65), (54, 29, 55, 255))

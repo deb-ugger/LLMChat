@@ -2827,9 +2827,10 @@ def retry_outline_layout(original, regions, profile, font_path):
     checks = []
     for index, region in enumerate(regions):
         guarded = protect_boxes + original_boxes[:index] + original_boxes[index+1:]
-        result = (compact_outline_caption(source, region, guarded, font_path)
-                  if profile.get("outlineRetry") == "compact"
-                  else shared_outline_patch(source, region, guarded, font_path, reference))
+        if profile.get("outlineRetry") == "compact":
+            result = compact_outline_caption(source, region, guarded, font_path)
+        else:
+            result, _ = verified_panel_outline(source, region, guarded, font_path, reference, dense=True)
         if result is None or isinstance(result, int):
             continue
         (x, y), patch, check = result
@@ -2905,10 +2906,10 @@ def panel_column_holdout(residual, anchors, training, rows, y, bottom, box, dist
     return max(above+below) if len(above) == len(below) == 2 else None
 
 
-def panel_stat_fields(source, translation):
+def panel_stat_fields(source, translation, *, minimum_fields=2):
     field = re.compile(r"([\u3040-\u30ff\u3400-\u9fff]+)[ \t]*[:：]?[ \t]*([+\-−]?[0-9]+(?:[.,][0-9]+)?%?)")
     before, after = [[field.fullmatch(item.strip()) for item in text.split("/")] for text in (source, translation)]
-    if len(before) < 2 or len(before) != len(after) or not all(before + after):
+    if len(before) < minimum_fields or len(before) != len(after) or not all(before + after):
         return None
     if any(a[2] != b[2] for a, b in zip(before, after)):
         return None
@@ -2918,8 +2919,8 @@ def panel_stat_fields(source, translation):
 def panel_stat_outline(source, region, occupied, font_path):
     from scipy import ndimage
 
-    # Permit a single changed label when the other fields already have the desired pixels.
-    fields = panel_stat_fields(region.get("text", ""), region["translation"])
+    # Change one label while keeping the value and all other fields in their original pixels.
+    fields = panel_stat_fields(region.get("text", ""), region["translation"], minimum_fields=1)
     if fields is None:
         return None
     before, after = fields
@@ -2928,7 +2929,7 @@ def panel_stat_outline(source, region, occupied, font_path):
         return None
     word = changed[0]
     x, y, right, bottom = region["box"]
-    if not (5 <= bottom-y <= 14 and 32 <= right-x <= 125):
+    if not (5 <= bottom-y <= 14 and (18 if len(before) == 1 else 32) <= right-x <= 125):
         return None
     left, top, window, forbidden, anchors = panel_column_strip(source, region["box"], occupied)
     actual = window.astype(np.int16)
@@ -3249,6 +3250,19 @@ def compact_outline_caption(source, region, occupied, font_path):
     return None
 
 
+def verified_panel_outline(source, region, occupied, font_path, reference, *, dense):
+    patch = shared_outline_patch(source, region, occupied, font_path, reference)
+    if patch is not None or not dense:
+        return patch, "整行文字与描边排版"
+    for repair, label in ((panel_stat_outline, "保留数值的局部标签排版"),
+                          (flanked_panel_outline, "同面板底纹补底与原位排版"),
+                          (gradient_panel_outline, "渐变面板补底与原位排版")):
+        patch = repair(source, region, occupied, font_path)
+        if patch is not None:
+            return patch, label
+    return None, ""
+
+
 def automatic_layout(original, regions, profile, font_path):
     if profile.get("outlineRetry"):
         return retry_outline_layout(original, regions, profile, font_path)
@@ -3421,17 +3435,7 @@ def automatic_layout(original, regions, profile, font_path):
         if rendered_boxes[index] is not None:
             continue
         neighbors = occupied[:index] + occupied[index+1:]
-        candidate = shared_outline_patch(source, regions[index], neighbors, font_path, reference)
-        method = "整行文字与描边排版"
-        if candidate is None and outline_dense:
-            candidate = panel_stat_outline(source, regions[index], neighbors, font_path)
-            method = "保留数值的局部标签排版"
-        if candidate is None and outline_dense:
-            candidate = flanked_panel_outline(source, regions[index], neighbors, font_path)
-            method = "同面板底纹补底与原位排版"
-        if candidate is None and outline_dense:
-            candidate = gradient_panel_outline(source, regions[index], neighbors, font_path)
-            method = "渐变面板补底与原位排版"
+        candidate, method = verified_panel_outline(source, regions[index], neighbors, font_path, reference, dense=outline_dense)
         if candidate is None and outline_dense and profile.get("allowCompactOutline"):
             candidate = compact_outline_caption(source, regions[index], neighbors, font_path)
             method = "原位短译排版"
