@@ -30,6 +30,7 @@ enum Work {
     Llm { port: u16, model: u64 },
     Comfy,
     Jasna,
+    Maintenance,
 }
 
 impl Work {
@@ -146,7 +147,7 @@ impl Broker {
             Work::Comfy
         } else if let Some((port, model)) = request.strip_prefix("llm ").and_then(|data| data.split_once(' ')) {
             let (Ok(port), Ok(model)) = (port.parse::<u16>(), model.parse::<u64>()) else { return Ok(()) };
-            if !self.uses_device(port) {
+            if !self.uses_device(port) && !crate::local_model_idle::watches_llama(port) {
                 return stream.write_all(b"-");
             }
             Work::Llm { port, model }
@@ -172,7 +173,7 @@ impl Broker {
                 }
             }
             Work::Comfy => self.release_ollama_before_comfy(&mut stream)?,
-            Work::Jasna => {}
+            Work::Jasna | Work::Maintenance => {}
         }
         stream.write_all(b"+")?;
         stream.set_read_timeout(None)?;
@@ -241,6 +242,13 @@ pub fn start() -> Result<Option<String>, String> {
 
 fn broker() -> Option<&'static Broker> {
     BROKER.get().map(Arc::as_ref)
+}
+
+pub(crate) fn with_llama_idle_maintenance(work: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+    let Some(broker) = broker() else { return work(); };
+    let ticket = broker.gate.enqueue(&broker.device.uuid, Work::Maintenance);
+    if !ticket.try_enter() { return Ok(false); }
+    work()
 }
 
 pub fn comfy_config() -> Option<(&'static str, &'static str)> {

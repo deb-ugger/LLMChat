@@ -24,6 +24,7 @@ mod unity_offline;
 mod ollama;
 mod llama_catalog;
 mod llama_cpp;
+mod local_model_idle;
 use std::sync::{Mutex, OnceLock};
 use std::io::Write;
 
@@ -1125,11 +1126,13 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             ollama::ollama_service_status,
             ollama::ollama_runtime_status,
             ollama::ollama_service_start,
+            ollama::ollama_idle_exit,
             ollama::ollama_service_stop,
             llama_cpp::llama_cpp_catalog,
             llama_cpp::llama_cpp_status,
             llama_cpp::llama_cpp_start,
             llama_cpp::llama_cpp_stop,
+            llama_cpp::llama_cpp_idle_exit,
             clipboard::clipboard_read_image_png,
             write_file_bytes,
             download_files::delete_download_file,
@@ -1198,6 +1201,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
                 let _ = SYSTEM_PERFORMANCE_BACKEND.set(backend);
             }
             let _ = runtime_log("startup", &format!("LLMChat started; version={}; executable={:?}; logs={:?}", env!("CARGO_PKG_VERSION"), std::env::current_exe().ok(), LOG_DIRECTORY.get()));
+            local_model_idle::install(app.handle(), data.join("local-model-idle.json"))?;
             app.manage(speech::SpeechStorage(data));
             let profile = paths["webview"].as_str().ok_or("Missing WebView storage path")?;
             start_backend(app.handle()).map_err(std::io::Error::other)?;

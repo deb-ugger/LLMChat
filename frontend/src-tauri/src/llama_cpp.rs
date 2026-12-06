@@ -79,6 +79,10 @@ fn address(port: u16) -> Result<SocketAddr, String> {
 }
 
 fn service_json(port: u16, endpoint: &str) -> Result<Option<Value>, String> {
+    service_request(port, endpoint, None)
+}
+
+fn service_request(port: u16, endpoint: &str, body: Option<&str>) -> Result<Option<Value>, String> {
     let address = address(port)?;
     let timeout = Duration::from_secs(2);
     let mut stream = match TcpStream::connect_timeout(&address, timeout) {
@@ -88,7 +92,10 @@ fn service_json(port: u16, endpoint: &str) -> Result<Option<Value>, String> {
     };
     stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
     stream.set_write_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-    write!(stream, "GET {endpoint} HTTP/1.0\r\nHost: {address}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+    match body {
+        Some(body) => write!(stream, "POST {endpoint} HTTP/1.0\r\nHost: {address}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+        None => write!(stream, "GET {endpoint} HTTP/1.0\r\nHost: {address}\r\nConnection: close\r\n\r\n"),
+    }.map_err(|e| e.to_string())?;
     let mut buf = String::new();
     stream.take(1024 * 1024).read_to_string(&mut buf).map_err(|e| e.to_string())?;
     let (headers, body) = buf.split_once("\r\n\r\n").ok_or("服务返回了无效 HTTP 响应")?;
@@ -112,6 +119,36 @@ fn router_worker_port(args: &Value, router_port: u16) -> Option<u16> {
     if argument("--host")? != "127.0.0.1" { return None; }
     let port: u16 = argument("--port")?.parse().ok()?;
     (port != router_port && address(port).is_ok()).then_some(port)
+}
+
+pub(crate) fn sleeping_workers(port: u16) -> Result<Vec<(String, u16)>, String> {
+    if !probe(port)?.is_some_and(|props| props["role"] == "router") { return Ok(Vec::new()); }
+    let Some(models) = service_json(port, "/models")? else { return Ok(Vec::new()); };
+    let entries = models["data"].as_array().ok_or("llama.cpp 未返回模型列表")?;
+    Ok(entries.iter().filter_map(|entry| {
+        if entry["status"]["value"] != "sleeping" { return None; }
+        let model = entry["id"].as_str()?;
+        let worker_port = router_worker_port(&entry["status"]["args"], port)?;
+        Some((model.to_owned(), worker_port))
+    }).collect())
+}
+
+pub(crate) fn unload_sleeping_worker(port: u16, model: &str, worker_port: u16) -> Result<bool, String> {
+    crate::local_gpu::with_llama_idle_maintenance(|| {
+        // Check the live child directly. A model-specific request to the router can wake it.
+        let Some(props) = probe(worker_port)? else { return Ok(false); };
+        if props["is_sleeping"] != true || props["model_alias"].as_str() != Some(model) { return Ok(false); }
+        let body = serde_json::json!({"model": model}).to_string();
+        Ok(service_request(port, "/models/unload", Some(&body))?.is_some_and(|reply| reply["success"] == true))
+    })
+}
+
+#[tauri::command]
+pub fn llama_cpp_idle_exit(app: AppHandle, port: u16, seconds: Option<u32>) -> Result<u32, String> {
+    address(port)?;
+    let idle = app.state::<crate::local_model_idle::IdleSettings>();
+    if let Some(seconds) = seconds { idle.set_llama(port, seconds)?; }
+    Ok(idle.llama_seconds(port))
 }
 
 fn read_worker_status(port: u16, router: &Value, models: Option<&Value>, managed: bool) -> Option<WorkerStatus> {
@@ -371,5 +408,45 @@ mod tests {
         assert_eq!(router_worker_port(&json!(["exe","--host","127.0.0.1","--port","19001"]), 19000), Some(19001));
         assert_eq!(router_worker_port(&json!(["exe","--host","127.0.0.1","--port","19000"]), 19000), None);
         assert_eq!(router_worker_port(&json!(["exe","--host","0.0.0.0","--port","19001"]), 19000), None);
+    }
+
+    #[test]
+    fn idle_exit_revalidates_child_state_before_unloading() {
+        use std::net::TcpListener;
+
+        fn stub(reply: Value, request: &str) -> (u16, std::thread::JoinHandle<()>) {
+            let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = socket.local_addr().unwrap().port();
+            let request = request.to_owned();
+            let worker = std::thread::spawn(move || {
+                let (mut stream, _) = socket.accept().unwrap();
+                let mut received = Vec::new();
+                while !received.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    received.push(byte[0]);
+                }
+                assert!(received.starts_with(request.as_bytes()));
+                if request.starts_with("POST") {
+                    let expected = br#"{"model":"vision"}"#;
+                    let mut body = vec![0; expected.len()];
+                    stream.read_exact(&mut body).unwrap();
+                    assert_eq!(body.as_slice(), expected);
+                }
+                let reply = reply.to_string();
+                write!(stream, "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).unwrap();
+            });
+            (port, worker)
+        }
+
+        let (port, ready) = stub(json!({"model_alias":"vision", "is_sleeping":false, "build_info":"test"}), "GET /props");
+        assert!(!unload_sleeping_worker(port, "vision", port).unwrap());
+        ready.join().unwrap();
+
+        let (port, sleeping) = stub(json!({"model_alias":"vision", "is_sleeping":true, "build_info":"test"}), "GET /props");
+        let (router, stopped) = stub(json!({"success":true}), "POST /models/unload");
+        assert!(unload_sleeping_worker(router, "vision", port).unwrap());
+        sleeping.join().unwrap();
+        stopped.join().unwrap();
     }
 }

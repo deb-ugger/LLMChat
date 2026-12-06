@@ -113,12 +113,26 @@ pub async fn ollama_runtime_status(app: AppHandle, host: String, port: u16) -> R
 }
 
 #[tauri::command]
-pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, models: String, proxy_enabled: bool, proxy_url: String, parallel: Option<u8>) -> Result<(), String> {
+pub fn ollama_idle_exit(app: AppHandle, host: String, port: u16) -> Result<u32, String> {
+    let address = address(&host, port)?;
+    Ok(app.state::<crate::local_model_idle::IdleSettings>().ollama_seconds(address).unwrap_or(300))
+}
+
+#[tauri::command]
+pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, models: String, proxy_enabled: bool, proxy_url: String, parallel: Option<u8>, idle_exit_seconds: Option<u32>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _change = SERVICE_CHANGE.lock().map_err(|e| e.to_string())?;
         managed_process::check_start_allowed()?;
         let address = address(&host, port)?;
-        if probe(address)? { return Ok(()); }
+        let idle = app.state::<crate::local_model_idle::IdleSettings>();
+        let saved_seconds = idle.ollama_seconds(address);
+        if let Some(seconds) = idle_exit_seconds { crate::local_model_idle::validate_seconds(seconds)?; }
+        if probe(address)? {
+            if idle_exit_seconds.is_some() && idle_exit_seconds != saved_seconds {
+                return Err("请重启 Ollama 服务以应用模型退出时间".into());
+            }
+            return Ok(());
+        }
         let parallel = parallel.unwrap_or(1).clamp(1, 4);
         if proxy_enabled && (!(proxy_url.starts_with("http://") || proxy_url.starts_with("https://")) || proxy_url.chars().any(char::is_whitespace)) { return Err("代理地址需为完整的 HTTP 或 HTTPS 地址".into()); }
         if !models.is_empty() && !PathBuf::from(&models).join("manifests").is_dir() && !PathBuf::from(&models).join("blobs").is_dir() { return Err("模型目录已失效，请重新选择".into()); }
@@ -136,6 +150,9 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
             .stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
         if !models.is_empty() { command.env("OLLAMA_MODELS", &models); }
         if proxy_enabled { command.env("HTTPS_PROXY", &proxy_url); }
+        if let Some(seconds) = idle_exit_seconds.or(saved_seconds) {
+            command.env("OLLAMA_KEEP_ALIVE", format!("{seconds}s"));
+        }
         hidden(&mut command);
         if let Some((previous, _)) = owned.remove(&address) { previous.stop()?; }
         let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("启动 Ollama 失败：{e}"))?;
@@ -153,6 +170,7 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
                     }
                 }
                 owned.insert(address, (child, parallel));
+                if let Some(seconds) = idle_exit_seconds { idle.set_ollama(address, seconds)?; }
                 return Ok(());
             }
             if Instant::now() >= deadline { let _ = child.stop(); return Err(format!("Ollama 启动后未就绪，日志：{}", log.display())); }

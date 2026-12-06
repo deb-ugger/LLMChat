@@ -161,7 +161,6 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                 request.options["temperature"] = 0;
                 if (request.nativeOllama) {
                     request.options["reasoning_effort"] = "none";
-                    request.options["keep_alive"] = "5m";
                     request.options["format"] = json::parse(R"schema({
                         "type":"object","required":["text_probability"],"additionalProperties":false,
                         "properties":{"text_probability":{"type":"number","minimum":0,"maximum":100}}
@@ -174,7 +173,6 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                 if (request.nativeOllama) {
                     request.options["max_tokens"] = maxOutputTokens > 0 ? std::min(maxOutputTokens, 256) : 256;
                     request.options["reasoning_effort"] = "none";
-                    request.options["keep_alive"] = "5m";
                     request.options["format"] = json::parse(R"schema({
                         "type":"object","required":["pixelation","boxes","confidence"],"additionalProperties":false,
                         "properties":{

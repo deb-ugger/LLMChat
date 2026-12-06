@@ -28,6 +28,8 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [showActions, setShowActions] = useState(false);
+  const [idleSeconds, setIdleSeconds] = useState("");
+  const [idleReady, setIdleReady] = useState(false);
   const port = () => Number(new URL(localLlamaCppUrl(apiUrl)).port || 80);
   useEffect(() => {
     if (!active || !isTauri()) return;
@@ -73,6 +75,30 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       notify(error instanceof Error ? error.message : String(error), false);
     } finally { setBusy(false); }
   }
+  async function openActions() {
+    setIdleReady(false);
+    setIdleSeconds("");
+    setShowActions(true);
+    try {
+      const seconds = await invoke<number>("llama_cpp_idle_exit", { port: port() });
+      setIdleSeconds(String(seconds));
+      setIdleReady(true);
+    } catch (error) { notify(String(error), false); }
+  }
+
+  const seconds = Number(idleSeconds);
+  const validIdle = idleReady && idleSeconds.trim() !== "" && Number.isInteger(seconds) && seconds >= 0 && seconds <= 86400;
+  async function saveIdle() {
+    if (!validIdle) return;
+    setBusy(true);
+    try {
+      await invoke<number>("llama_cpp_idle_exit", { port: port(), seconds });
+      setShowActions(false);
+      notify("llama.cpp 模型退出时间已保存");
+    } catch (error) { notify(String(error), false); }
+    finally { setBusy(false); }
+  }
+
   if (!isTauri()) return null;
   const label = busy ? "正在处理…" : !status ? problem ? "服务状态未知" : "正在检测服务"
     : status.running ? status.managed ? "服务已开启" : "外部服务已开启" : "服务未开启";
@@ -83,25 +109,36 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
     runtime?.slots ? `${runtime.slots} 槽` : config && `配置 ${config.slots} 槽`,
     runtime?.contextPerSlot && `每槽 ${runtime.contextPerSlot.toLocaleString()} token`,
   ].filter(Boolean).join(" · ") : "";
-  const actionLabel = status?.running ? "管理 llama.cpp 服务" : status ? "开启 llama.cpp 服务" : label;
+  const actionLabel = status ? "管理 llama.cpp 服务" : label;
   return <>
     <StatusBadge as="button" className="ollama-service-status" dot tone={busy ? "info" : status?.running ? "success" : status ? "warning" : "neutral"}
       disabled={disabled || busy || !status}
       aria-label={[actionLabel, detail].filter(Boolean).join(" · ")}
       data-tooltip={problem || [status?.running && !status.managed ? "可关闭本机随软件安装的 llama-server" : actionLabel,
         runtime?.model, config && `启动配置 ${config.slots} 槽 · 每槽 ${config.contextPerSlot ? config.contextPerSlot + " token" : "由模型决定"}`].filter(Boolean).join(" · ")}
-      onClick={() => status?.running ? setShowActions(true) : void change("start")}>
+      onClick={() => void openActions()}>
       <span className="ollama-service-state">{label}{detail && ` · ${detail}`}</span>
-      {status && <span className="ollama-service-action">{status.running ? "管理服务" : "点击开启服务"}</span>}
+      {status && <span className="ollama-service-action">管理服务</span>}
     </StatusBadge>
     {showActions && <ConfirmDialog
       title="管理 llama.cpp 服务"
-      description="关闭或重启会中断正在使用 llama.cpp 的请求。重启使用已保存的模型目录、槽数和每槽上下文。"
+      description={status?.running ? "关闭或重启会中断正在使用 llama.cpp 的请求。" : undefined}
+      className="confirm-dialog-details-plain"
+      details={<div className="ollama-service-proxy">
+        <label className="settings-engine-field">模型休眠后退出等待（秒）
+          <input type="number" min={0} max={86400} step={1} value={idleSeconds} disabled={!idleReady || busy || disabled}
+            onChange={event => setIdleSeconds(event.target.value)} />
+        </label>
+        <p>填 0 表示仅休眠。启用后，模型休眠满设定时间即退出，下次请求时自动加载。</p>
+      </div>}
       disabled={busy || disabled}
-      confirmLabel="重启服务" confirmDisabled={!directory.trim()}
+      confirmLabel={status?.running ? "重启服务" : "开启服务"} confirmDisabled={!directory.trim()}
       confirmTooltip={!directory.trim() ? "请先选择模型目录并保存设置" : undefined}
-      onConfirm={() => void change("restart")}
-      extraActions={[{ label: "关闭服务", tone: "danger", onClick: () => void change("stop") }]}
+      onConfirm={() => void change(status?.running ? "restart" : "start")}
+      extraActions={[
+        { label: "保存等待时间", disabled: !validIdle, onClick: () => void saveIdle() },
+        ...(status?.running ? [{ label: "关闭服务", tone: "danger" as const, onClick: () => void change("stop") }] : []),
+      ]}
       onCancel={() => setShowActions(false)} />}
   </>;
 }
