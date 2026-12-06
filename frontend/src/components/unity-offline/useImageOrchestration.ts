@@ -188,8 +188,8 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
           onProgress: detail => report(detail, "info"),
         }),
         translateAnnotation: translate,
-        rereadOutline: (blob, rows, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
-          controller.signal, promptState.selection, report),
+        rereadOutline: (blob, rows, context, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
+          context, controller.signal, promptState.selection, report),
         read: image => readUnitySourceImage(p, image, controller.signal),
         write: (image, blob) => measureGameAsync(scope, "saveMs", () => writeImage(p, image, blob)),
         persist: async image => {

@@ -930,8 +930,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
         concurrency: translator.regions, onProgress: detail => report(detail, "info"),
       }),
       translateAnnotation: translator.translate,
-      rereadOutline: (blob, rows, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
-        controller.signal, promptState.selection, report),
+      rereadOutline: (blob, rows, context, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
+        context, controller.signal, promptState.selection, report),
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob, renderedRegions) => measureGameAsync(promptState.scope + ":images", "saveMs", () =>
         write(image, blob, renderedConfirmation(image, renderedRegions, target, true))),

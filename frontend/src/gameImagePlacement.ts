@@ -215,7 +215,8 @@ type ImageRedrawIO = {
   };
   prepare: (image: UnityImage, blob: Blob, report: OllamaOutput) => Promise<UnityImageRegion[]>;
   translateAnnotation?: (source: string) => Promise<string>;
-  rereadOutline?: (blob: Blob, rows: readonly GameOcrLine[], report: OllamaOutput) => Promise<(GameOcrLine | undefined)[]>;
+  rereadOutline?: (blob: Blob, rows: readonly GameOcrLine[], context: readonly GameOcrLine[],
+    report: OllamaOutput) => Promise<(GameOcrLine | undefined)[]>;
   read: (image: UnityImage) => Promise<Blob>;
   write: (image: UnityImage, blob: Blob, renderedRegions: UnityImageRegion[]) => Promise<{ path: string; hash: string }>;
   persist: (image: UnityImage) => Promise<void>;
@@ -545,7 +546,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           const pending = layout.retainedOutlineIndices;
           try {
             reportImage("正在局部复读 " + pending.length + " 行", "info");
-            const readings = await io.rereadOutline(input, pending.map(index => selected[index]), reportImage);
+            const readings = await io.rereadOutline(input, pending.map(index => selected[index]), prepared, reportImage);
             const approved: { index: number; region: UnityImageRegion }[] = [];
             const digits = (text: string) => JSON.stringify(text.normalize("NFKC").match(/[+\-−]?\d+(?:[.,]\d+)?%?/g) || []);
             for (const [ordinal, index] of pending.entries()) {

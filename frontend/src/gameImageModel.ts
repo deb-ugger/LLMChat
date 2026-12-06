@@ -128,8 +128,10 @@ type RedrawReadTile = {
 
 export function locateRedrawReadLine(lines: readonly GameOcrLine[], tile: RedrawReadTile, prior: GameOcrLine) {
   const candidates: { score: number; line: GameOcrLine }[] = [];
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
   for (const line of lines) {
     if ((line.confidence ?? 0) < 75 || !/\p{L}/u.test(line.text) || /[\r\n]/.test(line.text) ||
+      cjk.test(prior.text) && !cjk.test(line.text) ||
       line.x0 < tile.x || line.y0 < tile.y || line.x1 > tile.x + tile.drawnWidth || line.y1 > tile.y + tile.drawnHeight) continue;
     const x0 = tile.left + (line.x0 - tile.x) * tile.width / tile.drawnWidth;
     const x1 = tile.left + (line.x1 - tile.x) * tile.width / tile.drawnWidth;
@@ -149,22 +151,35 @@ export function locateRedrawReadLine(lines: readonly GameOcrLine[], tile: Redraw
   return candidates[0]?.line;
 }
 
-/** Only enlarge unresolved rows. Keep the neighbouring game art as context. */
+export function gameRedrawRowCrop(row: GameOcrLine, context: readonly GameOcrLine[], imageWidth: number, imageHeight: number) {
+  const center = (row.y0 + row.y1) / 2;
+  let top = Math.max(0, Math.floor(row.y0) - 4), bottom = Math.min(imageHeight, Math.ceil(row.y1) + 4);
+  for (const neighbor of context) {
+    if (neighbor === row) continue;
+    const overlap = Math.min(row.x1, neighbor.x1) - Math.max(row.x0, neighbor.x0);
+    if (overlap < Math.min(row.x1 - row.x0, neighbor.x1 - neighbor.x0) * .40) continue;
+    const other = (neighbor.y0 + neighbor.y1) / 2;
+    if (neighbor.y1 <= row.y0 + 1 && other < center)
+      top = Math.max(top, Math.min(Math.floor(row.y0), Math.ceil((other + center) / 2)));
+    if (neighbor.y0 >= row.y1 - 1 && other > center)
+      bottom = Math.min(bottom, Math.max(Math.ceil(row.y1), Math.floor((other + center) / 2)));
+  }
+  const left = Math.max(0, Math.floor(row.x0) - 7);
+  const width = Math.min(imageWidth, Math.ceil(row.x1) + 7) - left, height = bottom - top;
+  const scale = Math.min(4, 320 / width, 88 / height);
+  return { left, top, width, height, drawnWidth: Math.round(width * scale), drawnHeight: Math.round(height * scale) };
+}
+
+/** Only enlarge unresolved rows. Do not include a stronger neighbouring label in a tight crop. */
 export async function rereadGameRedrawRows(settings: Settings, model: string, input: Blob, rows: readonly GameOcrLine[],
-  signal: AbortSignal, selection: GamePromptSelection, report: OllamaOutput) {
+  otherRows: readonly GameOcrLine[], signal: AbortSignal, selection: GamePromptSelection, report: OllamaOutput) {
   const bitmap = await createImageBitmap(input);
   const result: (GameOcrLine | undefined)[] = [];
   try {
     for (let start = 0; start < rows.length; start += 8) {
       signal.throwIfAborted();
       const batch = rows.slice(start, start + 8);
-      const boxes = batch.map(region => {
-        const left = Math.max(0, Math.floor(region.x0) - 7), top = Math.max(0, Math.floor(region.y0) - 4);
-        const width = Math.min(bitmap.width, Math.ceil(region.x1) + 7) - left;
-        const height = Math.min(bitmap.height, Math.ceil(region.y1) + 4) - top;
-        const scale = Math.min(4, 320 / width, 88 / height);
-        return { left, top, width, height, drawnWidth: Math.round(width * scale), drawnHeight: Math.round(height * scale) };
-      });
+      const boxes = batch.map(region => gameRedrawRowCrop(region, otherRows, bitmap.width, bitmap.height));
       const columns = batch.length >= 2 ? 2 : 1;
       const columnWidth = Math.max(...boxes.map(box => box.drawnWidth)) + 12;
       const rowHeight = Math.max(...boxes.map(box => box.drawnHeight)) + 22;
