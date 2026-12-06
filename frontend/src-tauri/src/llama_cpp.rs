@@ -1,7 +1,7 @@
-use crate::llama_catalog::{self, LlamaCatalog};
+use crate::llama_catalog::{self, LlamaCatalog, LlamaModelOverride, ServiceConfig};
 use crate::managed_process::{self, ManagedProcess};
 use serde_json::Value;
-use std::{fs, io::{Read, Write}, net::{SocketAddr, TcpListener, TcpStream}, path::{Path, PathBuf},
+use std::{collections::HashMap, fs, io::{Read, Write}, net::{SocketAddr, TcpListener, TcpStream}, path::{Path, PathBuf},
     process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
 #[cfg(windows)]
@@ -11,30 +11,6 @@ use std::os::windows::process::CommandExt;
 pub struct LlamaCppService(Mutex<Option<ManagedService>>);
 
 struct ManagedService { port: u16, child: ManagedProcess, config: ServiceConfig }
-
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ServiceConfig { slots: u8, context_per_slot: u32 }
-
-impl ServiceConfig {
-    fn new(slots: Option<u8>, context_per_slot: u32) -> Result<Self, String> {
-        let slots = slots.unwrap_or(1);
-        if !matches!(slots, 1 | 2) { return Err("服务槽数只能为 1 或 2".into()); }
-        if context_per_slot != 0 && !(1024..=131072).contains(&context_per_slot) {
-            return Err("每槽上下文长度应为 0 或 1024–131072".into());
-        }
-        Ok(Self { slots, context_per_slot })
-    }
-
-    fn apply(self, command: &mut Command) {
-        command.args(["--parallel", &self.slots.to_string()]);
-        if self.slots == 2 { command.arg("--no-kv-unified"); }
-        if self.context_per_slot != 0 {
-            let total = self.context_per_slot * u32::from(self.slots);
-            command.args(["--ctx-size", &total.to_string()]);
-        }
-    }
-}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -279,7 +255,10 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
 }
 
 #[tauri::command]
-pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, context_size: u32, slots: Option<u8>, restart: Option<bool>, reuse_running: Option<bool>) -> Result<(), String> {
+pub async fn llama_cpp_start(
+    app: AppHandle, port: u16, directory: String, context_size: u32, slots: Option<u8>,
+    restart: Option<bool>, reuse_running: Option<bool>, model_overrides: Option<HashMap<String, LlamaModelOverride>>,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         managed_process::check_start_allowed()?;
         let config = ServiceConfig::new(slots, context_size)?;
@@ -299,7 +278,7 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         let exe = program()?;
         let shared_gpu = crate::local_gpu::llama_uses_device(&exe);
         let catalog = llama_catalog::scan_with_local(Path::new(&directory), &service_directory()?.join("models"))?;
-        let preset = llama_catalog::router_preset(&catalog)?;
+        let preset = llama_catalog::router_preset(&catalog, config, &model_overrides.unwrap_or_default())?;
         let log_root = app.path().app_log_dir().map_err(|e| e.to_string())?;
         fs::create_dir_all(&log_root).map_err(|e| e.to_string())?;
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
@@ -311,7 +290,6 @@ pub async fn llama_cpp_start(app: AppHandle, port: u16, directory: String, conte
         command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--cors-origins", "localhost",
             "--no-cors-credentials", "--models-max", "1", "--sleep-idle-seconds", "30",
             "--models-preset"]).arg(&ini);
-        config.apply(&mut command);
         command.stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
         hidden(&mut command);
         if restart {
@@ -377,21 +355,6 @@ pub fn stop_owned_service(app: &AppHandle) {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn args(slots: Option<u8>, context: u32) -> Vec<String> {
-        let mut command = Command::new("llama-server");
-        ServiceConfig::new(slots, context).unwrap().apply(&mut command);
-        command.get_args().map(|arg| arg.to_str().unwrap().to_owned()).collect()
-    }
-
-    #[test]
-    fn llama_slots_keep_legacy_context_and_allocate_each_slot() {
-        assert_eq!(args(None, 8192), ["--parallel", "1", "--ctx-size", "8192"]);
-        assert_eq!(args(Some(2), 8192), ["--parallel", "2", "--no-kv-unified", "--ctx-size", "16384"]);
-        assert_eq!(args(Some(2), 0), ["--parallel", "2", "--no-kv-unified"]);
-        assert!(ServiceConfig::new(Some(3), 8192).is_err());
-        assert!(ServiceConfig::new(Some(1), 512).is_err());
-    }
 
     #[test]
     fn llama_worker_context_comes_from_props() {

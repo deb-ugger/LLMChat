@@ -2,7 +2,7 @@ import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useId, useState } from "react";
-import { localLlamaCppUrl, type LlamaCppSlots } from "../gameLlamaReview";
+import { localLlamaCppUrl, startLlamaCppService, type LlamaCppSlots } from "../gameLlamaReview";
 
 type WorkerState = "loaded" | "unloaded" | "loading" | "sleeping" | "unloading";
 type ServiceStatus = {
@@ -65,7 +65,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       if (stop) await invoke("llama_cpp_stop", args);
       else {
         if (!directory.trim()) throw new Error("请先选择模型目录并保存设置");
-        await invoke("llama_cpp_start", { ...args, directory, contextSize, slots, restart: action === "restart" });
+        await startLlamaCppService({ ...args, directory, contextSize, slots, restart: action === "restart" });
       }
       setStatus({ running: !stop, managed: !stop, config: stop ? null : { slots, contextPerSlot: contextSize }, runtime: null });
       setProblem("");
@@ -107,7 +107,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
   const config = status?.config;
   const detail = status?.running && !busy ? [
     runtime && workerStates[runtime.state],
-    runtime?.slots ? `${runtime.slots} 槽` : config && `配置 ${config.slots} 槽`,
+    runtime?.slots ? `${runtime.slots} 槽` : config && `通用 ${config.slots} 槽`,
     runtime?.contextPerSlot && `每槽 ${runtime.contextPerSlot.toLocaleString()} token`,
   ].filter(Boolean).join(" · ") : "";
   const actionLabel = status ? "管理 llama.cpp 服务" : label;
@@ -116,7 +116,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       disabled={disabled || busy || !status}
       aria-label={[actionLabel, detail].filter(Boolean).join(" · ")}
       data-tooltip={problem || [status?.running && !status.managed ? "可关闭本机随软件安装的 llama-server" : actionLabel,
-        runtime?.model, config && `启动配置 ${config.slots} 槽 · 每槽 ${config.contextPerSlot ? config.contextPerSlot + " token" : "由模型决定"}`].filter(Boolean).join(" · ")}
+        runtime?.model, config && `通用启动配置 ${config.slots} 槽 · 每槽 ${config.contextPerSlot ? config.contextPerSlot + " token" : "由模型决定"}`].filter(Boolean).join(" · ")}
       onClick={() => void openActions()}>
       <span className="ollama-service-state">{label}{detail && ` · ${detail}`}</span>
       {status && <span className="ollama-service-action">管理服务</span>}

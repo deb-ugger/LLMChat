@@ -2411,7 +2411,8 @@ body.row-resizing .textLayer {
   color: var(--text-muted);
 }
 
-.settings-engine-field input {
+.settings-engine-field input,
+.local-model-settings .settings-engine-field select {
   font: inherit;
   font-size: var(--fs-body);
   color: var(--text);

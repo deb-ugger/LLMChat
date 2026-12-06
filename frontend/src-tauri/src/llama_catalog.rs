@@ -1,6 +1,6 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, io::Read, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}};
 
 const GAME_REVIEW_MODEL: &str = "qwen3.5-llama-review";
 const GAME_REVIEW_BUDGET: u32 = 128;
@@ -22,6 +22,25 @@ pub struct LlamaCatalog {
     pub models: Vec<LlamaModel>,
     pub skipped: Vec<String>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceConfig { slots: u8, context_per_slot: u32 }
+
+impl ServiceConfig {
+    pub fn new(slots: Option<u8>, context_per_slot: u32) -> Result<Self, String> {
+        let slots = slots.unwrap_or(1);
+        if !matches!(slots, 1 | 2) { return Err("服务槽数只能为 1 或 2".into()); }
+        if context_per_slot != 0 && !(1024..=131072).contains(&context_per_slot) {
+            return Err("每槽上下文长度应为 0 或 1024–131072".into());
+        }
+        Ok(Self { slots, context_per_slot })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlamaModelOverride { slots: Option<u8>, context_per_slot: Option<u32> }
 
 fn blob_path(root: &Path, layer: &Value) -> Result<PathBuf, String> {
     let digest = layer["digest"].as_str().and_then(|d| d.strip_prefix("sha256:"))
@@ -180,12 +199,27 @@ pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, S
     Ok(catalog)
 }
 
-pub fn router_preset(catalog: &LlamaCatalog) -> Result<String, String> {
+pub fn router_preset(
+    catalog: &LlamaCatalog, common: ServiceConfig, overrides: &HashMap<String, LlamaModelOverride>,
+) -> Result<String, String> {
     if catalog.models.is_empty() { return Err("模型目录没有可复用的 GGUF".into()); }
     let mut preset = String::from("version = 1\n");
     for model in &catalog.models {
         let input = model.model.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("模型路径无效")?;
         preset.push_str(&format!("\n[{}]\nmodel = {input}\n", model.id));
+        let config = match overrides.get(&model.id) {
+            Some(settings) => ServiceConfig::new(
+                settings.slots.or(Some(common.slots)),
+                settings.context_per_slot.unwrap_or(common.context_per_slot),
+            ).map_err(|error| format!("{}：{error}", model.id))?,
+            None => common,
+        };
+        preset.push_str(&format!("parallel = {}\n", config.slots));
+        if config.slots == 2 { preset.push_str("kv-unified = false\n"); }
+        if config.context_per_slot != 0 {
+            let total = config.context_per_slot * u32::from(config.slots);
+            preset.push_str(&format!("ctx-size = {total}\n"));
+        }
         if let Some(projector) = &model.projector {
             let path = projector.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("视觉投影路径无效")?;
             preset.push_str(&format!("mmproj = {path}\n"));
@@ -252,7 +286,7 @@ mod tests {
         assert_eq!(catalog.models.len(), 1);
         assert_eq!(catalog.models[0].id, "llama-local-HunyuanOCR-1.5-Q8");
         assert!(catalog.models[0].vision);
-        assert!(router_preset(&catalog).unwrap().contains("mmproj = "));
+        assert!(router_preset(&catalog, ServiceConfig::new(None, 0).unwrap(), &HashMap::new()).unwrap().contains("mmproj = "));
     }
 
     #[test]
@@ -274,7 +308,7 @@ mod tests {
         assert_eq!(catalog.models.len(), 1);
         assert_eq!(catalog.models[0].source, "vision:4b");
         assert!(catalog.models[0].vision);
-        assert!(router_preset(&catalog).unwrap().contains("mmproj = "));
+        assert!(router_preset(&catalog, ServiceConfig::new(None, 0).unwrap(), &HashMap::new()).unwrap().contains("mmproj = "));
     }
 
     #[test]
@@ -298,10 +332,34 @@ mod tests {
         let value = serde_json::json!({"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":model,"size":4}]});
         fixture.manifest("manifests/registry.ollama.ai/library/qwen3.5/latest", &value);
         fixture.manifest("manifests/registry.ollama.ai/library/qwen3.5/4b", &value);
-        let preset = router_preset(&scan(&fixture.0).unwrap()).unwrap();
+        let preset = router_preset(&scan(&fixture.0).unwrap(), ServiceConfig::new(None, 0).unwrap(), &HashMap::new()).unwrap();
         let review = preset.split("\n\n").find(|section| section.starts_with("[qwen3.5-llama-review]")).unwrap();
         assert!(review.ends_with(&format!("reasoning = on\nreasoning-budget = {GAME_REVIEW_BUDGET}\n")));
         assert_eq!(preset.matches("reasoning-budget = ").count(), 1);
+    }
+
+    #[test]
+    fn model_preset_overrides_context_and_slots_independently() {
+        let catalog = LlamaCatalog {
+            models: ["common", "one-slot", "default-context", "larger-context"].into_iter()
+                .map(|id| LlamaModel { id: id.into(), source: id.into(), vision: false, model: "fixture.gguf".into(), projector: None })
+                .collect(),
+            skipped: vec![],
+        };
+        let overrides = serde_json::from_value(serde_json::json!({
+            "one-slot": {"slots": 1},
+            "default-context": {"contextPerSlot": 0},
+            "larger-context": {"slots": 2, "contextPerSlot": 12288}
+        })).unwrap();
+        let preset = router_preset(&catalog, ServiceConfig::new(Some(2), 8192).unwrap(), &overrides).unwrap();
+        assert!(preset.contains("[common]\nmodel = fixture.gguf\nparallel = 2\nkv-unified = false\nctx-size = 16384\n"));
+        assert!(preset.contains("[one-slot]\nmodel = fixture.gguf\nparallel = 1\nctx-size = 8192\n"));
+        assert!(preset.contains("[default-context]\nmodel = fixture.gguf\nparallel = 2\nkv-unified = false\n\n[larger-context]"));
+        assert!(preset.ends_with("parallel = 2\nkv-unified = false\nctx-size = 24576\n"));
+        let legacy = router_preset(&catalog, ServiceConfig::new(None, 8192).unwrap(), &HashMap::new()).unwrap();
+        assert_eq!(legacy.matches("parallel = 1\nctx-size = 8192\n").count(), 4);
+        assert!(ServiceConfig::new(Some(3), 8192).is_err());
+        assert!(ServiceConfig::new(Some(1), 512).is_err());
     }
 
     #[test]

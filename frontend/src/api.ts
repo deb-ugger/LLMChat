@@ -4,7 +4,7 @@ import { createLlmTranslationScheduler } from "./llmTranslationScheduler";
 import { gameOutputBudget } from "./gameOutputBudget";
 import type { GameLlamaParameters } from "./gameLlamaParameters";
 import { toFriendlyError } from "./friendlyError";
-import { ollamaRequestContext } from "./ollamaContext";
+import { ollamaRequestContext, resolveOllamaContext } from "./ollamaContext";
 import { addDownload, updateDownload } from "./appDownloads";
 import { OCR_MODE_LABELS } from "./ocr/modes";
 
@@ -520,7 +520,7 @@ export type StorageStatus = {
 
 async function rawTranslate(text:string,init?:RequestInit,opts?:TranslateOptions):Promise<TranslateResponse>{
     const {llmBatch:_batch,llmConcurrency:_limit,performanceScope:_scope,performanceStep:_step,gameRole,...rest}=opts||{};
-    const ollama = rest.provider === "llm" && !rest.llamaCpp ? ollamaRequestContext(rest.apiUrl) : {};
+    const ollama = rest.provider === "llm" && !rest.llamaCpp ? ollamaRequestContext(rest.apiUrl, rest.model) : {};
     const output = gameOutputBudget(gameRole, loadLlmRuntime().maxOutputTokens, rest.llamaParameters);
     const serverOptions = { ...rest, ...ollama, performanceTaskId: gameRequestTaskId(opts),
       ...(ollama.ollamaNative || rest.llamaCpp ? { localModel: true } : {}), maxOutputTokens: output.limit };
@@ -637,7 +637,11 @@ export const api = {
     let cancellationSent = false;
     const cancel = () => { if (cancellationSent) return; cancellationSent = true; void request("/api/translate/cancel", { method: "POST", body: JSON.stringify({ taskId }) }, 5000).catch(() => {}); };
     signal.addEventListener("abort", cancel, { once: true });
-    try { return await request<{ok: boolean; content: string}>("/api/llm/ollama/test", { method: "POST", signal, body: JSON.stringify({ apiUrl, model, taskId }) }, 310000); }
+    try {
+      return await request<{ok: boolean; content: string}>("/api/llm/ollama/test", {
+        method: "POST", signal, body: JSON.stringify({ apiUrl, model, taskId, ollamaContextLength: resolveOllamaContext(model) }),
+      }, 310000);
+    }
     catch (error) { cancel(); throw error; }
     finally { signal.removeEventListener("abort", cancel); }
   },
@@ -778,7 +782,7 @@ export const api = {
     }>("/api/chat", {
       method: "POST",
       body: JSON.stringify({ conversationId, content, modelOverride, ollamaApiUrl: modelOverride.apiUrl,
-        ...ollamaRequestContext(modelOverride.apiUrl) }),
+        ...ollamaRequestContext(modelOverride.apiUrl, modelOverride.model) }),
     }),
   translate: scheduledTranslate,
   beginTextRun: (runId: string, folder: string, project: unknown) => request("/api/text-projects/run", { method: "POST", body: JSON.stringify({ runId, folder, project }) }),

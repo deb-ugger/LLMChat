@@ -77,7 +77,7 @@ struct LlmListModelsResponse {
 class LlmClient {
 public:
     static LlmResponse chat(const LlmRequest& request);
-    static LlmResponse testOllama(const std::string& apiUrl, const std::string& model);
+    static LlmResponse testOllama(const std::string& apiUrl, const std::string& model, int contextLength);
     static LlmResponse parseOllamaTestResponse(const std::string& responseBody);
     /** Parse a completed non-streaming response, retaining usage on rejected output. */
     static LlmResponse parseChatResponse(const std::string& responseBody, bool requireComplete = false);

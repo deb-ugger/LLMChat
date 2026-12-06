@@ -407,7 +407,10 @@ void registerOllamaTestRoute(httplib::Server& svr, request_cancel::Registry& tra
             const auto body = json::parse(req.body);
             const auto id = body.at("taskId").get<std::string>();
             const auto url = body.at("apiUrl").get<std::string>(), model = body.at("model").get<std::string>();
+            const auto contextLength = body.value("ollamaContextLength", 2048);
             if (id.empty() || id.size() > 96 || url.empty() || model.empty()) throw std::runtime_error("Ollama 测试参数无效");
+            if (contextLength != 0 && (contextLength < 1024 || contextLength > 1048576))
+                throw std::runtime_error("Ollama 上下文长度应为 0 或 1024–1048576");
             const auto task = translationTasks.begin(id);
             if (!task) { res.status = 429; res.set_content(errorJson("已有测试正在处理，请稍后重试").dump(), "application/json"); return; }
             task->deadline = request_cancel::Clock::now() + std::chrono::seconds(300);
@@ -416,7 +419,7 @@ void registerOllamaTestRoute(httplib::Server& svr, request_cancel::Registry& tra
             event.feature = "settings_test"; event.endpoint = "ollama/test"; event.channel = "llm"; event.model = model;
             event.apiHost = UsageStore::hostFromApiUrl(url); event.vendor = "Ollama";
             withUsageLog(event, [&](UsageEvent& ev) {
-                auto response = LlmClient::testOllama(url, model);
+                auto response = LlmClient::testOllama(url, model, contextLength);
                 task->applyStop(response.ok, response.errorCode, response.error);
                 ev.ok = response.ok;
                 ev.promptTokens = response.promptTokens; ev.completionTokens = response.completionTokens; ev.totalTokens = response.totalTokens;

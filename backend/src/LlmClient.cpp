@@ -443,7 +443,7 @@ LlmResponse LlmClient::parseOllamaTestResponse(const std::string& responseBody)
     return result;
 }
 
-LlmResponse LlmClient::testOllama(const std::string& apiUrl, const std::string& model)
+LlmResponse LlmClient::testOllama(const std::string& apiUrl, const std::string& model, int contextLength)
 {
 #ifdef _WIN32
     auto base = apiUrl;
@@ -464,8 +464,9 @@ LlmResponse LlmClient::testOllama(const std::string& apiUrl, const std::string& 
     if (vision) message["images"] = json::array({
         "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAwCAYAAADuFn/PAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAIXSURBVHhe7ZfhjcMgDEYZj4EyDrtklWzCye3dqYdtMJDeB5Wf5D9VIMn3wKQhO1BC+YPzv7gAMC4AjAsA4wLAuAAwLgCMCwDjAsC4ADBvEXClmEMISsWcrnKEznkU42PKzeFXypHdl+rIZ3ktmFsFsLAaFQ0m2JwtARuFT9wk4MwHe2FjNQLtErBZ+MQNAibC/6lKqHYB2nOsGz4xKeDKKZYvXAtKCynkcMgx2QRo864dPjEn4DyElzYcsh3j2gK0RbB++MSEAPnFlYXMEL+UhMF1AfIz7BI+MS5AOvDY6qwhtQ0enC5g//CJcQFCG7F8Vr7CwhXaELvmWwD7fcPwiWEBUgsROkgVyxws6JhyKn97qd5FgGZYAAtGWL1NDLuI36dVA88B5AMF9J5FWDYXQPeUD+NynlUZFmDp3y0sc+gCXoQLInc5kIcFSC/du+p4uHwX8Ws6rittLsi4ANT/ACH8B9LzCDtqNcYFKH+ErLtAaj/SimUCKpLZtY/iUldiQoDchqiEHP8ghq+MY6FWBMi7yr4oEMwJUHaBHpQc0KOk9LsFaHKVtrUAkwKISqjm0ttErwB1UTTHYbhBADEhoRFMv4Dx1ojgJgFPWFiNsvRmNqdFgLYLKjsNxa0CflFW4LP6+vGYAP2zVDtrULxHgGPGBYBxAWBcABgXAMYFgHEBYFwAGBcAxgWAcQFgXAAYFwDGBYD5AtJA624j99OOAAAAAElFTkSuQmCC"
     });
-    const json body = {{"model",model},{"messages",json::array({message})},{"stream",false},{"think",false},
-        {"options",{{"num_predict",16},{"num_ctx",2048},{"temperature",0}}}};
+    json body = {{"model",model},{"messages",json::array({message})},{"stream",false},{"think",false},
+        {"options",{{"num_predict",16},{"temperature",0}}}};
+    if (contextLength > 0) body["options"]["num_ctx"] = contextLength;
     json output;
     response = winHttpPost(base + "/api/chat", "", body.dump(), "direct", "", false, &output, false, nullptr, model);
     if (!response.ok) return response;

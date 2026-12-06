@@ -13,11 +13,52 @@ const llamaCppUrlKey = "llmchat-llama-cpp-url";
 export const llamaCppDirectoryKey = "llmchat-llama-cpp-directory";
 export const llamaCppContextKey = "llmchat-llama-cpp-context";
 export const llamaCppSlotsKey = "llmchat-llama-cpp-slots";
+const llamaCppModelOverridesKey = "llmchat-llama-cpp-model-overrides";
+export const maxLlamaCppContext = 131072;
 export type LlamaCppSlots = 1 | 2;
+export type LlamaCppModelOverride = { contextPerSlot?: number; slots?: LlamaCppSlots };
+type LlamaCppStartArgs = {
+  port: number; directory: string; contextSize: number; slots: LlamaCppSlots;
+  restart?: boolean; reuseRunning?: boolean;
+};
 export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean }[]; skipped: string[] };
 
 export const loadLlamaCppUrl = () => localStorage.getItem(llamaCppUrlKey) || gameLlamaReviewer.apiUrl;
 export const loadLlamaCppSlots = (): LlamaCppSlots => localStorage.getItem(llamaCppSlotsKey) === "2" ? 2 : 1;
+
+export function validLlamaCppContext(value: unknown): value is number {
+  return typeof value === "number" && (value === 0 || Number.isInteger(value) && value >= 1024 && value <= maxLlamaCppContext);
+}
+
+export function loadLlamaCppModelOverrides(): Record<string, LlamaCppModelOverride | undefined> {
+  const overrides: Record<string, LlamaCppModelOverride> = Object.create(null);
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(llamaCppModelOverridesKey) || "{}");
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return overrides;
+    for (const [model, item] of Object.entries(saved)) {
+      if (!item || typeof item !== "object") continue;
+      const override: LlamaCppModelOverride = {};
+      if (validLlamaCppContext(item.contextPerSlot)) override.contextPerSlot = item.contextPerSlot;
+      if (item.slots === 1 || item.slots === 2) override.slots = item.slots;
+      if (override.contextPerSlot !== undefined || override.slots !== undefined) overrides[model] = override;
+    }
+  } catch { /* A damaged saved entry does not replace the service defaults. */ }
+  return overrides;
+}
+
+export function saveLlamaCppModelOverride(model: string, override: LlamaCppModelOverride) {
+  const overrides = loadLlamaCppModelOverrides();
+  if (override.contextPerSlot === undefined && override.slots === undefined) delete overrides[model];
+  else overrides[model] = override;
+  localStorage.setItem(llamaCppModelOverridesKey, JSON.stringify(overrides));
+}
+
+export function startLlamaCppService(args: LlamaCppStartArgs) {
+  const overrides = loadLlamaCppModelOverrides();
+  return invoke<void>("llama_cpp_start", {
+    ...args, ...(Object.keys(overrides).length ? { modelOverrides: overrides } : {}),
+  });
+}
 
 export function isLlamaCppProfile(model: string, profile?: ModelProfile) {
   return profile?.runtime === "llama.cpp" ||

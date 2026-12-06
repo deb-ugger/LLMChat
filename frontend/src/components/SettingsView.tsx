@@ -8,8 +8,9 @@ import { GamePromptPoolPanel } from "./GamePromptPoolPanel";
 import { createPortal } from "react-dom";
 import { OllamaServiceControl } from "./OllamaServiceControl";
 import { gameLlamaReviewer, isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, llamaCppSlotsKey, loadLlamaCppSlots, loadLlamaCppUrl,
-localLlamaCppUrl, refreshLlamaCppModels, type LlamaCppCatalog } from "../gameLlamaReview";
+localLlamaCppUrl, maxLlamaCppContext, refreshLlamaCppModels, startLlamaCppService, validLlamaCppContext, type LlamaCppCatalog } from "../gameLlamaReview";
 import { LlamaCppServiceControl } from "./LlamaCppServiceControl";
+import { LocalModelSettingsButton, LocalModelSettingsDialog } from "./LocalModelSettingsDialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { requestGameModelJson } from "../gameModelRequest";
 import { localModelConnectionError, prepareLocalModelService } from "../localModelService";
@@ -737,6 +738,7 @@ export function SettingsView({
   const [llamaContext, setLlamaContext] = useState(() => localStorage.getItem(llamaCppContextKey) || "8192");
   const [llamaSlots, setLlamaSlots] = useState(loadLlamaCppSlots);
   const [savedLlama, setSavedLlama] = useState(() => ({ apiUrl: llamaUrl, directory: llamaDirectory, context: llamaContext, slots: llamaSlots }));
+  const [localModelSettings, setLocalModelSettings] = useState<{ engine: "Ollama" | "llama.cpp"; model: string } | null>(null);
   const [llamaSkipped, setLlamaSkipped] = useState<string[]>([]);
   const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort(compareModelLabels);
   const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory ||
@@ -747,8 +749,8 @@ export function SettingsView({
   };
   const validatedLlamaContext = () => {
     const size = Number(llamaContext);
-    if (!llamaContext.trim() || !Number.isInteger(size) || size !== 0 && (size < 1024 || size > 131072))
-      throw new Error("每槽上下文长度请填写 0 或 1024–131072 之间的整数");
+    if (!llamaContext.trim() || !validLlamaCppContext(size))
+      throw new Error(`每槽上下文长度请填写 0 或 1024–${maxLlamaCppContext} 之间的整数`);
     return size;
   };
   const storeLlamaSettings = (apiUrl: string, size: number) => {
@@ -786,7 +788,7 @@ export function SettingsView({
           description: "模型目录里有新模型。重启会中断正在使用 llama.cpp 的请求，并应用当前槽数和每槽上下文。",
           confirmLabel: "重启服务",
         })) return false;
-        await invoke("llama_cpp_start", { port: Number(new URL(apiUrl).port), directory: llamaDirectory, contextSize, slots: llamaSlots, restart: true });
+        await startLlamaCppService({ port: Number(new URL(apiUrl).port), directory: llamaDirectory, contextSize, slots: llamaSlots, restart: true });
         storeLlamaSettings(apiUrl, contextSize);
         return true;
       } : undefined;
@@ -2556,6 +2558,14 @@ export function SettingsView({
         description={`卸载“${OCR_MODE_OPTIONS.find(option => option.id === ocrUninstallConfirm.mode)?.title ?? ocrUninstallConfirm.mode}”模式会删除其专用模型。其他模式需要的共享文件将保留。再次使用时需重新下载。`}
         tone="danger" confirmLabel="确认卸载"
         onConfirm={() => void uninstallOcrMode(ocrUninstallConfirm.mode)} onCancel={() => setOcrUninstallConfirm(null)} />}
+      {localModelSettings && <LocalModelSettingsDialog
+        model={localModelSettings.model}
+        {...(localModelSettings.engine === "Ollama"
+          ? { engine: "Ollama", commonContext: savedOllamaContext }
+          : { engine: "llama.cpp", commonContext: Number(savedLlama.context), commonSlots: savedLlama.slots })}
+        onCancel={() => setLocalModelSettings(null)}
+        onSaved={() => { setLocalModelSettings(null); showAppNotice("模型设置已保存"); }}
+        onError={error => showAppNotice(error, "error")} />}
       <div className="settings-tabs" role="tablist" data-tauri-drag-region="deep">
         {tabs.map((t) => (
           <button
@@ -2976,7 +2986,7 @@ export function SettingsView({
                             </div>
                           </div>
                           <label className="settings-engine-field">服务地址<input value={ollamaUrl} onChange={event => setOllamaUrl(event.target.value)} placeholder="http://127.0.0.1:11434/v1/chat/completions" /></label>
-                          <label className="settings-engine-field">上下文长度（token）
+                          <label className="settings-engine-field">通用上下文长度（token）
                             <input type="number" min={0} max={maxOllamaContext} step={1} value={ollamaContext} onChange={event => setOllamaContext(event.target.value)} />
                             <span className="settings-engine-card-hint">0 使用 Ollama 默认值。保存后从下一次请求起生效。</span>
                           </label>
@@ -2984,6 +2994,7 @@ export function SettingsView({
                           </div><div className="settings-vendor-models"><div className="settings-vendor-models-title">可用模型</div><ul className="settings-vendor-models-list">{ollamaEntries.map(model => <li key={model} className="settings-local-model" data-tooltip={model}>
                             <div className="settings-vendor-model-meta"><strong>{labelForModelId(model)}</strong>{labelForModelId(model) !== model && <span>{model}</span>}</div>
                             <div className="settings-model-actions">
+                              <LocalModelSettingsButton model={model} onClick={() => setLocalModelSettings({ engine: "Ollama", model })} />
                               <button type="button" className="settings-model-action is-test" data-tooltip="按模型能力测试短文本或图片；关闭思考，限制输出，测试后释放模型。首次加载最多等待 5 分钟。" aria-label="按模型能力测试短文本或图片；关闭思考，限制输出，测试后释放模型。首次加载最多等待 5 分钟。" disabled={isTesting("ollama-all") || isCardTesting("model:" + model)} onClick={event => { event.stopPropagation(); void testOneModel(model); }}>{isCardTesting("model:" + model) ? modelTestStatus["model:" + model] || "测试中…" : "测试模型"}</button>
                               <button type="button" className="settings-model-action is-danger" data-tooltip="从软件配置移除模型，保留 Ollama 中的模型文件" aria-label="从软件配置移除模型，保留 Ollama 中的模型文件" onClick={event => { event.stopPropagation(); void deleteLocalModel(model); }}>移除</button>
                             </div>
@@ -3035,14 +3046,14 @@ export function SettingsView({
                               <input aria-label="llama.cpp 服务地址" value={llamaUrl} onChange={event => setLlamaUrl(event.target.value)}
                                 placeholder={gameLlamaReviewer.apiUrl} disabled={llamaBusy} />
                             </label>
-                            <label className="settings-engine-field">并行槽数
+                            <label className="settings-engine-field">通用并行槽数
                               <select value={llamaSlots} disabled={llamaBusy} onChange={event => setLlamaSlots(event.target.value === "2" ? 2 : 1)}>
                                 <option value={1}>1 槽</option>
                                 <option value={2}>2 槽</option>
                               </select>
                             </label>
-                            <label className="settings-engine-field">每槽上下文长度（token）
-                              <input type="number" min={0} max={131072} step={1} value={llamaContext} disabled={llamaBusy}
+                            <label className="settings-engine-field">通用每槽上下文长度（token）
+                              <input type="number" min={0} max={maxLlamaCppContext} step={1} value={llamaContext} disabled={llamaBusy}
                                 onChange={event => setLlamaContext(event.target.value)} />
                               <span className="settings-engine-card-hint">0 由模型决定。双槽按此长度分别分配上下文，保存后重启服务生效。</span>
                             </label>
@@ -3059,6 +3070,7 @@ export function SettingsView({
                               return <li key={model} className="settings-local-model" data-tooltip={profiles[model]?.apiUrl}>
                                 <div className="settings-vendor-model-meta"><strong>{labelForModelId(model)}</strong></div>
                                 <div className="settings-model-actions">
+                                  <LocalModelSettingsButton model={model} onClick={() => setLocalModelSettings({ engine: "llama.cpp", model })} />
                                   <button type="button" className="settings-model-action is-test" disabled={llamaBusy || isTesting("llama-all") || isCardTesting(key)}
                                     onClick={() => void testOneModel(model)}>{isCardTesting(key) ? modelTestStatus[key] || "测试中…" : "测试模型"}</button>
                                   <button type="button" className="settings-model-action is-danger" aria-label={"移除模型配置 " + model}

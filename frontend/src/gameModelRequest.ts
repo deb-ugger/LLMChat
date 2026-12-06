@@ -50,7 +50,7 @@ export async function requestGameModelJson(settings: Settings, model: string, pr
           imageLayout: execution?.role === "layout",
           imageOcr: !!image && !execution?.imageClassification && (execution?.role === "recognize" || execution?.role === "screen" || execution?.role === "refine"),
           redrawImageOcr: execution?.redrawImageOcr === true,
-          ollamaNative: !llamaCpp && gameOllamaNative({ ...connection, localModel }), ...(localModel && !llamaCpp ? ollamaRequestContext(connection.apiUrl) : {}),
+          ollamaNative: !llamaCpp && gameOllamaNative({ ...connection, localModel }), ...(localModel && !llamaCpp ? ollamaRequestContext(connection.apiUrl, model) : {}),
           maxOutputTokens: limit }) });
       const result = await response.json();
       if (!response.ok) throw Object.assign(new Error(result.error || "模型处理失败"), {

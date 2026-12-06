@@ -1,7 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatModelConnection } from "./api";
 import {
-  isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppSlots, loadLlamaCppUrl, localLlamaCppUrl,
+  isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppSlots, loadLlamaCppUrl, localLlamaCppUrl, startLlamaCppService,
 } from "./gameLlamaReview";
 import { prepareOllamaRequest } from "./gameOllama";
 import { loadLocalModelProfiles } from "./modelPresets";
@@ -35,7 +35,7 @@ export async function prepareLocalModelService(connection: ChatModelConnection, 
   signal?.throwIfAborted();
   if (!service.running) {
     status("正在启动 llama.cpp…");
-    await invoke("llama_cpp_start", { port,
+    await startLlamaCppService({ port,
       directory: (localStorage.getItem(llamaCppDirectoryKey) ?? localStorage.getItem("llmchat-ollama-directory") ?? "").trim(),
       contextSize: Number(localStorage.getItem(llamaCppContextKey) || "8192"),
       slots: loadLlamaCppSlots(), reuseRunning: true,
