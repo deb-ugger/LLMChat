@@ -360,8 +360,9 @@ function install({ root, mode, appSource, frontend, backendPort, relayOrigin }) 
   const preview = path.join(arm, "preview"), version = path.join(preview, "versions", "vlm-budget");
   const trace = path.join(arm, "requests"), reportPath = path.join(arm, "ready.json");
   const paths = Object.fromEntries(["data", "projects", "ocr", "unity", "temp", "webview"].map(key => [key, path.join(app, key)]));
+  const packages = path.join(arm, "packages");
   assert.ok(!existsSync(app), "Use a newly prepared root for reruns");
-  for (const directory of [paths.data, paths.temp, trace, version]) mkdirSync(directory, { recursive: true });
+  for (const directory of [paths.data, paths.temp, trace, version, packages]) mkdirSync(directory, { recursive: true });
   const exes = ["llmchat.exe", "llmchat-backend.exe"];
   for (const name of exes) copyFileSync(path.join(appSource, name), path.join(app, name));
   // The resources junction is read by the isolated copy. User data and caches use dedicated directories.
@@ -383,7 +384,7 @@ function install({ root, mode, appSource, frontend, backendPort, relayOrigin }) 
     ["llmchat-game-image-options:" + game]: { strategy: "full", source: "ja", target: "zh-CN", mode: "fast",
       concurrency: 1, translationKind: "llm", translationModel: model, reviewModel: "", onlySourceLanguage: false, skipTargetLanguage: false },
     ["llmchat-image-stage-models:" + game]: { recognize: model, refineMethod: "off", confidence: "0" },
-    ["llmchat-game-image-export:" + game.replaceAll("\\", "/").toLowerCase()]: { outputDir: path.join(arm, "packages") },
+    ["llmchat-game-image-export:" + game.replaceAll("\\", "/").toLowerCase()]: { outputDir: packages },
     ["llmchat-unity-deployment:" + game.replaceAll("\\", "/").toLowerCase()]: { disabled: ["scan", "text", "mosaic"] },
     ["llmchat-game-launch-after-apply:" + game]: false,
   };
@@ -729,7 +730,7 @@ async function run(root, corpus) {
   const modelBefore = await localModel(upstream);
   const proxy = await relay(upstream);
   const report = { model: modelBefore, build: { appSource, frontend }, runOrder, cases: 13, regions: 20, noText: 4, runs: {},
-    timingMethod: "逐图 elapsedMs 从首个视觉请求发出算到最后一个视觉响应，整轮耗时取桌面队列归档。两轮按所选顺序共享已缓存的 Ollama 权重。",
+    timingMethod: "逐图 elapsedMs 从首个视觉请求发出算到最后一个视觉响应，整轮耗时取桌面队列归档。两轮按所选顺序测试同一模型，后跑模式可能复用已驻留权重。",
     placementMethod: "固定译文只填入同图精确原文匹配的识别框。正式出图后核对交叠和实际像素变化。可见字形及译文语义需人工核对。" };
   const reportFile = path.join(root, "report.json");
   try {
