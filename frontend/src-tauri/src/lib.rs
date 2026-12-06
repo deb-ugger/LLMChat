@@ -15,6 +15,7 @@ mod download_files;
 mod local_file_actions;
 mod local_gpu;
 mod managed_process;
+mod dsh;
 mod jasna_pixels;
 mod benchmark_queue_ipc;
 mod benchmark_text_archive;
@@ -1006,6 +1007,7 @@ fn arm_close_watchdog() {
 
 fn stop_owned_services(app: &AppHandle) {
     style_redraw::shut_down_style_redraw();
+    dsh::stop_owned_services(app);
     ollama::stop_owned_services(app);
     llama_cpp::stop_owned_service(app);
 }
@@ -1103,7 +1105,12 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
         .manage(BackendChild(Mutex::new(None)))
         .manage(ollama::OllamaChild::default())
         .manage(llama_cpp::LlamaCppService::default())
+        .manage(dsh::DshProcesses::default())
         .invoke_handler(tauri::generate_handler![
+            dsh::dsh_open_workbench,
+            dsh::dsh_run,
+            dsh::dsh_stop,
+            dsh::dsh_approve,
             build_speed_test::run_build_speed_test,
             train_dataset::start_training,
             train_dataset::cancel_training,

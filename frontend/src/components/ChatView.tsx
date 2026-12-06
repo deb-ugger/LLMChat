@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ChatMessage, ChatStatistics, Conversation } from "../api";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { ChatMessage, ChatModelConnection, ChatStatistics, Conversation } from "../api";
 import type { ChatModelOption } from "../chatModels";
 import { copyText } from "../clipboard";
 import { showAppNotice } from "./AppNotice";
@@ -7,6 +8,7 @@ import { FeatureIcon } from "./FeatureIcon";
 import { RichText } from "./RichText";
 import { StatusBadge } from "./StatusBadge";
 import { ChatConversationMetrics, type ChatMetric } from "./ChatConversationMetrics";
+import { DshChat } from "./DshChat";
 
 type Props = {
   conversation: Conversation | null;
@@ -18,7 +20,10 @@ type Props = {
   model: string;
   models: ChatModelOption[];
   modelBusy: boolean;
+  agent: boolean;
+  onAgentChange: (agent: boolean) => void;
   onSelectModel: (id: string) => void;
+  resolveModel: (id: string) => ChatModelConnection;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onNewChat: () => void;
@@ -37,7 +42,10 @@ export function ChatView({
   model,
   models,
   modelBusy,
+  agent,
+  onAgentChange,
   onSelectModel,
+  resolveModel,
   sidebarOpen,
   onToggleSidebar,
   onNewChat,
@@ -45,6 +53,13 @@ export function ChatView({
   onSend,
   onLoadEarlier,
 }: Props) {
+  const [startingWorkbench, setStartingWorkbench] = useState(false);
+  const openWorkbench = async () => {
+    setStartingWorkbench(true);
+    try { await invoke("dsh_open_workbench"); }
+    catch (error) { showAppNotice(String(error), "error"); }
+    finally { setStartingWorkbench(false); }
+  };
   const listRef = useRef<HTMLDivElement>(null);
   const previousPosition = useRef({ id: conversation?.id, hiddenCount });
   const loadingEarlier = useRef(false);
@@ -76,15 +91,23 @@ export function ChatView({
   const sidebarLabel = sidebarOpen ? "收起对话侧栏" : "展开对话侧栏";
 
   return (
-    <section className={empty ? "chat-panel is-empty" : "chat-panel"} aria-label="对话工作区">
+    <section className={empty && !agent ? "chat-panel is-empty" : "chat-panel"} aria-label="对话工作区">
       <header className="chat-topbar" data-tauri-drag-region="deep">
         <button type="button" className="chat-icon-button" aria-label={sidebarLabel} aria-expanded={sidebarOpen}
           aria-controls={sidebarOpen ? "chat-conversations" : undefined} data-tooltip={sidebarLabel}
           onClick={onToggleSidebar}><FeatureIcon feature="chat-sidebar" /></button>
-        {!sidebarOpen && <button type="button" className="chat-icon-button" aria-label="新建对话" data-tooltip="新建对话"
+        {!agent && !sidebarOpen && <button type="button" className="chat-icon-button" aria-label="新建对话" data-tooltip="新建对话"
           onClick={onNewChat}><FeatureIcon feature="new-chat" /></button>}
-        {!empty && <h1 className="chat-title" data-tooltip={conversation.title}>{conversation.title}</h1>}
+        {isTauri() && <div className="dsh-chat-mode" role="group" aria-label="对话模式">
+          <button type="button" aria-pressed={!agent} onClick={() => onAgentChange(false)}>对话</button>
+          <button type="button" aria-pressed={agent} onClick={() => onAgentChange(true)}>Agent</button>
+        </div>}
+        {!agent && !empty && <h1 className="chat-title" data-tooltip={conversation.title}>{conversation.title}</h1>}
+        {agent && <button type="button" className="chat-model dsh-workbench-button" disabled={startingWorkbench}
+          onClick={() => void openWorkbench()}>{startingWorkbench ? "正在打开…" : "打开 dsh 工作区"}</button>}
       </header>
+      <DshChat active={agent} models={models} selectedModel={model} resolveModel={resolveModel} onOpenModelSettings={onOpenModelSettings} />
+      <div className="dsh-ordinary-chat" hidden={agent}>
       {!empty && (
         <div
           className="message-list"
@@ -125,9 +148,10 @@ export function ChatView({
 
       {empty && <div className="chat-empty-heading"><h1>开始对话</h1></div>}
       <div className="chat-compose-zone">
-        <ChatComposer sending={sending} onSend={onSend} active={active}
+        <ChatComposer sending={sending} onSend={onSend} active={active && !agent}
           model={model} models={models} modelBusy={modelBusy} onSelectModel={onSelectModel}
           onOpenModelSettings={onOpenModelSettings} statistics={conversation?.statistics} showStatistics={!empty} />
+      </div>
       </div>
     </section>
   );

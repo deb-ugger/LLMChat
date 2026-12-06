@@ -1,0 +1,12 @@
+{
+  "name": "llmchat-dsh-runtime",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-sdk-client": "0.2.3-alpha.4",
+    "node-win-x64": "24.22.3",
+    "pnpm": "11.28.5"
+  }
+}

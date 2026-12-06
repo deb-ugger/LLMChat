@@ -1107,6 +1107,33 @@ select:not([hidden], [multiple], [size]):focus-visible {
   text-overflow: ellipsis;
 }
 
+.dsh-ordinary-chat { display: contents; }
+.dsh-ordinary-chat[hidden], .dsh-chat[hidden] { display: none; }
+.dsh-chat { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.dsh-chat-mode {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.dsh-chat-mode button { border: 0; border-radius: 4px; padding: 3px 9px; color: inherit; background: none; cursor: pointer; }
+.dsh-chat-mode button[aria-pressed="true"] { background: var(--bg-sunken, var(--border)); font-weight: 650; }
+.dsh-workbench-button { margin-inline-start: auto; white-space: nowrap; }
+.dsh-turn { display: grid; gap: var(--space-3); }
+.dsh-tools, .dsh-approval { margin-inline-start: var(--space-4); border: 1px solid var(--border); border-radius: 6px; }
+.dsh-tools details + details { border-top: 1px solid var(--border); }
+.dsh-tools summary { cursor: pointer; padding: 6px 10px; }
+.dsh-tools summary > span { float: inline-end; font-size: .875em; }
+.dsh-tools dl, .dsh-tools pre, .dsh-approval p { margin-block: 0; }
+.dsh-tools dl, .dsh-approval { padding: 8px 10px; }
+.dsh-tools dd { margin: 0 0 8px; }
+.dsh-tools pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsh-approval > div { display: flex; gap: 8px; margin-top: 8px; }
+.dsh-error { margin: 0 0 0 var(--space-4); overflow-wrap: anywhere; }
+.dsh-chat .chat-compose-actions > select { max-inline-size: 42%; }
+
 .chat-icon-button {
   display: inline-flex;
   align-items: center;

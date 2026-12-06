@@ -112,6 +112,7 @@ if (!(Test-Path -LiteralPath (Join-Path $training 'requirements.txt') -PathType 
 
 & node (Join-Path $root 'frontend/build/bundledAssets.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the bundled Noto CJK font.' }
+$dshLockHash = & (Join-Path $PSScriptRoot 'prepare-dsh.ps1')
 Stop-PortableProcesses
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -196,6 +197,18 @@ if (Test-Path -LiteralPath $sidecarNamed -PathType Leaf) {
 
 if (!(Test-Path (Join-Path $training 'torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth'))) { throw '请先运行 scripts/prepare-training.ps1' }
 Copy-BuildTree $training (Join-Path $out 'resources/training')
+$dshRuntime = Join-Path $root 'tools/dsh-runtime'
+$dshDestination = Join-Path $out "resources/dsh-runtime/$dshLockHash"
+$dshMarker = Join-Path $dshDestination 'node_modules/.llmchat-lock'
+if (!(Test-Path -LiteralPath $dshMarker) -or ((Get-Content -LiteralPath $dshMarker -Raw).Trim() -ne $dshLockHash)) {
+    $sourceModules = Join-Path $dshRuntime 'node_modules'
+    $targetModules = Join-Path $dshDestination 'node_modules'
+    & robocopy.exe $sourceModules $targetModules /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XJ /XF '.llmchat-lock'
+    if ($LASTEXITCODE -ge 8) { throw "Unable to copy DeepSeek Harness (robocopy $LASTEXITCODE)." }
+    Copy-BuildFile (Join-Path $sourceModules '.llmchat-lock') $dshMarker
+}
+Copy-BuildFile (Join-Path $dshRuntime 'bridge.mjs') (Join-Path $dshDestination 'bridge.mjs')
+Set-Content -LiteralPath (Join-Path $out 'resources/dsh-runtime/current.txt') -Value $dshLockHash -Encoding ascii
 Copy-BuildFile (Join-Path $root 'assets/licenses/oar-ocr-LICENSE.txt') (Join-Path $out 'resources/licenses/oar-ocr-LICENSE.txt')
 
 # Also sync font/tool caches dirs (created on first fix-font download)

@@ -122,6 +122,7 @@ export default function App() {
 
   const [navRailHidden, setNavRailHidden] = useState(savedView?.navRailHidden ?? false);
   const [chatSidebarOpen, setChatSidebarOpen] = useState(() => savedView?.chatSidebarOpen ?? !isNarrowChat());
+  const [agentChat, setAgentChat] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "unity" | "general" | "chat" | undefined
   >(undefined);
@@ -294,6 +295,7 @@ export default function App() {
   const loadingEarlierRef = useRef(false);
 
   const onNewChat = async () => {
+    setAgentChat(false);
     if (!current) return;
     const selection = ++conversationSelection.current;
     setSearch("");
@@ -308,6 +310,7 @@ export default function App() {
   };
 
   const onSelectConversation = async (id: string) => {
+    setAgentChat(false);
     await openConversation(id);
     if (isNarrowChat()) setChatSidebarOpen(false);
   };
@@ -536,7 +539,10 @@ export default function App() {
               model={chatSelection.model}
               models={chatSelection.options}
               modelBusy={changingChatModel}
+              agent={agentChat}
+              onAgentChange={setAgentChat}
               onSelectModel={(id) => void onSelectChatModel(id)}
+              resolveModel={(id) => resolveFeatureLlm(settings, id)}
               sidebarOpen={chatSidebarOpen}
               onToggleSidebar={() => setChatSidebarOpen(open => !open)}
               onNewChat={() => void onNewChat()}
