@@ -689,6 +689,31 @@ def test_dense_panel_keeps_already_translated_stats():
     assert not same("时间 12:34 / 上限 5", "时间 1234 / 上限 5")
 
 
+def test_stat_outline_only_replaces_the_changed_label():
+    clean = np.full((76, 138, 4), [55, 29, 57, 255], dtype=np.uint8)
+    source = clean.copy()
+    for x in (20, 28, 36, 76, 84, 92):
+        source[26:36, x-1:x+7, :3] = (34, 17, 35)
+        source[27:35, x:x+5, :3] = (91, 132, 214)
+    source[28:35, 51:57, :3] = (188, 187, 190)
+    source[28:35, 63:66, :3] = (115, 109, 114)
+    source[28:35, 107:112, :3] = (221, 221, 221)
+    region = {"box": [17, 26, 115, 36], "text": "攻撃力 11 / 防御力 5", "translation": "攻击力 11 / 防御力 5"}
+    method = worker.__globals__["panel_stat_outline"]
+    font = str(Path("C:/Windows/Fonts/msyh.ttc"))
+    (x, y), patch, proof = method(source, region, [], font)
+    actual = source.copy()
+    actual[y:y+patch.height, x:x+patch.width] = np.asarray(patch)
+    assert proof["p95"] <= 1 and proof["backgroundErased"] == proof["remainingOutline"] == 0
+    assert x+patch.width < 51 and np.array_equal(source[:, 51:], actual[:, 51:])
+    assert not np.array_equal(source[:, :45], actual[:, :45])
+    assert method(source, {**region, "translation": "攻击力 1 / 防御力 5"}, [], font) is None
+    assert method(source, region, [[24, 29, 29, 34]], font) is None
+    touching = source.copy()
+    touching[29, 42:52, :3] = (34, 17, 35)
+    assert method(touching, region, [], font) is None
+
+
 def test_recovers_only_stable_opaque_ink():
     native = worker.__globals__
     original = np.empty((76, 112, 4), dtype=np.uint8)
@@ -930,6 +955,7 @@ def main():
     test_multiline_panel_recovers_gradient_under_old_letters()
     test_connected_outline_requires_two_intact_rows()
     test_dense_panel_keeps_already_translated_stats()
+    test_stat_outline_only_replaces_the_changed_label()
     test_resume_cached_text_regions()
     test_cancel_only_owned_job()
     test_category_graphs()

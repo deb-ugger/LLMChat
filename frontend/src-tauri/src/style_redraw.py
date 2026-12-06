@@ -2848,6 +2848,103 @@ def same_panel_stat_text(source, translation):
             and re.sub(r"[ \t:：]", "", source) == re.sub(r"[ \t:：]", "", translation))
 
 
+def panel_stat_outline(source, region, occupied, font_path):
+    from collections import Counter
+    from scipy import ndimage
+
+    # Permit a single changed label when all numeric fields and the other
+    # labels already have the desired pixels.
+    field = re.compile(r"([\u3040-\u30ff\u3400-\u9fff]+)[ \t]*[:：]?[ \t]*([+\-−]?[0-9]+(?:[.,][0-9]+)?%?)")
+    parts = [[field.fullmatch(item.strip()) for item in region.get(key, "").split("/")] for key in ("text", "translation")]
+    before, after = parts
+    if len(before) < 2 or len(before) != len(after) or not all(before + after):
+        return None
+    if any(a[2] != b[2] for a, b in zip(before, after)):
+        return None
+    changed = [i for i, (a, b) in enumerate(zip(before, after)) if a[1] != b[1]]
+    if len(changed) != 1:
+        return None
+    word = changed[0]
+    x, y, right, bottom = region["box"]
+    if not (5 <= bottom-y <= 14 and 32 <= right-x <= 125):
+        return None
+    left, top = max(0, x-4), max(0, y-24)
+    end, low = min(source.shape[1], right+4), min(source.shape[0], bottom+24)
+    window = source[top:low, left:end]
+    actual = window.astype(np.int16)
+    forbidden = window[..., 3] != 255
+    anchors = forbidden.copy()
+    for l, t, r, b in occupied:
+        l, t, r, b = max(l, left), max(t, top), min(r, end), min(b, low)
+        if l < r and t < b:
+            forbidden[t-top:b-top, l-left:r-left] = True
+            anchors[max(0, t-top-1):b-top+1, l-left:r-left] = True
+
+    rows = np.arange(top, low)
+    field_mask = np.zeros_like(forbidden)
+    field_mask[y-top:bottom-top, x-left:right-left] = True
+    red, green, blue = actual[..., :3].transpose(2, 0, 1)
+    blue_ink = field_mask & (blue-red >= 22) & (green >= 58)
+    columns = np.flatnonzero(blue_ink.any(axis=0))
+    groups = np.split(columns, np.flatnonzero(np.diff(columns) >= 5)+1)
+    if len(groups) != len(before) or any(not len(group) for group in groups):
+        return None
+    group = groups[word]
+    core = np.zeros_like(blue_ink)
+    core[:, group[0]:group[-1]+1] = blue_ink[:, group[0]:group[-1]+1]
+    if core.sum() < 8:
+        return None
+
+    # Sample alternate rows outside the text. Validate on two unused rows
+    # above and below, at every column that the edit occupies.
+    for parity in (0, 1):
+        training = ((rows < y-3) | (rows >= bottom+3)) & ((rows-y) % 2 == parity)
+        background = np.zeros_like(actual[0])
+        supported = np.zeros(actual.shape[1], dtype=bool)
+        for col in range(actual.shape[1]):
+            samples = actual[training & ~anchors[:, col], col]
+            if len(samples) >= 6:
+                background[col] = Counter(map(tuple, samples)).most_common(1)[0][0]
+                supported[col] = (np.max(np.abs(samples-background[col]), axis=1) <= 1).mean() >= .53
+        residual = np.max(np.abs(actual-background), axis=2)
+        zones, _ = ndimage.label(residual > 1, structure=np.ones((3, 3), dtype=bool))
+        seeds = core & (residual > 1)
+        if not seeds.any():
+            continue
+        mask = np.isin(zones, np.unique(zones[seeds]))
+        distance = ndimage.distance_transform_cdt(~core, metric="chessboard")
+        if ((mask & (forbidden | ~supported[None, :] | ~field_mask)).any()
+                or (mask & ((distance > 2) | (blue_ink & ~core))).any()
+                or (mask & ~blue_ink & (red >= 100) & (blue-red < 18)).any()):
+            continue
+        ys, xs = np.nonzero(mask)
+        l, t, r, b = int(xs.min()), int(ys.min()), int(xs.max()+1), int(ys.max()+1)
+        valid = np.flatnonzero(~training & ~anchors[:, l:r].any(axis=1))
+        errors = {i: float(np.percentile(residual[i, l:r], 95)) for i in valid
+                  if y-12 <= i+top < bottom+12 and not t <= i < b}
+        above = [errors[i] for i in sorted(errors, reverse=True) if i < t and errors[i] <= 1][:2]
+        below = [errors[i] for i in sorted(errors) if i >= b and errors[i] <= 1][:2]
+        if len(above) < 2 or len(below) < 2:
+            continue
+        area = np.s_[t:b, l:r]
+        safe = (mask[area] | (residual[area] <= 1)) & ~forbidden[area] & supported[l:r]
+        fill = tuple(map(int, np.percentile(actual[..., :3][core], 70, axis=0)))
+        try:
+            ink = outlined_translation(after[word][1], (r-l, b-t), b-t, font_path, ~safe, compact=True, fill=fill)
+        except GameLayoutFitError:
+            continue
+        patch = window[area].copy()
+        erase = mask[area]
+        clean = np.broadcast_to(background[l:r], patch.shape)
+        patch[erase] = clean[erase]
+        final = Image.alpha_composite(Image.fromarray(patch), ink)
+        painted = np.asarray(ink.getchannel("A")) > 0
+        remainder = int(np.count_nonzero(erase & ~painted & np.any(np.asarray(final) != clean, axis=2)))
+        if not remainder and painted.any():
+            return (left+l, top+t), final, {"p95": max(above+below), "backgroundErased": 0, "remainingOutline": remainder}
+    return None
+
+
 def automatic_layout(original, regions, profile, font_path):
     if profile.get("outlineRetry"):
         return retry_outline_layout(original, regions, profile, font_path)
@@ -3018,10 +3115,15 @@ def automatic_layout(original, regions, profile, font_path):
     for index in sorted(outline_rows):
         if rendered_boxes[index] is not None:
             continue
-        candidate = shared_outline_patch(source, regions[index], occupied[:index] + occupied[index+1:], font_path, reference)
+        neighbors = occupied[:index] + occupied[index+1:]
+        candidate = shared_outline_patch(source, regions[index], neighbors, font_path, reference)
+        method = "整行文字与描边排版"
+        if candidate is None and outline_dense:
+            candidate = panel_stat_outline(source, regions[index], neighbors, font_path)
+            method = "保留数值的局部标签排版"
         if candidate is not None:
             origin, patch, check = candidate
-            apply_local_patch(index, origin, patch, "整行文字与描边排版")
+            apply_local_patch(index, origin, patch, method)
             if rendered_boxes[index] is not None:
                 outline_checks.append({"index": index, **check})
     retained_outline = [index for index in sorted(outline_rows) if rendered_boxes[index] is None]
