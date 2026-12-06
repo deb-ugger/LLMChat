@@ -16,11 +16,13 @@ const { values: args } = parseArgs({ options: {
   prepare: { type: "boolean" }, check: { type: "boolean" }, run: { type: "boolean" }, root: { type: "string" },
   app: { type: "string" }, frontend: { type: "string" }, ollama: { type: "string", default: "http://127.0.0.1:11434" },
   order: { type: "string", default: "baseline-first" }, python: { type: "string", default: "python" },
+  model: { type: "string", default: "qwen3-vl:4b-instruct" },
+  "llama-cpp": { type: "string" }, publish: { type: "boolean" },
 } });
 const repo = realpathSync(path.resolve(import.meta.dirname, ".."));
 const workspace = path.join(repo, "tmp", "formal-e2e-20261202");
 const holdout = path.join(workspace, "ocr-budget-holdout");
-const model = "qwen3-vl:4b-instruct";
+const model = args.model;
 const modes = ["baseline", "adaptive"];
 const budgetForMode = mode => mode === "adaptive" ? "adaptive" : "original";
 const execute = promisify(execFile);
@@ -200,7 +202,7 @@ async function freeBackendPort() {
   return new URL(origin).port;
 }
 
-const allowGet = new Set(["/", "/api/version", "/api/tags", "/api/ps", "/v1/models"]);
+const allowGet = new Set(["/", "/api/version", "/api/tags", "/api/ps", "/v1/models", "/models"]);
 const allowPost = new Set(["/api/show", "/api/chat", "/v1/chat/completions"]);
 function allowedModelRequest(method, route, request) {
   if (method === "GET") return allowGet.has(route);
@@ -208,6 +210,15 @@ function allowedModelRequest(method, route, request) {
 }
 
 async function localModel(origin) {
+  if (args["llama-cpp"]) {
+    const response = await fetch(origin + "/models", { redirect: "error", signal: AbortSignal.timeout(5_000) });
+    assert.ok(response.ok, "The local llama.cpp catalog could not be read");
+    const found = (await response.json()).data?.find(row => row.id === model);
+    assert.ok(found?.architecture?.input_modalities?.includes("image"), model + " lacks a registered vision projector");
+    const provider = await fetch(origin + "/props", { redirect: "error", signal: AbortSignal.timeout(5_000) });
+    assert.ok(provider.ok, "The llama.cpp status could not be read");
+    return { name: model, provider: "llama.cpp", build: (await provider.json()).build_info ?? null };
+  }
   const response = await fetch(origin + "/api/tags", { redirect: "error", signal: AbortSignal.timeout(5_000) });
   assert.ok(response.ok, "The local Ollama cache could not be read");
   const found = (await response.json()).models?.find(row => row.name === model || row.model === model);
@@ -366,12 +377,15 @@ function install({ root, mode, appSource, frontend, backendPort, relayOrigin }) 
   const config = {
     "llmchat-main-view": { page: "unity" },
     "llmchat-game-workspace": { view: "detail", mode: "offline", game: { gameDir: game, engine: "RPG Maker MZ", name: "视觉识字留出集" } },
-    "llmchat-model-profiles": { [model]: { apiUrl: modelEndpoint, apiKey: "" } },
+    "llmchat-model-profiles": { [model]: { apiUrl: modelEndpoint, apiKey: "", ...(args["llama-cpp"] ? { runtime: "llama.cpp", vision: true } : {}) } },
     "llmchat-ollama-url": modelEndpoint,
     "llmchat-ollama-context-length": 8192,
     ["llmchat-game-image-options:" + game]: { strategy: "full", source: "ja", target: "zh-CN", mode: "fast",
       concurrency: 1, translationKind: "llm", translationModel: model, reviewModel: "", onlySourceLanguage: false, skipTargetLanguage: false },
     ["llmchat-image-stage-models:" + game]: { recognize: model, refineMethod: "off", confidence: "0" },
+    ["llmchat-game-image-export:" + game.replaceAll("\\", "/").toLowerCase()]: { outputDir: path.join(arm, "packages") },
+    ["llmchat-unity-deployment:" + game.replaceAll("\\", "/").toLowerCase()]: { disabled: ["scan", "text", "mosaic"] },
+    ["llmchat-game-launch-after-apply:" + game]: false,
   };
   writeFileSync(path.join(version, "ocr-budget-bootstrap.js"), "(" + bootstrap.toString() + ")(" +
     JSON.stringify({ mode, config, backend, trace, reportPath }) + ");\n");
@@ -607,6 +621,54 @@ async function render(instance, scope) {
   }, "Formal render archive", 300_000, 900);
 }
 
+async function publish(instance, scope, mode, corpus, placements) {
+  const { app, arm, game } = instance;
+  const saved = (await images(instance, "load")).images;
+  // A partial OCR match is useful for scoring but never enters this acceptance package.
+  const approved = new Set(Object.entries(placements).filter(([id, result]) =>
+    result.artifact && result.regions.length === corpus.truth[id].regions.length &&
+    result.regions.every(row => row.placed)).map(([id]) => id));
+  if (!approved.size) return { applied: [], skipped: "没有识别和排字均通过的完整图片" };
+  await images(instance, "save-many", { images: saved.map(row => ({
+    id: row.id, selected: approved.has(path.win32.basename(row.file, ".png")), selectionManual: true,
+  })) });
+  await workbench(instance, mode, true);
+  await queue(app, "formal-open", { scope, target: "view.deployment" });
+  const target = "deployment.workflow";
+  await waitFor(async () => {
+    const status = await queue(app, "formal-status", { scope });
+    return !status.formalBusy && status.formal.some(row => row.target === target && row.actions.includes("start"));
+  }, "Deployment readiness");
+  assert.equal((await queue(app, "formal-start", { scope, target })).accepted, true);
+  await waitFor(async () => {
+    const status = await queue(app, "formal-status", { scope });
+    if (status.lastError?.target === target) throw Error(status.lastError.message);
+    return !status.formalBusy && status.formal.some(row => row.target === target && row.state === "done");
+  }, "Real generate and apply completion", 300_000, 900);
+  const packages = path.join(arm, "packages");
+  const candidates = readdirSync(packages).filter(name => name.endsWith(".llmchat-images"));
+  assert.equal(candidates.length, 1);
+  const pack = path.join(packages, candidates[0]);
+  const receipt = json(path.join(pack, "receipts", "receipt.json"));
+  const applied = [];
+  for (const row of saved) {
+    const id = path.win32.basename(row.file, ".png");
+    const actual = sha(readFileSync(path.join(game, row.file)));
+    if (!approved.has(id)) {
+      assert.equal(actual, corpus.hashes[id], id + " was selected for no write");
+      continue;
+    }
+    const written = receipt.files.find(file => file.relativePath.replaceAll("\\", "/") === row.file.replaceAll("\\", "/"));
+    assert.equal(written?.state, "applied");
+    assert.equal(written.before.sha256, corpus.hashes[id]);
+    assert.equal(actual, placements[id].sha256);
+    assert.equal(actual, written.after.sha256);
+    applied.push(id);
+  }
+  assert.equal(applied.length, approved.size);
+  return { applied, pack };
+}
+
 async function runMode({ root, mode, appSource, frontend, relayOrigin, corpus }) {
   const instance = install({ root, mode, appSource, frontend, backendPort: await freeBackendPort(), relayOrigin });
   const { app, arm, game, preview, paths, trace } = instance;
@@ -645,7 +707,8 @@ async function runMode({ root, mode, appSource, frontend, relayOrigin, corpus })
       row.writtenRegions = placements[id].regions.filter(region => region.placed)
         .map(region => ({ ...region.prediction, text: region.translation }));
     }
-    return { scope, taskId, run, renderArchive, rows, placements };
+    const deployment = args.publish ? await publish(instance, scope, mode, corpus, placements) : undefined;
+    return { scope, taskId, run, renderArchive, rows, placements, deployment };
   } finally {
     if (child.pid && child.exitCode === null && child.signalCode === null) {
       instance.control({ close: true });
@@ -660,7 +723,7 @@ async function run(root, corpus) {
   assert.ok(["baseline-first", "adaptive-first"].includes(args.order));
   const appSource = realpathSync(args.app);
   const frontend = realpathSync(args.frontend);
-  const upstream = loopback(args.ollama);
+  const upstream = loopback(args["llama-cpp"] || args.ollama);
   const runOrder = args.order === "adaptive-first" ? [...modes].reverse() : modes;
   for (const mode of modes) assert.ok(!existsSync(path.join(root, mode, "app")), "Use a fresh --prepare directory");
   const modelBefore = await localModel(upstream);
@@ -677,7 +740,7 @@ async function run(root, corpus) {
     }
     assert.deepEqual(await localModel(upstream), modelBefore);
     assert.deepEqual(proxy.blocked, []);
-    verifyPrepared(root, corpus);
+    if (!args.publish) verifyPrepared(root, corpus);
     const predictions = Object.fromEntries(modes.map(mode => [mode, report.runs[mode].rows]));
     const predictionsFile = path.join(root, "predictions.json");
     writeJson(predictionsFile, predictions);
@@ -700,7 +763,7 @@ async function checkLogic(corpus) {
   assert.deepEqual(modes.map(mode => plan(mode).tasks[0].imageOcrBudget), ["original", "adaptive"]);
   assert.ok(allowedModelRequest("POST", "/api/chat", { model }));
   assert.ok(!allowedModelRequest("POST", "/api/pull", { model }));
-  assert.ok(!allowedModelRequest("POST", "/api/chat", { model: "qwen3-vl:8b-instruct" }));
+  assert.ok(!allowedModelRequest("POST", "/api/chat", { model: model + "-other" }));
   assert.throws(() => loopback("https://example.com"));
   const catalog = Object.keys(corpus.truth).map(id => ({ id, file: id + ".png", sourceHash: corpus.hashes[id] }));
   const items = catalog.map(({ id }) => ({ id, width: corpus.truth[id].width, height: corpus.truth[id].height, status: "完成",
