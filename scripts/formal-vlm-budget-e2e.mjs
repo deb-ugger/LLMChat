@@ -622,14 +622,17 @@ async function render(instance, scope) {
   }, "Formal render archive", 300_000, 900);
 }
 
+function canPublish(result, expectedRegions) {
+  return result.artifact && result.changedOutsideGold === 0 && result.regions.length === expectedRegions &&
+    result.regions.every(row => row.placed);
+}
+
 async function publish(instance, scope, mode, corpus, placements) {
   const { app, arm, game } = instance;
   const saved = (await images(instance, "load")).images;
-  // A partial OCR match is useful for scoring but never enters this acceptance package.
   const approved = new Set(Object.entries(placements).filter(([id, result]) =>
-    result.artifact && result.regions.length === corpus.truth[id].regions.length &&
-    result.regions.every(row => row.placed)).map(([id]) => id));
-  if (!approved.size) return { applied: [], skipped: "没有识别和排字均通过的完整图片" };
+    canPublish(result, corpus.truth[id].regions.length)).map(([id]) => id));
+  if (!approved.size) return { applied: [], skipped: "没有同时通过识字、排字和范围外像素校验的图片" };
   await images(instance, "save-many", { images: saved.map(row => ({
     id: row.id, selected: approved.has(path.win32.basename(row.file, ".png")), selectionManual: true,
   })) });
@@ -779,6 +782,10 @@ async function checkLogic(corpus) {
   assert.equal(renderPlan(catalog, rows, corpus)[0].placements.length, 2);
   const pixels = await checkPixels({ selfCheck: true });
   assert.deepEqual([pixels.changedPixels, pixels.changedOutsideGold, pixels.regions[0].changedInside, pixels.regions[0].placed], [2, 1, 1, true]);
+  const output = { ...pixels, artifact: true };
+  assert.equal(canPublish(output, 1), false);
+  assert.equal(canPublish({ ...output, changedOutsideGold: 0 }, 1), true);
+  assert.equal(canPublish({ ...output, changedOutsideGold: 0 }, 2), false);
   console.log("PASS 13 frozen PNGs, 20 regions, 4 no-text samples, paged archive, fixed render inputs, pixel placement and local model guards");
 }
 
