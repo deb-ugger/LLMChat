@@ -496,6 +496,14 @@ assert.match(sheet, /33\.33/);
   assert.equal(names.gameImageCraftingTerms([base, sub, { ...completed, x0: 11 }], "zh-CN").size, 0);
   assert.deepEqual((await run([base])).called, ["ベース"]);
   assert.equal((await run(lines, undefined, "zh-TW")).called.length, 4);
+  const shield = line("短いバックラー", 25, 66, 90, 78);
+  const staff = line("短い杖", 9, 30, 45, 40);
+  const time = line("短い時間", 8, 42, 57, 52);
+  const equipment = await run([shield, staff, time]);
+  assert.deepEqual(equipment.called, ["短い時間"]);
+  assert.deepEqual(equipment.regions.map(region => region.translation), ["短小圆盾", "短杖", "候选译文"]);
+  assert.equal((await run([shield], new Map([["バックラー", "圆盾"]]))).regions[0].translation, "短圆盾");
+  assert.deepEqual((await run([shield], undefined, "zh-TW")).called, ["短いバックラー"]);
 }
 {
   const picture = { ...image("marker", "marker-hash", "开始"), name: "marker01.png_", width: 100, height: 40,

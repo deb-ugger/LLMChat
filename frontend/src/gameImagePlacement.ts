@@ -11,7 +11,7 @@ import {
 } from "./gameImageSelection";
 import type { GameImageActivity } from "./gameImageListStatus";
 import type { GameOcrLine } from "./imageTextRules";
-import { checkGameWordmark, gameImageCraftingTerms, isGameWordmarkReading, visibleGameImageNames } from "./gameImageNames";
+import { checkGameWordmark, gameImageCraftingTerms, isGameWordmarkReading, lockedGameImageEquipmentTerm, visibleGameImageNames } from "./gameImageNames";
 import { isImageRenderIssue, renderUnityImage, translateCurrentUnityImage, UnityImageLayoutError } from "./unityImages";
 import { cancelJasna, jasnaMaskOptions, loadJasnaConfig } from "./jasna";
 import { runJasnaImageBatch } from "./jasnaImageBatch";
@@ -290,6 +290,7 @@ export async function prepareGameImageRedraw(image: UnityImage, signal: AbortSig
   const visibleNames = options.target.startsWith("zh") ? visibleGameImageNames(lines) : undefined;
   const craftingTerms = gameImageCraftingTerms(lines, options.target, options.confirmedTerms);
   const translate = async (text: string) => craftingTerms.get(text.normalize("NFKC").replace(/\s+/g, ""))
+    ?? lockedGameImageEquipmentTerm(text, options.target, options.confirmedTerms)
     ?? options.translate(text, visibleNames);
   const translated = await translateCurrentUnityImage(candidate, signal, translate,
     options.validate, options.confidence, options.concurrency, undefined, options.target);
@@ -532,6 +533,9 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           retainedOutlineIndices?: number[];
           compactCaptions?: { index: number; limit: number }[];
           outlineRepairs?: { index: number; p95: number; backgroundErased: number; remainingOutline: number }[];
+          outlineRejections?: { index: number; reason: string; p95: number | null; eraseRatio: number | null;
+            misErasedPixels: number | null; guardedOverlapPixels: number | null; adjacentTextOverlapPixels: number | null;
+            unclassifiedContinuationPixels: number | null; remainingOutlinePixels: number | null }[];
         };
         const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
@@ -583,6 +587,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             const localContext = { ...image, regions: prepared };
             for (const { index, limit } of layout.compactCaptions) {
               const original = selected[index];
+              if (lockedGameImageEquipmentTerm(original.text, target, io.wordmark?.confirmedTerms)) continue;
               const context = prepared.filter(region => region.selected)[index] ?? original;
               reportImage("正在核对可原位排版的短译", "info");
               const translation = await io.compactOutline(localContext, context, limit, reportImage);
@@ -609,14 +614,14 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
               const changedText = row.text.trim() !== previous.text.trim();
               const rereadTerm = craftingTerms.get(row.text.normalize("NFKC").replace(/\s+/g, ""));
               const previousTerm = craftingTerms.get(previous.text.normalize("NFKC").replace(/\s+/g, ""));
+              const equipmentTerm = lockedGameImageEquipmentTerm(row.text, target, io.wordmark?.confirmedTerms);
               const keepTranslation = !changedText || (rereadTerm !== undefined && rereadTerm === previousTerm);
-              if (!keepTranslation && !io.translateAnnotation) continue;
-              const translation = keepTranslation ? previous.translation : (await io.translateAnnotation!(row.text)).trim();
+              const translation = equipmentTerm ?? (keepTranslation ? previous.translation : (await io.translateAnnotation?.(row.text))?.trim());
               if (!translation || digits(translation) !== digits(row.text) ||
                 gameImageJapaneseTextIssue(row.text, translation, target) || isTranslationRefusal(row.text, translation)) continue;
               const box = imageRedrawBox(image, { ...previous, ...row });
               if (box[0] >= box[2] || box[1] >= box[3]) continue;
-              if (!changedText && box.every((coordinate, i) => coordinate === layoutRegions[index].box[i])) continue;
+              if (!changedText && translation === previous.translation && box.every((coordinate, i) => coordinate === layoutRegions[index].box[i])) continue;
               approved.push({ index, region: { ...previous, ...row, x0: box[0], y0: box[1], x1: box[2], y1: box[3], translation } });
             }
             const repaired = await applyOutlineRetry(approved, true);
@@ -632,12 +637,22 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         for (const index of layout?.retainedLogoIndices ?? []) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedLogoRedrawReason);
         }
-        for (const index of layout?.retainedOutlineIndices ?? []) {
+        const outlineRetained = new Set(layout?.retainedOutlineIndices ?? []);
+        for (const index of outlineRetained) {
           if (selected[index] && !selected[index].redrawWorkflow) retained.set(index, retainedOutlineRedrawReason);
         }
-        for (const check of layout?.outlineRepairs ?? []) reportImage(
-          "区域 " + (check.index + 1) + " 描边验收 · 背景 P95 " + check.p95 +
-          " · 背景误擦 " + check.backgroundErased + " · 旧描边残留 " + check.remainingOutline, "info");
+        for (const proof of layout?.outlineRejections ?? []) {
+          if (!outlineRetained.has(proof.index)) continue;
+          const { box, text, translation } = layoutRegions[proof.index];
+          reportImage("原字保留验收 " + JSON.stringify({ ...proof, box, source: text, translation, method: "shared_outline" }), "info");
+        }
+        for (const check of layout?.outlineRepairs ?? []) {
+          const region = selected[check.index];
+          reportImage("区域 " + (check.index + 1) + " 描边验收 · 背景 P95 " + check.p95 +
+            " · 背景误擦 " + check.backgroundErased + " · 旧描边残留 " + check.remainingOutline, "info");
+          reportImage("原字修复验收 " + JSON.stringify({ ...check, box: imageRedrawBox(image, region),
+            source: region.text, translation: region.translation }), "info");
+        }
         unchanged = layout?.unchanged === true;
         if (layout?.image || layout?.renderedBoxes) {
           localImage = layout.image;

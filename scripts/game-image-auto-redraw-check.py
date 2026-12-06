@@ -881,7 +881,12 @@ def test_single_outline_requires_intact_border_and_background():
     connected = original.copy()
     connected_draw = ImageDraw.Draw(connected)
     connected_draw.line((29, 29, 35, 29), fill=rim, width=1)
-    assert auto_layout(connected, [region], profile) == {"retainedOutlineIndices": [0]}
+    rejection = auto_layout(connected, [region], profile)
+    assert rejection["retainedOutlineIndices"] == [0] and "image" not in rejection
+    proof, = rejection["outlineRejections"]
+    assert proof["index"] == 0 and proof["reason"] == "outline_not_isolated", proof
+    assert proof["p95"] == 0 and proof["eraseRatio"] > 0 and proof["misErasedPixels"] == 0, proof
+    assert proof["unclassifiedContinuationPixels"] > 0, proof
     prior = original.copy()
     ImageDraw.Draw(prior).rectangle((100, 20, 110, 26), fill="red")
     retry = auto_layout(original, [region], {**profile, "outlineRetry": True,
@@ -908,7 +913,11 @@ def test_single_outline_requires_intact_border_and_background():
     bad_draw = ImageDraw.Draw(damaged_holdout)
     bad_draw.line((28, 14, 85, 14), fill="#a02099", width=1)
     bad_draw.line((28, 36, 85, 36), fill="#a02099", width=1)
-    assert auto_layout(damaged_holdout, [region], profile) == {"retainedOutlineIndices": [0]}
+    rejection = auto_layout(damaged_holdout, [region], profile)
+    assert rejection["retainedOutlineIndices"] == [0] and "image" not in rejection
+    proof, = rejection["outlineRejections"]
+    assert proof["reason"] == "background_p95_exceeded" and proof["p95"] > 1, proof
+    assert proof["eraseRatio"] is None and proof["misErasedPixels"] is None, proof
 
 
 def test_bright_control_removes_clipped_strokes_and_protects_outline():

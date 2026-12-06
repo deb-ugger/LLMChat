@@ -2576,7 +2576,7 @@ def shared_outline_status_row(name, source, box):
             or ("mainframe" in name and np.any(source[y:bottom, x:right, 3] <= 16)))
 
 
-def shared_outline_background(actual, protected):
+def shared_outline_background(actual, protected, held_out_errors=None):
     fits = []
     for transpose in (False, True):
         source = actual.swapaxes(0, 1) if transpose else actual
@@ -2593,6 +2593,8 @@ def shared_outline_background(actual, protected):
         predicted = np.rint(above * (1 - amount) + below * amount).astype(np.uint8)
         error = np.max(np.abs(source[[2, -3]] - predicted[[2, -3]]), axis=2)
         p95 = float(np.percentile(error[held_out], 95))
+        if held_out_errors is not None:
+            held_out_errors.append(p95)
         if p95 <= 1:
             supported = np.broadcast_to(anchors, blocked.shape)
             fits.append((p95, predicted.swapaxes(0, 1) if transpose else predicted,
@@ -2633,18 +2635,22 @@ def verified_outline_reference(actual, protected, reference, inner):
     return (max(errors), reference, supported)
 
 
-def shared_outline_patch(source, region, occupied, font_path, clean_reference=None):
+def shared_outline_patch(source, region, occupied, font_path, clean_reference=None, diagnostic=None, neighbor_boxes=()):
     from scipy import ndimage
 
     x, y, right, bottom = region["box"]
     text = region.get("text", "").strip()
     translation = region["translation"].strip()
+    if diagnostic is not None:
+        diagnostic["reason"] = "unsupported_geometry"
     if (not text or not translation or "\n" in text or "\n" in translation
             or not (5 <= bottom-y <= 32) or not (10 <= right-x <= 240)):
         return None
     left, top = max(0, x-3), max(0, y-4)
     end, low = min(source.shape[1], right+3), min(source.shape[0], bottom+4)
     if y-top < 3 or low-bottom < 3:
+        if diagnostic is not None:
+            diagnostic["reason"] = "insufficient_border"
         return None
     window = source[top:low, left:end]
     actual = window.astype(np.int16)
@@ -2656,10 +2662,16 @@ def shared_outline_patch(source, region, occupied, font_path, clean_reference=No
 
     area = np.s_[y-top:bottom-top, x-left:right-left]
     reference = clean_reference[top:low, left:end] if clean_reference is not None else None
-    fit = verified_outline_reference(actual, protected, reference, area) or shared_outline_background(actual, protected)
+    errors = [] if diagnostic is not None else None
+    fit = verified_outline_reference(actual, protected, reference, area) or shared_outline_background(actual, protected, errors)
     if fit is None:
+        if diagnostic is not None:
+            diagnostic.update(reason="background_p95_exceeded" if errors else "no_clean_holdout",
+                              p95=min(errors) if errors else None)
         return None
     p95, background, supported = fit
+    if diagnostic is not None:
+        diagnostic.update(reason="glyph_not_isolated", p95=p95)
     delta = actual - background
     residual = np.max(np.abs(delta), axis=2)
 
@@ -2703,6 +2715,18 @@ def shared_outline_patch(source, region, occupied, font_path, clean_reference=No
     rim |= around & (residual > 1) & magenta
     mask = core | rim
     continuation = ndimage.binary_dilation(mask, structure=neighbors) & ~mask & (residual > 1)
+    if diagnostic is not None:
+        contact = mask | continuation
+        adjacent = np.zeros_like(protected)
+        for l, t, r, d in neighbor_boxes:
+            l, t, r, d = max(l, left), max(t, top), min(r, end), min(d, low)
+            if l < r and t < d:
+                adjacent[t-top:d-top, l-left:r-left] = True
+        diagnostic.update(reason="outline_not_isolated", eraseRatio=float(mask.sum() / ((right-x)*(bottom-y))),
+                          misErasedPixels=int(np.count_nonzero(mask & (residual <= p95))),
+                          guardedOverlapPixels=int(np.count_nonzero(contact & protected)),
+                          adjacentTextOverlapPixels=int(np.count_nonzero(contact & adjacent)),
+                          unclassifiedContinuationPixels=int(np.count_nonzero(continuation & ~protected)))
     if (not rim.any() or continuation.any() or (mask & protected).any() or (mask & ~supported).any()
             or (mask & (residual <= 1)).any() or not in_box[mask].all()):
         return None
@@ -2718,6 +2742,8 @@ def shared_outline_patch(source, region, occupied, font_path, clean_reference=No
         stamp = outlined_translation(translation, (right_pad-l, d-t), d-t, font_path,
                                      ~available | protected[box], compact=(d-t <= 12), fill=fill, outline=edge)
     except GameLayoutFitError:
+        if diagnostic is not None:
+            diagnostic["reason"] = "translation_does_not_fit"
         return None
     rendered_ink = np.asarray(stamp.getchannel("A")) > 0
     if (rendered_ink & (~available | protected[box])).any():
@@ -2731,6 +2757,8 @@ def shared_outline_patch(source, region, occupied, font_path, clean_reference=No
     new_ink[box] = rendered_ink
     old_outline = int(np.count_nonzero(rim & ~new_ink & np.any(final != background, axis=2)))
     background_erased = int(np.count_nonzero(mask & (residual <= 1)))
+    if diagnostic is not None:
+        diagnostic.update(reason="composite_not_verified", remainingOutlinePixels=old_outline)
     if (old_outline or background_erased
             or (np.any(final != actual, axis=2) & ~(mask | new_ink)).any()):
         return None
@@ -3250,8 +3278,8 @@ def compact_outline_caption(source, region, occupied, font_path):
     return None
 
 
-def verified_panel_outline(source, region, occupied, font_path, reference, *, dense):
-    patch = shared_outline_patch(source, region, occupied, font_path, reference)
+def verified_panel_outline(source, region, occupied, font_path, reference, *, dense, diagnostic=None, neighbor_boxes=()):
+    patch = shared_outline_patch(source, region, occupied, font_path, reference, diagnostic, neighbor_boxes)
     if patch is not None or not dense:
         return patch, "整行文字与描边排版"
     for repair, label in ((panel_stat_outline, "保留数值的局部标签排版"),
@@ -3411,6 +3439,7 @@ def automatic_layout(original, regions, profile, font_path):
         outline_rows.update(index for index, region in enumerate(regions) if not region.get("manualWorkflow"))
     reference = read_outline_reference(original, profile) if outline_rows else None
     outline_checks = []
+    outline_rejections = {}
     compact_captions = []
     if outline_dense:
         for first, second in adjacent_panel_pairs(regions, rendered_boxes):
@@ -3435,7 +3464,11 @@ def automatic_layout(original, regions, profile, font_path):
         if rendered_boxes[index] is not None:
             continue
         neighbors = occupied[:index] + occupied[index+1:]
-        candidate, method = verified_panel_outline(source, regions[index], neighbors, font_path, reference, dense=outline_dense)
+        diagnostic = {"p95": None, "eraseRatio": None, "misErasedPixels": None, "guardedOverlapPixels": None,
+                      "adjacentTextOverlapPixels": None, "unclassifiedContinuationPixels": None, "remainingOutlinePixels": None}
+        candidate, method = verified_panel_outline(source, regions[index], neighbors, font_path, reference, dense=outline_dense,
+                                                    diagnostic=diagnostic, neighbor_boxes=original_boxes[:index] + original_boxes[index+1:])
+        outline_rejections[index] = diagnostic
         if candidate is None and outline_dense and profile.get("allowCompactOutline"):
             candidate = compact_outline_caption(source, regions[index], neighbors, font_path)
             method = "原位短译排版"
@@ -3454,6 +3487,7 @@ def automatic_layout(original, regions, profile, font_path):
     result = {"retainedTransparentIndices": retained} if retained else {}
     if retained_outline:
         result["retainedOutlineIndices"] = retained_outline
+        result["outlineRejections"] = [{"index": index, **outline_rejections[index]} for index in retained_outline]
     if outline_checks:
         result["outlineRepairs"] = outline_checks
     if compact_captions:

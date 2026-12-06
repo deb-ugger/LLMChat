@@ -184,6 +184,18 @@ export function withVisibleGameImageNames(names: ImageNameMemory | undefined, vi
   return { title: [], conflicts: [], lettering: new Set<string>(), ...names, terms: new Map([...visible, ...(names?.terms ?? [])]) };
 }
 
+const shortEquipmentNames = new Map([["バックラー", "小圆盾"], ["剣", "剑"], ["杖", "杖"]]);
+
+export function lockedGameImageEquipmentTerm(source: string, target: string, confirmedTerms?: ReadonlyMap<string, string>) {
+  if (target !== "zh-CN") return undefined;
+  const text = compact(source);
+  if (text === "バックラー") return confirmedTerms?.get(text)?.trim() || shortEquipmentNames.get(text);
+  if (!text.startsWith("短い")) return undefined;
+  const noun = text.slice("短い".length);
+  const builtIn = shortEquipmentNames.get(noun);
+  return builtIn ? "短" + (confirmedTerms?.get(noun)?.trim() || builtIn) : undefined;
+}
+
 export function gameImageCraftingTerms(lines: readonly GameOcrLine[], target: string,
   confirmedTerms?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
   if (target !== "zh-CN") return new Map();
