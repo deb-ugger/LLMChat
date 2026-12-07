@@ -46,12 +46,18 @@ assert.deepEqual(params.readAdvancedLlamaJson('{"stop":["END"],"samplers":["top_
 });
 
 const model = "llama-local-qwen3.5_3a4b";
+const qwen4 = "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL";
 const endpoint = "http://127.0.0.1:17814/v1/chat/completions";
 const settings = { apiUrl: endpoint, apiKey: "", model };
-saveLocalModelProfiles({ [model]: { apiUrl: endpoint, apiKey: "", runtime: "llama.cpp" } });
+const llamaProfile = { apiUrl: endpoint, apiKey: "", runtime: "llama.cpp" };
+saveLocalModelProfiles({ [model]: llamaProfile, [qwen4]: llamaProfile });
 const scope = "fixture";
 const selection = {};
 const values = { reasoning_budget_tokens: 192, max_tokens: 768, temperature: 0, cache_prompt: false };
+const qwen4Off = { reasoning_effort: "none", chat_template_kwargs: { custom: true } };
+params.saveGameLlamaParameters(scope, "recognize", qwen4, qwen4Off);
+params.saveGameLlamaParameters(scope, "dialogue", qwen4, { reasoning_budget_tokens: 64 });
+assert.deepEqual(params.gameLlamaExecution(scope, "dialogue", qwen4).llamaParameters, { reasoning_budget_tokens: 64 });
 rememberPromptSelection(selection, scope);
 applyGameTestRoles({ review: { model, prompt: "review", concurrency: 1, llamaParameters: values } }, { scope, select() {} });
 const restored = captureGameTestRoles({ review: model, layout: model }, { scope, selection });
@@ -91,6 +97,10 @@ try {
   assert.equal(calls.at(-1).body.imageOcr, true);
   assert.equal(calls.at(-1).body.redrawImageOcr, true);
   assert.equal(calls.at(-1).body.maxOutputTokens, 2048);
+  await requestGameModelJson(settings, qwen4, "识别原图文字", new AbortController().signal, "data:image/png;base64,AA==",
+    "game-images", undefined, { selection, role: "recognize" });
+  assert.deepEqual(calls.at(-1).body.llamaParameters, { reasoning_effort: "none", chat_template_kwargs: { custom: true, enable_thinking: false } });
+  assert.deepEqual(params.loadGameLlamaParameters(scope, "recognize", qwen4), qwen4Off);
   await requestGameModelJson(settings, model, "判定筛选", new AbortController().signal, undefined, "game-text",
     undefined, { selection, role: "textScreen" });
   assert.deepEqual(calls.slice(-2).map(call => call.body.maxOutputTokens), [512, 2048]);

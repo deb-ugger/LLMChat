@@ -1,5 +1,5 @@
 import { gameLlamaLayoutModel, gameLlamaReviewer, isLlamaCppProfile } from "./gameLlamaReview";
-import { loadLocalModelProfiles } from "./modelPresets";
+import { labelForModelId, loadLocalModelProfiles } from "./modelPresets";
 
 type NumericField = { key: string; label: string; min: number; max: number; step: number };
 export const llamaPrimaryFields: readonly NumericField[] = [
@@ -146,5 +146,10 @@ export function gameLlamaInputKey(role: string, model: string, params?: GameLlam
 
 export function gameLlamaExecution(scope: string | undefined, role: string, model: string) {
   if (!isLlamaCppProfile(model, loadLocalModelProfiles()[model])) return {};
-  return { llamaCpp: true as const, llamaParameters: scope ? loadGameLlamaParameters(scope, role, model) : defaultGameLlamaParameters(role, model) };
+  const llamaParameters = scope ? loadGameLlamaParameters(scope, role, model) : defaultGameLlamaParameters(role, model);
+  if (llamaParameters.reasoning_effort === "none" && /^qwen4(?:[-.:]|$)/i.test(labelForModelId(model))) {
+    const template = llamaParameters.chat_template_kwargs;
+    llamaParameters.chat_template_kwargs = { ...(object(template) ? template : {}), enable_thinking: false };
+  }
+  return { llamaCpp: true as const, llamaParameters };
 }
