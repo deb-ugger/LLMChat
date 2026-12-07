@@ -61,6 +61,65 @@ export function gameJapaneseTextIssue(source: string, translation: string, targe
   return japaneseKana.test(visible) || japaneseOnlyHan.test(visible) ? "译文仍含日文，请检查正文和说话人姓名" : "";
 }
 
+/** Reuse a subject form only when the standalone term and separate accepted sentences agree. */
+export function confirmedGameJapaneseSubjects(entries: readonly GameTextWithSavedResult[], target: string) {
+  const subjects = new Map<string, string>();
+  if (!target.startsWith("zh")) return subjects;
+  const standalone = new Map<string, string>();
+  const uses = new Map<string, Map<string, string>>();
+  for (const entry of entries) {
+    if (!hasAcceptedGameTextTranslation(entry, target)) continue;
+    const source = languageText(entry.source, false), translation = languageText(entry.translation, false);
+    if (/^([\p{Script=Katakana}ー]+)\1$/u.test(source) && /^\p{Script=Han}+$/u.test(translation)) {
+      const previous = standalone.get(source);
+      standalone.set(source, previous === undefined || previous === translation ? translation : "");
+    }
+    const subject = /^(([\p{Script=Katakana}ー]+)\2)[がはも]/u.exec(source)?.[1];
+    if (!subject) continue;
+    const found = uses.get(subject) ?? new Map<string, string>();
+    const label = /^(\p{Script=Han})\1/u.exec(translation)?.[0] ?? "";
+    const previous = found.get(source);
+    found.set(source, previous === undefined || previous === label ? label : "");
+    uses.set(subject, found);
+  }
+  for (const [term, translations] of uses) {
+    const variations = new Set(translations.values());
+    const subject = [...variations][0];
+    if (translations.size >= 2 && variations.size === 1 && subject && standalone.get(term)?.startsWith(subject))
+      subjects.set(term, subject);
+  }
+  return subjects;
+}
+
+export function repairGameJapaneseResidue(source: string, translation: string, target: string, subjects: ReadonlyMap<string, string>) {
+  if (!gameJapaneseTextIssue(source, translation, target) ||
+      source.normalize("NFKC").trim() === translation.normalize("NFKC").trim() ||
+      !/\p{Script=Han}/u.test(languageText(translation, false))) return translation;
+  const original = languageText(source, false);
+  const originalLines = original.split(/\r\n|\r|\n/).map(line => line.trimStart());
+  const sounds: Record<string, string> = { "ぁ": "啊", "ァ": "啊", "ぉ": "哦", "ォ": "哦",
+    "ぅ": target === "zh-TW" ? "嗚" : "呜", "ゥ": target === "zh-TW" ? "嗚" : "呜", "っ": "…", "ッ": "…" };
+  const repairText = (text: string, offset: number) => text.replace(/[\p{Script=Hiragana}\p{Script=Katakana}ー][\p{Script=Hiragana}\p{Script=Katakana}ー\u3099-\u309c]*/gu,
+    (kana: string, index: number) => {
+      const subject = subjects.get(kana);
+      if (subject && originalLines.some(line => line.startsWith(kana) && /[がはも]/u.test(line[kana.length] ?? ""))) {
+        const position = offset + index;
+        const start = Math.max(translation.lastIndexOf("\n", position - 1), translation.lastIndexOf("\r", position - 1)) + 1;
+        if (!languageText(translation.slice(start, position), false)) return subject;
+      }
+      const sound = kana.replace(/[\u3099-\u309c]/gu, "");
+      if (!sound || ![...sound].every(char => Object.hasOwn(sounds, char)) || !original.includes(sound)) return kana;
+      const next = translation[offset + index + kana.length];
+      return !next || /[\s\p{P}\p{S}]/u.test(next) ? [...sound].map(char => sounds[char]).join("") : kana;
+    });
+  let repaired = "", offset = 0;
+  for (const match of translation.matchAll(formats())) {
+    repaired += repairText(translation.slice(offset, match.index), offset) + match[0];
+    offset = match.index + match[0].length;
+  }
+  return repaired + repairText(translation.slice(offset), offset);
+}
+
 export function gameImageJapaneseTextIssue(source: string, translation: string, target?: string) {
   if (!target || !gameJapaneseTextIssue(source, translation, target)) return "";
   return source.normalize("NFKC").trim() === translation.normalize("NFKC").trim()

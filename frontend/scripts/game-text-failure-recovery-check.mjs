@@ -9,8 +9,8 @@ const { outputFiles } = await build({
     contents: `
       export { createGameScenePlan } from "./gameTextScenes";
       export { batchFailureType } from "./components/GameBatchResults";
-      export { translateGameDisplayText } from "./gameDisplayText";
-      export { createGameTextValidator } from "./gameTextProject";
+      export { confirmedGameJapaneseSubjects, repairGameJapaneseResidue, translateGameDisplayText } from "./gameDisplayText";
+      export { acceptGameTextTranslation, createGameTextValidator } from "./gameTextProject";
       export { recoverGameTextCandidate, repairGameNaturalLines } from "./gameTextLayout";
       export { gameDialogueReuseKey, gameTranslationRetry } from "./gameTranslationContext";
       export { translateUnitySession } from "./unityTranslationSession";
@@ -23,9 +23,10 @@ const { outputFiles } = await build({
   define: { "import.meta.env": "{}" }, loader: { ".css": "empty" },
 });
 const {
-  createGameScenePlan, batchFailureType, translateGameDisplayText, createGameTextValidator,
+  createGameScenePlan, batchFailureType, translateGameDisplayText, acceptGameTextTranslation, createGameTextValidator,
   recoverGameTextCandidate, repairGameNaturalLines, gameTranslationRetry, prepareGameTerms,
-  gameDialogueReuseKey, translateUnitySession, RejectedTranslationError, unwrapGameTranslation,
+  confirmedGameJapaneseSubjects, repairGameJapaneseResidue, gameDialogueReuseKey, translateUnitySession,
+  RejectedTranslationError, unwrapGameTranslation,
 } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 const source = "一行目です。\n二行目です。";
@@ -72,6 +73,27 @@ assert.equal(repairGameNaturalLines("短い通知", "一条过长\n但只有一�
 assert.throws(() => repairGameNaturalLines("短い通知", "第一种。\n另一种。"), /单行/);
 assert.throws(() => repairGameNaturalLines("短い通知", "第一段\n\n第二段"), /单行/);
 assert.throws(() => repairGameNaturalLines("短い通知", "正式译文\n说明：这是解释"), /单行/);
+const accepted = (source, translation) => ({
+  source, translation, error: "", translationTarget: "zh-CN", translationResult: { translation, target: "zh-CN" },
+});
+const examples = [
+  accepted("キラキラ", "闪闪发光"),
+  accepted("キラキラが門を開いた。", "闪闪打开了门。"),
+  accepted("キラキラも到着した。", "闪闪也到了。"),
+];
+const subjects = confirmedGameJapaneseSubjects(examples, "zh-CN");
+assert.deepEqual([...subjects], [["キラキラ", "闪闪"]]);
+assert.equal(confirmedGameJapaneseSubjects(examples.slice(0, 2), "zh-CN").size, 0);
+assert.equal(confirmedGameJapaneseSubjects([...examples, accepted("キラキラも到着した。", "星星也到了。")], "zh-CN").size, 0);
+const zh = { target: "zh-CN", subjects };
+assert.equal(recoverGameTextCandidate("キラキラも光を失った。", "キラキラ似乎也失去了光芒。", "natural", validate, zh),
+  "闪闪似乎也失去了光芒。");
+assert.equal(recoverGameTextCandidate("ぉ゛～っ！", "低声ぉ゛～っ！", "natural", validate, zh), "低声哦～…！");
+assert.equal(recoverGameTextCandidate("音がしたぅ～！", "发出声音ぅ～！", "natural", validate, zh), "发出声音呜～！");
+assert.equal(recoverGameTextCandidate("本を読んだ。", "他在読んだ。", "natural", validate, zh), undefined);
+assert.equal(recoverGameTextCandidate("声が聞こえた。", "听到了ぉ！", "natural", validate, zh), undefined);
+assert.equal(repairGameJapaneseResidue(String.raw`\n<キラキラ>声がしたぉ！`, String.raw`\n<キラキラ>发出声音ぉ！`, "zh-CN", subjects),
+  String.raw`\n<キラキラ>发出声音哦！`);
 
 const scope = [{ source: "前文", translation: "" }];
 const retryContext = [];
@@ -115,7 +137,22 @@ if (process.env.GAME_TEXT_FAILURE_ARCHIVE) {
   }
   console.log("Saved archive categories:", Object.fromEntries(categories));
   const rows = [...archive.entries, ...(archive.sceneTranslations || [])].filter(row => row.error && row.rejectedTranslation?.text);
-  const recovered = rows.filter(row => recoverGameTextCandidate(row.source, row.rejectedTranslation.text, "natural", validate));
+  const target = archive.options?.target || "zh-CN";
+  const language = { target, subjects: confirmedGameJapaneseSubjects(archive.entries, target) };
+  const recovered = rows.filter(row => recoverGameTextCandidate(row.source, row.rejectedTranslation.text, "natural", validate, language));
   console.log("Saved candidates repaired and revalidated without a model request:",
     recovered.map(row => row.id || [row.file, row.event, row.command].join(":")));
+  if (rows.length === 2 && rows.some(row => row.id === "1281") && rows.some(row => row.id === "3373")) {
+    assert.deepEqual(recovered.map(row => row.id).sort(), ["1281", "3373"]);
+    for (const row of recovered) {
+      const translation = recoverGameTextCandidate(row.source, row.rejectedTranslation.text, "natural", validate, language);
+      assert.doesNotMatch(translation, /[\p{Script=Hiragana}\p{Script=Katakana}]/u);
+      assert.equal(translation.split(/\r\n|\r|\n/).length, row.rejectedTranslation.text.split(/\r\n|\r|\n/).length);
+      const accepted = acceptGameTextTranslation({ ...row, translation }, target);
+      assert.equal(accepted.source, row.source);
+      assert.equal(accepted.error, "");
+      assert.equal(accepted.rejectedTranslation, undefined);
+      assert.equal(accepted.translationResult.translation, translation);
+    }
+  }
 }

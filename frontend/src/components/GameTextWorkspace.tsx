@@ -39,7 +39,7 @@ import { translateUnitySession, unityTranslationStats, textTranslationMatchesTar
 import { buildUnityTranslateOptions, localTextRequestGroup, prepareUnityTranslationRequest, prepareUnityTranslationText, restoreUnityTranslationLines, UNITY_LANGUAGES } from "../unityTranslation";
 import { unityTranslationQuality } from "../unityTranslationQuality";
 import { clearGameTermMemory, prepareGameTerms, gameTermProblem } from "../gameTermMemory";
-import { gameFormatTokens, gameJapaneseTextIssue, gameTextHasSpeaker, gameTextMatchesSource, gameTextNeedsNoTranslation, preserveTargetGameText, translateRpgSystemMessage } from "../gameDisplayText";
+import { confirmedGameJapaneseSubjects, gameFormatTokens, gameJapaneseTextIssue, gameTextHasSpeaker, gameTextMatchesSource, gameTextNeedsNoTranslation, preserveTargetGameText, translateRpgSystemMessage } from "../gameDisplayText";
 import { createUnityEnginePool, normalizeUnityEngines } from "../unityEnginePool";
 import { engineReady, parseEngineKeys } from "../translateEngines";
 import type { UnityEntry, UnityProgress, UnityEngineProgress } from "../unityOffline";
@@ -666,6 +666,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         const general = await api.getSettings();
         const glossary = mergeGameGlossary(general.textGlossary, next.glossary || [], options.target);
         const fixedTerms = new Map(glossary.map(term => [term.src, term.dst]));
+        const residueLanguage = failedOnly || entryId
+          ? { target: options.target, subjects: confirmedGameJapaneseSubjects(next.entries, options.target) }
+          : undefined;
         let terminology: ReadonlyMap<string, string> = new Map();
         const contextForEntry = createGameTranslationContext(taskEntries, options.kind !== "engine" && !!options.includeContext, next.dialoguePages);
         const localProfiles = loadLocalModelProfiles();
@@ -727,7 +730,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             const saved = entry?.rejectedTranslation;
             if (saved && (failedOnly || entryId) && (!saved.target || saved.target === options.target) &&
                 ![...fixedTerms.keys(), ...terminology.keys()].some(term => input.includes(term))) {
-              const recovered = recoverGameTextCandidate(input, saved.text, wrapMode, gameTextProblem);
+              const recovered = recoverGameTextCandidate(input, saved.text, wrapMode, gameTextProblem, residueLanguage);
               if (recovered !== undefined) return recovered;
             }
             const retrySingleLine = provider === "llm" && /译文排版失败：原文为单行/u.test(entry?.error || "");

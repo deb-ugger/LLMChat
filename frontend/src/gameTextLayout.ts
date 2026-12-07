@@ -1,4 +1,4 @@
-import { gameFormatTokens } from "./gameDisplayText";
+import { gameFormatTokens, repairGameJapaneseResidue } from "./gameDisplayText";
 import { formatUnityStructure, unityListBlocks } from "./unityTextStructure";
 import { flattenUnityLines, smartUnityLines } from "./unityLineLayout";
 import { hasTranslationPromptLeak } from "./unityTokens";
@@ -42,8 +42,10 @@ export function repairGameNaturalLines(source: string, translation: string) {
 }
 
 export function recoverGameTextCandidate(source: string, candidate: string, wrapMode: GameWrapMode,
-  validate: (source: string, translation: string) => string) {
-  const answer = unwrapGameTranslation(source, candidate);
+  validate: (source: string, translation: string) => string,
+  language?: { target: string; subjects: ReadonlyMap<string, string> }) {
+  let answer = unwrapGameTranslation(source, candidate);
+  if (language) answer = repairGameJapaneseResidue(source, answer, language.target, language.subjects);
   if (!answer.trim() || validate(source, answer)) return;
   try {
     const repaired = wrapMode === "natural" ? repairGameNaturalLines(source, answer) : answer;
