@@ -3,16 +3,16 @@
   const entries = settings.picker?.entries || [];
   const enabled = new Set(settings.picker?.enabled || entries.map(model => model.id));
   const paletteTokens = {
-    "bg-panel": ["alias-bg-base", "alias-bg-layer-1", "alias-bg-module-platform"],
+    "bg-panel": ["alias-bg-base", "alias-bg-layer-1", "alias-bg-module-platform", "specific-input-major", "menu-surface-fill", "specific-menu"],
     "bg-app": ["specific-sidebar-fill", "specific-sidebar-tint", "specific-sidebar-glass-fill", "specific-sidebar-glass-collapsed-fill", "specific-sidebar-wash-top", "specific-sidebar-wash-bottom"],
-    "bg-muted": ["alias-bg-layer-2", "alias-bg-layer-3", "alias-bg-skeleton", "alias-interactive-bg-active", "specific-sidebar-nav-item-active"],
+    "bg-muted": ["alias-bg-layer-2", "alias-bg-layer-3", "alias-bg-skeleton", "alias-interactive-bg-active", "specific-sidebar-nav-item-active", "alias-menu-group-header-fill"],
     "bg-hover": ["alias-bg-layer-4", "alias-interactive-bg-hover", "alias-interactive-bg-hover-solid", "specific-sidebar-glass-hover", "specific-sidebar-glass-collapsed-hover"],
     "text": ["alias-label-primary", "alias-label-primary-foreground", "alias-hovercard-label-primary"],
     "text-muted": ["alias-label-secondary", "alias-label-tertiary", "alias-label-quaternary", "alias-label-primary-dimmed", "alias-label-disabled"],
     "border": ["alias-border-l1", "alias-border-l2", "alias-border-l2-darkmode-thin", "alias-border-l3", "alias-border-l4", "alias-separator-primary"],
     "border-strong": ["alias-scrollbar-fill-l1", "alias-scrollbar-fill-l2"],
-    "accent": ["alias-brand-primary", "alias-label-primary-bluish", "alias-state-business-primary"],
-    "accent-soft": ["alias-brand-primary-light", "alias-turn-trigger-bg-hover"],
+    "accent": ["alias-brand-primary", "alias-brand-text", "alias-brand-primary-new-colorprimary-new-color", "alias-label-primary-bluish", "alias-state-business-primary"],
+    "accent-soft": ["alias-brand-primary-light", "alias-turn-trigger-bg-hover", "specific-bubble", "specific-bubble-highlight", "specific-sidebar-nav-item-active-accent"],
     "action-primary-bg": ["alias-button-primary-fill"],
     "action-primary-fg": ["alias-label-primary-inverted"],
     "action-primary-hover": ["alias-button-primary-hover"],
@@ -20,21 +20,34 @@
     "warning": ["alias-state-warn-primary"],
     "success": ["alias-state-success-primary"],
   };
-  window.__llmchatDshApplyTheme = theme => {
-    const root = document.documentElement;
-    if (!theme || !root) return;
-    root.style.colorScheme = theme.dark ? "dark" : "light";
-    for (const [key, aliases] of Object.entries(paletteTokens)) {
-      const value = theme.colors?.[key];
-      if (!value || !CSS.supports("color", value)) continue;
-      for (const alias of aliases) root.style.setProperty("--dsw-" + alias, value, "important");
+  let currentTheme = settings.theme;
+  const syncColorScheme = () => {
+    const body = document.body;
+    if (body && currentTheme && body.hasAttribute("data-ds-dark-theme") !== currentTheme.dark) {
+      body.toggleAttribute("data-ds-dark-theme", currentTheme.dark);
     }
-    root.style.setProperty("--dsw-specific-sidebar-wash-top-clear", "transparent", "important");
-    root.style.setProperty("--dsw-specific-sidebar-wash-bottom-clear", "transparent", "important");
+  };
+  window.__llmchatDshApplyTheme = theme => {
+    if (!theme) return;
+    currentTheme = theme;
+    syncColorScheme();
+    // DSH declares its palette on body, so overriding only the document root is insufficient.
+    for (const element of [document.documentElement, document.body]) {
+      if (!element) continue;
+      element.style.colorScheme = theme.dark ? "dark" : "light";
+      for (const [key, aliases] of Object.entries(paletteTokens)) {
+        const value = theme.colors?.[key];
+        if (!value || !CSS.supports("color", value)) continue;
+        for (const alias of aliases) element.style.setProperty("--dsw-" + alias, value, "important");
+      }
+      element.style.setProperty("--dsw-specific-sidebar-wash-top-clear", "transparent", "important");
+      element.style.setProperty("--dsw-specific-sidebar-wash-bottom-clear", "transparent", "important");
+    }
   };
 
   const init = () => {
-    window.__llmchatDshApplyTheme(settings.theme);
+    window.__llmchatDshApplyTheme(currentTheme);
+    new MutationObserver(syncColorScheme).observe(document.body, { attributes: true, attributeFilter: ["data-ds-dark-theme"] });
     const style = document.createElement("style");
     const modelFilter = document.createElement("style");
     // These suffixes are the component-local styles of the pinned DSH frontend.
