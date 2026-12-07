@@ -107,7 +107,7 @@ export default function App() {
   const [page, setPage] = useState<Page>(openDshOnStart ? "chat" : savedView?.page ?? "chat");
   const [mosaicWorkflow, setMosaicWorkflow] = useState<MosaicComfyWorkflow>();
   const helpReturnPage = useRef<ModulePage>(savedView?.helpReturnPage ?? "chat");
-  const [outputExpanded, setOutputExpanded] = useState(savedView?.outputExpanded ?? false);
+  const [outputExpanded, setOutputExpanded] = useState(!openDshOnStart && savedView?.outputExpanded === true);
   const startupInteracted = useRef(false);
 
   const [navRailHidden, setNavRailHidden] = useState(savedView?.navRailHidden ?? false);
