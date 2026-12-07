@@ -1,5 +1,5 @@
 use crate::managed_process::ManagedProcess;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -14,6 +14,7 @@ const NODE: &str = "node_modules/node-win-x64/bin/node.exe";
 const CLI: &str = "node_modules/@deepseek-ai/dsh/lib/bin.js";
 const VIEW: &str = "dsh-workspace";
 const MODEL_SELECTION_PATH: &str = "/.llmchat-model-picker";
+const SESSION_SELECTION_PATH: &str = "/.llmchat-session-selection";
 const START_PREFIX: &str = "llmchat-dsh-model-start: ";
 const LOCAL_STANDARD: &str = include_str!("dsh_local_standard.json");
 
@@ -285,6 +286,38 @@ fn save_model_selection(location: &Url, path: &Path, ids: &[String]) -> Result<(
     std::fs::write(path, bytes).map_err(|error| format!("无法保存对话可选模型：{error}"))
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SessionSelection {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subagent_address: Option<SubagentSelection>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SubagentSelection {
+    parent_session_id: String,
+    child_session_id: String,
+    mode: String,
+}
+
+fn parse_session_selection(raw: &str) -> Option<SessionSelection> {
+    if raw.len() > 1024 { return None; }
+    let selection: SessionSelection = serde_json::from_str(raw).ok()?;
+    let valid_id = |id: &str| !id.is_empty() && id.len() <= 128 &&
+        id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    if selection.session_id.as_deref().is_some_and(|id| !valid_id(id)) ||
+        selection.subagent_address.as_ref().is_some_and(|address| {
+            !valid_id(&address.parent_session_id) || !valid_id(&address.child_session_id) ||
+            !matches!(address.mode.as_str(), "one-shot" | "continuable" | "unknown")
+        }) {
+        return None;
+    }
+    Some(selection)
+}
+
 #[tauri::command]
 pub async fn dsh_layout_workbench(app: AppHandle, bounds: Option<WorkbenchBounds>, theme: Option<Value>) -> Result<(), String> {
     let view = app.get_webview(VIEW);
@@ -325,14 +358,28 @@ pub async fn dsh_layout_workbench(app: AppHandle, bounds: Option<WorkbenchBounds
     };
     let origin = url.origin();
     let owner = app.clone();
-    let init = format!("window.__llmchatDshConfig = {};\n{}\n{}",
-        json!({ "picker": picker, "theme": theme, "selectionPath": MODEL_SELECTION_PATH }),
-        include_str!("dsh_workbench_brand.js"), include_str!("dsh_model_picker.js"));
+    let session_path = preferences.with_file_name("llmchat-session-selection.json");
+    let saved_session = std::fs::read_to_string(&session_path).ok().and_then(|value| parse_session_selection(&value));
+    let init = format!("window.__llmchatDshConfig = {};\n{}\n{}\n{}",
+        json!({ "picker": picker, "theme": theme, "selectionPath": MODEL_SELECTION_PATH,
+            "sessionSelectionPath": SESSION_SELECTION_PATH, "sessionSelection": saved_session }),
+        include_str!("dsh_session_selection.js"), include_str!("dsh_workbench_brand.js"), include_str!("dsh_model_picker.js"));
     let builder = WebviewBuilder::new(VIEW, WebviewUrl::External(url))
         .initialization_script(init)
         .disable_drag_drop_handler()
         .on_navigation(move |location| {
             if location.origin() != origin { return false; }
+            if location.path() == SESSION_SELECTION_PATH {
+                if let Some(selection) = location.query_pairs().find(|(key, _)| key == "value")
+                    .and_then(|(_, value)| parse_session_selection(&value)) {
+                    if let Err(error) = crate::write_atomic_export(&session_path, |file| {
+                        serde_json::to_writer(file, &selection).map_err(std::io::Error::other)
+                    }) {
+                        let _ = crate::runtime_log("dsh-session-selection", &error.to_string());
+                    }
+                }
+                return false;
+            }
             if location.path() != MODEL_SELECTION_PATH { return true; }
             let error = save_model_selection(location, &preferences, &model_ids).err();
             if let Some(view) = owner.get_webview(VIEW) {
@@ -354,6 +401,19 @@ pub fn stop_owned_services(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_selection_accepts_only_dsh_navigation_state() {
+        let regular = json!({"sessionId": "session-005fd3c8-4e9b-40ff-a287-38ecaa8b4a7e"});
+        assert_eq!(json!(parse_session_selection(&regular.to_string()).unwrap()), regular);
+        let subagent = json!({"sessionId": "session-child", "subagentAddress": {
+            "parentSessionId": "session-parent", "childSessionId": "session-child", "mode": "continuable"
+        }});
+        assert_eq!(json!(parse_session_selection(&subagent.to_string()).unwrap()), subagent);
+        assert_eq!(json!(parse_session_selection("{}").unwrap()), json!({}));
+        assert!(parse_session_selection(r#"{"sessionId":"../other"}"#).is_none());
+        assert!(parse_session_selection(r#"{"sessionId":"session-child","content":"not navigation state"}"#).is_none());
+    }
 
     #[test]
     fn local_workbench_keeps_the_login_token_private_and_has_no_cloud_provider() {
