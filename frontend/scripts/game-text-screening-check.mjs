@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const storage = new Map();
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" } };
 const bundle = await build({
-  stdin: { contents: `export { screenGameText } from './gameTextScreening'; export * as prompts from './gamePrompts'; export { runGameTextScreenSample } from './gameTextBenchmark';`,
+  stdin: { contents: `export { screenGameText, textScreeningErrorPrefix } from './gameTextScreening'; export { gameTextScreeningVersion, resetGameTextScreening } from './gameTextProject'; export * as prompts from './gamePrompts'; export { runGameTextScreenSample } from './gameTextBenchmark';`,
     resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
@@ -15,7 +16,7 @@ const bundle = await build({
     build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: `export const requestGameModelJson = (...args) => globalThis.screeningRequest(...args); export const prepareMosaicReviewModel = async () => {};`, loader: "js" }));
   } }],
 });
-const { screenGameText, prompts, runGameTextScreenSample } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
+const { screenGameText, textScreeningErrorPrefix, gameTextScreeningVersion, resetGameTextScreening, prompts, runGameTextScreenSample } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const base = { settings: {}, model: "fixture-model", prompts: {}, source: "ja", target: "zh-CN", onlySource: true, skipTarget: true };
 const row = (id, source, extra = {}) => ({ id, source, selected: true, translation: "", error: "", ...extra });
 const makeRows = () => [
@@ -99,6 +100,35 @@ assert.equal(localRows[0].selected, false);
 assert.equal(localRows[1].selected, true);
 assert.equal(localRows[2].selected, false);
 console.log("PASS local screening still uses local rules without model requests");
+
+const workspace = await readFile(new URL("../src/components/GameTextWorkspace.tsx", import.meta.url), "utf8");
+const screenCode = (await transform(workspace.slice(workspace.indexOf("  const screen = async"), workspace.indexOf("  const resetTranslation = async")), { loader: "ts" })).code;
+const screenWorkspace = new Function("fixture", "with (fixture) {" + screenCode + "\nreturn screen;}");
+for (const screeningModel of [undefined, base.model]) {
+  const entries = [row("translated", "扉を開ける。", { selected: false, translation: "打开门。", translationTarget: "zh-CN" }),
+    row("unchanged", "已经是中文。", { selected: false }), row("manual", "本を読む。", { selected: false, translation: "读书。" })];
+  const current = { current: { entries, workflow: { screened: true, version: gameTextScreeningVersion, skippedIds: ["translated", "unchanged"] } } };
+  const noop = () => {};
+  const fixture = {
+    current, screenGameText, textScreeningErrorPrefix, resetGameTextScreening, gameTextScreeningVersion,
+    isBenchmarkRunning: () => false, controller: { current: null }, loading: false, busy: false, messageCore: false,
+    promptState: { scope: "fixture", selection: {} }, settings: {}, options: { target: "zh-CN", screeningModel }, sourceFilter: "ja",
+    beginGameStep: noop, finishGameStep: noop, reportGameStepItems: noop, report: noop,
+    setConfigurationChanges: noop, setScreenStarted: noop, setSaving: noop, setState: noop, setProgressFailure: noop, setProgress: noop, setDirty: noop, setScreened: noop,
+    createTextRunErrors: () => ({ notify: noop, status: noop, finish: noop }), failureReasons: new Map(), configurationChangesRef: { current: {} },
+    gameTextNeedsNoTranslation: () => false, gameTextProblem: noop, gameDialogueReuseKey: noop,
+    unityTranslationStats: () => ({ total: 1, completed: 1 }),
+    persist: async value => { fixture.saved = structuredClone(value); }, publish: value => { current.current = value; },
+  };
+  globalThis.screeningRequest = async (_settings, _model, prompt) => JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1))
+    .map(item => ({ id: item.id, keep: item.text === "已经是中文。" }));
+  assert.equal(await screenWorkspace(fixture)(), true);
+  assert.deepEqual(fixture.saved.entries.map(entry => [entry.id, entry.selected]), [["translated", true], ["unchanged", false], ["manual", false]]);
+  assert.deepEqual(fixture.saved.workflow.skippedIds, ["unchanged"]);
+  assert.deepEqual(fixture.saved.workflow.supplementalIds, ["translated"]);
+  assert.equal(fixture.saved.entries[0].translation, "打开门。");
+}
+console.log("PASS re-screening restores previously skipped translated rows, keeps manual exclusions and preserves their translations");
 
 for (const reply of [[], [{ id: 0, keep: "true" }], [{ id: 0, keep: true }, { id: 0, keep: true }]]) {
   let requests = 0;

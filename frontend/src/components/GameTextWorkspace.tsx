@@ -470,7 +470,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       const modelScreening = options.screeningModel !== undefined;
       const screeningEntries = selectedEntries.filter(entry => modelScreening || !messageCore || !hasMessageCoreNameOverride(entry.source, entry.translation));
       const repaired = modelScreening ? [] : screeningEntries.filter(entry => !entry.error && entry.translation && entry.translation !== entry.source && gameTextNeedsNoTranslation(entry.source, options.target));
-      let preserved = await screenGameText(screeningEntries, {
+      const preserved = await screenGameText(screeningEntries, {
         settings, model: options.screeningModel, prompts: promptState.selection, source: sourceFilter,
         onlySource: options.onlySourceLanguage !== false,
         target: options.target, skipTarget: options.skipTargetLanguage !== false, signal: screening.signal, onOllamaStatus: errors.status,
@@ -484,14 +484,6 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       });
       for (const entry of screeningEntries)
         if (entry.translation === entry.source) entry.translationTarget = options.target;
-      for (const entry of selectedEntries) {
-        const completed = modelScreening
-          ? !!entry.translation.trim() && !entry.error && !gameTextImportPartial(entry) && textTranslationMatchesTarget(entry, options.target) && !gameTextProblem(entry.source, entry.translation)
-          : !gameTextNeedsSupplement(entry, options.target, sourceFilter, options.skipTargetLanguage !== false, messageCore);
-        if (entry.selected && completed) {
-          entry.selected = false; preserved++;
-        }
-      }
       screening.signal.throwIfAborted();
       next.workflow = { screened: true, version: gameTextScreeningVersion,
         screenedIds: selectedEntries.map(entry => entry.id), skippedIds: selectedEntries.filter(entry => !entry.selected).map(entry => entry.id),
