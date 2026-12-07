@@ -92,6 +92,31 @@ pub async fn ollama_service_status(host: String, port: u16) -> Result<bool, Stri
 }
 
 #[tauri::command]
+pub async fn ollama_model_vision(host: String, port: u16, models: Vec<String>) -> Result<BTreeMap<String, bool>, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(read_model_vision(address(&host, port)?, models)))
+        .await.map_err(|e| e.to_string())?
+}
+
+fn read_model_vision(address: SocketAddr, models: Vec<String>) -> BTreeMap<String, bool> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut matches = BTreeMap::new();
+    for model in models {
+        if Instant::now() >= deadline { break; }
+        let body = serde_json::json!({"model": model}).to_string();
+        let value = match service_request(address, "/api/show", Some(&body), deadline) {
+            Ok(Some(value)) => value,
+            Ok(None) => break,
+            Err(_) => continue,
+        };
+        if let Some(capabilities) = value["capabilities"].as_array() {
+            let has = |name| capabilities.iter().any(|value| value.as_str() == Some(name));
+            matches.insert(model, has("vision") && (!has("embedding") || has("completion")));
+        }
+    }
+    matches
+}
+
+#[tauri::command]
 pub async fn ollama_runtime_status(app: AppHandle, host: String, port: u16) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let address = address(&host, port)?;

@@ -1932,6 +1932,42 @@
   height: 17px;
 }
 
+.ocr-vision-settings { display: grid; gap: var(--space-3); }
+.ocr-vision-heading, .ocr-vision-toolbar, .ocr-vision-footer, .ocr-vision-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+}
+.ocr-vision-heading, .ocr-vision-footer { justify-content: space-between; }
+.ocr-vision-heading h2, .ocr-vision-settings .hint { margin: 0; }
+.ocr-vision-heading h2 + .hint { margin-top: 4px; }
+.ocr-vision-current {
+  display: grid; min-width: 0; gap: 3px; padding: 6px 10px; border-radius: var(--radius-sm);
+  background: var(--accent-soft); overflow-wrap: anywhere;
+}
+.ocr-vision-current > span, .ocr-vision-provider { color: var(--text-muted); font-size: var(--fs-caption); }
+.ocr-vision-toolbar > select { min-width: 0; }
+.ocr-vision-settings .ocr-vision-search {
+  display: flex; flex-direction: row; min-width: 0; flex: 1 1 240px; align-items: center;
+  gap: 8px; margin: 0; padding-inline: 10px; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg);
+}
+.ocr-vision-search:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ocr-vision-search > input[type="search"] {
+  width: 100%; min-width: 0; border: 0; outline: 0; box-shadow: none; padding-inline: 0; background: transparent;
+}
+.ocr-vision-list { display: grid; gap: 3px; }
+.ocr-vision-settings .ocr-vision-model {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(54px, 24%);
+  align-items: center; gap: 9px; min-height: 45px; margin: 0; padding: 6px 9px;
+  border: 1px solid transparent; border-bottom-color: var(--border); border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.ocr-vision-model:has(input:checked) { border-color: var(--border-strong); background: var(--accent-soft); }
+.ocr-vision-model input[type="radio"] { width: 15px; height: 15px; padding: 0; margin: 0; accent-color: var(--action-primary-bg); }
+.ocr-vision-model-copy { display: grid; gap: 2px; min-width: 0; }
+.ocr-vision-model-copy > :is(strong, code), .ocr-vision-provider { overflow-wrap: anywhere; }
+.ocr-vision-model-copy code { font-size: var(--fs-caption); color: var(--text-muted); }
+.ocr-vision-provider small { display: block; font: inherit; }
+.ocr-vision-actions { margin-inline-start: auto; }
 .ocr-image-settings-title {
   margin-top: 22px !important;
   padding-top: 18px;

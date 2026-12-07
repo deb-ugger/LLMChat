@@ -52,6 +52,9 @@ type VendorModelsOverride,
 type VendorProfile
 } from "../modelPresets";
 import { OCR_MODE_LABELS,OCR_MODE_OPTIONS } from "../ocr/modes";
+import { useImageVisionCatalog } from "../ocr/imageRecognition";
+import { chatModelCatalog } from "../chatModels";
+import { ImageOcrVisionSettings } from "./ImageOcrVisionSettings";
 import { useOcrModels } from "../ocr/useOcrModels";
 import {
 readCardTestResults,
@@ -123,6 +126,8 @@ type SettingsTab =
 
 type Props = {
   settings: Settings;
+  imageVisionModel?: string;
+  onImageVisionModelChange?: (model: string) => void;
   onSave: (settings: Settings) => void | Promise<void>;
   onNavigate?: (page: FeaturePage) => void;
   initialTab?: SettingsTab;
@@ -599,6 +604,8 @@ function foldServiceHeader(event: MouseEvent<HTMLDivElement>, toggle: () => void
 
 export function SettingsView({
   settings,
+  imageVisionModel = "",
+  onImageVisionModelChange,
   onSave,
   onNavigate,
   initialTab,
@@ -634,6 +641,8 @@ export function SettingsView({
     () => effectivePresets(vendorModelsOverride),
     [vendorModelsOverride],
   );
+  const imageVision = useImageVisionCatalog(tab === "image" && active
+    ? chatModelCatalog(settings, activePresets, profiles, vendorProfiles) : [], profiles);
   const [toast, setToast] = useState<{ message: string; ok: boolean } | null>(
     null,
   );
@@ -2469,12 +2478,16 @@ export function SettingsView({
   ];
 
   useEffect(() => {
-    if (initialTab && initialTab !== tab) {
+    if (active && initialTab === "image") {
+      scrollPositions.current.image = 0;
+      if (tab === "image") settingsBody.current?.scrollTo({ top: 0 });
+    }
+    if (active && initialTab && initialTab !== tab) {
       setTab(initialTab);
     }
     // Only react to external open requests
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialTab]);
+  }, [active, initialTab]);
 
   return (
     <div className="settings-page">
@@ -3713,6 +3726,9 @@ export function SettingsView({
           </>}</RetainedSettingsTab>
 
         <RetainedSettingsTab active={tab === "image"}>{<>
+            {onImageVisionModelChange && <ImageOcrVisionSettings
+              active={active && tab === "image"} models={imageVision.models} detect={imageVision.detect}
+              current={imageVisionModel} onSave={onImageVisionModelChange} />}
             <section className="settings-card">
               <OcrModeTable context="image" selectedMode={form.imageOcrMode}
                 status={ocrModelStatus} busy={ocrModelBusy} error={ocrStatusError}

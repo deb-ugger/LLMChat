@@ -1132,6 +1132,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             training_results::correct_training_label,
             ollama::ollama_service_status,
             ollama::ollama_runtime_status,
+            ollama::ollama_model_vision,
             ollama::ollama_service_start,
             ollama::ollama_idle_exit,
             ollama::ollama_service_stop,

@@ -35,6 +35,7 @@ import { stringifyLiteraturePromptCatalog } from "./literaturePrompt";
 import { defaultSettings, withDefaults } from "./settingsDefaults";
 import { resolveFeatureLlm, setVendorModelsOverrideCache } from "./modelPresets";
 import { chatModelCatalog } from "./chatModels";
+import { imageVisionModels, loadImageRecognition, saveImageRecognition } from "./ocr/imageRecognition";
 
 const pageLabels = {
   chat: "对话",
@@ -112,12 +113,19 @@ export default function App() {
 
   const [navRailHidden, setNavRailHidden] = useState(savedView?.navRailHidden ?? false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "unity" | "general" | undefined
+    "unity" | "general" | "image" | undefined
   >(undefined);
   const [backendReady, setBackendReady] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const modelCatalog = chatModelCatalog(settings);
+  const [imageRecognition, setImageRecognition] = useState(loadImageRecognition);
+  const configuredImageModel = imageRecognition.model ? imageVisionModels(modelCatalog).find(model => model.id === imageRecognition.model) : undefined;
+  const updateImageRecognition = (change: Partial<typeof imageRecognition>) => {
+    const next = { ...loadImageRecognition(), ...change };
+    saveImageRecognition(next);
+    setImageRecognition(next);
+  };
   useLayoutEffect(() => {
     if (!backendReady) return;
     const view: AppView = { page, helpReturnPage: page === "help" ? helpReturnPage.current : undefined,
@@ -367,7 +375,13 @@ export default function App() {
         <PagePanel feature="image" active={page === "image"}><ImageOcrView
             active={page === "image"}
             ocrMode={settings.imageOcrMode}
-            visionModels={modelCatalog.filter(option => option.configured && option.visionOcr)}
+            visionModel={configuredImageModel}
+            useVision={imageRecognition.useVision}
+            onUseVision={() => updateImageRecognition({ useVision: true })}
+            onOpenModelSettings={() => {
+              setSettingsInitialTab("image");
+              setPage("settings");
+            }}
             autoTranslate={settings.ocrAutoTranslate}
             onAutoTranslateChange={async (ocrAutoTranslate) => {
               await saveSettingsPatch({ ocrAutoTranslate });
@@ -384,6 +398,7 @@ export default function App() {
             onIncomingHandled={() => setOcrIncoming(null)}
             onOcrModeChange={async (ocrMode) => {
               await saveSettingsPatch({ imageOcrMode: ocrMode });
+              updateImageRecognition({ useVision: false });
             }}
             onTranslateSourceChange={async (ocrTranslateSource) => {
               await saveSettingsPatch({ ocrTranslateSource });
@@ -410,6 +425,8 @@ export default function App() {
         <PagePanel feature="help" active={page === "help"}><ApplicationHelpPage onBack={() => setPage(helpReturnPage.current)} /></PagePanel>
         <PagePanel feature="settings" active={page === "settings"}><SettingsView
             settings={settings}
+            imageVisionModel={imageRecognition.model}
+            onImageVisionModelChange={model => updateImageRecognition({ model })}
             onSave={onSaveSettings}
             initialTab={settingsInitialTab}
             active={page === "settings"}

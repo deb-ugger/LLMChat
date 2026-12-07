@@ -38,7 +38,10 @@ import { LangCombobox } from "./LangCombobox";
 
 type Props = {
   ocrMode: string;
-  visionModels?: readonly Pick<ChatModelOption, "id" | "label">[];
+  visionModel?: Pick<ChatModelOption, "id" | "label">;
+  useVision?: boolean;
+  onUseVision?: () => void;
+  onOpenModelSettings?: () => void;
   autoTranslate: boolean;
   translateProvider: string;
   translateSource: string;
@@ -601,7 +604,10 @@ function newPageId() {
 
 export function ImageOcrView({
   ocrMode,
-  visionModels = [],
+  visionModel,
+  useVision = false,
+  onUseVision,
+  onOpenModelSettings,
   autoTranslate,
   translateProvider,
   translateSource,
@@ -636,13 +642,7 @@ export function ImageOcrView({
   const toastTimerRef = useRef<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
   const [ocrModeMenuOpen, setOcrModeMenuOpen] = useState(false);
-  const [visionModel, setVisionModel] = useState(() => localStorage.getItem("llmchat-ocr-vision-model") || "");
-  const selectedVision = visionModels.find(option => option.id === visionModel);
-  const changeVisionModel = (id: string) => {
-    localStorage.setItem("llmchat-ocr-vision-model", id);
-    setVisionModel(id);
-    setOcrModeMenuOpen(false);
-  };
+  const selectedVision = useVision ? visionModel : undefined;
   const { status: ocrModelStatus, error: modelStatusError, refresh: refreshOcrModels, ensure: ensureOcrMode } = useOcrModels();
   const [ocrModeBusy, setOcrModeBusy] = useState<OcrMode | null>(null);
   const [ocrModeError, setOcrModeError] = useState<string | null>(null);
@@ -787,8 +787,6 @@ export function ImageOcrView({
       setOcrModeBusy(mode);
       if (mode !== "fast") await ensureOcrMode(mode);
       await onOcrModeChange?.(mode);
-      localStorage.setItem("llmchat-ocr-vision-model", "");
-      setVisionModel("");
       setOcrModeMenuOpen(false);
     } catch (modeError) {
       setOcrModeError(toFriendlyError(modeError, "识别模式切换失败"));
@@ -807,7 +805,7 @@ export function ImageOcrView({
         aria-expanded={ocrModeMenuOpen}
         onClick={() => setOcrModeMenuOpen((open) => !open)}
       >
-        识别模式 · {selectedVision?.label || OCR_MODE_LABELS[normalizedOcrMode]}
+        识别模式 · {useVision ? "视觉大模型" : OCR_MODE_LABELS[normalizedOcrMode]}
         <svg className="literature-ocr-trigger-arrow" viewBox="0 0 20 20" aria-hidden>
           <path d="M4 7l6 6 6-6" />
         </svg>
@@ -818,18 +816,23 @@ export function ImageOcrView({
             <strong>图片识别模式</strong>
             <span>本地 OCR</span>
           </div>
-          <OcrModeOptions options={IMAGE_OCR_MODES} selected={selectedVision ? undefined : normalizedOcrMode}
+          <OcrModeOptions options={IMAGE_OCR_MODES} selected={useVision ? undefined : normalizedOcrMode}
             busy={ocrModeBusy} status={ocrModelStatus} onChoose={chooseImageOcrMode} />
-          {!!visionModels.length && <div className="literature-ocr-options" role="group" aria-label="大模型识字">
-            {visionModels.map(option => <button key={option.id} type="button" role="menuitemradio"
-              className={"literature-ocr-option" + (selectedVision?.id === option.id ? " is-selected" : "")}
-              aria-checked={selectedVision?.id === option.id} disabled={ocrModeBusy !== null}
-              onClick={() => changeVisionModel(option.id)}>
-              <span className="literature-ocr-option-mark" aria-hidden>{selectedVision?.id === option.id ? "✓" : ""}</span>
-              <span className="literature-ocr-option-copy"><strong>{option.label}</strong></span>
-              <span className="literature-ocr-option-state">大模型</span>
-            </button>)}
-          </div>}
+          <div className="literature-ocr-options">
+            {visionModel && <button type="button" role="menuitemradio"
+              className={"literature-ocr-option" + (useVision ? " is-selected" : "")}
+              aria-checked={useVision} disabled={ocrModeBusy !== null}
+              onClick={() => { onUseVision?.(); setOcrModeMenuOpen(false); }}>
+              <span className="literature-ocr-option-mark" aria-hidden>{useVision ? "✓" : ""}</span>
+              <span className="literature-ocr-option-copy"><strong>视觉大模型</strong><span>{visionModel.label}</span></span>
+            </button>}
+            {onOpenModelSettings && <button type="button" className="literature-ocr-option" role="menuitem"
+              onClick={() => { setOcrModeMenuOpen(false); onOpenModelSettings(); }}>
+              <span className="literature-ocr-option-mark" aria-hidden />
+              <span className="literature-ocr-option-copy"><strong>配置视觉大模型</strong></span>
+              <span className="literature-ocr-option-state" aria-hidden>→</span>
+            </button>}
+          </div>
           {ocrModeError || modelStatusError ? (
             <p className="literature-ocr-error">
               {ocrModeError || modelStatusError}
@@ -1093,7 +1096,7 @@ export function ImageOcrView({
         accountedUntil = now;
       };
       const controller = recognitionTasksRef.current.start(pageId);
-      const preparing = selectedVision ? "正在准备视觉模型…" : "正在加载本地 PaddleOCR 识别模型…";
+      const preparing = useVision ? "正在准备视觉模型…" : "正在加载本地 PaddleOCR 识别模型…";
       patchPage(pageId, {
         elapsedMs: 0,
         recognitionMs: 0,
@@ -1112,6 +1115,7 @@ export function ImageOcrView({
         setStatus(text);
       };
       try {
+        if (useVision && !selectedVision) throw new Error("视觉大模型不可用。请到设置选择模型，或切换为本地 OCR。");
         const page = pagesRef.current.find((p) => p.id === pageId);
         if (!page) return;
         const { w: iw, h: ih } = await loadImageSize(page.imageUrl);
@@ -1309,7 +1313,7 @@ export function ImageOcrView({
         patchPage(pageId, { elapsedMs: performance.now() - startedAt });
       }
     },
-    [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks, selectedVision, model, apiUrl, apiKey],
+    [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks, useVision, selectedVision, model, apiUrl, apiKey],
   );
 
   const drainQueue = useCallback(async () => {
