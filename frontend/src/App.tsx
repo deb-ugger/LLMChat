@@ -12,18 +12,12 @@ import { openGameTextBenchmark } from "./components/GameTextBenchmarkHost";
 import { GlobalOutputView, OutputBadge } from "./components/GlobalOutputView";
 import { initializeAppOutput, writeOutput } from "./appOutput";
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import {
-  api,
-  type ChatStatistics,
-  type Conversation,
-  type ConversationSummary,
-  type Settings,
-} from "./api";
+import { api, type Settings } from "./api";
 import { DeferredPanel } from "./components/DeferredPanel";
 import { isTauri } from "@tauri-apps/api/core";
 import { lastUnityGameDir } from "./unityLastGame";
 import { openMosaicComfyWorkflowEvent, type MosaicComfyWorkflow } from "./gameMosaic";
-import { ChatView } from "./components/ChatView";
+import { DshWorkbench } from "./components/DshWorkbench";
 const StyleRedraw = lazy(() => import("./components/StyleRedraw"));
 const ImageOcrView = lazy(() => import("./components/ImageOcrView").then(module => ({ default: module.ImageOcrView })));
 const LiteratureView = lazy(async () => {
@@ -32,8 +26,6 @@ const LiteratureView = lazy(async () => {
   return { default: module.LiteratureView };
 });
 const SettingsView = lazy(() => import("./components/SettingsView").then(module => ({ default: module.SettingsView })));
-import { Sidebar } from "./components/Sidebar";
-import { showAppNotice } from "./components/AppNotice";
 const StatsView = lazy(() => import("./components/StatsView").then(module => ({ default: module.StatsView })));
 const TextTranslateView = lazy(() => import("./components/TextTranslateView").then(module => ({ default: module.TextTranslateView })));
 const UnityTranslateView = lazy(() => import("./components/UnityTranslateView").then(module => ({ default: module.UnityTranslateView })));
@@ -42,8 +34,7 @@ import { toFriendlyError } from "./friendlyError";
 import { stringifyLiteraturePromptCatalog } from "./literaturePrompt";
 import { defaultSettings, withDefaults } from "./settingsDefaults";
 import { resolveFeatureLlm, setVendorModelsOverrideCache } from "./modelPresets";
-import { chatModelCatalog, chatModelSelection } from "./chatModels";
-import { localModelConnectionError, prepareLocalModelService } from "./localModelService";
+import { chatModelCatalog } from "./chatModels";
 
 const pageLabels = {
   chat: "对话",
@@ -62,13 +53,12 @@ const pageLabels = {
 type NavigationItem = keyof typeof pageLabels;
 type Page = Exclude<NavigationItem, "output" | "benchmark">;
 type ModulePage = Exclude<Page, "help">;
-type AppView = { page: Page; helpReturnPage?: ModulePage; outputExpanded: boolean; navRailHidden: boolean; chatSidebarOpen?: boolean };
+type AppView = { page: Page; helpReturnPage?: ModulePage; outputExpanded: boolean; navRailHidden: boolean };
 const appViewKey = "llmchat-main-view";
 const navigation: readonly Exclude<NavigationItem, "help">[][] = [
   ["chat", "literature", "image", "redraw", "speech", "text", "unity"],
   ["output", "stats", "benchmark", "settings"],
 ];
-const isNarrowChat = () => window.matchMedia("(max-width: 720px)").matches;
 
 function isModulePage(page: unknown): page is ModulePage {
   return typeof page === "string" && page !== "help" && page !== "output" && page !== "benchmark" && Object.hasOwn(pageLabels, page);
@@ -83,7 +73,6 @@ function loadAppView(): AppView | undefined {
       helpReturnPage: isModulePage(saved.helpReturnPage) ? saved.helpReturnPage : undefined,
       outputExpanded: saved.outputExpanded === true,
       navRailHidden: saved.navRailHidden === true,
-      chatSidebarOpen: typeof saved.chatSidebarOpen === "boolean" ? saved.chatSidebarOpen : undefined,
     };
   } catch { /* Use defaults when the saved view is unavailable. */ }
 }
@@ -114,36 +103,27 @@ export default function App() {
     history: () => readGameFormalHistory(),
   })), []);
   const [savedView] = useState(loadAppView);
-  const [page, setPage] = useState<Page>(savedView?.page ?? "chat");
+  const openDshOnStart = (window as Window & { __llmchatOpenDshOnStart?: boolean }).__llmchatOpenDshOnStart === true;
+  const [page, setPage] = useState<Page>(openDshOnStart ? "chat" : savedView?.page ?? "chat");
   const [mosaicWorkflow, setMosaicWorkflow] = useState<MosaicComfyWorkflow>();
   const helpReturnPage = useRef<ModulePage>(savedView?.helpReturnPage ?? "chat");
   const [outputExpanded, setOutputExpanded] = useState(savedView?.outputExpanded ?? false);
   const startupInteracted = useRef(false);
 
   const [navRailHidden, setNavRailHidden] = useState(savedView?.navRailHidden ?? false);
-  const [chatSidebarOpen, setChatSidebarOpen] = useState(() => savedView?.chatSidebarOpen ?? !isNarrowChat());
-  const [agentChat, setAgentChat] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "unity" | "general" | "chat" | undefined
   >(undefined);
   const [backendReady, setBackendReady] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [{ current, displayOffset }, setChat] = useState<{ current: Conversation | null; displayOffset: number }>({ current: null, displayOffset: 0 });
-  const conversationSelection = useRef(0);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
-  const [search, setSearch] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendingStatus, setSendingStatus] = useState("");
-  const [changingChatModel, setChangingChatModel] = useState(false);
   const modelCatalog = chatModelCatalog(settings);
-  const chatSelection = chatModelSelection(settings, current?.model, modelCatalog);
   useLayoutEffect(() => {
     if (!backendReady) return;
     const view: AppView = { page, helpReturnPage: page === "help" ? helpReturnPage.current : undefined,
-      outputExpanded, navRailHidden, chatSidebarOpen };
+      outputExpanded, navRailHidden };
     try { localStorage.setItem(appViewKey, JSON.stringify(view)); } catch { /* Keep the current view usable. */ }
-  }, [backendReady, page, outputExpanded, navRailHidden, chatSidebarOpen]);
+  }, [backendReady, page, outputExpanded, navRailHidden]);
   useEffect(() => { if (backendReady) void initializeAppOutput(); }, [backendReady]);
   const settingsSaveQueue = useRef<Promise<void>>(Promise.resolve());
   const [ocrIncoming, setOcrIncoming] = useState<{
@@ -151,7 +131,7 @@ export default function App() {
     id: number;
   } | null>(null);
   useEffect(() => {
-    if (!backendReady || savedView || !isTauri()) return;
+    if (!backendReady || openDshOnStart || savedView || !isTauri()) return;
     const root = lastUnityGameDir(); if (!root) return;
     let cancelled = false;
     void import("./unityOffline").then(module => module.unityRun<{ unfinished: boolean }>("resume-info", { root }))
@@ -162,7 +142,7 @@ export default function App() {
         setBackendError(detail); writeOutput(["游戏翻译", "Unity", "工程恢复"], detail, "error");
       });
     return () => { cancelled = true; };
-  }, [backendReady, savedView]);
+  }, [backendReady, openDshOnStart, savedView]);
   const ocrIncomingSeq = useRef(0);
   useEffect(() => {
     const open = (event: Event) => {
@@ -182,33 +162,6 @@ export default function App() {
     setPage("image");
   }, []);
 
-  const refreshList = useCallback(async () => {
-    const data = await api.listConversations();
-    setConversations(data.items);
-    return data;
-  }, []);
-
-  const refreshSidebar = useCallback(async () => {
-    try {
-      await refreshList();
-    } catch (error) {
-      const detail = toFriendlyError(error, "对话列表刷新失败");
-      showAppNotice("对话列表刷新失败：" + detail, "error");
-      writeOutput(["对话", "列表刷新"], detail, "error");
-    }
-  }, [refreshList]);
-
-  const openConversation = useCallback(
-    async (id: string, pageSize = settings.messagePageSize) => {
-      const selection = ++conversationSelection.current;
-      const conv = await api.getConversation(id, pageSize);
-      if (selection !== conversationSelection.current) return;
-      setChat({ current: conv, displayOffset: Math.max(0, conv.messages.length - pageSize) });
-      await refreshSidebar();
-    },
-    [refreshSidebar, settings.messagePageSize],
-  );
-
   useEffect(() => {
     let cancelled = false;
 
@@ -222,31 +175,7 @@ export default function App() {
           const s = await api.getSettings();
           if (cancelled) return;
 
-          let list = await api.listConversations();
-          let conv: Conversation | null = null;
-
-          if (list.currentId) {
-            try {
-              conv = await api.getConversation(list.currentId);
-            } catch {
-              conv = null;
-            }
-          }
-
-          if (!conv) {
-            conv = await api.createConversation();
-            list = await api.listConversations();
-          }
-
-          if (cancelled) return;
-
           setSettings(withDefaults(s));
-          setConversations(list.items);
-          const offset = Math.max(
-            0,
-            conv.messages.length - (s.messagePageSize || 30),
-          );
-          setChat({ current: conv, displayOffset: offset });
           setBackendError(null);
           setBackendReady(true);
           logBackendReady(!!lastFailure);
@@ -286,138 +215,6 @@ export default function App() {
         /* keep built-ins */
       });
   }, []);
-
-  const visibleMessages = useMemo(() => {
-    if (!current) return [];
-    return current.messages.slice(displayOffset);
-  }, [current, displayOffset]);
-
-  const hiddenCount = displayOffset + (current?.messageOffset ?? 0);
-  const loadingEarlierRef = useRef(false);
-
-  const onNewChat = async () => {
-    setAgentChat(false);
-    if (!current) return;
-    const selection = ++conversationSelection.current;
-    setSearch("");
-    if (isNarrowChat()) setChatSidebarOpen(false);
-    if (current.messages.length === 0) {
-      setChat(value => ({ ...value, displayOffset: 0 }));
-      return;
-    }
-    const conv = await api.createConversation();
-    if (selection === conversationSelection.current) setChat({ current: conv, displayOffset: 0 });
-    await refreshSidebar();
-  };
-
-  const onSelectConversation = async (id: string) => {
-    setAgentChat(false);
-    await openConversation(id);
-    if (isNarrowChat()) setChatSidebarOpen(false);
-  };
-
-  const onDeleteConversation = async (id: string) => {
-    const selection = conversationSelection.current;
-    const res = await api.deleteConversation(id);
-    if (selection === conversationSelection.current) {
-      setChat(value => value.current?.id === id ? {
-        current: res.current,
-        displayOffset: Math.max(0, res.current.messages.length - settings.messagePageSize),
-      } : value);
-    }
-    await refreshSidebar();
-  };
-
-  const onRenameConversation = async (id: string, title: string) => {
-    const updated = await api.renameConversation(id, title);
-    setConversations(list => list.map(item => item.id === id ? { ...item, title: updated.title } : item));
-    setChat(value => value.current?.id === id ? {
-      ...value,
-      current: { ...value.current, title: updated.title },
-    } : value);
-    void refreshSidebar();
-  };
-
-  const onSelectChatModel = async (model: string) => {
-    if (!current || changingChatModel || !chatSelection.options.some(option => option.id === model && option.configured)) return;
-    const id = current.id;
-    setChangingChatModel(true);
-    try {
-      const saved = await api.setConversationModel(id, model);
-      setChat(value => value.current?.id === id
-        ? { ...value, current: { ...value.current, model: saved.model } } : value);
-    } catch (error) {
-      showAppNotice(toFriendlyError(error, "切换对话模型失败"), "error");
-    } finally {
-      setChangingChatModel(false);
-    }
-  };
-
-  const onSend = async (text: string, image?: string) => {
-    if (!current || sending || changingChatModel || !chatSelection.model) return;
-    const option = chatSelection.options.find(candidate => candidate.id === chatSelection.model);
-    if (image && !option?.vision) return;
-    const content = text.trim() || (image ? "请识别这张图片。" : "");
-    if (!content) return;
-
-    const id = current.id;
-    const previouslySavedModel = current.model;
-    const connection = resolveFeatureLlm(settings, chatSelection.model);
-    setSending(true);
-    setSendingStatus("");
-    const optimistic: Conversation = {
-      ...current,
-      messages: [...current.messages, { role: "user", content, ...(image ? { image } : {}) }],
-      title: current.title === "新对话" ? content.slice(0, 20) : current.title,
-    };
-    setChat({ current: optimistic, displayOffset: 0 });
-
-    try {
-      await prepareLocalModelService(connection, setSendingStatus);
-      const { conversation } = await api.chat(id, content, connection, { image, acceptsImages: option?.vision === true });
-      setChat(value => value.current?.id === id ? {
-        current: { ...conversation, model: value.current.model !== previouslySavedModel ? value.current.model : conversation.model },
-        displayOffset: Math.max(0, conversation.messages.length - settings.messagePageSize),
-      } : value);
-      writeOutput(["对话", "模型回复"], "已收到回复", "success", false, id);
-    } catch (error) {
-      const service = chatSelection.options.find(option => option.id === connection.model)?.provider;
-      const detail = localModelConnectionError(error, service) ?? toFriendlyError(error);
-      const statistics = (error as { response?: { statistics?: ChatStatistics | null } } | null)?.response?.statistics;
-      writeOutput(["对话", "模型回复"], detail, "error", true, id);
-      setChat(value => value.current?.id === id ? {
-        ...value,
-        current: { ...value.current, statistics: statistics ?? value.current.statistics,
-          messages: [...value.current.messages, { role: "assistant", content: "错误：" + detail }] },
-      } : value);
-      return;
-    } finally {
-      setSending(false);
-      setSendingStatus("");
-    }
-    void refreshSidebar();
-  };
-
-  const onLoadEarlier = async () => {
-    if (displayOffset > 0) {
-      setChat(value => ({ ...value, displayOffset: Math.max(0, value.displayOffset - settings.messagePageSize) }));
-      return;
-    }
-    if (!current?.messageOffset || loadingEarlierRef.current) return;
-    loadingEarlierRef.current = true;
-    try {
-      const page = await api.getConversation(current.id, settings.messagePageSize, current.messageOffset);
-      setChat(value => value.current?.id === current.id && value.current.messageOffset === current.messageOffset ? {
-        ...value,
-        current: { ...value.current, messages: [...page.messages, ...value.current.messages], messageOffset: page.messageOffset },
-      } : value);
-      writeOutput(["对话", "历史消息"], "已加载较早的消息", "success", false, current.id);
-    } catch (error) {
-      const detail = toFriendlyError(error, "加载历史消息失败");
-      setBackendError(detail); writeOutput(["对话", "历史消息"], detail, "error", true, current.id);
-    }
-    finally { loadingEarlierRef.current = false; }
-  };
 
   const saveSettingsPatch = (patch: Partial<Settings>) => {
     if (!Object.keys(patch).length) return Promise.resolve();
@@ -521,42 +318,8 @@ export default function App() {
 
       <div className="app-main">
         <div className={page === "chat" ? "literature-host" : "literature-host is-hidden"} aria-hidden={page !== "chat"} inert={page !== "chat"}>
-          <div className="chat-layout">
-            {chatSidebarOpen && <Sidebar
-              conversations={conversations}
-              currentId={current?.id}
-              search={search}
-              onSearchChange={setSearch}
-              onNewChat={() => void onNewChat()}
-              onSelect={(id) => void onSelectConversation(id)}
-              onDelete={(id) => void onDeleteConversation(id)}
-              onRename={onRenameConversation}
-            />}
-            <ChatView
-              conversation={current}
-              messages={visibleMessages}
-              hiddenCount={hiddenCount}
-              sending={sending}
-              sendingStatus={sendingStatus}
-              active={page === "chat"}
-              model={chatSelection.model}
-              models={chatSelection.options}
-              modelBusy={changingChatModel}
-              agent={agentChat}
-              onAgentChange={setAgentChat}
-              onSelectModel={(id) => void onSelectChatModel(id)}
-              resolveModel={(id) => resolveFeatureLlm(settings, id)}
-              sidebarOpen={chatSidebarOpen}
-              onToggleSidebar={() => setChatSidebarOpen(open => !open)}
-              onNewChat={() => void onNewChat()}
-              onOpenModelSettings={() => {
-                setSettingsInitialTab("chat");
-                setPage("settings");
-              }}
-              onSend={(text, image) => void onSend(text, image)}
-              onLoadEarlier={onLoadEarlier}
-            />
-          </div>
+          <DshWorkbench active={page === "chat" && backendReady} visible={!outputExpanded}
+            models={modelCatalog} selectedModel={settings.model} resolveModel={(id) => resolveFeatureLlm(settings, id)} />
         </div>
         {/* Keep mounted so PDF + reading position survive nav switches.
             Hidden panes use visibility (not display:none) so PDF layout stays valid. */}

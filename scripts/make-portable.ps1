@@ -207,7 +207,6 @@ if (!(Test-Path -LiteralPath $dshMarker) -or ((Get-Content -LiteralPath $dshMark
     if ($LASTEXITCODE -ge 8) { throw "Unable to copy DeepSeek Harness (robocopy $LASTEXITCODE)." }
     Copy-BuildFile (Join-Path $sourceModules '.llmchat-lock') $dshMarker
 }
-Copy-BuildFile (Join-Path $dshRuntime 'bridge.mjs') (Join-Path $dshDestination 'bridge.mjs')
 Set-Content -LiteralPath (Join-Path $out 'resources/dsh-runtime/current.txt') -Value $dshLockHash -Encoding ascii
 Copy-BuildFile (Join-Path $root 'assets/licenses/oar-ocr-LICENSE.txt') (Join-Path $out 'resources/licenses/oar-ocr-LICENSE.txt')
 

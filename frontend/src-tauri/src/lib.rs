@@ -1090,7 +1090,9 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| { let _ = runtime_log("rust-panic", &info.to_string()); previous_hook(info); }));
     let mut context = create_context();
-    if let Some(root) = std::env::var_os("LLMCHAT_FRONTEND_PREVIEW") {
+    let frontend_preview = std::env::var_os("LLMCHAT_FRONTEND_PREVIEW");
+    let open_dsh_on_start = frontend_preview.is_none();
+    if let Some(root) = frontend_preview {
         let assets = frontend_preview::PreviewAssets::open(std::path::Path::new(&root))
             .expect("failed to open the frontend preview");
         context.set_assets(Box::new(assets));
@@ -1107,10 +1109,8 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
         .manage(llama_cpp::LlamaCppService::default())
         .manage(dsh::DshProcesses::default())
         .invoke_handler(tauri::generate_handler![
-            dsh::dsh_open_workbench,
-            dsh::dsh_run,
-            dsh::dsh_stop,
-            dsh::dsh_approve,
+            dsh::dsh_prepare_workbench,
+            dsh::dsh_layout_workbench,
             build_speed_test::run_build_speed_test,
             train_dataset::start_training,
             train_dataset::cancel_training,
@@ -1218,6 +1218,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             config.create = true;
             let main_window = tauri::WebviewWindowBuilder::from_config(app, &config)?
                 .data_directory(std::path::PathBuf::from(profile))
+                .initialization_script(if open_dsh_on_start { "window.__llmchatOpenDshOnStart = true;" } else { "" })
                 .build()?;
             #[cfg(windows)]
             if !config.decorations {

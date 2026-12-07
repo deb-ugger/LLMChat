@@ -13,116 +13,25 @@ const directory = await mkdtemp(join(tmpdir(), "llmchat-chat-view-"));
 const fixture = `
   import {createRoot} from "react-dom/client";
   import {useState} from "react";
-  import {ChatView} from "./components/ChatView";
-  import {chatModelCatalog,chatModelSelection} from "./chatModels";
-  import {localModelConnectionError,prepareLocalModelService} from "./localModelService";
-  import {saveLocalModelProfiles} from "./modelPresets";
-  import {conversationMetrics} from "./components/ChatConversationMetrics";
-  import {api} from "./api";
-  import {recognizeImageWithModel} from "./ocr/modelImageOcr";
-  const llamaModel = "llama-local-Qwen4-35B-A3B-UD-Q4-K-M";
-  const llamaUrl = "http://127.0.0.1:17814/v1/chat/completions";
-  const local = {[llamaModel]:{apiUrl:llamaUrl,apiKey:"",runtime:"llama.cpp",vision:true}};
-  saveLocalModelProfiles(local);
-  localStorage.setItem("llmchat-llama-cpp-directory","E:/Models");
-  localStorage.setItem("llmchat-llama-cpp-slots","2");
-  localStorage.setItem("llmchat-llama-cpp-context","4096");
-  const settings = {model:"alpha",apiUrl:"",apiKey:"",chatModelChoices:JSON.stringify(["alpha",llamaModel])};
-  const catalog = [
-    {id:"alpha",label:"Alpha",local:false,provider:"API A",configured:true},
-    ...chatModelCatalog(settings,[],local,{}).filter(option=>option.id===llamaModel),
-    {id:"excluded",label:"Excluded",local:false,provider:"API C",configured:true},
+  import {DshWorkbench} from "./components/DshWorkbench";
+  const models = [
+    {id:"local",label:"本机视觉模型",local:true,provider:"llama.cpp",configured:true,vision:true},
+    {id:"pretends-local",label:"其他模型",local:true,provider:"测试",configured:true},
   ];
-  const statistics = {turns:12,steps:18,totalTokens:531800,usageSteps:17,cacheInputTokens:500000,
-    cacheReadTokens:468800,outputTokens:31800,generationTokens:864,generationMs:10000,
-    modelTimeMs:399000,context:{model:"alpha",used:33280,limit:64000,inputTokens:31280,outputTokens:2000}};
-  const conversation={id:"fixture",title:"对话界面验收",messages:[
-    {role:"user",content:"整理一份交付前的检查清单。"}, {role:"assistant",content:"先核对文件版本、关键内容和输出位置。"},
-  ],statistics};
-  window.fixture = {
-    selection:chatModelSelection(settings,"excluded",catalog),
-    legacy:chatModelSelection({model:"alpha"},"",catalog),
-    metrics:conversationMetrics(statistics,"alpha"),
-    otherContext:conversationMetrics(statistics,llamaModel).context,
-    serviceCalls:[],
-    localError:localModelConnectionError(Object.assign(Error("无法连接本地模型服务 127.0.0.1:17814。请检查该模型的服务地址和运行状态。"),
-      {code:"LLM_LOCAL_CONNECTION_FAILED"}),"llama.cpp"),
-    managed:0,
-  };
-  let running=false;
-  window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
-    window.fixture.serviceCalls.push({command,args});
-    if(command==="llama_cpp_status")return {running,runtime:running?{model:llamaModel,state:"loaded"}:null};
-    if(command==="llama_cpp_start"){
-      await new Promise(resolve=>{window.fixture.finishStart=resolve;});
-      running=true;
-      return;
-    }
-    if(command==="ollama_runtime_status")return {running:false,models:[]};
-    if(command==="ollama_service_start")return;
-    throw Error(command);
+  const localUrl = "http://127.0.0.1:18847/v1/chat/completions";
+  const resolve = model => ({model,apiKey:"",apiUrl:model==="local"?localUrl:"https://example.com/v1/chat/completions"});
+  window.isTauri=true;
+  window.fixture={calls:[]};
+  window.__TAURI_INTERNALS__={invoke:async (command,args)=>{
+    window.fixture.calls.push({command,args});
+    if(command==="dsh_prepare_workbench") await new Promise(resolve=>{window.fixture.ready=resolve;});
   }};
-  window.fixture.prepare=async connection=>{
-    const statuses=[];
-    window.isTauri=true;
-    try{await prepareLocalModelService(connection,message=>statuses.push(message));}
-    finally{window.isTauri=false;}
-    return statuses;
-  };
-  async function picture(){
-    const canvas=document.createElement("canvas");
-    canvas.width=96;canvas.height=48;
-    const ctx=canvas.getContext("2d");
-    ctx.fillText("SAVE",10,22);
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
-    return new File([blob],"save.png",{type:"image/png"});
-  }
-  window.fixture.selectPicture=async()=>{
-    const data=new DataTransfer();
-    data.items.add(await picture());
-    const input=document.querySelector(".chat-composer input[type=file]");
-    input.files=data.files;
-    input.dispatchEvent(new Event("change",{bubbles:true}));
-  };
-  window.fixture.recognize=async()=>{
-    return recognizeImageWithModel({model:llamaModel,apiUrl:llamaUrl,apiKey:""},llamaModel,await picture(),new AbortController().signal,()=>{});
-  };
-  window.fetch=async(url,init)=>{
-    if(String(url).endsWith("/api/chat")){
-      window.fixture.request=JSON.parse(init.body);
-      await new Promise(resolve=>{window.fixture.finishReply=resolve;});
-      const request=window.fixture.request;
-      const messages=request.image?[...conversation.messages,{role:"user",content:request.content,image:request.image}]:conversation.messages;
-      return Response.json({ok:true,conversation:{...conversation,messages}});
-    }
-    if(String(url).endsWith("/api/game-images/model")){
-      window.fixture.ocrRequest=JSON.parse(init.body);
-      return Response.json({content:JSON.stringify({regions:[{text:"SAVE",confidence:93,x0:100,y0:250,x1:500,y1:750}]})});
-    }
-    throw Error("Unexpected request "+url);
-  };
-  function Fixture(){
-    const [model,setModel]=useState("alpha");
-    const [pending,setPending]=useState(false);
-    const [status,setStatus]=useState("");
-    const [messages,setMessages]=useState(conversation.messages);
-    async function send(text,image){
-      const connection={model,apiUrl:llamaUrl,apiKey:"fixture"};
-      setPending(true);
-      window.isTauri=true;
-      try{await prepareLocalModelService(connection,setStatus);}
-      finally{window.isTauri=false;}
-      const response=await api.chat(conversation.id,text,connection,{image,acceptsImages:model===llamaModel});
-      setMessages(response.conversation.messages);
-      setPending(false);
-    }
-    const chosen=chatModelSelection(settings,model,catalog);
-    return <div className="chat-layout"><ChatView active conversation={conversation} messages={messages} hiddenCount={0}
-      sending={pending} sendingStatus={status} modelBusy={false} sidebarOpen={false} model={model} models={chosen.options}
-      onToggleSidebar={()=>{}} onNewChat={()=>{}} onOpenModelSettings={()=>{window.fixture.managed++;}}
-      resolveModel={id=>({model:id,apiUrl:llamaUrl,apiKey:""})} agent={false} onAgentChange={()=>{}}
-      onSelectModel={setModel} onSend={(text,image)=>{void send(text,image);}}
-      onLoadEarlier={async()=>{}}/></div>;
+  function Fixture() {
+    const [active,setActive]=useState(true);
+    window.fixture.active=setActive;
+    return <div style={{width:"100%",height:"100%"}}>
+      <DshWorkbench active={active} visible={active} models={models} selectedModel="local" resolveModel={resolve}/>
+    </div>;
   }
   createRoot(document.getElementById("root")).render(<Fixture/>);
 `;
@@ -184,105 +93,29 @@ try {
     }
     throw Error("Preview state was not reached: " + expression);
   };
-  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   await send("Page.enable");
   await send("Page.navigate", { url: pathToFileURL(html).href });
-  await until("!!document.querySelector('.chat-metric-actions')");
-  const data = await evaluate("window.fixture");
-  assert.equal(data.selection.model, "alpha");
-  const llamaModel = "llama-local-Qwen4-35B-A3B-UD-Q4-K-M";
-  const llamaUrl = "http://127.0.0.1:17814/v1/chat/completions";
-  assert.deepEqual(data.selection.options.map(model => model.id), ["alpha", llamaModel]);
-  assert.deepEqual(data.legacy.options.map(model => model.id), ["alpha"]);
-  assert.equal(data.metrics.cachePercent, "93.8%");
-  assert.equal(data.metrics.percent, "52%");
-  assert.equal(data.otherContext, undefined);
-  assert.equal(await evaluate("document.querySelector('.chat-attach-image').disabled"), true);
-  assert.match(data.localError, /^无法连接 llama\.cpp 服务 127\.0\.0\.1:17814/);
-  assert.doesNotMatch(data.localError, /Ollama/);
-
-  for (const width of [1500, 920, 530]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 860, deviceScaleFactor: 1, mobile: false });
-    const geometry = await evaluate(`(()=>{
-      const row=document.querySelector(".chat-metric-actions"), buttons=[...row.children], box=row.getBoundingClientRect();
-      const lines = new Map();
-      for (const button of buttons) {
-        const pos=button.getBoundingClientRect(), line=lines.get(pos.top)||[pos.left,pos.right];
-        line[0]=Math.min(line[0],pos.left);line[1]=Math.max(line[1],pos.right);lines.set(pos.top,line);
-      }
-      return {centered:[...lines.values()].every(([left,right])=>Math.abs((left+right-box.left-box.right)/2)<1),
-        below:box.top-document.querySelector(".chat-composer").getBoundingClientRect().bottom,overflow:document.documentElement.scrollWidth-innerWidth}
-    })()`);
-    assert.ok(geometry.centered && geometry.below >= 5 && geometry.overflow === 0, JSON.stringify(geometry));
+  await until("typeof window.fixture?.ready === 'function'");
+  assert.match(await evaluate("document.querySelector('.dsh-workbench').innerText"), /正在启动 DSH 本地工作区/);
+  assert.deepEqual(await evaluate("window.fixture.calls[0]"), {
+    command: "dsh_prepare_workbench",
+    args: {models:[{model:"local",apiKey:"",apiUrl:"http://127.0.0.1:18847/v1/chat/completions",
+      label:"本机视觉模型",vision:true,contextWindow:8192}]},
+  });
+  assert.equal(await evaluate("window.fixture.calls.some(row=>row.command==='dsh_layout_workbench' && row.args.bounds)"), false);
+  await evaluate("window.fixture.ready()");
+  await until("window.fixture.calls.some(row=>row.command==='dsh_layout_workbench' && row.args.bounds)");
+  for (const width of [1200, 530]) {
+    await send("Emulation.setDeviceMetricsOverride", {width,height:820,deviceScaleFactor:1,mobile:false});
+    await until("Math.abs((window.fixture.calls.filter(row=>row.args.bounds).at(-1)?.args.bounds.width || 0) - " + width + ") <= 16");
+    const bounds=await evaluate("window.fixture.calls.filter(row=>row.args.bounds).at(-1).args.bounds");
+    assert.ok(bounds.height>780 && bounds.width<=width,JSON.stringify(bounds));
   }
-  const controls = [".chat-metric-button:nth-child(1)", ".chat-metric-button:nth-child(2)", ".chat-metric-button:nth-child(3)"];
-  for (let i = 0; i < controls.length; i++) {
-    await click(controls[i]);
-    await until("!!document.querySelector('.chat-metric-popover')");
-    const detail = await evaluate("document.querySelector('.chat-metric-popover').textContent");
-    assert.ok(detail.includes(["模型用时", "缓存读取", "最近一次输入"][i]));
-    assert.doesNotMatch(detail, /工具调用|工具定义|首 token/);
-    assert.equal(await evaluate("document.querySelectorAll('.chat-metric-popover').length"), 1);
-  }
-  if (process.env.CHAT_VIEW_SCREENSHOT) {
-    await send("Emulation.setDeviceMetricsOverride", { width: 1150, height: 710, deviceScaleFactor: 1, mobile: false });
-    const screenshot = await send("Page.captureScreenshot", { format: "png", fromSurface: true });
-    await writeFile(process.env.CHAT_VIEW_SCREENSHOT, Buffer.from(screenshot.data, "base64"));
-  }
-  await click(".dsh-ordinary-chat .chat-model[data-chat-popup-trigger]");
-  await until("!!document.querySelector('.chat-model-picker')");
-  assert.equal(await evaluate("document.querySelectorAll('.chat-model-option').length"), 2);
-  assert.equal(await evaluate("document.querySelector('.chat-model-option .app-status-badge').textContent"), "llama.cpp");
-  assert.equal(await evaluate("document.querySelector('.chat-model-option-label > span:first-child').textContent"), "Qwen4-35B-A3B-UD-Q4-K-M");
-  assert.equal(await evaluate("!!document.querySelector('.chat-metric-popover')"), false);
-  const setDraft = evaluate(`(()=>{
-    const input=document.querySelector(".dsh-ordinary-chat .chat-composer textarea");
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(input,"保留草稿");
-    input.dispatchEvent(new Event("input",{bubbles:true}));
-    return true;
-  })()`);
-  await setDraft;
-  await click(".chat-model-picker section:last-child .chat-model-option");
-  await until("document.querySelector('.dsh-ordinary-chat .chat-model').textContent.includes('Qwen4-35B-A3B-UD-Q4-K-M')");
-  assert.equal(await evaluate("document.querySelector('.dsh-ordinary-chat textarea').value"), "保留草稿");
-  assert.equal(await evaluate("window.fixture.managed"), 0);
-  await click(".dsh-ordinary-chat .chat-send");
-  await until("document.querySelector('.chat-thinking')?.textContent.includes('正在启动 llama.cpp')");
-  assert.equal(await evaluate("!!window.fixture.request"), false);
-  assert.deepEqual(await evaluate("window.fixture.serviceCalls"), [
-    { command: "llama_cpp_status", args: { port: 17814 } },
-    { command: "llama_cpp_start", args: { port: 17814, directory: "E:/Models", contextSize: 4096, slots: 2, reuseRunning: true } },
-  ]);
-  await evaluate("window.fixture.finishStart()");
-  await until("!!window.fixture.request && document.querySelector('.chat-thinking')?.textContent.includes('正在加载模型')");
-  await evaluate("window.fixture.finishReply()");
-  await until("!document.querySelector('.chat-thinking')");
-  assert.equal(await evaluate("window.fixture.request.modelOverride.model"), llamaModel);
-  const connection = (model, apiUrl) => JSON.stringify({ model, apiUrl, apiKey: "" });
-  assert.deepEqual(await evaluate("window.fixture.prepare(" + connection(llamaModel, llamaUrl) + ")"), ["正在检查 llama.cpp 服务…", ""]);
-  assert.deepEqual(await evaluate("window.fixture.prepare(" + connection(llamaModel, "http://127.0.0.1:17824/v1/chat/completions") + ")"), []);
-  assert.deepEqual(await evaluate("window.fixture.prepare(" + connection("qwen3.5:latest", "http://127.0.0.1:11434/v1/chat/completions") + ")"),
-    ["正在检查 Ollama 服务…", "正在启动 Ollama…", "正在加载模型…"]);
-  assert.equal(await evaluate("window.fixture.serviceCalls.filter(row=>row.command==='llama_cpp_start').length"), 1);
-  assert.equal(await evaluate("window.fixture.request.content"), "保留草稿");
-  assert.equal(await evaluate("document.querySelector('.chat-attach-image').disabled"), false);
-  await evaluate("window.fixture.selectPicture()");
-  await until("!!document.querySelector('.chat-image-draft img')");
-  await click(".dsh-ordinary-chat .chat-send");
-  await until("!!window.fixture.request.image && !!document.querySelector('.chat-thinking')");
-  assert.match(await evaluate("window.fixture.request.image"), /^data:image\/jpeg;base64,/);
-  assert.equal(await evaluate("window.fixture.request.acceptsImages"), true);
-  await evaluate("window.fixture.finishReply()");
-  await until("!!document.querySelector('.chat-message-image') && !document.querySelector('.chat-thinking')");
-  const lines = await evaluate("window.fixture.recognize()");
-  assert.deepEqual(lines, [{text:"SAVE",confidence:93,x0:9.6,y0:12,x1:48,y1:36}]);
-  assert.equal(await evaluate("window.fixture.ocrRequest.gameModelRole"), "recognize");
-  assert.match(await evaluate("window.fixture.ocrRequest.image"), /^data:image\/png;base64,/);
-  await click(".dsh-ordinary-chat .chat-model[data-chat-popup-trigger]");
-  await until("!!document.querySelector('.chat-model-picker')");
-  await click(".chat-manage-models");
-  assert.equal(await evaluate("window.fixture.managed"), 1);
-  console.log("Chat view checks passed: centered metrics, supported detail rows, model allowlist, draft, runtime badges, on-demand model service, image attachments and shared OCR requests.");
+  await evaluate("window.fixture.active(false)");
+  await until("window.fixture.calls.some(row=>row.command==='dsh_layout_workbench' && row.args.bounds===null)");
+  assert.equal(await evaluate("document.querySelectorAll('.chat-composer,.dsh-chat-mode').length"), 0);
+  assert.equal(await evaluate("window.fixture.calls.some(row=>row.command==='dsh_open_workbench')"), false);
+  console.log("DSH module checks passed: local model selection, image capability, main-panel bounds, no browser launcher.");
 } finally {
   if (browser && browser.exitCode === null && browser.signalCode === null) {
     const exited = new Promise(resolve => browser.once("exit", resolve));
