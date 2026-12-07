@@ -4,11 +4,12 @@ import type { ChatModelConnection } from "../api";
 import type { ChatModelOption } from "../chatModels";
 import { llamaCppContextKey, loadLlamaCppModelOverrides } from "../gameLlamaReview";
 import { localModelStartup } from "../localModelService";
+import { labelForModelId } from "../modelPresets";
 import { onThemeChange } from "../theme";
 import { resolveOllamaContext } from "../ollamaContext";
 
 type Bounds = { x: number; y: number; width: number; height: number };
-type LocalModel = ChatModelConnection & { label: string; contextWindow: number; vision: boolean; startup?: ReturnType<typeof localModelStartup> };
+type LocalModel = ChatModelConnection & { label: string; source: string; contextWindow: number; vision: boolean; startup?: ReturnType<typeof localModelStartup> };
 let preparation = Promise.resolve();
 
 function workbenchPalette() {
@@ -39,7 +40,11 @@ function localModels(options: readonly ChatModelOption[], selected: string, reso
     const saved = option.provider === "llama.cpp"
       ? overrides[option.id]?.contextPerSlot ?? Number(localStorage.getItem(llamaCppContextKey))
       : resolveOllamaContext(option.id);
-    return [{ ...model, label: option.label, vision: option.vision === true, startup: localModelStartup(model), contextWindow: Number.isInteger(saved) && saved >= 1024 ? saved : 8192 }];
+    const label = labelForModelId(option.label || option.id)
+      .replace(/[-_.]GGUF(?=$|[:.-])/i, "")
+      .replace(/[:-](I?Q[1-8][A-Z0-9_]*(?:[-_]?[A-Z0-9]+)?)$/i, " · $1");
+    const source = ["Ollama", "llama.cpp"].includes(option.provider) ? option.provider : "本地服务";
+    return [{ ...model, label, source, vision: option.vision === true, startup: localModelStartup(model), contextWindow: Number.isInteger(saved) && saved >= 1024 ? saved : 8192 }];
   }).sort((a, b) => Number(b.model === selected) - Number(a.model === selected) || a.model.localeCompare(b.model));
 }
 

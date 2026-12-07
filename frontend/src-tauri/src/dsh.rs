@@ -22,6 +22,7 @@ const LOCAL_STANDARD: &str = include_str!("dsh_local_standard.json");
 pub struct LocalModel {
     model: String,
     label: String,
+    source: String,
     api_url: String,
     api_key: String,
     context_window: u32,
@@ -150,7 +151,7 @@ fn workbench_patch(models: &[LocalModel]) -> Result<(Vec<Value>, Vec<(String, St
                 "provider": id, "displayName": model.label, "api": "openai-completions", "baseURL": endpoint.as_str(),
                 "apiKeyEnv": key, "retryPolicy": { "mode": "normal", "maxRetries": 0 },
                 "compat": { "supportsDeveloperRole": false, "supportsStore": false, "supportsReasoningEffort": false },
-                "models": [{ "id": model.model, "name": model.label, "contextWindow": model.context_window, "input": input }],
+                "models": [{ "id": model.model, "name": format!("{} · {}", model.label, model.source), "contextWindow": model.context_window, "input": input }],
             },
         }));
     }
@@ -271,7 +272,7 @@ fn model_picker_configuration(app: &AppHandle, models: &[LocalModel]) -> (PathBu
     let enabled = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
         .filter(|saved| saved.iter().any(|id| ids.contains(id)));
     let entries: Vec<_> = models.iter().enumerate().map(|(index, model)| json!({
-        "id": model.model, "label": model.label, "provider": format!("llmchat-local-{index}"),
+        "id": model.model, "label": model.label, "source": model.source, "provider": format!("llmchat-local-{index}"),
     })).collect();
     (path, ids, json!({ "entries": entries, "enabled": enabled }))
 }
@@ -324,19 +325,18 @@ pub async fn dsh_layout_workbench(app: AppHandle, bounds: Option<WorkbenchBounds
     };
     let origin = url.origin();
     let owner = app.clone();
-    let init = format!("window.__llmchatDshConfig = {};\n{}",
+    let init = format!("window.__llmchatDshConfig = {};\n{}\n{}",
         json!({ "picker": picker, "theme": theme, "selectionPath": MODEL_SELECTION_PATH }),
-        include_str!("dsh_workbench_brand.js"));
+        include_str!("dsh_workbench_brand.js"), include_str!("dsh_model_picker.js"));
     let builder = WebviewBuilder::new(VIEW, WebviewUrl::External(url))
         .initialization_script(init)
         .disable_drag_drop_handler()
         .on_navigation(move |location| {
             if location.origin() != origin { return false; }
             if location.path() != MODEL_SELECTION_PATH { return true; }
-            if let Err(error) = save_model_selection(location, &preferences, &model_ids) {
-                if let Some(view) = owner.get_webview(VIEW) {
-                    let _ = view.eval(format!("window.__llmchatDshModelPickerError?.({});", json!(error)));
-                }
+            let error = save_model_selection(location, &preferences, &model_ids).err();
+            if let Some(view) = owner.get_webview(VIEW) {
+                let _ = view.eval(format!("window.__llmchatDshModelPickerSaved?.({});", json!(error)));
             }
             false
         })
@@ -361,7 +361,7 @@ mod tests {
         assert!(workbench_url("dsh web: http://example.com:12345/").is_none());
         assert!(loopback_model_url("https://api.example.com/v1/chat/completions").is_err());
         let model = LocalModel {
-            model: "local-qwen".into(), label: "Qwen".into(), api_url: "http://127.0.0.1:17814/v1/chat/completions".into(),
+            model: "local-qwen".into(), label: "Qwen".into(), source: "llama.cpp".into(), api_url: "http://127.0.0.1:17814/v1/chat/completions".into(),
             api_key: "private".into(), context_window: 8192, vision: true, startup: None,
         };
         let endpoints = local_model_endpoints(std::slice::from_ref(&model)).unwrap();
@@ -377,6 +377,8 @@ mod tests {
         assert_eq!(keys[0].1, "private");
         let provider_model = &patch.last().unwrap()["insert"][0]["config"]["models"][0];
         assert_eq!(provider_model["input"], json!(["text","image"]));
+        assert_eq!(provider_model["name"], "Qwen · llama.cpp");
+        assert_eq!(provider_model["id"], "local-qwen");
         assert_eq!(provider_model["contextWindow"], 8192);
         assert!(provider_model.get("maxTokens").is_none());
     }
