@@ -1,0 +1,198 @@
+{
+  "id": "builtin:japanese",
+  "name": "日语配置",
+  "value": {
+    "detectedSource": "ja",
+    "text": {
+      "options": {
+        "kind": "llm",
+        "source": "ja",
+        "target": "zh-CN",
+        "onlySourceLanguage": false,
+        "skipTargetLanguage": false,
+        "includeContext": true,
+        "semanticReview": true,
+        "joinLines": true,
+        "lineMode": "local",
+        "engines": [],
+        "sceneAware": true,
+        "wrapMode": "natural"
+      },
+      "roles": {
+        "textScreen": {
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:textScreen"
+        },
+        "text": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:text",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "dialogue": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:dialogue",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "names": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:names",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "textReview": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:textReview",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "line": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:line",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        }
+      }
+    },
+    "images": {
+      "options": {
+        "mode": "manga",
+        "strategy": "full",
+        "concurrency": 1,
+        "confidence": 50,
+        "refine": {
+          "method": "llm",
+          "mode": "precise",
+          "concurrency": 1,
+          "confidence": 50
+        },
+        "translation": {
+          "source": "ja",
+          "target": "zh-CN",
+          "kind": "llm",
+          "provider": "llm",
+          "onlySourceLanguage": true,
+          "skipTargetLanguage": true,
+          "engines": []
+        },
+        "mosaic": {
+          "detector": "grid",
+          "screening": {
+            "localZoom": true,
+            "presenceThreshold": 0.47,
+            "boxThreshold": 0.25
+          },
+          "concurrency": 2,
+          "refine": false,
+          "refineModel": "qwen3.5:latest",
+          "refineGuardModel": "qwen3-vl:8b-instruct",
+          "refineScope": "selected",
+          "refineConcurrency": 1,
+          "scope": "all",
+          "model": "jasna",
+          "steps": 35,
+          "protect": true,
+          "jasna": {
+            "options": {
+              "steps": 35,
+              "strength": 0.2,
+              "seed": 111,
+              "model": "basicvsrpp",
+              "secondary": "none",
+              "cli": {
+                "--output-pattern": "{original}_restored.mp4",
+                "--detection-model": "rfdetr-v6",
+                "--detection-score-threshold": ".25",
+                "--sd15-variants": "1",
+                "--sd15-freeu": false,
+                "--fp16": true
+              },
+              "fileConflict": "auto_rename",
+              "outdatedProgress": "start_over",
+              "sameAsInput": false,
+              "decoder": "auto",
+              "operation": "process",
+              "detectionMode": "mask-repair",
+              "queryRefine": false,
+              "preprocess": {
+                "mode": "none",
+                "mosaicBlockSize": 8,
+                "mosaicRetryExpansion": 16
+              }
+            }
+          }
+        },
+        "redrawProfile": "auto",
+        "imageOcrBudget": "adaptive"
+      },
+      "roles": {
+        "screen": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:screen",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "refine": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:refine",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "recognize": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:recognize",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "image": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:image",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "review": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:review",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "layout": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn:layout",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        }
+      }
+    }
+  },
+  "llamaCpp": {
+    "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL",
+    "contextPerSlot": 8192,
+    "slots": 1,
+    "speculativeDecoding": "draft-mtp",
+    "mtpDraftTokens": 3
+  }
+}
