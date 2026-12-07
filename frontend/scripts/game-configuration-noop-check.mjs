@@ -41,8 +41,8 @@ const textEnvironment = {
   configurationSignature: api.configurationSignature, captureGameTestRoles: api.captureGameTestRoles, normalizeUnityEngines: api.normalizeUnityEngines,
   latestOptions: { current: { source: "ja", target: "zh-CN", kind: "llm", model: "before", includeContext: true, joinLines: true, wrapMode: "natural", lineMode: "local" } },
   settings: { model: "default" }, engines: api.normalizeUnityEngines([]), promptState: { scope: "fixture", selection: {}, select(scene, id) { this.selection[scene] = id; } },
-  handle: { current: {} }, screenComplete: true, bodyComplete: true, bodyReady: true, pendingQuality: 0, configurationChangesRef: { current: {} },
-  saveConfiguration: async () => writes.push("save"), setOptions: options => { textEnvironment.latestOptions.current = options; },
+  handle: { current: {} }, screenComplete: true, bodyComplete: true, bodyReady: true, modelReviewRemaining: 0, configurationChangesRef: { current: {} },
+  saveConfiguration: async (_options, changes) => { writes.push("save"); textEnvironment.configurationChangesRef.current = changes; }, setOptions: options => { textEnvironment.latestOptions.current = options; },
   setEngines: value => { textEnvironment.engines = value; }, saveGameWorkflowEngines() {},
   setDraft() {}, setEngineDraft() {}, setPromptDraft() {},
   setConfigurationChanges: value => { textEnvironment.configurationChangesRef.current = value; writes.push("notice"); },
@@ -74,8 +74,31 @@ const translatedModel = structuredClone(preset); translatedModel.roles.text.mode
 await applyText(translatedModel);
 assert.ok(writes.includes("save")); assert.ok(!writes.includes("reset-screen"), "translation-only model changes do not invalidate screening");
 writes.length = 0;
-const screen = structuredClone(translatedModel); screen.roles.textScreen.prompt = "custom-screen";
-await applyText(screen); assert.ok(writes.includes("reset-screen"), "a real screening change still takes effect");
+const screen = structuredClone(translatedModel); screen.options.onlySourceLanguage = screen.options.onlySourceLanguage === false;
+await applyText(screen);
+assert.ok(writes.includes("save"));
+assert.ok(!writes.includes("reset-screen"), "saving a new screening configuration must preserve the prior selection");
+assert.equal(textEnvironment.configurationChangesRef.current.screen, true);
+
+const savedProject = {
+  sourcePath: "fixture", options: preset.options,
+  entries: [{ id: "checked", selected: true, translation: "译文" }, { id: "skipped", selected: false, translation: "原样" }],
+  workflow: { screened: true, version: 2, screenedIds: ["checked", "skipped"], skippedIds: ["skipped"] },
+};
+const liveProject = structuredClone(savedProject);
+liveProject.entries[0].translation = "未保存草稿";
+const saveFixture = {
+  baseline: { current: savedProject }, current: { current: liveProject }, writes: { current: Promise.resolve() }, gamePath: "fixture",
+  gameTextRequest: async (operation, value) => { assert.equal(operation, "save"); saveFixture.saved = structuredClone(value); },
+  publish: value => { saveFixture.current.current = value; }, setConfigurationChanges() {},
+};
+const saveTextOptions = await callback("GameTextWorkspace.tsx", null, saveFixture, "saveConfiguration");
+await saveTextOptions({ ...preset.options, source: "en" }, { screen: true, translate: true });
+assert.deepEqual(saveFixture.saved.entries, savedProject.entries);
+assert.deepEqual(saveFixture.saved.workflow.skippedIds, ["skipped"]);
+assert.deepEqual(saveFixture.saved.workflow.screenedIds, ["checked", "skipped"]);
+assert.equal(saveFixture.saved.workflow.screened, true);
+assert.equal(saveFixture.current.current.entries[0].translation, "未保存草稿");
 
 const workspace = await readFile(src + "components/GameTextWorkspace.tsx", "utf8");
 const helpers = workspace.slice(workspace.indexOf("const textPromptRoles"), workspace.indexOf("function createTextRunErrors"));
@@ -105,6 +128,7 @@ const editor = {
     commits.push(["prompt", role, value]);
   } },
   draftSelection: {}, configuration: originalKeys, appliedConfiguration: originalKeys,
+  configurationChangesRef: { current: {} }, screenComplete: true, bodyComplete: true, bodyReady: true, modelReviewRemaining: 0,
   saveConfiguration: async (options, reset) => { commits.push(["save", options, reset]); },
   setOptions: options => { editor.options = options; }, setDraft: options => { editor.draftOptions = options; },
   setSaving() {}, setEngines() {}, setEngineDraft() {}, setPromptDraft: update => { editor.draftSelection = update(editor.draftSelection); },
@@ -121,8 +145,8 @@ editor.configuration = keys(editor.draftOptions, editor.draftSelection);
 assert.equal(editor.options.target, "zh-CN");
 assert.deepEqual(commits, [], "working changes do not commit or reset screening");
 await commitDraft(["translate"]);
-assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined, reviewModel: undefined, semanticReview: undefined }, true],
-  ["prompt", "text", "draft-prompt"], ["reset"]]);
+assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined, reviewModel: undefined, semanticReview: undefined }, { translate: false }],
+  ["prompt", "text", "draft-prompt"]]);
 assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
 assert.equal(editor.draftOptions.screeningModel, "screen-draft", "saving translation keeps the screening model draft");
 editor.draftOptions = { ...editor.options, target: "ko", lineMode: "ratio", screeningModel: "screen-draft" };
@@ -132,7 +156,7 @@ assert.equal(editor.draftOptions.target, "en");
 assert.equal(editor.draftOptions.lineMode, undefined);
 assert.equal(editor.draftOptions.screeningModel, "screen-draft");
 assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
-assert.equal(commits.length, 3, "cancellation has no persistence or screening side effect");
+assert.equal(commits.length, 2, "cancellation has no persistence or screening side effect");
 editor.appliedConfiguration = keys(editor.options);
 editor.draftOptions = { ...editor.options, lineMode: "ratio" };
 editor.configuration = keys(editor.draftOptions);
@@ -140,14 +164,14 @@ editor.saveConfiguration = async () => { throw Error("disk-error"); };
 await assert.rejects(commitDraft(["translate"]), /disk-error/);
 assert.equal(editor.options.lineMode, undefined);
 assert.equal(editor.draftOptions.lineMode, "ratio");
-assert.equal(commits.length, 3, "failed save retains the draft without applying changes");
+assert.equal(commits.length, 2, "failed save retains the draft without applying changes");
 
 const flowEnvironment = { pendingSave: { current: null }, appliedConfiguration: originalKeys, onSaveConfiguration: () => commits.push(["flow-save"]) };
 const withConfiguration = await callback("GameFlowSequence.tsx", null, flowEnvironment, "withConfiguration");
 let ran = false;
 assert.equal(await withConfiguration(() => { ran = true; }, "translate"), true);
 assert.equal(ran, true);
-assert.equal(commits.length, 3, "starting uses applied settings without committing drafts");
+assert.equal(commits.length, 2, "starting uses applied settings without committing drafts");
 
 const cardSaves = [];
 editor.saveConfiguration = async (options, reset) => { cardSaves.push([options, reset]); };
@@ -162,7 +186,7 @@ assert.equal(editor.options.screeningModel, undefined);
 assert.equal(editor.draftOptions.model, "unsaved-text");
 assert.equal(editor.draftSelection.text, "unsaved-text-prompt");
 assert.equal(editor.draftSelection.textScreen, "new-screen-prompt");
-assert.equal(cardSaves[0][1], false, "review-only save does not reset screening");
+assert.deepEqual(cardSaves[0][1], { review: true }, "review-only save keeps the screening state");
 editor.appliedConfiguration = keys(editor.options, editor.promptState.selection);
 await commitDraft(["screen", "translate"]);
 assert.equal(cardSaves.length, 2, "a multi-step commit persists the combined draft once");

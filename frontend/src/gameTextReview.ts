@@ -1,5 +1,5 @@
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
-import { currentGameSemanticReview, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
+import { canRecheckGameTextReview, currentGameSemanticReview, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
@@ -42,6 +42,7 @@ const comparisonRules = [
 type Options = {
   target: string; terms: readonly GameProjectTerm[]; signal: AbortSignal; includeFailures?: boolean;
   leaveUncertainForManualReview?: boolean;
+  recheckReviewed?: boolean;
   buildPrompt?: (items: GameTextReviewItem[]) => string;
   request: (items: GameTextReviewItem[], prompt: string) => Promise<unknown>;
   validate: (source: string, translation: string) => string;
@@ -64,6 +65,9 @@ function reviewReply(raw: unknown, id: number) {
 export async function reviewGameText(entries: GameSemanticEntry[], options: Options) {
   const { target, terms, signal } = options;
   const pending = entries.flatMap(entry => {
+    if (options.recheckReviewed && canRecheckGameTextReview(entry, target)) {
+      return [{ entry, issues: gameTextSemanticIssues(entry, target, terms) }];
+    }
     if (options.leaveUncertainForManualReview) {
       const task = pendingFormalGameTextReview(entry, target, terms);
       return task && task.kind !== "manual" ? [{ entry, issues: task.issues }] : [];

@@ -557,7 +557,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
               {(configurationActions || saveConfiguration) && <GameFlowParameterGroup kind="actions">
                 {configurationActions}
                 {saveConfiguration && <>
-                  <button type="button" className="unity-btn" disabled={saveConfiguration.saving} onClick={saveConfiguration.cancel}>取消</button>
+                  <button type="button" className="unity-btn" disabled={saveConfiguration.disabled} onClick={saveConfiguration.cancel}>取消</button>
                   <button type="button" className="unity-btn unity-btn-primary" disabled={saveConfiguration.disabled}
                     onClick={saveConfiguration.run}>{saveConfiguration.saving ? "保存中…" : "保存"}</button>
                 </>}

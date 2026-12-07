@@ -26,6 +26,7 @@ export type GameFlowStep = {
   stop?: () => void;
   runLabel?: string;
   runDisabled?: boolean;
+  runDisabledReason?: string;
   stopDisabled?: boolean;
   clear?: () => void;
 };
@@ -687,7 +688,7 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
               {liveActivity?.actions}
               {(step.run || step.stop) && <button type="button" className="unity-btn unity-btn-primary game-flow-start"
                 aria-label={`${pausedResume ? "继续" : actionLabel}${step.title}`} disabled={step.stop ? step.stopDisabled : testing || step.runDisabled || savingConfiguration}
-                title={step.stop ? undefined : pausedResume ? "从中止处继续这次测试" : testTitle}
+                title={step.stop ? undefined : pausedResume ? "从中止处继续这次测试" : testTitle || step.runDisabledReason}
                 onClick={step.stop || (pausedResume ? () => { resumeBenchmarkJob(pausedResume); } : () => runConfigured(step.run, step.id))}>{pausedResume ? "继续" : actionLabel}</button>}
               <button type="button" className="unity-btn game-flow-clear" disabled={!clearAllowed || configurationLocked || savingConfiguration} aria-label={`清理${step.title}`} onClick={step.clear}>清理</button>
           </>}

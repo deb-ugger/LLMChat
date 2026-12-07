@@ -69,7 +69,7 @@ button.unity-project-save:enabled {
 
 button:where(
   .chat-icon-button, .unity-header-icon, .unity-help-trigger, .dpl-btn-quiet,
-  .pdf-toolbar-glyph-btn, .unity-btn.is-ghost, .storage-button.is-quiet, .game-flow-clear, .settings-rule-del
+  .pdf-toolbar-glyph-btn, .unity-btn.is-ghost, .storage-button.is-quiet, .settings-rule-del
 ) {
   --button-bg: transparent;
   --button-border: transparent;
@@ -118,7 +118,14 @@ button:is(
   --button-hover-bg: var(--danger-soft);
 }
 
-button:is(.game-flow-clear, .unity-btn.is-ghost.is-danger, .settings-rule-del) {
+button.game-flow-clear {
+  --button-bg: var(--action-danger-bg);
+  --button-fg: var(--action-danger-fg);
+  --button-border: color-mix(in srgb, var(--action-danger-fg) 50%, var(--border));
+  --button-hover-bg: var(--danger-soft);
+}
+
+button:is(.unity-btn.is-ghost.is-danger, .settings-rule-del) {
   --button-fg: var(--action-danger-fg);
   --button-hover-bg: var(--action-danger-bg);
 }

@@ -35,6 +35,11 @@ export function gameTextManuallyConfirmed(entry: ReviewedText, target: string) {
   return review?.state === "checked" && review.reason === "人工确认当前译文";
 }
 
+export function canRecheckGameTextReview(entry: GameSemanticEntry, target: string) {
+  return !entry.error && !!entry.translation.trim() && (!entry.translationTarget || entry.translationTarget === target) &&
+    !!currentGameSemanticReview(entry, target) && !gameTextManuallyConfirmed(entry, target);
+}
+
 export function gameSemanticReviewReason(reason: string) {
   return reason.trim().replace(/^(?:需人工确认|候选待确认|待确认)[：:]\s*/u, "");
 }
@@ -111,10 +116,11 @@ export function pendingFormalGameTextReview(entry: GameSemanticEntry, target: st
 
 export function gameTextReviewQueue(value: Pick<GameTextProject, "entries" | "sceneTranslations" | "glossary"> | null,
   options: Pick<GameTextOptions, "kind" | "target" | "semanticReview" | "sceneAware">) {
-  const queue = { unreviewed: 0, retry: 0, manual: 0, manualEntries: [] as GameTextManualReviewItem[] };
+  const queue = { unreviewed: 0, retry: 0, manual: 0, reviewed: 0, manualEntries: [] as GameTextManualReviewItem[] };
   if (!value || options.kind === "engine") return queue;
   const parents = new Map(value.entries.filter(entry => entry.selected).map(entry => [entry.source, entry]));
   const count = (entry: GameSemanticEntry, id: string, scene?: GameSceneLocation) => {
+    if ((options.semanticReview !== false || scene || entry.sceneContextPending) && canRecheckGameTextReview(entry, options.target)) queue.reviewed++;
     if (options.semanticReview === false && !entry.sceneContextPending) return;
     const pending = pendingFormalGameTextReview(entry, options.target, value.glossary);
     if (!pending) return;

@@ -278,3 +278,20 @@ assert.deepEqual(attemptedReview, ["retry-review", "fresh-review"]);
 assert.equal(manualReview.semanticReview.state, "uncertain");
 assert.match(summaryProgress.at(-1), /已保存 2\/2 条，待人工确认 0 条，待重试 0 条/u);
 console.log("PASS formal review retains manual decisions and only submits new or retryable entries");
+
+const humanConfirmed = row("human-confirmed", "窓を開けた。", "打开了窗户。");
+humanConfirmed.semanticReview = { translation: humanConfirmed.translation, target: "zh-CN", state: "checked", reason: "人工确认当前译文", issues: [] };
+const completedReview = row("completed-review", "本を閉じた。", "合上了书。");
+completedReview.semanticReview = { translation: completedReview.translation, target: "zh-CN", state: "checked", reason: "第一次复核", issues: [] };
+const quiet = row("quiet", "息を吐いた。", "呼出一口气。");
+assert.equal(semantics.gameTextReviewQueue({ entries: [humanConfirmed, completedReview, quiet] }, { kind: "llm", target: "zh-CN" }).reviewed, 1);
+const repeated = await review.reviewGameText([humanConfirmed, completedReview, quiet], { target: "zh-CN", terms: [], signal: new AbortController().signal,
+  leaveUncertainForManualReview: true, recheckReviewed: true,
+  request: async items => {
+    assert.deepEqual(items.map(item => item.entry.id), ["completed-review"]);
+    return items.map(({ id }) => ({ id, verdict: "keep", reason: "合上了书与原文一致" }));
+  }, validate: project.gameTextProblem, persist: async () => {} });
+assert.equal(repeated.total, 1);
+assert.match(completedReview.semanticReview.reason, /与原文一致/);
+assert.equal(humanConfirmed.semanticReview.reason, "人工确认当前译文");
+assert.equal(quiet.semanticReview, undefined);
