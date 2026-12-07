@@ -45,6 +45,8 @@ export const gameSpeakerNames = (text: string) => [...text.matchAll(new RegExp(s
 const identifiers = /\b(?:[A-Za-z]{1,6}\d+|\d+[A-Za-z]{1,6})\b/g;
 const japaneseOnlyHan = /[撃戦闘剣仮変黒発録経闇髪楽続読売覚気顔対価]/u;
 const japaneseKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const chineseResidueInstruction = "把可译的日文正文和姓名转为中文。拟声词和拉长的语气音也用自然中文表达，保留语气与节奏，不把日文假名原样留在译文里。";
+const noJapaneseSubjects: ReadonlyMap<string, string> = new Map();
 const rpgStatLabel = /^(?:HP|MP|TP|EXP|LV)(?:[ \t\u3000]*[★☆]+)?$/i;
 function languageText(source: string, names = true) {
   return source.replace(new RegExp(speaker, "gi"), names ? "$1" : "").replace(formats(), "").replace(identifiers, "").trim();
@@ -92,12 +94,12 @@ export function confirmedGameJapaneseSubjects(entries: readonly GameTextWithSave
 }
 
 export function repairGameJapaneseResidue(source: string, translation: string, target: string, subjects: ReadonlyMap<string, string>) {
-  if (!gameJapaneseTextIssue(source, translation, target) ||
+  if (!japaneseKana.test(translation) || !gameJapaneseTextIssue(source, translation, target) ||
       source.normalize("NFKC").trim() === translation.normalize("NFKC").trim() ||
       !/\p{Script=Han}/u.test(languageText(translation, false))) return translation;
   const original = languageText(source, false);
   const originalLines = original.split(/\r\n|\r|\n/).map(line => line.trimStart());
-  const sounds: Record<string, string> = { "ぁ": "啊", "ァ": "啊", "ぉ": "哦", "ォ": "哦",
+  const sounds: Record<string, string> = { "ぁ": "啊", "ァ": "啊", "ぃ": "咿", "ィ": "咿", "ぇ": "诶", "ェ": "诶", "ぉ": "哦", "ォ": "哦",
     "ぅ": target === "zh-TW" ? "嗚" : "呜", "ゥ": target === "zh-TW" ? "嗚" : "呜", "っ": "…", "ッ": "…" };
   const repairText = (text: string, offset: number) => text.replace(/[\p{Script=Hiragana}\p{Script=Katakana}ー][\p{Script=Hiragana}\p{Script=Katakana}ー\u3099-\u309c]*/gu,
     (kana: string, index: number) => {
@@ -408,14 +410,14 @@ type GameDisplayTranslate = (text: string, originalContext?: string, retryReason
 
 export async function translateGameDisplayText(source: string, translate: GameDisplayTranslate, target = "", sourceLanguage = "auto",
   terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true,
-  fixedInlineTerms = terms, isolatedRetry = false) {
+  fixedInlineTerms = terms, isolatedRetry = false, japaneseSubjects = noJapaneseSubjects) {
   const prepared = prepareGameDisplayText(source, target, sourceLanguage, terms, skipTarget, preserveDialogueLines, preserveSemanticParameters, fixedInlineTerms);
   try {
-    return await translatePreparedGameText(source, translate, target, preserveDialogueLines, prepared);
+    return await translatePreparedGameText(source, translate, target, preserveDialogueLines, prepared, japaneseSubjects);
   } catch (error) {
     if (!isolatedRetry || !(error instanceof RejectedTranslationError)) throw error;
     try {
-      return await translatePreparedGameText(source, translate, target, preserveDialogueLines, prepared, error.message);
+      return await translatePreparedGameText(source, translate, target, preserveDialogueLines, prepared, japaneseSubjects, error.message);
     } catch (retryError) {
       if (retryError instanceof Error && retryError.name === "AbortError") throw retryError;
       throw retryError instanceof RejectedTranslationError && retryError.candidate.trim() ? retryError : error;
@@ -425,13 +427,18 @@ export async function translateGameDisplayText(source: string, translate: GameDi
 
 /** Keep the whole body and speaker together instead of translating tag-separated fragments. */
 async function translatePreparedGameText(source: string, translate: GameDisplayTranslate, target: string, preserveDialogueLines: boolean,
-  prepared: ReturnType<typeof prepareGameDisplayText>, isolatedReason?: string) {
+  prepared: ReturnType<typeof prepareGameDisplayText>, japaneseSubjects: ReadonlyMap<string, string>, isolatedReason?: string) {
   if (prepared.immediate !== undefined) return prepared.immediate;
   const { tokens, semantic, appliedTerms, termMarkers, protectedText } = prepared;
   const markerPattern = /\{LLMCHAT_FORMAT_\d+\}/g;
   const markerIndex = (marker: string) => Number(marker.match(/\d+/)![0]);
   const convert = await gameChineseConverter(target);
   const exactTerms = [...termMarkers.values()].map(term => term.to);
+  const repairResidue = (candidate: string) => {
+    const repaired = repairGameJapaneseResidue(source, candidate, target, japaneseSubjects);
+    if (repaired === candidate) return candidate;
+    return exactTerms.some(term => candidate.split(term).length !== repaired.split(term).length) ? candidate : repaired;
+  };
   let lastCandidate = "";
   const visibleCandidate = (output: string) => output.replace(markerPattern, marker => tokens[markerIndex(marker)] ?? marker);
   const rejected = (reason: string, output = lastCandidate, cause?: unknown, marks?: TranslationMarks) =>
@@ -514,7 +521,7 @@ async function translatePreparedGameText(source: string, translate: GameDisplayT
   if (/\p{L}/u.test(visibleText)) {
     try {
       const instruction = isolatedReason ? "完整翻译当前输入，只返回译文。保留每个游戏参数和格式标记，保留原文括号、引用范围及分段。" +
-        (target.startsWith("zh") ? "把日文正文和姓名译为中文，生僻姓名可音译，不保留日文假名。" : "") : undefined;
+        (target.startsWith("zh") ? chineseResidueInstruction + "生僻姓名可音译。" : "") : undefined;
       const translated = await translateVisible(body, referenceText.trim() !== body.trim() ? referenceText : undefined, isolatedReason, instruction);
       result = prefix + translated + suffix;
       if (translated.trim()) lastCandidate = result;
@@ -577,7 +584,7 @@ async function translatePreparedGameText(source: string, translate: GameDisplayT
     (originalControls !== gameControlSignature(value) ? "译文中的游戏控制符发生变化" : "") ||
     gameBracketProblem(source, value) || qualityProblem(value);
   retryReason ||= !markersMatch(protectedText, result) ?
-    "译文中的格式标记丢失、重复或顺序错误" : problemWith(restoreMarkers(result));
+    "译文中的格式标记丢失、重复或顺序错误" : problemWith(repairResidue(restoreMarkers(result)));
   if (isolatedReason && retryReason) throw rejected(retryReason, result);
   if (retryReason) {
     const pieces = semantic.size ? [body] : splitGameTranslationSpans(body);
@@ -605,7 +612,7 @@ async function translatePreparedGameText(source: string, translate: GameDisplayT
           JSON.stringify({ parameters: controlList, terms: termList }) : "";
         const instruction = "只返回译文。" + protection + "保留原有括号、引号和换行，不新增姓名框或括号。固定译名可以按目标语言调整语序。" +
           (controlList.some(token => /^\\[PN]\[/i.test(token)) ? "人物参数直接指代角色，不要额外猜测人称、性别或添加姓名。" : "") +
-          (target.startsWith("zh") && retryReason.includes("日文") ? "将其余可译的日文正文和姓名转为中文，不保留日文假名。" : "") + exact;
+          (target.startsWith("zh") && retryReason.includes("日文") ? chineseResidueInstruction : "") + exact;
         translated = restoreProtectedFormatting(input, await translateVisible(engineInput, referenceText.trim() !== input ? referenceText : undefined, retryReason, instruction)).trim();
       }
       if (pieces.length === 1 && translated) lastCandidate = prefix + leading + translated + trailing + suffix;
@@ -681,7 +688,7 @@ async function translatePreparedGameText(source: string, translate: GameDisplayT
     if (result.split(marker).length !== 2) throw rejected(`翻译结果未保留格式控制符 ${token}（保护标记 ${marker} 缺失或重复）`, lastCandidate ? result : "");
     result = result.replace(marker, () => token);
   }
-  result = restoreGameBracketStyle(source, result);
+  result = restoreGameBracketStyle(source, repairResidue(result));
   const problem = problemWith(result);
   if (problem) throw rejected(problem, result);
   return result;

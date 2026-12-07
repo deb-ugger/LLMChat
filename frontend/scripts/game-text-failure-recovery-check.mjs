@@ -95,6 +95,32 @@ assert.equal(recoverGameTextCandidate("声が聞こえた。", "听到了ぉ！"
 assert.equal(repairGameJapaneseResidue(String.raw`\n<キラキラ>声がしたぉ！`, String.raw`\n<キラキラ>发出声音ぉ！`, "zh-CN", subjects),
   String.raw`\n<キラキラ>发出声音哦！`);
 
+let firstPassRequests = 0;
+const translateOnce = (source, candidate, subjectForms) => translateGameDisplayText(source, async () => {
+  firstPassRequests++;
+  return candidate;
+}, "zh-CN", "ja", new Map(), true, false, true, undefined, true, subjectForms);
+assert.equal(await translateOnce("キラキラも光を失った。", "キラキラ似乎也失去了光芒。", subjects),
+  "闪闪似乎也失去了光芒。");
+assert.equal(await translateOnce("声がしたぇ～！", "低声ぇ～！"), "低声诶～！");
+assert.equal(await translateOnce(String.raw`\C[3]声がしたぃ～！\C[0]`, "低声ぃ～！"), String.raw`\C[3]低声咿～！\C[0]`);
+assert.equal(firstPassRequests, 3, "first-pass recovery does not spend extra model requests");
+const otherSubjectForms = confirmedGameJapaneseSubjects([
+  accepted("フワフワ", "轻飘飘"),
+  accepted("フワフワが戻った。", "飘飘回来了。"),
+  accepted("フワフワも到着した。", "飘飘也到了。"),
+], "zh-CN");
+assert.equal(otherSubjectForms.size, 0, "a subject alias conflicting with the validated standalone term is not inferred");
+const unknown = "カサカサした葉を拾った。";
+let unknownRequests = 0;
+assert.equal(await translateGameDisplayText(unknown, async (_text, _ctx, reason, instruction) => {
+  if (++unknownRequests === 1) return "捡起了カサカサ的叶子。";
+  assert.match(reason, /日文/);
+  assert.match(instruction, /拟声词/);
+  return "捡起了沙沙作响的叶子。";
+}, "zh-CN", "ja"), "捡起了沙沙作响的叶子。");
+assert.equal(unknownRequests, 2, "unsupported words are retranslated rather than guessed");
+
 const scope = [{ source: "前文", translation: "" }];
 const retryContext = [];
 const translated = await translateGameDisplayText("お知らせ", async (_text, _reference, reason, instruction, omit) => {
@@ -153,6 +179,14 @@ if (process.env.GAME_TEXT_FAILURE_ARCHIVE) {
       assert.equal(accepted.error, "");
       assert.equal(accepted.rejectedTranslation, undefined);
       assert.equal(accepted.translationResult.translation, translation);
+      let requests = 0;
+      const firstPass = await translateGameDisplayText(row.source, async () => {
+        requests++;
+        return row.rejectedTranslation.text;
+      }, target, "ja", new Map(), true, false, true, undefined, true, language.subjects);
+      assert.equal(validate(row.source, firstPass), "");
+      assert.equal(firstPass.replace(/\r\n/g, "\n"), translation.replace(/\r\n/g, "\n"));
+      assert.equal(requests, 1, `archive candidate #${row.id} repairs on the initial response`);
     }
   }
 }

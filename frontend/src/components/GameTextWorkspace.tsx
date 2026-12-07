@@ -666,9 +666,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         const general = await api.getSettings();
         const glossary = mergeGameGlossary(general.textGlossary, next.glossary || [], options.target);
         const fixedTerms = new Map(glossary.map(term => [term.src, term.dst]));
-        const residueLanguage = failedOnly || entryId
-          ? { target: options.target, subjects: confirmedGameJapaneseSubjects(next.entries, options.target) }
-          : undefined;
+        const residueLanguage = { target: options.target, subjects: confirmedGameJapaneseSubjects(next.entries, options.target) };
         let terminology: ReadonlyMap<string, string> = new Map();
         const contextForEntry = createGameTranslationContext(taskEntries, options.kind !== "engine" && !!options.includeContext, next.dialoguePages);
         const localProfiles = loadLocalModelProfiles();
@@ -752,7 +750,8 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
                 throw new Error(`${config.model || provider}：${signal.reason?.name === "TimeoutError" ? "请求超时" : error instanceof Error ? error.message : String(error)}`);
               }
             }, options.target, options.screeningModel === undefined ? sourceFilter : "auto", terminology,
-            options.screeningModel === undefined && options.skipTargetLanguage !== false, preserveDialogueLines, provider === "llm", fixedTerms, provider === "llm" && !nameContext);
+            options.screeningModel === undefined && options.skipTargetLanguage !== false, preserveDialogueLines, provider === "llm", fixedTerms,
+            provider === "llm" && !nameContext, residueLanguage.subjects);
           };
           if (options.kind === "engine") pool = createUnityEnginePool(engines.filter(row => engineReady(parseEngineKeys(general.translateEngineKeys), row.id)), abort.signal, request, { timingScope: promptState.scope + ":text", onStats: value => { engineStats = value; if (currentProgress) setProgress({ ...currentProgress, engineStats }); } });
           const preparedTerms = await prepareGameTerms(taskEntries, next.entries, options.target, glossary,
