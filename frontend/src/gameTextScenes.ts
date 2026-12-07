@@ -60,7 +60,7 @@ export function createGameScenePlan(project: GameSceneProject, selected: GameSem
     const variants = locations.map(({ position, location }) => {
       const record = saved.get(gameSceneKey(location));
       const value: GameSemanticEntry = { ...entry, id: `${entry.id}@${position.page}:${position.line}`, dialoguePosition: position, dialoguePositions: undefined,
-        translation: record?.translation ?? entry.translation, error: record?.error ?? (saved.size ? "" : entry.error),
+        translation: record?.translation ?? (saved.size ? "" : entry.translation), error: record?.error ?? (saved.size ? "" : entry.error),
         rejectedTranslation: saved.size ? record?.rejectedTranslation : entry.rejectedTranslation,
         translationTarget: record?.target ?? entry.translationTarget, semanticReview: record?.semanticReview, sceneContextPending: !record?.contextKnown };
       bindings.set(value.id, { parent: entry, location, initiallyTranslated: !!value.translation.trim() });
@@ -99,6 +99,8 @@ export function createGameScenePlan(project: GameSceneProject, selected: GameSem
   merge(entries);
   return {
     entries, merge,
+    // A queued draft snapshot can arrive after the live scene has been translated.
+    checkpoint: (changes: readonly UnityEntry[]) => merge(changes.map(entry => liveEntries.get(entry.id) ?? entry)),
     finish: () => merge(entries, true),
     takeChanges: () => { const values = [...changedScenes.values()].map(value => ({ ...value })); changedScenes.clear(); return values; },
   };

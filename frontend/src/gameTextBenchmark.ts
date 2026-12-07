@@ -10,7 +10,7 @@ import { api, type Settings, type OcrMode, type TranslateProvider } from "./api"
 import type { GameOcrInputBudget } from "./gameImageRecognitionInput";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { gameTextHasSpeaker, gameTextMatchesSource, gameTextNeedsNoTranslation, preserveTargetGameText, translateGameDisplayText, translateRpgSystemMessage } from "./gameDisplayText";
-import { validateGameNaturalLines, wrapGameTextToSource, type GameWrapMode } from "./gameTextLayout";
+import { repairGameNaturalLines, validateGameNaturalLines, wrapGameTextToSource, type GameWrapMode } from "./gameTextLayout";
 import { gameTextProblem } from "./gameTextProject";
 import { createGameTranslationContext, gameDialogueReuseKey, gameTranslationRetry, isGameDialogue, type GameDialoguePage } from "./gameTranslationContext";
 import { prepareGameTerms, gameTermProblem } from "./gameTermMemory";
@@ -208,7 +208,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     if (systemTranslation !== undefined) return Promise.resolve(systemTranslation);
     const role = nameContext ? "names" : isGameDialogue(input, entry) ? "dialogue" : "text";
     const model = models[role];
-    return translateGameDisplayText(input, async (text, reference, retryReason, repairInstruction) => {
+    return translateGameDisplayText(input, async (text, reference, retryReason, repairInstruction, omitReferenceContext) => {
       const prepared = prepareUnityTranslationRequest(text, config.wrap === "join");
       const observe = entry && ((model: string, requestMs: number, candidate?: string, error?: unknown) =>
         archive.attempt(entry.id, { stage: "body", model, input: prepared, requestMs, candidate, retryReason,
@@ -219,7 +219,8 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       try {
         const translate = config.localApiUrl ? api.translate : translateGameWithOllama;
         const result = await translate(prepared, { signal },
-          { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason, model.prompt, repairInstruction ?? termInstruction), ollamaReasoningOff: !!nameContext && canDisableOllamaNameThinking(model) }, report);
+          { ...model, ...gameTranslationRetry(context(entry, nameContext, reference), retryReason, model.prompt, repairInstruction ?? termInstruction, omitReferenceContext),
+            ollamaReasoningOff: !!(nameContext || retryReason) && canDisableOllamaNameThinking(model) }, report);
         if (!result.ok) throw new Error(result.error || result.code || "翻译请求失败");
         observe?.(model.model || "", performance.now() - started, result.translation);
         return result.translation;
@@ -227,7 +228,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
         observe?.(model.model || "", performance.now() - started, undefined, error);
         throw error;
       }
-    }, config.target, config.source, terms, config.skipTarget, !pool && role === "dialogue" && config.wrap !== "natural", !pool, fixedTerms);
+    }, config.target, config.source, terms, config.skipTarget, !pool && role === "dialogue" && config.wrap !== "natural", !pool, fixedTerms, !pool && !nameContext);
   };
   const textTiming: TextBenchmarkTiming = { termsMs: 0, bodyMs: 0, bodyPassed: 0 };
   try {
@@ -248,7 +249,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       timingScope: scope, requestGroup: pool ? undefined : localTextRequestGroup(models.text, models.dialogue), validate: gameTextProblem, persist: async () => {},
       onGroupSettled: archive.body,
       translate: (text, entry) => request(text, entry),
-      format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? (source, translated) =>
+      format: config.wrap === "natural" ? repairGameNaturalLines : config.wrap === "join" ? (source, translated) =>
         wrapGameTextToSource(source, translated) : undefined,
       preserveLayout: config.wrap === "natural" ? undefined : !pool ? isGameDialogue : config.wrap === "keep" ? gameTextHasSpeaker : undefined, progress,
     });

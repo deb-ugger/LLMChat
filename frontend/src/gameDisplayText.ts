@@ -1,8 +1,8 @@
-import { unityTranslationTokens, unityTranslationProblem } from "./unityTokens";
+import { unityTranslationTokens, unityTranslationProblem, TRANSLATION_PROMPT_LEAK } from "./unityTokens";
 import type { UnityEntry } from "./unityOffline";
 import { gameBracketIssue, gameBracketProblem, protectGameQuoteBoundaries, removeAddedGameQuotes, restoreGameBracketStyle, splitGameTranslationSpans } from "./gameTextStructure";
 import { gameParameterContext, knownGameSystemTranslation, semanticGameParameter } from "./gameTextParameters";
-import { gameTranslationHeading, RejectedTranslationError, translationLiteralSpans, type TranslationMarks } from "./translationCandidate";
+import { unwrapGameTranslation, RejectedTranslationError, translationLiteralSpans, type TranslationMarks } from "./translationCandidate";
 
 const controls = String.raw`\\(?:[A-Za-z]+(?:\[[^\]\r\n]*\]|<[^>\r\n]*>)?|[.!|^><{}$\\])`;
 const speaker = String.raw`\\(?:n[1-5]?|nc|nr|name|speaker)<([^>\r\n]*)>`;
@@ -344,9 +344,29 @@ export function gameDisplayTermInputs(source: string, target: string, terms: Rea
   return [...(prepared.speakerTerms ?? []), ...prepared.appliedTerms];
 }
 
-/** Keep the whole body and speaker together instead of translating tag-separated fragments. */
-export async function translateGameDisplayText(source: string, translate: (text: string, originalContext?: string, retryReason?: string, repairInstruction?: string) => Promise<string>, target = "", sourceLanguage = "auto", terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true, fixedInlineTerms = terms) {
+type GameDisplayTranslate = (text: string, originalContext?: string, retryReason?: string, repairInstruction?: string,
+  omitReferenceContext?: boolean) => Promise<string>;
+
+export async function translateGameDisplayText(source: string, translate: GameDisplayTranslate, target = "", sourceLanguage = "auto",
+  terms: ReadonlyMap<string, string> = new Map(), skipTarget = true, preserveDialogueLines = false, preserveSemanticParameters = true,
+  fixedInlineTerms = terms, isolatedRetry = false) {
   const prepared = prepareGameDisplayText(source, target, sourceLanguage, terms, skipTarget, preserveDialogueLines, preserveSemanticParameters, fixedInlineTerms);
+  try {
+    return await translatePreparedGameText(source, translate, target, preserveDialogueLines, prepared);
+  } catch (error) {
+    if (!isolatedRetry || !(error instanceof RejectedTranslationError)) throw error;
+    try {
+      return await translatePreparedGameText(source, translate, target, preserveDialogueLines, prepared, error.message);
+    } catch (retryError) {
+      if (retryError instanceof Error && retryError.name === "AbortError") throw retryError;
+      throw retryError instanceof RejectedTranslationError && retryError.candidate.trim() ? retryError : error;
+    }
+  }
+}
+
+/** Keep the whole body and speaker together instead of translating tag-separated fragments. */
+async function translatePreparedGameText(source: string, translate: GameDisplayTranslate, target: string, preserveDialogueLines: boolean,
+  prepared: ReturnType<typeof prepareGameDisplayText>, isolatedReason?: string) {
   if (prepared.immediate !== undefined) return prepared.immediate;
   const { tokens, semantic, appliedTerms, termMarkers, protectedText } = prepared;
   const markerPattern = /\{LLMCHAT_FORMAT_\d+\}/g;
@@ -359,8 +379,10 @@ export async function translateGameDisplayText(source: string, translate: (text:
     new RejectedTranslationError(reason, visibleCandidate(output), { cause }, marks);
   const translateVisible = async (text: string, context?: string, reason?: string, instruction?: string) => {
     try {
-      const output = await translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")), context, reason, instruction);
-      return convert(output.slice(gameTranslationHeading(source, output).length), exactTerms);
+      const omitReferenceContext = !!isolatedReason || reason === TRANSLATION_PROMPT_LEAK;
+      const output = await translate(text.replace(/[\uFF66-\uFF9F]+/g, kana => kana.normalize("NFKC")),
+        omitReferenceContext ? undefined : context, reason, instruction, omitReferenceContext || undefined);
+      return convert(unwrapGameTranslation(source, output), exactTerms);
     }
     catch (error) {
       if (lastCandidate && error instanceof Error && error.name !== "AbortError") throw rejected(error.message, lastCandidate, error);
@@ -432,7 +454,9 @@ export async function translateGameDisplayText(source: string, translate: (text:
   let retryReason = "";
   if (/\p{L}/u.test(visibleText)) {
     try {
-      const translated = await translateVisible(body, referenceText.trim() !== body.trim() ? referenceText : undefined);
+      const instruction = isolatedReason ? "完整翻译当前输入，只返回译文。保留每个游戏参数和格式标记，保留原文括号、引用范围及分段。" +
+        (target.startsWith("zh") ? "把日文正文和姓名译为中文，生僻姓名可音译，不保留日文假名。" : "") : undefined;
+      const translated = await translateVisible(body, referenceText.trim() !== body.trim() ? referenceText : undefined, isolatedReason, instruction);
       result = prefix + translated + suffix;
       if (translated.trim()) lastCandidate = result;
     }
@@ -495,6 +519,7 @@ export async function translateGameDisplayText(source: string, translate: (text:
     gameBracketProblem(source, value) || qualityProblem(value);
   retryReason ||= !markersMatch(protectedText, result) ?
     "译文中的格式标记丢失、重复或顺序错误" : problemWith(restoreMarkers(result));
+  if (isolatedReason && retryReason) throw rejected(retryReason, result);
   if (retryReason) {
     const pieces = semantic.size ? [body] : splitGameTranslationSpans(body);
     const translatedPieces: string[] = [];

@@ -31,9 +31,10 @@ export function saveGameContextLengths(lengths: ContextLengths) {
 }
 type Context = NonNullable<TranslateOptions["context"]>;
 const reference = (source: string): Context[number] => ({ source, translation: "" });
-export function gameTranslationRetry(context: Context | undefined, reason?: string, prompt?: string, repairInstruction?: string) {
+export function gameTranslationRetry(context: Context | undefined, reason?: string, prompt?: string, repairInstruction?: string,
+  omitReferenceContext = false) {
   return {
-    context: reason ? [...context || [], reference(`重译原因：${reason}。只翻译当前给出的正文片段，完整译为目标语言。括号、引用及其中的控制符是完整结构，保留成对边界、包围范围和标记顺序；不要因片段重译新增半边括号或重复动作。`)] : context,
+    context: omitReferenceContext ? undefined : reason ? [...context || [], reference(`重译原因：${reason}。只翻译当前给出的正文片段，完整译为目标语言。括号、引用及其中的控制符是完整结构，保留成对边界、包围范围和标记顺序；不要因片段重译新增半边括号或重复动作。`)] : context,
     ...(reason || repairInstruction ? { llmBatch: false } : {}),
     ...(repairInstruction ? { prompt: [prompt, repairInstruction].filter(Boolean).join("\n") } : {}),
   };

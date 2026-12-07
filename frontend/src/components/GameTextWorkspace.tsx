@@ -3,7 +3,7 @@ import { configurationSignature } from "../configurationSignature";
 import { planUnityLines, applyUnityLineBreaks, flattenUnityLines, parseUnityLineModel, unityLineModelInput, UNITY_LINE_MODEL_PROMPT } from "../unityLineLayout";
 import { formatUnityStructure, planUnityStructuredLines } from "../unityTextStructure";
 import { UnitySegmentation } from "../unitySegmentation";
-import { batchFailureType, type BatchRow } from "./GameBatchResults";
+import { batchFailureType, pendingGameScenes, type BatchRow } from "./GameBatchResults";
 import type { BenchmarkInput } from "./GameTextBenchmarkDialog";
 import { beginGameStep, finishGameStep, clearGamePerformance, stepPerformance, gameDuration, measureGameAsync, measureGameWork, reportGameStepItems } from "../gameModelPerformance";
 import { UnityProjectLoading } from "./UnityProjectLoading";
@@ -12,7 +12,7 @@ import { screenGameText, textScreeningErrorPrefix } from "../gameTextScreening";
 import { createGameTranslationContext, gameDialogueReuseKey, GAME_CONTEXT_HINT, gameTranslationRetry, isGameDialogue } from "../gameTranslationContext";
 import { showAppNotice } from "./AppNotice";
 import { GamePageNumber } from "./GamePageNumber";
-import { wrapGameTextToSource, validateGameNaturalLines } from "../gameTextLayout";
+import { recoverGameTextCandidate, repairGameNaturalLines, wrapGameTextToSource, validateGameNaturalLines } from "../gameTextLayout";
 import { GamePromptContext, useGamePromptSelection, gameTaskPrompt, type GamePromptSelection } from "../gamePrompts";
 import { GameFlowSequence } from "./GameFlowSequence";
 import { GameFlowParameterGroup } from "./GameFlowCard";
@@ -583,6 +583,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     report(reviewing ? "开始语义复核" : failedOnly ? "开始重试失败文本" : "开始翻译文本");
     const errors = createTextRunErrors(reviewing ? "语义复核" : "翻译正文", report);
     let fatalError = "";
+    let untranslatedScenes: string[] = [];
+    const finishScenes = () => {
+      untranslatedScenes = scenePlan.finish().map(entry => entry.error).filter(error => pendingGameScenes.test(error));
+    };
     const segmenter = new UnitySegmentation();
     setConfigurationChanges(previous => previous[phase] === undefined ? previous : { ...previous, [phase]: false });
     const abort = new AbortController(); controller.current = abort; beginGameStep(promptState.scope + ":text", phase); setTextPhase(phase); setRunning(true); setState("running"); setProgressFailure(""); setProgress(null);
@@ -591,7 +595,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const indexes = new Map(next.entries.map((entry, index) => [entry.id, index]));
     let checkpointFailed = false;
     const checkpoint = async (changes: UnityEntry[], initial = false) => {
-      changes = scenePlan.merge(changes);
+      changes = scenePlan.checkpoint(changes);
       const sceneChanges = scenePlan.takeChanges();
       const sceneTranslations = initial ? next.sceneTranslations || [] : sceneChanges;
       if (!initial) for (const entry of changes) {
@@ -720,10 +724,19 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             const primary = getOptions(provider, scene);
             const preserveDialogueLines = provider === "llm" && scene === "dialogue" && wrapMode !== "natural";
             const signal = provider === "llm" ? abort.signal : AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]);
-            return translateGameControls(input, async (protectedText, originalContext, retryReason, repairInstruction) => {
+            const saved = entry?.rejectedTranslation;
+            if (saved && (failedOnly || entryId) && (!saved.target || saved.target === options.target) &&
+                ![...fixedTerms.keys(), ...terminology.keys()].some(term => input.includes(term))) {
+              const recovered = recoverGameTextCandidate(input, saved.text, wrapMode, gameTextProblem);
+              if (recovered !== undefined) return recovered;
+            }
+            const retrySingleLine = provider === "llm" && /译文排版失败：原文为单行/u.test(entry?.error || "");
+            return translateGameControls(input, async (protectedText, originalContext, retryReason, repairInstruction, omitReferenceContext) => {
               const config = primary;
               try {
-                const context = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason, config.prompt, repairInstruction ?? termInstruction) : {};
+                const instruction = [repairInstruction ?? termInstruction, retrySingleLine ? "此条译文必须只有一行。保留原文控制符，只输出译文正文。" : undefined].filter(Boolean).join("\n");
+                const context = provider === "llm" ? gameTranslationRetry(contextForEntry(entry, nameContext, originalContext), retryReason, config.prompt,
+                  instruction || undefined, omitReferenceContext || retrySingleLine) : {};
                 const response = await translateGameWithOllama(prepareUnityTranslationRequest(protectedText, options.joinLines && wrapMode !== "natural"), { signal }, { ...config, ...context, autoFallback: false, ...((nameContext || retryReason) && canDisableOllamaNameThinking(config) ? { ollamaReasoningOff: true } : {}) }, errors.status);
                 if (!response.ok) throw Object.assign(new Error(response.error || response.code || "翻译失败"), { code: response.code });
                 // The protected request already carries the original display breaks as tokens.
@@ -736,7 +749,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
                 throw new Error(`${config.model || provider}：${signal.reason?.name === "TimeoutError" ? "请求超时" : error instanceof Error ? error.message : String(error)}`);
               }
             }, options.target, options.screeningModel === undefined ? sourceFilter : "auto", terminology,
-            options.screeningModel === undefined && options.skipTargetLanguage !== false, preserveDialogueLines, provider === "llm", fixedTerms);
+            options.screeningModel === undefined && options.skipTargetLanguage !== false, preserveDialogueLines, provider === "llm", fixedTerms, provider === "llm" && !nameContext);
           };
           if (options.kind === "engine") pool = createUnityEnginePool(engines.filter(row => engineReady(parseEngineKeys(general.translateEngineKeys), row.id)), abort.signal, request, { timingScope: promptState.scope + ":text", onStats: value => { engineStats = value; if (currentProgress) setProgress({ ...currentProgress, engineStats }); } });
           const preparedTerms = await prepareGameTerms(taskEntries, next.entries, options.target, glossary,
@@ -756,7 +769,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
               if (systemTranslation !== undefined) return Promise.resolve(systemTranslation);
               return options.kind !== "engine" ? request("llm", text, undefined, entry) : pool!.translate(text, entry?.id);
             },
-            format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
+            format: wrapMode === "natural" ? repairGameNaturalLines : options.joinLines ? formatLines : undefined,
             preserveLayout: wrapMode === "natural" ? undefined : options.kind !== "engine" ? isGameDialogue : options.joinLines ? undefined : gameTextHasSpeaker,
             timingScope: promptState.scope + ":text", requestGroup,
             key: gameDialogueReuseKey, targetLanguage: options.target, entryProblem: entry => gameTermProblem(entry.source, preparedTerms.issues),
@@ -792,7 +805,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           reportGameStepItems(promptState.scope + ":text", phase, result.total, remaining.retry);
           if (remaining.manual || remaining.retry) report(`语义复核本轮完成，已处理 ${result.total} 条，修订 ${result.changed} 条，待人工确认 ${remaining.manual} 条，待重试 ${remaining.retry} 条`, "warning");
         }
-        scenePlan.finish();
+        finishScenes();
         if (next.workflow.freshTerms && next.entries.every(entry => !entry.selected || !!entry.translation && !entry.error && !gameTextImportPartial(entry)))
           next.workflow = { ...next.workflow, freshTerms: false };
         const failed = taskEntries.filter(entry => entry.error);
@@ -803,12 +816,12 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         try { await persist(next, true); }
         catch (error) { setConfigurationChanges(previousChanges); checkpointFailed = true; throw error; }
         publish({ ...next, entries: [...next.entries] }); setDirty(false);
-        setState(failed.length ? "error" : pending ? "review" : "done");
+        setState(failed.length || untranslatedScenes.length ? "error" : pending ? "review" : "done");
         if (completed) report(reviewing ? "语义复核完成" : "正文翻译完成", "success");
         finishGameStep(promptState.scope + ":text", completed);
         return !failed.length && completed;
       } catch (error) {
-        scenePlan.finish();
+        finishScenes();
         if (!checkpointFailed) try { await persist(next, true); } catch { checkpointFailed = true; }
         publish({ ...next, entries: [...next.entries] }); setDirty(checkpointFailed || !abort.signal.aborted); setState(abort.signal.aborted && !checkpointFailed ? "stopped" : "error");
         const detail = error instanceof Error ? error.message : String(error);
@@ -818,7 +831,8 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         return false;
       } finally {
         const outcome = reviewing ? "语义复核" : "文本翻译";
-        errors.finish([...taskEntries.filter(entry => entry.error).map(entry => entry.error), ...(fatalError ? [fatalError] : [])], outcome + (abort.signal.aborted ? "已中止" : "结束"));
+        errors.finish([...taskEntries.filter(entry => entry.error).map(entry => entry.error),
+          ...(abort.signal.aborted ? [] : untranslatedScenes), ...(fatalError ? [fatalError] : [])], outcome + (abort.signal.aborted ? "已中止" : "结束"));
         segmenter.dispose(); finishGameStep(promptState.scope + ":text"); pool?.dispose(); controller.current = null; setRunning(false); work.current = null;
       }
     };

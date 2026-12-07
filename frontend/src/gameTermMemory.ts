@@ -4,6 +4,7 @@ import { gameTextNeedsNoTranslation, gameSpeakerNames, gameControlSignature, wit
 import { unityTranslationProblem } from "./unityTokens";
 import { GAME_RESOURCE_LABELS, isGameDialogue } from "./gameTranslationContext";
 import { gameBracketProblem } from "./gameTextStructure";
+import { RejectedTranslationError, unwrapGameTranslation } from "./translationCandidate";
 
 type Term = { src: string; dst: string; enabled?: boolean };
 type TranslateTerm = (name: string, context: string, repairInstruction?: string) => Promise<string>;
@@ -13,6 +14,8 @@ const matchesTarget = (name: string, target: string) => target.startsWith("zh") 
   : target === "en" ? /\p{Script=Latin}/u.test(name) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
   : target === "ja" ? /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(name) : target === "ko" && /\p{Script=Hangul}/u.test(name);
 function termTranslationProblem(source: string, value: string, target: string) {
+  const structure = unityTranslationProblem(source, value);
+  if (structure) return structure;
   if (!literal(value) || /[\r\n]/.test(value)) return "返回内容不是单行译名";
   const brackets = gameBracketProblem(source, value);
   if (brackets) return brackets;
@@ -24,19 +27,19 @@ async function translateGameTerm(name: string, context: string, target: string,
   translate: TranslateTerm, signal: AbortSignal) {
   let issue: string;
   try {
-    const value = (await translate(name, context)).trim();
+    const value = unwrapGameTranslation(name, await translate(name, context)).trim();
     issue = termTranslationProblem(name, value, target);
     if (!issue) return value;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (!/译文仍含日文|译文括号或引用|译文缺少正文/u.test(message)) throw error;
+    if (!(error instanceof RejectedTranslationError) && !/译文仍含日文|译文括号或引用|译文缺少正文|占位符、转义或富文本标签发生变化|译文混入了参考语境/u.test(message)) throw error;
     issue = message;
   }
   signal.throwIfAborted();
   const instruction = "把可翻译的词语完整译为目标语言，保留原有括号及必要的英文标识。" +
     (target.startsWith("zh") ? "日语专名没有通行译名时，用中文意译或音译正文，不保留日语假名。" : "") +
     "只输出一行译名。";
-  const value = (await translate(name, context + `\n上次译名未通过校验（${issue}）。`, instruction)).trim();
+  const value = unwrapGameTranslation(name, await translate(name, `文本用途：确定游戏术语或角色的译名。上次译名未通过校验（${issue}）。`, instruction)).trim();
   const problem = termTranslationProblem(name, value, target);
   if (problem) throw new Error("模型返回的译名无效：" + problem);
   return value;

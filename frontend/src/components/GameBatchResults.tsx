@@ -42,6 +42,7 @@ const imagePresenceConflictGroup = "复筛判断矛盾";
 const termFailure = /^确定译名「([^\r\n]+?)」失败[：:]\s*([\s\S]*)$/u;
 const termConflict = /^术语「([^\r\n]+?)」有多个译名[，。:：]\s*([\s\S]*)$/u;
 const sceneFailure = /^(\d+) 处场景译文失败[：:]\s*([\s\S]*)$/u;
+export const pendingGameScenes = /^(\d+) 处场景尚未翻译$/u;
 const controlRetryFailure = /重译未保留(?:原文)?(?:参数或)?控制符(?:标记)?/u;
 const semanticUncertain = /^译文语义待确认(?:[：:]\s*|$)/u;
 
@@ -49,10 +50,13 @@ export function batchFailureType(detail: string) {
   if (semanticUncertain.test(detail.trimStart())) return "译文语义待确认";
   if (detail.includes(IMAGE_PRESENCE_CONFLICT)) return imagePresenceConflictGroup;
   if (termFailure.test(detail) || termConflict.test(detail)) return "姓名或术语问题";
+  if (pendingGameScenes.test(detail.trim())) return "场景待补译";
+  if (sceneFailure.test(detail.trim())) return "场景译文失败";
   if (controlRetryFailure.test(detail)) return "译文格式校验失败";
   const categories: [RegExp, string][] = [
     [/括号|引用.*(?:成对|错配|嵌套)/, "括号与引用结构错误"],
-    [/仍含日文|日文残留|尚未翻译/, "译文残留原文"],
+    [/仍含日文|日文残留/, "译文残留原文"],
+    [/尚未翻译/, "待翻译"],
     [/不同译文|无法唯一匹配|匹配.*歧义/, "导入匹配歧义"],
     [/缺少.*(?:行译文|正文片段)|未替换.*原文/, "正文译文不完整"],
     [/姓名|译名|术语/, "姓名或术语问题"],
