@@ -5,7 +5,8 @@ import { mosaicDefaultSteps, mosaicModelChoices, mosaicRefineConcurrencyChoices,
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GameConfigurationSetup } from "../gameAuxWindows";
 import { GAME_PROMPT_SCENES, useGamePromptCatalog, type GamePromptScene } from "../gamePrompts";
-import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfigurations, defaultGameTestConfiguration, listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfigurations,
+import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfigurations, defaultGameTestConfiguration, fallbackGameTestLayoutModel, fallbackGameTestReviewModel,
+  listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfigurations,
   type GameTestConfiguration, type GameTestConfigurationPart, type GameTestRole, type GameTestTextOptions, type SavedGameTestConfiguration } from "../gameModelPreset";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
@@ -294,7 +295,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
         </Group>
         {(imageTranslation || textOptions.kind !== "engine") && <Group title="复核与重译">
           {roleFields("images", "review", "校验失败重译模型", "关闭")}
-          {builtIn && !setup.llamaImages?.review && localProfiles[gameLlamaReviewer.model] &&
+          {builtIn && !setup.llamaImages?.review && localProfiles[gameLlamaReviewer.model] && images.roles.review?.model === fallbackGameTestReviewModel(models) &&
             <small className="hint">llama.cpp 的内置复核档位未就绪，当前使用上方模型。</small>}
         </Group>}
         {imageOptions.redrawProfile && <Group title="AI 风格重绘"><Select label="模型工作流" value={imageOptions.redrawProfile}
@@ -302,7 +303,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
           change={redrawProfile => updateImages({redrawProfile})}/></Group>}
         <Group title="生成译图">
           {toggleModel("images", "layout", "排版方式", "本地原位排版")}
-          {builtIn && !setup.llamaImages?.layout && localProfiles[gameLlamaLayoutModel] &&
+          {builtIn && !setup.llamaImages?.layout && localProfiles[gameLlamaLayoutModel] && images.roles.layout?.model === fallbackGameTestLayoutModel(models) &&
             <small className="hint">llama.cpp 排版模型未就绪，当前使用上方模型。</small>}
         </Group>
       </>}

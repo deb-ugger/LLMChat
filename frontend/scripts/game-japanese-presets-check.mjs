@@ -87,6 +87,55 @@ assert.equal(fallback.text.roles.text.model, q8);
 assert.equal(fallback.images.roles.image.model, q8);
 assert.equal(fallback.images.roles.recognize.model, ocr8b);
 const customEndpoint = { apiUrl: "http://127.0.0.1:17814/v1/chat/completions", apiKey: "fixture", runtime: "llama.cpp" };
+const ista = "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL";
+const sc117 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-abliterated-00001-of-00002.gguf";
+const oldQ4 = "llama-local-Qwen4-35B-A3B-Uncensored-Q4-K-M";
+const qwen4Profile = { ...customEndpoint, vision: true };
+saveLocalModelProfiles({ [ista]: qwen4Profile, [sc117]: qwen4Profile, [oldQ4]: qwen4Profile });
+const preferredPresets = presets.builtinGameTestConfigurations(current, [], { review: true, layout: true });
+for (const { id, value } of preferredPresets) {
+  const r18 = id === presets.JAPANESE_R18_GAME_TEST_CONFIGURATION_ID;
+  const model = r18 ? sc117 : ista;
+  assert.equal(value.text.roles.textScreen.model, undefined);
+  for (const scene of ["names", "text", "dialogue", "textReview", "line"]) {
+    const prompt = id === presets.DEFAULT_GAME_TEST_CONFIGURATION_ID ? "builtin:" + scene : prompts.gameJapanesePromptId(scene, r18);
+    assert.deepEqual(value.text.roles[scene], { model, prompt, concurrency: 1,
+      llamaParameters: r18 && ["dialogue", "textReview"].includes(scene) ? { reasoning_budget_tokens: 64 } : { reasoning_effort: "none" } });
+  }
+  for (const scene of ["screen", "refine", "recognize", "image", "review", "layout"]) {
+    const prompt = id === presets.DEFAULT_GAME_TEST_CONFIGURATION_ID ? "builtin:" + scene : prompts.gameJapanesePromptId(scene, r18);
+    assert.deepEqual(value.images.roles[scene], { model, prompt, concurrency: 1, llamaParameters: { reasoning_effort: "none" } });
+  }
+  assert.equal(value.images.options.imageOcrBudget, "adaptive");
+  assert.equal(value.images.options.concurrency, 1);
+  assert.deepEqual(value.images.options.refine, { method: "llm", mode: "precise", concurrency: 1, confidence: 50 });
+  assert.equal(value.images.options.mosaic.refine, false);
+  assert.equal(value.images.options.mosaic.model, "jasna");
+  if (r18) {
+    assert.equal(value.images.options.mosaic.refineModel, oldQ4);
+    assert.equal(value.images.options.mosaic.refineGuardModel, oldQ4);
+    assert.equal(value.images.options.mosaic.refineScope, "selected");
+    presets.applyGameTestRoles(value.text.roles, { scope: "qwen4-r18", select() {} });
+    const captured = presets.captureGameTestRoles({ text: model, dialogue: model, textReview: model }, { scope: "qwen4-r18", selection: {} });
+    assert.deepEqual(captured.text.llamaParameters, { reasoning_effort: "none" });
+    assert.deepEqual(captured.dialogue.llamaParameters, { reasoning_budget_tokens: 64 });
+    assert.deepEqual(captured.textReview.llamaParameters, { reasoning_budget_tokens: 64 });
+  }
+  await presets.prepareGameTestModels(value, []);
+}
+saveLocalModelProfiles({ [sc117]: qwen4Profile, [ista]: { ...qwen4Profile, vision: false } });
+const [textOnlyQwen4, , r18WithoutMosaicAssist] = presets.builtinGameTestConfigurations(current);
+assert.equal(textOnlyQwen4.value.text.roles.text.model, ista);
+assert.equal(textOnlyQwen4.value.images.roles.recognize.model, gameDefaultOcrModel.id);
+assert.equal(textOnlyQwen4.value.images.options.refine.method, "local");
+assert.equal(r18WithoutMosaicAssist.value.images.options.mosaic.refine, false);
+assert.equal(r18WithoutMosaicAssist.value.images.options.mosaic.refineModel, "qwen3.5:latest");
+saveLocalModelProfiles({ [sc117]: qwen4Profile });
+assert.equal(presets.builtinGameTestConfigurations(current, [ista])[0].value.text.roles.text.model, gameDefaultTextModel.id);
+saveLocalModelProfiles({ [ista]: qwen4Profile });
+assert.equal(presets.builtinGameTestConfigurations(current, [sc117])[2].value.text.roles.text.model, gameDefaultTextModel.id);
+saveLocalModelProfiles({});
+console.log("PASS all three built-ins prefer the tested Qwen4 variants, preserve role-level thinking on apply, and require vision for image recognition");
 const q4Alias = "Hy-MT2-7B-Q4_K_M.gguf";
 const managedQ4 = "llama-local-hf.co_2ftencent_2fHy-MT2-7B-GGUF_3aQ4_5fK_5fM";
 const managedQ8 = "llama-local-hf.co_2ftencent_2fHy-MT2-7B-GGUF_3aQ8_5f0";

@@ -1,7 +1,7 @@
 import { defaultMosaicSettings } from "./gameMosaic";
 import { jasnaMaskOptions } from "./jasna";
 import { api, type OcrMode, type TranslateProvider } from "./api";
-import { loadLocalModelProfiles, saveLocalModelProfiles } from "./modelPresets";
+import { labelForModelId, loadLocalModelProfiles, saveLocalModelProfiles } from "./modelPresets";
 import { modelConcurrency, saveModelConcurrency } from "./gameModelPerformance";
 import { defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameDefaultOcrModel, gameDefaultTextModel,
   gameJapaneseTextDefaults, gameTranslationDefaultConcurrency, gameVisionDefaultConcurrency } from "./gameModelDefaults";
@@ -16,6 +16,9 @@ import { defaultGameLlamaParameters, loadGameLlamaParameters, saveGameLlamaParam
 
 const defaultReviewModel = "qwen3.5:latest";
 const imageLayoutModel = "qwen3.5:4b";
+const qwen4Aligned = /^qwen4-35b-a3b-gsq-rco-q2[-_]k[-_]xl(?:-00001-of-\d{5})?(?:\.gguf)?$/i;
+const qwen4Uncensored = /^qwen4-35b-a3b-gsq-rco-iq2[-_]s-abliterated(?:-00001-of-\d{5})?(?:\.gguf)?$/i;
+const qwen4MosaicAssist = /^qwen4-35b-a3b-(?:open)?uncensored-q4[-_]k[-_]m(?:\.gguf)?$/i;
 
 export type GameTestRole = { model?: string; prompt: string; concurrency: number; llamaParameters?: GameLlamaParameters };
 export type GameTestRoles = Partial<Record<GamePromptScene, GameTestRole>>;
@@ -183,18 +186,28 @@ export function fallbackGameTestLayoutModel(available?: readonly string[]) {
   return recommendedGameModels(available).layout ?? defaultReviewModel;
 }
 
-export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[], llamaImages?: GameLlamaImageModels): GameTestConfiguration {
+export function defaultGameTestConfiguration(current: GameTestConfiguration, available?: readonly string[], llamaImages?: GameLlamaImageModels,
+  r18 = false): GameTestConfiguration {
   const value = structuredClone(current);
   const models = recommendedGameModels(available);
-  const normal = models.text ?? gameDefaultTextModel.id;
-  const review = models.review ?? defaultReviewModel;
-  const vision = models.vision ?? gameDefaultOcrModel.id;
-  const translationConcurrency = gameTranslationDefaultConcurrency(normal);
   const profiles = loadLocalModelProfiles();
+  const localModels = Object.keys(profiles).filter(model => profiles[model].apiUrl?.trim() && isLlamaCppProfile(model, profiles[model]));
+  const preferred = r18 ? qwen4Uncensored : qwen4Aligned;
+  const qwen4Vision = localModels.find(model => profiles[model].vision && preferred.test(labelForModelId(model)));
+  const qwen4 = qwen4Vision ?? localModels.find(model => preferred.test(labelForModelId(model)));
+  const normal = qwen4 ?? models.text ?? gameDefaultTextModel.id;
+  const review = qwen4 ?? models.review ?? defaultReviewModel;
+  const vision = qwen4Vision ?? models.vision ?? gameDefaultOcrModel.id;
+  const translationConcurrency = gameTranslationDefaultConcurrency(normal);
   const setRole = (roles: GameTestRoles, scene: GamePromptScene, model?: string, concurrency = 1) => {
-    const llama = model && (model === gameLlamaLayoutModel || model === gameLlamaReviewer.model || isLlamaCppProfile(model, profiles[model]))
-      ? defaultGameLlamaParameters(scene, model) : undefined;
-    roles[scene] = { model, concurrency, prompt: "builtin:" + scene, ...(llama ? { llamaParameters: llama } : {}) };
+    const role: GameTestRole = { model, concurrency, prompt: "builtin:" + scene };
+    if (model && model === qwen4) {
+      const limited = r18 && (scene === "dialogue" || scene === "textReview");
+      role.llamaParameters = limited ? { reasoning_budget_tokens: 64 } : { reasoning_effort: "none" };
+    } else if (model && (model === gameLlamaLayoutModel || model === gameLlamaReviewer.model || isLlamaCppProfile(model, profiles[model]))) {
+      role.llamaParameters = defaultGameLlamaParameters(scene, model);
+    }
+    roles[scene] = role;
   };
   const text = value.text;
   Object.assign(text.options, gameJapaneseTextDefaults(text.options.source, text.options.target, value.detectedSource));
@@ -206,40 +219,45 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   text.options.joinLines = true;
   text.options.lineMode = "local";
   delete text.options.lineModel;
-  setRole(text.roles, "textScreen"); setRole(text.roles, "line");
+  setRole(text.roles, "textScreen"); setRole(text.roles, "line", qwen4);
   for (const scene of ["text", "dialogue"] as const)
     setRole(text.roles, scene, normal, translationConcurrency);
   setRole(text.roles, "names", review);
   setRole(text.roles, "textReview", review);
   const images = value.images;
   if (!images) return value;
+  const mosaicAssist = r18 ? localModels.find(model => profiles[model].vision && qwen4MosaicAssist.test(labelForModelId(model))) : undefined;
   const jasnaOptions = { ...jasnaMaskOptions("mask-repair"), strength: 0.2 };
   images.options.mosaic = { ...structuredClone(defaultMosaicSettings), ...images.options.mosaic,
     model: "jasna", steps: jasnaOptions.steps, jasna: { options: jasnaOptions, config: images.options.mosaic?.jasna?.config },
-    scope: "all", refine: true, refineConcurrency: 1,
+    scope: "all", refine: !qwen4Vision && !mosaicAssist, refineConcurrency: 1,
+    ...(mosaicAssist && { refineModel: mosaicAssist, refineGuardModel: mosaicAssist, refineScope: "selected" }),
     screening: { ...defaultMosaicSettings.screening, ...images.options.mosaic?.screening, localZoom: true } };
   images.options.redrawProfile = "auto";
   const imageLanguage = images.options.translation ?? text.options;
   const hasScreeningStep = images.options.strategy !== undefined;
+  const imageScreenModel = hasScreeningStep ? qwen4Vision : undefined;
   images.options.mode = hasScreeningStep ? (imageLanguage.source === "ja" || imageLanguage.source === "auto" ? "manga" : "precise") : "fast";
   images.options.imageOcrBudget = hasScreeningStep ? "adaptive" : "original";
-  images.options.concurrency = hasScreeningStep ? 2 : GAME_IMAGE_SCREENING_LANES;
+  images.options.concurrency = GAME_IMAGE_SCREENING_LANES;
   if (hasScreeningStep) {
     images.options.strategy = "full";
     images.options.confidence = 50;
+    images.options.concurrency = imageScreenModel ? 1 : 2;
   }
-  if (hasScreeningStep || images.options.refine) images.options.refine = { method: "local", mode: "precise", concurrency: 2, confidence: 50 };
+  if (hasScreeningStep || images.options.refine) images.options.refine = { method: imageScreenModel ? "llm" : "local", mode: "precise",
+    concurrency: imageScreenModel ? 1 : 2, confidence: 50 };
   if (images.options.translation) Object.assign(images.options.translation, { kind: "llm", provider: "llm" });
-  setRole(images.roles, "screen"); setRole(images.roles, "refine");
-  setRole(images.roles, "layout", llamaImages?.layout ? gameLlamaLayoutModel : models.layout ?? defaultReviewModel);
+  setRole(images.roles, "screen", imageScreenModel); setRole(images.roles, "refine", imageScreenModel);
+  setRole(images.roles, "layout", qwen4 ?? (llamaImages?.layout ? gameLlamaLayoutModel : models.layout ?? defaultReviewModel));
   setRole(images.roles, "recognize", hasScreeningStep ? vision : undefined, hasScreeningStep ? gameVisionDefaultConcurrency(vision) : 1);
   setRole(images.roles, "image", normal, translationConcurrency);
-  setRole(images.roles, "review", llamaImages?.review ? gameLlamaReviewer.model : review);
+  setRole(images.roles, "review", qwen4 ?? (llamaImages?.review ? gameLlamaReviewer.model : review));
   return value;
 }
 
 export function japaneseGameTestConfiguration(current: GameTestConfiguration, r18 = false, available?: readonly string[], llamaImages?: GameLlamaImageModels): GameTestConfiguration {
-  const value = defaultGameTestConfiguration(current, available, llamaImages);
+  const value = defaultGameTestConfiguration(current, available, llamaImages, r18);
   const language = { source: "ja", target: "zh-CN" };
   Object.assign(value.text.options, language, gameJapaneseTextDefaults(language.source, language.target));
   if (value.images?.options.translation) Object.assign(value.images.options.translation, language, { onlySourceLanguage: true, skipTargetLanguage: true });
