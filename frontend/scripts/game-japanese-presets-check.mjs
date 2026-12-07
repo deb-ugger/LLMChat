@@ -12,12 +12,12 @@ globalThis.localStorage = {
 };
 globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {}, location: { hostname: "localhost" }, setTimeout, clearTimeout };
 const result = await build({
-  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,gameLlamaReviewer,availableGameLlamaImageModels,gameLlamaLayoutModel,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
+  stdin: { contents: `export * as presets from './gameModelPreset'; export * as prompts from './gamePrompts'; export * as screening from './gameMosaicScreening'; export * as defaults from './gameModelDefaults'; export {modelConcurrency,saveModelConcurrency,maximumModelConcurrency} from './gameModelPerformance'; export {gameTextScreeningResult} from './gameDisplayText'; export {unityLanguageScope} from './unityWorkflow'; export {refreshLlamaCppModels,registerLocalLlamaCppModels,gameLlamaReviewer,availableGameLlamaImageModels,gameLlamaLayoutModel,loadLlamaCppUrl,modelProviderLabel} from './gameLlamaReview'; export {loadLocalModelProfiles,saveLocalModelProfiles,labelForModelId} from './modelPresets'; export {gameOllamaNative} from './gameOllama';
     export {readMosaicSettings,saveMosaicSettings} from './gameMosaic';`, resolveDir: fileURLToPath(new URL("../src", import.meta.url)), loader: "ts" },
   bundle: true, write: false, platform: "browser", format: "esm", external: ["fs", "path"],
   define: { "import.meta.env.VITE_API_BASE": '""' },
 });
-const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, gameLlamaReviewer, availableGameLlamaImageModels, gameLlamaLayoutModel, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
+const { presets, prompts, screening, defaults, modelConcurrency, saveModelConcurrency, maximumModelConcurrency, gameTextScreeningResult, unityLanguageScope, refreshLlamaCppModels, registerLocalLlamaCppModels, gameLlamaReviewer, availableGameLlamaImageModels, gameLlamaLayoutModel, loadLlamaCppUrl, loadLocalModelProfiles, saveLocalModelProfiles, gameOllamaNative, modelProviderLabel, labelForModelId,
   readMosaicSettings, saveMosaicSettings } = await import("data:text/javascript;base64," + Buffer.from(result.outputFiles[0].text).toString("base64"));
 const { gameDefaultTextModel, gameDefaultOcrModel } = defaults;
 assert.deepEqual(gameDefaultTextModel, { id: "hf.co/tencent/Hy-MT2-7B-GGUF:Q4_K_M", concurrency: 2 });
@@ -91,7 +91,12 @@ const ista = "llama-local-Qwen4-35B-A3B-GSQ-RCO-Q2-K-XL";
 const sc117 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-abliterated-00001-of-00002.gguf";
 const oldQ4 = "llama-local-Qwen4-35B-A3B-Uncensored-Q4-K-M";
 const qwen4Profile = { ...customEndpoint, vision: true };
-saveLocalModelProfiles({ [ista]: qwen4Profile, [sc117]: qwen4Profile, [oldQ4]: qwen4Profile });
+const explicitCatalog = { models: [ista, sc117, oldQ4, "unregistered"].map(id => ({ id, source: id, vision: true, registered: id !== "unregistered" })), skipped: [] };
+const alternateQ4 = { ...qwen4Profile, apiUrl: "http://127.0.0.1:17824/v1/chat/completions" };
+saveLocalModelProfiles({ [oldQ4]: alternateQ4 });
+assert.deepEqual(registerLocalLlamaCppModels(customEndpoint.apiUrl, explicitCatalog), [ista, sc117]);
+assert.deepEqual(loadLocalModelProfiles()[oldQ4], alternateQ4);
+assert.equal(loadLocalModelProfiles().unregistered, undefined);
 const preferredPresets = presets.builtinGameTestConfigurations(current, [], { review: true, layout: true });
 for (const { id, value } of preferredPresets) {
   const r18 = id === presets.JAPANESE_R18_GAME_TEST_CONFIGURATION_ID;

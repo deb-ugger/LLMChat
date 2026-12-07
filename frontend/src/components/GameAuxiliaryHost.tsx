@@ -3,7 +3,8 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { gameAuxChannel, gameAuxOpenEvent, gameTestSource,
   type GameAuxKind, type GameAuxOpenSetup, type GameAuxRequest, type GameAuxSetup } from "../gameAuxWindows";
 import { fallbackGameTestLayoutModel, fallbackGameTestReviewModel, gameTestPartLabels, isBuiltinGameTestConfiguration, planGameTestApply, prepareGameTestModels } from "../gameModelPreset";
-import { availableGameLlamaImageModels, gameLlamaLayoutModel, gameLlamaReviewer } from "../gameLlamaReview";
+import { availableGameLlamaImageModels, gameLlamaLayoutModel, gameLlamaReviewer, llamaCppDirectoryKey, loadLlamaCppUrl,
+  registerLocalLlamaCppModels, type LlamaCppCatalog } from "../gameLlamaReview";
 import { labelForModelId } from "../modelPresets";
 import { showAppNotice } from "./AppNotice";
 import { openBrowserAuxiliaryWindow } from "../auxiliaryWindows";
@@ -64,9 +65,17 @@ export function GameAuxiliaryHost() {
       if (request.action === "setup") {
         const setup = sessions[request.kind];
         if (!setup) throw new Error("请从原游戏工程打开此窗口");
-        if (setup.kind === "configuration" && setup.current.images)
-          return { ...setup, llamaImages: await availableGameLlamaImageModels() };
-        return setup;
+        if (setup.kind !== "configuration" || !isTauri()) return setup;
+        const directory = localStorage.getItem(llamaCppDirectoryKey) ?? localStorage.getItem("llmchat-ollama-directory") ?? "";
+        let registered: string[] = [];
+        try {
+          const catalog = await invoke<LlamaCppCatalog>("llama_cpp_catalog", { directory });
+          registered = registerLocalLlamaCppModels(loadLlamaCppUrl(), catalog);
+        } catch (error) {
+          logRuntimeError("game-local-model-catalog", String(error));
+        }
+        const llamaImages = setup.current.images ? await availableGameLlamaImageModels() : undefined;
+        return { ...setup, models: [...new Set([...setup.models, ...registered])], llamaImages };
       }
       const setup = sessions.configuration;
       if (setup?.kind !== "configuration" || setup.session !== request.session) throw new Error("配置窗口的游戏工程已切换");

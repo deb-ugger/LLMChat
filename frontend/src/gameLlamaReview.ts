@@ -21,7 +21,7 @@ type LlamaCppStartArgs = {
   port: number; directory: string; contextSize: number; slots: LlamaCppSlots;
   restart?: boolean; reuseRunning?: boolean;
 };
-export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean }[]; skipped: string[] };
+export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean; registered?: boolean }[]; skipped: string[] };
 
 export const loadLlamaCppUrl = () => localStorage.getItem(llamaCppUrlKey) || gameLlamaReviewer.apiUrl;
 export const loadLlamaCppSlots = (): LlamaCppSlots => localStorage.getItem(llamaCppSlotsKey) === "2" ? 2 : 1;
@@ -113,6 +113,36 @@ export async function availableGameLlamaImageModels(): Promise<GameLlamaImageMod
     layout: layout?.running === true && layout.gameImageLayoutReady === true };
 }
 
+function saveLlamaCppModels(models: string[], apiUrl: string, catalog?: LlamaCppCatalog, preserveEndpoints = false) {
+  const profiles = loadLocalModelProfiles();
+  const imported: string[] = [], skipped: string[] = [];
+  const next = { ...profiles };
+  for (const model of new Set(models)) {
+    const existing = profiles[model];
+    if (vendorOfModel(model) || (existing?.apiUrl && existing.apiUrl !== apiUrl && (preserveEndpoints || !isLlamaCppProfile(model, existing)))) {
+      skipped.push(model);
+      continue;
+    }
+    const source = catalog?.models.find(item => item.id === model);
+    next[model] = { ...existing, apiUrl, apiKey: existing?.apiUrl === apiUrl ? existing.apiKey : "", runtime: "llama.cpp",
+      ...(source ? { vision: source.vision } : {}) };
+    imported.push(model);
+  }
+  if (imported.length) {
+    if (imported.some(model => JSON.stringify(next[model]) !== JSON.stringify(profiles[model]))) saveLocalModelProfiles(next);
+    const saved = loadLocalModelProfiles();
+    if (imported.some(model => saved[model]?.apiUrl !== apiUrl || saved[model]?.runtime !== "llama.cpp"))
+      throw new Error("无法保存 llama.cpp 模型配置");
+  }
+  return { imported, skipped, profiles: next };
+}
+
+export function registerLocalLlamaCppModels(address: string, catalog: LlamaCppCatalog) {
+  const models = catalog.models.filter(model => model.registered).map(model => model.id);
+  if (!models.length) return [];
+  return saveLlamaCppModels(models, localLlamaCppUrl(address), catalog, true).imported;
+}
+
 export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppCatalog, restart?: (apiUrl: string) => Promise<boolean>) {
   const apiUrl = localLlamaCppUrl(address);
   let models: string[];
@@ -137,27 +167,8 @@ export async function refreshLlamaCppModels(address: string, catalog?: LlamaCppC
     restarted = true;
   }
 
-  const profiles = loadLocalModelProfiles();
-  const imported: string[] = [], skipped: string[] = [];
-  const next = { ...profiles };
-  for (const model of new Set(models)) {
-    const existing = profiles[model];
-    if (vendorOfModel(model) || (existing?.apiUrl && existing.apiUrl !== apiUrl && !isLlamaCppProfile(model, existing))) {
-      skipped.push(model);
-      continue;
-    }
-    const source = catalog?.models.find(item => item.id === model);
-    next[model] = { ...existing, apiUrl, apiKey: existing?.apiUrl === apiUrl ? existing.apiKey : "", runtime: "llama.cpp",
-      ...(source ? { vision: source.vision } : {}) };
-    imported.push(model);
-  }
-  if (imported.length) {
-    saveLocalModelProfiles(next);
-    const saved = loadLocalModelProfiles();
-    if (imported.some(model => saved[model]?.apiUrl !== apiUrl || saved[model]?.runtime !== "llama.cpp"))
-      throw new Error("无法保存 llama.cpp 模型配置");
-    localStorage.setItem(llamaCppUrlKey, apiUrl);
-  }
+  const saved = saveLlamaCppModels(models, apiUrl, catalog);
+  if (saved.imported.length) localStorage.setItem(llamaCppUrlKey, apiUrl);
   const pending = served ? missingFromService() : 0;
-  return { apiUrl, imported, skipped, profiles: next, served, pending, restarted };
+  return { apiUrl, ...saved, served, pending, restarted };
 }

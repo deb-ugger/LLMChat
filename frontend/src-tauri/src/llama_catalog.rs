@@ -29,6 +29,7 @@ pub struct LlamaModel {
     pub id: String,
     pub source: String,
     pub vision: bool,
+    pub registered: bool,
     #[serde(skip)]
     model: PathBuf,
     #[serde(skip)]
@@ -119,7 +120,7 @@ fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaMode
     let projector: Vec<_> = layers.iter().filter(|r| r["mediaType"] == "application/vnd.ollama.image.projector").collect();
     if model.len() != 1 || projector.len() > 1 { return Err("需要单个模型权重及至多一个视觉投影文件".into()); }
     Ok(LlamaModel {
-        id: router_id(source), source: source.into(), vision: !projector.is_empty(),
+        id: router_id(source), source: source.into(), vision: !projector.is_empty(), registered: false,
         model: model_blob(root, model[0])?,
         projector: projector.first().map(|layer| model_blob(root, layer)).transpose()?,
         launch: LocalLaunchOptions::default(),
@@ -249,7 +250,7 @@ pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, S
             Ok(registered) => registered,
             Err(reason) => { catalog.skipped.push(format!("{name}：{reason}")); continue; }
         };
-        catalog.models.push(LlamaModel { id, source: name.into(), vision: projector.is_some(), model, projector, launch });
+        catalog.models.push(LlamaModel { id, source: name.into(), vision: projector.is_some(), registered: kind.is_file(), model, projector, launch });
     }
     catalog.models.sort_by(|a, b| a.id.cmp(&b.id));
     catalog.skipped.sort();
@@ -375,6 +376,7 @@ mod tests {
         let model = &catalog.models[0];
         assert_eq!(model.id, "llama-local-external-qwen");
         assert!(model.vision);
+        assert!(model.registered);
         let preset = router_preset(&catalog, ServiceConfig::new(None, 8192).unwrap(), &HashMap::new()).unwrap();
         assert!(preset.contains(&format!("model = {}\n", primary.display())));
         assert!(preset.contains(&format!("shard = {}\n", second.display())));
@@ -438,7 +440,7 @@ mod tests {
     fn model_preset_overrides_context_and_slots_independently() {
         let catalog = LlamaCatalog {
             models: ["common", "one-slot", "default-context", "larger-context"].into_iter()
-                .map(|id| LlamaModel { id: id.into(), source: id.into(), vision: false, model: "fixture.gguf".into(), projector: None, launch: LocalLaunchOptions::default() })
+                .map(|id| LlamaModel { id: id.into(), source: id.into(), vision: false, registered: false, model: "fixture.gguf".into(), projector: None, launch: LocalLaunchOptions::default() })
                 .collect(),
             skipped: vec![],
         };
