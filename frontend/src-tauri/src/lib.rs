@@ -1037,7 +1037,7 @@ async fn finish_app_close(webview: tauri::Webview) -> Result<(), String> {
         // Tao maps PostMessageW failure to a generic runtime error. Capture the
         // thread-local Windows error before logging or any other OS operation.
         let native_error = std::io::Error::last_os_error();
-        let mut windows: Vec<_> = window.app_handle().webview_windows().into_keys().collect();
+        let mut windows: Vec<_> = window.app_handle().windows().into_keys().collect();
         windows.sort();
         let detail = format!(
             "window={}; thread={:?}; runtime_error={error:?}; last_os_error_code={:?}; last_os_error={native_error}; registered_windows={windows:?}",
@@ -1237,7 +1237,8 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
                     let _ = runtime_log("shutdown-native-close-requested", &format!("window={label}; event_loop_thread={:?}", std::thread::current().id()));
                 }
                 RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
-                    let mut windows: Vec<_> = app_handle.webview_windows().into_keys().collect();
+                    // Tauri excludes a window with separately named child webviews from webview_windows().
+                    let mut windows: Vec<_> = app_handle.windows().into_keys().collect();
                     windows.sort();
                     let _ = runtime_log("shutdown-window-destroyed", &format!("window={label}; event_loop_thread={:?}; remaining_windows={windows:?}", std::thread::current().id()));
                     if windows.is_empty() {
