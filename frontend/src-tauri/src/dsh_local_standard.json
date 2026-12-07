@@ -1,0 +1,83 @@
+{
+  "id": "preset-standard",
+  "config": {
+    "id": "standard",
+    "order": 1,
+    "plugins": [
+      {
+        "id": "persona",
+        "name": "@deepseek-ai/dsh-persona",
+        "config": {
+          "prefix": "You are a local workspace assistant. Reply in the user's language. Answer simple questions directly. For file and code tasks, use the available workspace tools and respect their approval policy.",
+          "includeRuntimeContext": false,
+          "complete": true
+        }
+      },
+      {
+        "id": "agent-instructions",
+        "name": "@deepseek-ai/dsh-agent-instructions",
+        "config": {
+          "maxBytes": 65536
+        }
+      },
+      {
+        "id": "time-context",
+        "name": "@deepseek-ai/dsh-time-context"
+      },
+      {
+        "id": "tool-pwsh",
+        "name": "@deepseek-ai/dsh-tool-pwsh",
+        "config": {
+          "enableRunInBackground": false
+        }
+      },
+      {
+        "id": "tool-fs",
+        "name": "@deepseek-ai/dsh-tool-fs"
+      },
+      {
+        "id": "tool-fs-search",
+        "name": "@deepseek-ai/dsh-tool-fs-search",
+        "config": {
+          "sampleOverCapGlobResults": false
+        }
+      },
+      {
+        "id": "tool-ask-user",
+        "name": "@deepseek-ai/dsh-tool-ask-user"
+      },
+      {
+        "id": "compaction",
+        "name": "cordis:group",
+        "group": true,
+        "isolate": {
+          "compaction": true,
+          "toolResultPruner": true
+        },
+        "config": [
+          {
+            "id": "compaction-basic",
+            "name": "@deepseek-ai/dsh-compaction-basic",
+            "config": {
+              "headroomTokens": 512,
+              "thresholdRatio": 0.95
+            }
+          },
+          {
+            "id": "command-compact",
+            "name": "@deepseek-ai/dsh-command-compact"
+          },
+          {
+            "id": "tool-result-pruner",
+            "name": "@deepseek-ai/dsh-compaction-tool-result-pruner",
+            "config": {
+              "thresholdChars": 8192,
+              "headChars": 4096,
+              "tailChars": 1024
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

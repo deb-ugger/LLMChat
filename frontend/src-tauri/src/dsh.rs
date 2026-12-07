@@ -15,6 +15,7 @@ const CLI: &str = "node_modules/@deepseek-ai/dsh/lib/bin.js";
 const VIEW: &str = "dsh-workspace";
 const MODEL_SELECTION_PATH: &str = "/.llmchat-model-picker";
 const START_PREFIX: &str = "llmchat-dsh-model-start: ";
+const LOCAL_STANDARD: &str = include_str!("dsh_local_standard.json");
 
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -72,14 +73,17 @@ impl ModelStartup {
 #[derive(Deserialize)]
 struct ModelStartRequest { id: u64, index: usize }
 
-fn managed_model_endpoints(models: &[LocalModel]) -> Result<HashMap<usize, Url>, String> {
+fn local_model_endpoints(models: &[LocalModel]) -> Result<HashMap<Url, Option<usize>>, String> {
     let mut result = HashMap::new();
     for (index, model) in models.iter().enumerate() {
         let mut url = loopback_model_url(&model.api_url)?;
-        if model.startup.as_ref().is_some_and(|startup| startup.matches(&url)) {
-            let path = format!("{}/chat/completions", url.path().trim_end_matches('/'));
-            url.set_path(&path);
-            result.insert(index, url);
+        let managed = model.startup.as_ref().is_some_and(|startup| startup.matches(&url));
+        let path = format!("{}/chat/completions", url.path().trim_end_matches('/'));
+        url.set_path(&path);
+        if managed {
+            result.insert(url, Some(index));
+        } else {
+            result.entry(url).or_insert(None);
         }
     }
     Ok(result)
@@ -130,6 +134,8 @@ fn workbench_patch(models: &[LocalModel]) -> Result<(Vec<Value>, Vec<(String, St
         "ui-brand-official", "ui-settings-session-log", "session-log-deepseek", "desktop-product-telemetry",
         "product-analytics", "action-cards", "client-ui-action-cards", "creation-recommendations", "client-ui-creation-recommendations",
     ].into_iter().map(|id| json!({ "id": id, "disabled": true })).collect();
+    patch.push(serde_json::from_str::<Value>(LOCAL_STANDARD)
+        .map_err(|error| format!("DSH 本地标准预设无效：{error}"))?);
     let mut providers = Vec::new();
     let mut keys = Vec::new();
     for (index, model) in models.iter().enumerate() {
@@ -137,7 +143,6 @@ fn workbench_patch(models: &[LocalModel]) -> Result<(Vec<Value>, Vec<(String, St
         let id = format!("llmchat-local-{index}");
         let key = format!("LLMCHAT_DSH_LOCAL_KEY_{index}");
         keys.push((key.clone(), if model.api_key.is_empty() { "local".into() } else { model.api_key.clone() }));
-        let context = model.context_window.clamp(1024, 1048576);
         let input = if model.vision { vec!["text", "image"] } else { vec!["text"] };
         providers.push(json!({
             "id": id, "name": "@deepseek-ai/dsh-llm-pi-ai/provider",
@@ -145,7 +150,7 @@ fn workbench_patch(models: &[LocalModel]) -> Result<(Vec<Value>, Vec<(String, St
                 "provider": id, "displayName": model.label, "api": "openai-completions", "baseURL": endpoint.as_str(),
                 "apiKeyEnv": key, "retryPolicy": { "mode": "normal", "maxRetries": 0 },
                 "compat": { "supportsDeveloperRole": false, "supportsStore": false, "supportsReasoningEffort": false },
-                "models": [{ "id": model.model, "name": model.label, "contextWindow": context, "maxTokens": (context/2).min(4096), "input": input }],
+                "models": [{ "id": model.model, "name": model.label, "contextWindow": model.context_window, "input": input }],
             },
         }));
     }
@@ -179,7 +184,8 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             }
         }
         let (mut patch, keys) = workbench_patch(&models)?;
-        let endpoints = managed_model_endpoints(&models)?;
+        let endpoints = local_model_endpoints(&models)?;
+        let can_start_models = endpoints.values().any(Option::is_some);
         if let Some(view) = app.get_webview(VIEW) { view.close().map_err(|error| error.to_string())?; }
         if let Some(active) = workbench.take() { active.process.stop()?; }
         let runtime = runtime()?;
@@ -205,7 +211,7 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             .args(["--host", "127.0.0.1", "--port", "0", "--no-open"]).current_dir(workspace)
             .env("PATH", path).env("DSH_HOME", root).env("DSH_TELEMETRY_DISABLED", "1")
             .env("DSH_PERMISSION_MODE", "workspace-write").env("NO_PROXY", "127.0.0.1,localhost,::1").envs(keys)
-            .stdin(if endpoints.is_empty() { Stdio::null() } else { Stdio::piped() })
+            .stdin(if can_start_models { Stdio::piped() } else { Stdio::null() })
             .stderr(Stdio::null()).stdout(Stdio::piped());
         let mut child = ManagedProcess::start(&mut command)?;
         let mut stdin = child.take_stdin();
@@ -222,7 +228,7 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
                 }
                 if let (Some(input), Some(payload)) = (stdin.as_mut(), line.strip_prefix(START_PREFIX)) {
                     let Ok(request) = serde_json::from_str::<ModelStartRequest>(payload) else { continue; };
-                    let result = if endpoints.contains_key(&request.index) {
+                    let result = if endpoints.values().any(|index| *index == Some(request.index)) {
                         startup.get(request.index).and_then(Option::as_ref)
                             .ok_or_else(|| "该模型没有托管服务配置".to_owned())
                     } else { Err("该模型没有托管服务配置".into()) };
@@ -357,11 +363,20 @@ mod tests {
             model: "local-qwen".into(), label: "Qwen".into(), api_url: "http://127.0.0.1:17814/v1/chat/completions".into(),
             api_key: "private".into(), context_window: 8192, vision: true, startup: None,
         };
+        let endpoints = local_model_endpoints(std::slice::from_ref(&model)).unwrap();
+        assert_eq!(endpoints.get(&Url::parse(&model.api_url).unwrap()), Some(&None));
         let (patch, keys) = workbench_patch(&[model]).unwrap();
         assert!(patch.iter().any(|value| value["id"] == "ui-settings-account" && value["disabled"] == true));
         assert!(patch.iter().any(|value| value["id"] == "llm-deepseek-account" && value["disabled"] == true));
         assert!(!serde_json::to_string(&patch).unwrap().contains("private"));
+        let standard = patch.iter().find(|row| row["id"] == "preset-standard").unwrap();
+        let plugins = standard["config"]["plugins"].as_array().unwrap();
+        assert!(plugins.iter().any(|plugin| plugin["id"] == "tool-fs"));
+        assert!(!plugins.iter().any(|plugin| plugin["id"] == "tool-workflow"));
         assert_eq!(keys[0].1, "private");
-        assert_eq!(patch.last().unwrap()["insert"][0]["config"]["models"][0]["input"], json!(["text","image"]));
+        let provider_model = &patch.last().unwrap()["insert"][0]["config"]["models"][0];
+        assert_eq!(provider_model["input"], json!(["text","image"]));
+        assert_eq!(provider_model["contextWindow"], 8192);
+        assert!(provider_model.get("maxTokens").is_none());
     }
 }

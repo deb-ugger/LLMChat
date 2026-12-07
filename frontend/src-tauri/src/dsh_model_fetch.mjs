@@ -1,22 +1,23 @@
 import { createInterface } from "node:readline";
 
-const endpoints = new Map(Object.entries(JSON.parse(process.env.LLMCHAT_DSH_MODEL_ENDPOINTS))
-  .map(([index, endpoint]) => [new URL(endpoint).href, Number(index)]));
+const endpoints = new Map(Object.entries(JSON.parse(process.env.LLMCHAT_DSH_MODEL_ENDPOINTS)));
 const fetchModel = globalThis.fetch.bind(globalThis);
 const starts = new Map();
 const replies = new Map();
 let nextId = 0;
 
-const input = createInterface({ input: process.stdin });
-input.on("line", line => {
-  let response;
-  try { response = JSON.parse(line); } catch { return; }
-  const finish = replies.get(response.id);
-  if (finish) finish(response.error);
-});
-input.on("close", () => {
-  for (const finish of replies.values()) finish("LLMChat 的本地模型服务管理已关闭");
-});
+if ([...endpoints.values()].some(index => index !== null)) {
+  const input = createInterface({ input: process.stdin });
+  input.on("line", line => {
+    let response;
+    try { response = JSON.parse(line); } catch { return; }
+    const finish = replies.get(response.id);
+    if (finish) finish(response.error);
+  });
+  input.on("close", () => {
+    for (const finish of replies.values()) finish("LLMChat 的本地模型服务管理已关闭");
+  });
+}
 
 function requestStart(index) {
   let pending = starts.get(index);
@@ -54,6 +55,22 @@ function waitForStart(pending, signal) {
   });
 }
 
+async function useServerTokenBudget(input, init) {
+  const body = init?.body ?? (input instanceof Request ? await input.clone().text() : undefined);
+  if (typeof body !== "string") return init;
+  let request;
+  try { request = JSON.parse(body); } catch { return init; }
+  if (!Array.isArray(request?.messages)) return init;
+  // pi-ai uses a cloud-provider margin that can reduce an 8K local model to a one-token reply.
+  // The local server knows the effective slot size and budgets the response itself.
+  if (!("max_completion_tokens" in request || "max_tokens" in request)) return init;
+  delete request.max_completion_tokens;
+  delete request.max_tokens;
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  headers.delete("content-length");
+  return { ...init, headers, body: JSON.stringify(request) };
+}
+
 globalThis.fetch = async (input, init) => {
   let endpoint;
   try { endpoint = new URL(input instanceof Request ? input.url : input).href; }
@@ -64,10 +81,11 @@ globalThis.fetch = async (input, init) => {
     return fetchModel(input, init);
   }
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  init = await useServerTokenBudget(input, init);
   const retry = input instanceof Request ? input.clone() : input;
   try { return await fetchModel(input, init); }
   catch (error) {
-    if (!connectionRefused(error)) throw error;
+    if (index === null || !connectionRefused(error)) throw error;
     signal?.throwIfAborted();
     await waitForStart(requestStart(index), signal);
     signal?.throwIfAborted();
