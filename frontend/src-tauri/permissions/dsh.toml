@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-dsh-agent"
+description = "Allow the main window to use the local Agent conversation and open the Agent workbench."
+commands.allow = ["dsh_open_workbench", "dsh_run", "dsh_stop", "dsh_approve"]

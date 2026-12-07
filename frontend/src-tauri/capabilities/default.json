@@ -18,6 +18,7 @@
     "allow-runtime-log",
     "allow-ollama-service",
     "allow-llama-cpp-service",
+    "allow-dsh-agent",
     "allow-style-redraw",
     "allow-training-storage",
     "shell:allow-open",
