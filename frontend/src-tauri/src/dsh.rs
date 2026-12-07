@@ -1,7 +1,8 @@
 use crate::managed_process::ManagedProcess;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
@@ -12,6 +13,8 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview
 const NODE: &str = "node_modules/node-win-x64/bin/node.exe";
 const CLI: &str = "node_modules/@deepseek-ai/dsh/lib/bin.js";
 const VIEW: &str = "dsh-workspace";
+const MODEL_SELECTION_PATH: &str = "/.llmchat-model-picker";
+const START_PREFIX: &str = "llmchat-dsh-model-start: ";
 
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +25,64 @@ pub struct LocalModel {
     api_key: String,
     context_window: u32,
     vision: bool,
+    startup: Option<ModelStartup>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum ModelStartup {
+    LlamaCpp {
+        port: u16, directory: String, context_size: u32, slots: u8,
+        model_overrides: HashMap<String, crate::llama_catalog::LlamaModelOverride>,
+    },
+    Ollama {
+        host: String, port: u16, models: String, proxy_enabled: bool, proxy_url: String, parallel: u8,
+    },
+}
+
+impl ModelStartup {
+    fn matches(&self, endpoint: &Url) -> bool {
+        if endpoint.scheme() != "http" { return false; }
+        let port = endpoint.port_or_known_default();
+        let host = match endpoint.host_str() {
+            Some("localhost") => Some("127.0.0.1"),
+            Some("[::1]") => Some("::1"),
+            host => host,
+        };
+        match self {
+            Self::LlamaCpp { port: bound, .. } => port == Some(*bound) && host == Some("127.0.0.1"),
+            Self::Ollama { host: bound_host, port: bound, .. } => port == Some(*bound) && host == Some(bound_host.as_str()),
+        }
+    }
+
+    async fn start(&self, app: AppHandle) -> Result<(), String> {
+        match self {
+            Self::LlamaCpp { port, directory, context_size, slots, model_overrides } => {
+                crate::llama_cpp::llama_cpp_start(app, *port, directory.clone(), *context_size, Some(*slots),
+                    None, Some(true), Some(model_overrides.clone())).await.map_err(|error| format!("llama.cpp 启动失败：{error}"))
+            }
+            Self::Ollama { host, port, models, proxy_enabled, proxy_url, parallel } => {
+                crate::ollama::ollama_service_start(app, host.clone(), *port, models.clone(), *proxy_enabled,
+                    proxy_url.clone(), Some(*parallel), None).await.map_err(|error| format!("Ollama 启动失败：{error}"))
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ModelStartRequest { id: u64, index: usize }
+
+fn managed_model_endpoints(models: &[LocalModel]) -> Result<HashMap<usize, Url>, String> {
+    let mut result = HashMap::new();
+    for (index, model) in models.iter().enumerate() {
+        let mut url = loopback_model_url(&model.api_url)?;
+        if model.startup.as_ref().is_some_and(|startup| startup.matches(&url)) {
+            let path = format!("{}/chat/completions", url.path().trim_end_matches('/'));
+            url.set_path(&path);
+            result.insert(index, url);
+        }
+    }
+    Ok(result)
 }
 
 struct Workbench {
@@ -66,6 +127,8 @@ fn workbench_patch(models: &[LocalModel]) -> Result<(Vec<Value>, Vec<(String, St
         "mcp-account", "mcp-manager", "remote-connection", "ui-plugin-manager", "tool-plugin-manager",
         "plugin-recommendations", "client-ui-plugin-recommendations", "ui-cordis", "session-telemetry-otel",
         "web-search-deepseek", "web-fetch-http", "web-deepseek-api", "tool-web",
+        "ui-brand-official", "ui-settings-session-log", "session-log-deepseek", "desktop-product-telemetry",
+        "product-analytics", "action-cards", "client-ui-action-cards", "creation-recommendations", "client-ui-creation-recommendations",
     ].into_iter().map(|id| json!({ "id": id, "disabled": true })).collect();
     let mut providers = Vec::new();
     let mut keys = Vec::new();
@@ -116,6 +179,7 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             }
         }
         let (mut patch, keys) = workbench_patch(&models)?;
+        let endpoints = managed_model_endpoints(&models)?;
         if let Some(view) = app.get_webview(VIEW) { view.close().map_err(|error| error.to_string())?; }
         if let Some(active) = workbench.take() { active.process.stop()?; }
         let runtime = runtime()?;
@@ -126,6 +190,13 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
         let config = root.join("llmchat-local.yml");
         write_config(&config, &patch)?;
         let mut command = Command::new(runtime.join(NODE));
+        if !endpoints.is_empty() {
+            let hook = root.join("llmchat-model-fetch.mjs");
+            std::fs::write(&hook, include_str!("dsh_model_fetch.mjs")).map_err(|error| error.to_string())?;
+            let import = Url::from_file_path(hook).map_err(|_| "DSH 本地服务启动脚本路径无效")?;
+            command.arg("--import").arg(import.as_str())
+                .env("LLMCHAT_DSH_MODEL_ENDPOINTS", serde_json::to_string(&endpoints).map_err(|error| error.to_string())?);
+        }
         let local_tools = [runtime.join("node_modules/node-win-x64/bin"), runtime.join("node_modules/.bin")];
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(local_tools.into_iter().chain(std::env::split_paths(&inherited)))
@@ -134,16 +205,30 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             .args(["--host", "127.0.0.1", "--port", "0", "--no-open"]).current_dir(workspace)
             .env("PATH", path).env("DSH_HOME", root).env("DSH_TELEMETRY_DISABLED", "1")
             .env("DSH_PERMISSION_MODE", "workspace-write").env("NO_PROXY", "127.0.0.1,localhost,::1").envs(keys)
-            .stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped());
+            .stdin(if endpoints.is_empty() { Stdio::null() } else { Stdio::piped() })
+            .stderr(Stdio::null()).stdout(Stdio::piped());
         let mut child = ManagedProcess::start(&mut command)?;
+        let mut stdin = child.take_stdin();
         let stdout = child.take_stdout().ok_or("无法读取 DSH 启动状态")?;
         let pid = child.id();
         let (tx, rx) = mpsc::sync_channel(1);
+        let owner = app.clone();
+        let startup: Vec<_> = models.iter().map(|model| model.startup.clone()).collect();
         std::thread::spawn(move || {
             let mut tx = Some(tx);
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Some(url) = workbench_url(&line) {
                     if let Some(sender) = tx.take() { let _ = sender.send(url); }
+                }
+                if let (Some(input), Some(payload)) = (stdin.as_mut(), line.strip_prefix(START_PREFIX)) {
+                    let Ok(request) = serde_json::from_str::<ModelStartRequest>(payload) else { continue; };
+                    let result = if endpoints.contains_key(&request.index) {
+                        startup.get(request.index).and_then(Option::as_ref)
+                            .ok_or_else(|| "该模型没有托管服务配置".to_owned())
+                    } else { Err("该模型没有托管服务配置".into()) };
+                    let result = result.and_then(|service| tauri::async_runtime::block_on(service.start(owner.clone())));
+                    let result = json!({ "id": request.id, "error": result.err() });
+                    if writeln!(input, "{result}").and_then(|_| input.flush()).is_err() { stdin = None; }
                 }
             }
         });
@@ -173,8 +258,27 @@ pub async fn dsh_prepare_workbench(app: AppHandle, models: Vec<LocalModel>) -> R
 #[derive(Deserialize)]
 pub struct WorkbenchBounds { x: f64, y: f64, width: f64, height: f64 }
 
+fn model_picker_configuration(app: &AppHandle, models: &[LocalModel]) -> (PathBuf, Vec<String>, Value) {
+    let path = app.state::<crate::speech::SpeechStorage>().0.join("dsh/web/llmchat-model-picker.json");
+    let ids: Vec<_> = models.iter().map(|model| model.model.clone()).collect();
+    let enabled = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+        .filter(|saved| saved.iter().any(|id| ids.contains(id)));
+    let entries: Vec<_> = models.iter().enumerate().map(|(index, model)| json!({
+        "id": model.model, "label": model.label, "provider": format!("llmchat-local-{index}"),
+    })).collect();
+    (path, ids, json!({ "entries": entries, "enabled": enabled }))
+}
+
+fn save_model_selection(location: &Url, path: &Path, ids: &[String]) -> Result<(), String> {
+    let requested: Vec<_> = location.query_pairs().filter_map(|(key, value)|
+        (key == "model" && ids.iter().any(|id| id == value.as_ref())).then(|| value.into_owned())).collect();
+    if requested.is_empty() { return Err("请至少保留一个模型。".into()); }
+    let bytes = serde_json::to_vec(&requested).map_err(|error| error.to_string())?;
+    std::fs::write(path, bytes).map_err(|error| format!("无法保存对话可选模型：{error}"))
+}
+
 #[tauri::command]
-pub async fn dsh_layout_workbench(app: AppHandle, bounds: Option<WorkbenchBounds>) -> Result<(), String> {
+pub async fn dsh_layout_workbench(app: AppHandle, bounds: Option<WorkbenchBounds>, theme: Option<Value>) -> Result<(), String> {
     let view = app.get_webview(VIEW);
     let Some(bounds) = bounds else {
         if let Some(view) = view { view.hide().map_err(|error| error.to_string())?; }
@@ -198,15 +302,37 @@ pub async fn dsh_layout_workbench(app: AppHandle, bounds: Option<WorkbenchBounds
     let size = LogicalSize::new(width, height);
     if let Some(view) = view {
         view.set_bounds(Rect { position: position.into(), size: size.into() }).map_err(|error| error.to_string())?;
+        if let Some(theme) = theme {
+            view.eval(format!("window.__llmchatDshApplyTheme?.({theme});")).map_err(|error| error.to_string())?;
+        }
         return view.show().map_err(|error| error.to_string());
     }
     let state = app.state::<DshProcesses>();
-    let url = state.0.lock().map_err(|error| error.to_string())?.as_ref()
-        .and_then(|workspace| workspace.url.clone()).ok_or("DSH 工作区尚未就绪。")?;
+    let (url, preferences, model_ids, picker) = {
+        let guard = state.0.lock().map_err(|error| error.to_string())?;
+        let workspace = guard.as_ref().ok_or("DSH 工作区尚未就绪。")?;
+        let url = workspace.url.clone().ok_or("DSH 工作区尚未就绪。")?;
+        let (preferences, model_ids, picker) = model_picker_configuration(&app, &workspace.models);
+        (url, preferences, model_ids, picker)
+    };
     let origin = url.origin();
+    let owner = app.clone();
+    let init = format!("window.__llmchatDshConfig = {};\n{}",
+        json!({ "picker": picker, "theme": theme, "selectionPath": MODEL_SELECTION_PATH }),
+        include_str!("dsh_workbench_brand.js"));
     let builder = WebviewBuilder::new(VIEW, WebviewUrl::External(url))
+        .initialization_script(init)
         .disable_drag_drop_handler()
-        .on_navigation(move |location| location.origin() == origin)
+        .on_navigation(move |location| {
+            if location.origin() != origin { return false; }
+            if location.path() != MODEL_SELECTION_PATH { return true; }
+            if let Err(error) = save_model_selection(location, &preferences, &model_ids) {
+                if let Some(view) = owner.get_webview(VIEW) {
+                    let _ = view.eval(format!("window.__llmchatDshModelPickerError?.({});", json!(error)));
+                }
+            }
+            false
+        })
         .on_new_window(|_, _| NewWindowResponse::Deny);
     window.add_child(builder, position, size).map(|_| ()).map_err(|error| format!("无法显示 DSH 工作区：{error}"))
 }
@@ -229,7 +355,7 @@ mod tests {
         assert!(loopback_model_url("https://api.example.com/v1/chat/completions").is_err());
         let model = LocalModel {
             model: "local-qwen".into(), label: "Qwen".into(), api_url: "http://127.0.0.1:17814/v1/chat/completions".into(),
-            api_key: "private".into(), context_window: 8192, vision: true,
+            api_key: "private".into(), context_window: 8192, vision: true, startup: None,
         };
         let (patch, keys) = workbench_patch(&[model]).unwrap();
         assert!(patch.iter().any(|value| value["id"] == "ui-settings-account" && value["disabled"] == true));

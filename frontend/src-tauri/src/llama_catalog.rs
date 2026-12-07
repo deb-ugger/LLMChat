@@ -38,7 +38,7 @@ impl ServiceConfig {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlamaModelOverride { slots: Option<u8>, context_per_slot: Option<u32> }
 

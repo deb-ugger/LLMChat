@@ -1,0 +1,144 @@
+(() => {
+  const settings = window.__llmchatDshConfig || {};
+  const entries = settings.picker?.entries || [];
+  const enabled = new Set(settings.picker?.enabled || entries.map(model => model.id));
+  const paletteTokens = {
+    "bg-panel": ["alias-bg-base", "alias-bg-layer-1", "alias-bg-module-platform"],
+    "bg-app": ["specific-sidebar-fill", "specific-sidebar-tint", "specific-sidebar-glass-fill", "specific-sidebar-glass-collapsed-fill", "specific-sidebar-wash-top", "specific-sidebar-wash-bottom"],
+    "bg-muted": ["alias-bg-layer-2", "alias-bg-layer-3", "alias-bg-skeleton", "alias-interactive-bg-active", "specific-sidebar-nav-item-active"],
+    "bg-hover": ["alias-bg-layer-4", "alias-interactive-bg-hover", "alias-interactive-bg-hover-solid", "specific-sidebar-glass-hover", "specific-sidebar-glass-collapsed-hover"],
+    "text": ["alias-label-primary", "alias-label-primary-foreground", "alias-hovercard-label-primary"],
+    "text-muted": ["alias-label-secondary", "alias-label-tertiary", "alias-label-quaternary", "alias-label-primary-dimmed", "alias-label-disabled"],
+    "border": ["alias-border-l1", "alias-border-l2", "alias-border-l2-darkmode-thin", "alias-border-l3", "alias-border-l4", "alias-separator-primary"],
+    "border-strong": ["alias-scrollbar-fill-l1", "alias-scrollbar-fill-l2"],
+    "accent": ["alias-brand-primary", "alias-label-primary-bluish", "alias-state-business-primary"],
+    "accent-soft": ["alias-brand-primary-light", "alias-turn-trigger-bg-hover"],
+    "action-primary-bg": ["alias-button-primary-fill"],
+    "action-primary-fg": ["alias-label-primary-inverted"],
+    "action-primary-hover": ["alias-button-primary-hover"],
+    "danger": ["alias-state-error-primary"],
+    "warning": ["alias-state-warn-primary"],
+    "success": ["alias-state-success-primary"],
+  };
+  window.__llmchatDshApplyTheme = theme => {
+    const root = document.documentElement;
+    if (!theme || !root) return;
+    root.style.colorScheme = theme.dark ? "dark" : "light";
+    for (const [key, aliases] of Object.entries(paletteTokens)) {
+      const value = theme.colors?.[key];
+      if (!value || !CSS.supports("color", value)) continue;
+      for (const alias of aliases) root.style.setProperty("--dsw-" + alias, value, "important");
+    }
+    root.style.setProperty("--dsw-specific-sidebar-wash-top-clear", "transparent", "important");
+    root.style.setProperty("--dsw-specific-sidebar-wash-bottom-clear", "transparent", "important");
+  };
+
+  const init = () => {
+    window.__llmchatDshApplyTheme(settings.theme);
+    const style = document.createElement("style");
+    const modelFilter = document.createElement("style");
+    // These suffixes are the component-local styles of the pinned DSH frontend.
+    style.textContent = `
+      [data-window-drag] > :has(> [class$="_brandIdentity"]),
+      [data-sidebar-toggle] [class$="_railMark"],
+      [class$="_headline"]:has(> [class$="_fishHitbox"]),
+      [data-shortcut-modal="settings"] section[aria-labelledby$="-data"],
+      [data-shortcut-modal="settings"] section[aria-labelledby$="-updates"],
+      [data-model-menu] [data-menu-group-heading] {
+        display: none !important;
+      }
+      [data-sidebar-toggle] [class$="_panelIcon"] { display: inline !important; }
+      .llmchat-model-setting-list { max-block-size: 17rem; overflow: auto; display: grid; }
+      .llmchat-model-setting-option {
+        display: flex; align-items: center; gap: .7rem; padding: .5rem .85rem;
+        color: var(--dsw-alias-label-primary); overflow-wrap: anywhere;
+      }
+      .llmchat-model-setting-option + .llmchat-model-setting-option { border-top: 1px solid var(--dsw-alias-border-l3); }
+      .llmchat-model-setting-option input { accent-color: var(--dsw-alias-brand-primary); flex: none; }
+      .llmchat-model-setting-empty, .llmchat-model-setting-error { margin: .65rem .85rem; }
+      .llmchat-model-setting-error { color: var(--dsw-alias-state-error-primary); }
+    `;
+    document.head.append(style, modelFilter);
+
+    const updateIdentity = () => {
+      const title = document.title.replace(/DeepSeek Harness|DSH Local Build|DSH 本地构建/gu, "LLMChat");
+      if (title !== document.title) document.title = title;
+      for (const icon of document.querySelectorAll('link[rel~="icon"],link[rel="apple-touch-icon"]')) {
+        if (icon.getAttribute("href") !== "data:,") icon.setAttribute("href", "data:,");
+      }
+    };
+    updateIdentity();
+    new MutationObserver(updateIdentity).observe(document.head, { subtree: true, childList: true, attributes: true, characterData: true });
+
+    const syncMenu = () => {
+      const hidden = entries.filter(model => !enabled.has(model.id)).map(model =>
+        '[data-model-menu] [data-menu-group]:has(button[role="menuitemradio"] [data-provider-id="' + CSS.escape(model.provider) + '"])');
+      modelFilter.textContent = hidden.length ? hidden.join(",") + " { display:none !important; }" : "";
+      for (const field of document.querySelectorAll(".llmchat-model-setting-option input")) {
+        field.disabled = field.checked && enabled.size === 1;
+      }
+    };
+    const save = () => {
+      if (!settings.selectionPath) return;
+      const url = new URL(settings.selectionPath, location.origin);
+      for (const model of entries) if (enabled.has(model.id)) url.searchParams.append("model", model.id);
+      location.assign(url);
+    };
+    window.__llmchatDshModelPickerError = message => {
+      const field = document.querySelector(".llmchat-model-setting-error");
+      if (field) { field.textContent = message; field.hidden = false; }
+    };
+    const showPicker = () => {
+      const anchor = document.querySelector('[data-shortcut-modal="settings"] section[aria-labelledby$="-interaction"]');
+      if (!anchor || anchor.parentElement.querySelector("[data-llmchat-model-settings]")) return;
+      const section = document.createElement("section");
+      section.setAttribute("data-llmchat-model-settings", "");
+      section.className = anchor.className;
+      section.setAttribute("aria-labelledby", "llmchat-local-models");
+      const heading = document.createElement("h3");
+      heading.id = "llmchat-local-models";
+      heading.className = anchor.querySelector("h3")?.className || "";
+      heading.textContent = "对话可选模型";
+      const card = document.createElement("div");
+      card.className = anchor.querySelector(":scope > div")?.className || "";
+      const list = document.createElement("div");
+      list.className = "llmchat-model-setting-list";
+      for (const model of entries) {
+        const label = document.createElement("label");
+        label.className = "llmchat-model-setting-option";
+        const field = document.createElement("input");
+        field.type = "checkbox";
+        field.checked = enabled.has(model.id);
+        field.addEventListener("change", () => {
+          if (field.checked) enabled.add(model.id);
+          else enabled.delete(model.id);
+          syncMenu();
+          save();
+        });
+        const name = document.createElement("span");
+        name.textContent = model.label;
+        label.append(field, name);
+        list.append(label);
+      }
+      if (!entries.length) {
+        const empty = document.createElement("p");
+        empty.className = "llmchat-model-setting-empty";
+        empty.textContent = "请先在 LLMChat 的通用设置中配置本地模型。";
+        list.append(empty);
+      }
+      const error = document.createElement("p");
+      error.className = "llmchat-model-setting-error";
+      error.role = "status";
+      error.hidden = true;
+      card.append(list, error);
+      section.append(heading, card);
+      anchor.after(section);
+      syncMenu();
+    };
+    syncMenu();
+    new MutationObserver(showPicker).observe(document.body, { subtree: true, childList: true });
+    showPicker();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, { once: true });
+  else init();
+})();

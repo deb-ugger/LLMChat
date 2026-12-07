@@ -112,7 +112,7 @@ export default function App() {
 
   const [navRailHidden, setNavRailHidden] = useState(savedView?.navRailHidden ?? false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "unity" | "general" | "chat" | undefined
+    "unity" | "general" | undefined
   >(undefined);
   const [backendReady, setBackendReady] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);

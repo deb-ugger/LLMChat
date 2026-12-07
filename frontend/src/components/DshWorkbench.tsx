@@ -3,12 +3,21 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatModelConnection } from "../api";
 import type { ChatModelOption } from "../chatModels";
 import { llamaCppContextKey, loadLlamaCppModelOverrides } from "../gameLlamaReview";
-import { prepareLocalModelService } from "../localModelService";
+import { localModelStartup } from "../localModelService";
+import { onThemeChange } from "../theme";
 import { resolveOllamaContext } from "../ollamaContext";
 
 type Bounds = { x: number; y: number; width: number; height: number };
-type LocalModel = ChatModelConnection & { label: string; contextWindow: number; vision: boolean };
+type LocalModel = ChatModelConnection & { label: string; contextWindow: number; vision: boolean; startup?: ReturnType<typeof localModelStartup> };
 let preparation = Promise.resolve();
+
+function workbenchPalette() {
+  const styles = getComputedStyle(document.documentElement);
+  const tokens = ["bg-app", "bg-panel", "bg-muted", "bg-hover", "text", "text-muted", "border", "border-strong",
+    "accent", "accent-soft", "action-primary-bg", "action-primary-fg", "action-primary-hover", "danger", "warning", "success"];
+  return { dark: document.documentElement.dataset.theme === "ink", colors: Object.fromEntries(tokens.map(token =>
+    [token, styles.getPropertyValue("--" + token).trim()])) };
+}
 
 function prepare(models: LocalModel[]) {
   const operation = preparation.catch(() => {}).then(() => invoke<void>("dsh_prepare_workbench", { models }));
@@ -29,7 +38,7 @@ function localModels(options: readonly ChatModelOption[], selected: string, reso
     const saved = option.provider === "llama.cpp"
       ? overrides[option.id]?.contextPerSlot ?? Number(localStorage.getItem(llamaCppContextKey))
       : resolveOllamaContext(option.id);
-    return [{ ...model, label: option.label, vision: option.vision === true, contextWindow: Number.isInteger(saved) && saved >= 1024 ? saved : 8192 }];
+    return [{ ...model, label: option.label, vision: option.vision === true, startup: localModelStartup(model), contextWindow: Number.isInteger(saved) && saved >= 1024 ? saved : 8192 }];
   }).sort((a, b) => Number(b.model === selected) - Number(a.model === selected) || a.model.localeCompare(b.model));
 }
 
@@ -45,6 +54,8 @@ export function DshWorkbench({ active, visible, models, selectedModel, resolveMo
   const [readyFor, setReadyFor] = useState("");
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [palette, setPalette] = useState(workbenchPalette);
+  useEffect(() => onThemeChange(() => setPalette(workbenchPalette())), []);
   const signature = active ? JSON.stringify(localModels(models, selectedModel, resolveModel)) : "";
   const ready = active && readyFor === signature;
 
@@ -53,7 +64,6 @@ export function DshWorkbench({ active, visible, models, selectedModel, resolveMo
     let current = true;
     setError("");
     const local = JSON.parse(signature) as LocalModel[];
-    if (local[0]) void prepareLocalModelService(local[0], () => {}).catch(() => {});
     void prepare(local).then(
       () => { if (current) setReadyFor(signature); },
       error => { if (current) setError(String(error)); },
@@ -68,7 +78,7 @@ export function DshWorkbench({ active, visible, models, selectedModel, resolveMo
     const sync = (bounds: Bounds | null) => {
       layoutQueue.current = layoutQueue.current.catch(() => {}).then(() => {
         if (bounds && !current) return;
-        return invoke<void>("dsh_layout_workbench", { bounds });
+        return invoke<void>("dsh_layout_workbench", { bounds, theme: bounds ? palette : undefined });
       });
       void layoutQueue.current.catch(error => { if (current) setError(String(error)); });
     };
@@ -92,7 +102,7 @@ export function DshWorkbench({ active, visible, models, selectedModel, resolveMo
       window.removeEventListener("resize", resize);
       sync(null);
     };
-  }, [ready, visible, retry]);
+  }, [ready, visible, retry, palette]);
 
   return <section ref={anchor} className="dsh-workbench" aria-label="DSH 工作区">
     {error ? <div className="dsh-workbench-status" role="status">

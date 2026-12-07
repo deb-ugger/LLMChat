@@ -26,12 +26,21 @@ function ollamaAddress(connection: ModelConnection) {
   } catch { return; }
 }
 
-function startOllama(address: NonNullable<ReturnType<typeof ollamaAddress>>) {
-  return invoke<void>("ollama_service_start", {
+function ollamaStartOptions(address: NonNullable<ReturnType<typeof ollamaAddress>>) {
+  return {
     ...address, parallel: maximumModelConcurrency(), models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
     proxyEnabled: localStorage.getItem("llmchat-ollama-proxy-enabled") === "true",
     proxyUrl: localStorage.getItem("llmchat-ollama-proxy-url")?.trim() || "http://127.0.0.1:7890",
-  });
+  };
+}
+
+export function ollamaStartup(connection: ModelConnection) {
+  const address = ollamaAddress(connection);
+  if (address) return ollamaStartOptions(address);
+}
+
+function startOllama(address: NonNullable<ReturnType<typeof ollamaAddress>>) {
+  return invoke<void>("ollama_service_start", ollamaStartOptions(address));
 }
 
 export async function prepareOllamaRequest(connection: ModelConnection, status: (message: string) => void, signal?: AbortSignal) {

@@ -1,9 +1,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatModelConnection } from "./api";
 import {
-  isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppSlots, loadLlamaCppUrl, localLlamaCppUrl, startLlamaCppService,
+  isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppModelOverrides, loadLlamaCppSlots, loadLlamaCppUrl, localLlamaCppUrl,
 } from "./gameLlamaReview";
-import { prepareOllamaRequest } from "./gameOllama";
+import { ollamaStartup, prepareOllamaRequest } from "./gameOllama";
 import { loadLocalModelProfiles } from "./modelPresets";
 
 type LlamaStatus = { running: boolean; runtime: { model: string | null; state: string } | null };
@@ -15,31 +15,40 @@ export function localModelConnectionError(error: unknown, service?: string) {
   }
 }
 
-export async function prepareLocalModelService(connection: ChatModelConnection, status: (message: string) => void, signal?: AbortSignal) {
-  if (!isTauri()) return;
+export function localModelStartup(connection: ChatModelConnection) {
   const profile = loadLocalModelProfiles()[connection.model];
   if (!isLlamaCppProfile(connection.model, profile)) {
+    const options = ollamaStartup({ ...connection, localModel: true });
+    return options && { kind: "ollama" as const, ...options };
+  }
+  try {
+    const port = Number(new URL(localLlamaCppUrl(connection.apiUrl)).port);
+    if (port !== Number(new URL(localLlamaCppUrl(loadLlamaCppUrl())).port)) return;
+    return {
+      kind: "llamaCpp" as const, port,
+      directory: (localStorage.getItem(llamaCppDirectoryKey) ?? localStorage.getItem("llmchat-ollama-directory") ?? "").trim(),
+      contextSize: Number(localStorage.getItem(llamaCppContextKey) || "8192"),
+      slots: loadLlamaCppSlots(), modelOverrides: loadLlamaCppModelOverrides(),
+    };
+  } catch { return; }
+}
+
+export async function prepareLocalModelService(connection: ChatModelConnection, status: (message: string) => void, signal?: AbortSignal) {
+  if (!isTauri()) return;
+  const startup = localModelStartup(connection);
+  if (!startup) return;
+  if (startup.kind === "ollama") {
     await prepareOllamaRequest({ ...connection, localModel: true }, status, signal);
     return;
   }
-
-  let port: number;
-  try {
-    port = Number(new URL(localLlamaCppUrl(connection.apiUrl)).port);
-    if (port !== Number(new URL(localLlamaCppUrl(loadLlamaCppUrl())).port)) return;
-  } catch { return; }
-
+  const { kind: _, port, ...options } = startup;
   signal?.throwIfAborted();
   status("正在检查 llama.cpp 服务…");
   const service = await invoke<LlamaStatus>("llama_cpp_status", { port });
   signal?.throwIfAborted();
   if (!service.running) {
     status("正在启动 llama.cpp…");
-    await startLlamaCppService({ port,
-      directory: (localStorage.getItem(llamaCppDirectoryKey) ?? localStorage.getItem("llmchat-ollama-directory") ?? "").trim(),
-      contextSize: Number(localStorage.getItem(llamaCppContextKey) || "8192"),
-      slots: loadLlamaCppSlots(), reuseRunning: true,
-    });
+    await invoke("llama_cpp_start", { port, ...options, reuseRunning: true });
     signal?.throwIfAborted();
   }
   status(service.runtime?.state === "loaded" && service.runtime.model === connection.model ? "" : "正在加载模型…");
