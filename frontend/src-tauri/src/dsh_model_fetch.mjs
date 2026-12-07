@@ -1,10 +1,20 @@
 import { createInterface } from "node:readline";
 
 const endpoints = new Map(Object.entries(JSON.parse(process.env.LLMCHAT_DSH_MODEL_ENDPOINTS)));
+const compactionHeader = "x-llmchat-local-compaction";
 const fetchModel = globalThis.fetch.bind(globalThis);
 const starts = new Map();
 const replies = new Map();
 let nextId = 0;
+
+export function apply(ctx) {
+  ctx.on("llm-pi-ai/request-headers", (request, headers, next) => {
+    if (request.purpose === "compaction" && request.provider.startsWith("llmchat-local-")) {
+      headers.set(compactionHeader, "1");
+    }
+    return next();
+  });
+}
 
 if ([...endpoints.values()].some(index => index !== null)) {
   const input = createInterface({ input: process.stdin });
@@ -55,18 +65,25 @@ function waitForStart(pending, signal) {
   });
 }
 
-async function useServerTokenBudget(input, init) {
+async function prepareModelRequest(input, init) {
   const body = init?.body ?? (input instanceof Request ? await input.clone().text() : undefined);
   if (typeof body !== "string") return init;
   let request;
   try { request = JSON.parse(body); } catch { return init; }
   if (!Array.isArray(request?.messages)) return init;
+  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+  if (headers.has(compactionHeader)) {
+    // A checkpoint cannot call tools. Replaying the old prompt and tool schemas can make
+    // the checkpoint larger than the conversation that the server already rejected.
+    headers.delete(compactionHeader);
+    delete request.tools;
+    delete request.tool_choice;
+    request.messages = request.messages.filter(message => message.role !== "system" && message.role !== "developer");
+  }
   // pi-ai uses a cloud-provider margin that can reduce an 8K local model to a one-token reply.
   // The local server knows the effective slot size and budgets the response itself.
-  if (!("max_completion_tokens" in request || "max_tokens" in request)) return init;
   delete request.max_completion_tokens;
   delete request.max_tokens;
-  const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.delete("content-length");
   return { ...init, headers, body: JSON.stringify(request) };
 }
@@ -81,7 +98,7 @@ globalThis.fetch = async (input, init) => {
     return fetchModel(input, init);
   }
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-  init = await useServerTokenBudget(input, init);
+  init = await prepareModelRequest(input, init);
   const retry = input instanceof Request ? input.clone() : input;
   try { return await fetchModel(input, init); }
   catch (error) {

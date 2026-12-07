@@ -194,15 +194,16 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
         std::fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
         patch.push(json!({ "id": "workspace-controller", "config": { "documentsDirectory": root } }));
         let config = root.join("llmchat-local.yml");
-        write_config(&config, &patch)?;
         let mut command = Command::new(runtime.join(NODE));
         if !endpoints.is_empty() {
             let hook = root.join("llmchat-model-fetch.mjs");
             std::fs::write(&hook, include_str!("dsh_model_fetch.mjs")).map_err(|error| error.to_string())?;
             let import = Url::from_file_path(hook).map_err(|_| "DSH 本地服务启动脚本路径无效")?;
+            patch.push(json!({ "insert": [{ "id": "llmchat-local-model-fetch", "name": import.as_str() }] }));
             command.arg("--import").arg(import.as_str())
                 .env("LLMCHAT_DSH_MODEL_ENDPOINTS", serde_json::to_string(&endpoints).map_err(|error| error.to_string())?);
         }
+        write_config(&config, &patch)?;
         let local_tools = [runtime.join("node_modules/node-win-x64/bin"), runtime.join("node_modules/.bin")];
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(local_tools.into_iter().chain(std::env::split_paths(&inherited)))
