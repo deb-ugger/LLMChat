@@ -1,7 +1,9 @@
 (() => {
   const settings = window.__llmchatDshConfig || {};
   const entries = settings.picker?.entries || [];
-  const enabled = new Set(settings.picker?.enabled || entries.map(model => model.id));
+  const modelIds = new Set(entries.map(model => model.id));
+  const saved = settings.picker?.enabled?.filter(id => modelIds.has(id));
+  const enabled = new Set(saved?.length ? saved : modelIds);
   const paletteTokens = {
     "bg-panel": ["alias-bg-base", "alias-bg-layer-1", "alias-bg-module-platform", "specific-input-major", "menu-surface-fill", "specific-menu"],
     "bg-app": ["specific-sidebar-fill", "specific-sidebar-tint", "specific-sidebar-glass-fill", "specific-sidebar-glass-collapsed-fill", "specific-sidebar-wash-top", "specific-sidebar-wash-bottom"],
@@ -148,6 +150,23 @@
       anchor.after(section);
       syncMenu();
     };
+    document.addEventListener("keydown", event => {
+      if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) || event.isComposing ||
+          event.ctrlKey || event.altKey || event.metaKey || !(event.target instanceof Element)) return;
+      const menu = event.target.closest("[data-model-menu]");
+      if (!menu) return;
+      const rows = [...menu.querySelectorAll('button[role="menuitemradio"]')];
+      const visible = rows.filter(row => !row.disabled && row.getClientRects().length);
+      if (!visible.length || visible.length === rows.length) return;
+      const focused = visible.indexOf(document.activeElement);
+      const current = focused >= 0 ? focused : visible.findIndex(row => row.hasAttribute("data-highlighted"));
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Enter") { (visible[current] || visible[0]).click(); return; }
+      const next = current < 0 ? (event.key === "ArrowDown" ? 0 : visible.length - 1)
+        : (current + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length;
+      visible[next].focus();
+    }, true);
     syncMenu();
     new MutationObserver(showPicker).observe(document.body, { subtree: true, childList: true });
     showPicker();
