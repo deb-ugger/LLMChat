@@ -14,7 +14,8 @@ let preparation = Promise.resolve();
 function workbenchPalette() {
   const styles = getComputedStyle(document.documentElement);
   const tokens = ["bg-app", "bg-panel", "bg-muted", "bg-hover", "text", "text-muted", "border", "border-strong",
-    "accent", "accent-soft", "action-primary-bg", "action-primary-fg", "action-primary-hover", "danger", "warning", "success"];
+    "accent", "accent-soft", "action-primary-bg", "action-primary-fg", "action-primary-hover",
+    "action-disabled-fg", "action-neutral-border", "danger", "warning", "success"];
   return { dark: document.documentElement.dataset.theme === "ink", colors: Object.fromEntries(tokens.map(token =>
     [token, styles.getPropertyValue("--" + token).trim()])) };
 }

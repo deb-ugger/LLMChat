@@ -5,22 +5,24 @@
   const saved = settings.picker?.enabled?.filter(id => modelIds.has(id));
   const enabled = new Set(saved?.length ? saved : modelIds);
   const paletteTokens = {
-    "bg-panel": ["alias-bg-base", "alias-bg-layer-1", "alias-bg-module-platform", "specific-input-major", "menu-surface-fill", "specific-menu"],
+    "bg-panel": ["alias-bg-base", "alias-bg-layer-1", "alias-bg-module-platform", "alias-hovercard-bg", "specific-input-major", "menu-surface-fill", "specific-menu"],
     "bg-app": ["specific-sidebar-fill", "specific-sidebar-tint", "specific-sidebar-glass-fill", "specific-sidebar-glass-collapsed-fill", "specific-sidebar-wash-top", "specific-sidebar-wash-bottom"],
     "bg-muted": ["alias-bg-layer-2", "alias-bg-layer-3", "alias-bg-skeleton", "alias-interactive-bg-active", "specific-sidebar-nav-item-active", "alias-menu-group-header-fill"],
     "bg-hover": ["alias-bg-layer-4", "alias-interactive-bg-hover", "alias-interactive-bg-hover-solid", "specific-sidebar-glass-hover", "specific-sidebar-glass-collapsed-hover"],
-    "text": ["alias-label-primary", "alias-label-primary-foreground", "alias-hovercard-label-primary"],
-    "text-muted": ["alias-label-secondary", "alias-label-tertiary", "alias-label-quaternary", "alias-label-primary-dimmed", "alias-label-disabled"],
+    "text": ["alias-label-primary", "alias-hovercard-label-primary"],
+    "text-muted": ["alias-label-secondary", "alias-label-tertiary", "alias-label-quaternary", "alias-label-primary-dimmed", "alias-hovercard-label-secondary", "alias-hovercard-label-tertiary"],
     "border": ["alias-border-l1", "alias-border-l2", "alias-border-l2-darkmode-thin", "alias-border-l3", "alias-border-l4", "alias-separator-primary"],
     "border-strong": ["alias-scrollbar-fill-l1", "alias-scrollbar-fill-l2"],
     "accent": ["alias-brand-primary", "alias-brand-text", "alias-brand-primary-new-colorprimary-new-color", "alias-label-primary-bluish", "alias-state-business-primary"],
     "accent-soft": ["alias-brand-primary-light", "alias-turn-trigger-bg-hover", "specific-bubble", "specific-bubble-highlight", "specific-sidebar-nav-item-active-accent"],
     "action-primary-bg": ["alias-button-primary-fill"],
-    "action-primary-fg": ["alias-label-primary-inverted"],
+    "action-primary-fg": ["alias-label-primary-foreground", "alias-label-primary-inverted"],
     "action-primary-hover": ["alias-button-primary-hover"],
-    "danger": ["alias-state-error-primary"],
+    "action-disabled-fg": ["alias-label-disabled"],
+    "action-neutral-border": ["llmchat-control-border"],
+    "danger": ["alias-state-error-primary", "alias-hovercard-state-error"],
     "warning": ["alias-state-warn-primary"],
-    "success": ["alias-state-success-primary"],
+    "success": ["alias-state-success-primary", "alias-hovercard-state-done"],
   };
   let currentTheme = settings.theme;
   const syncColorScheme = () => {
@@ -63,6 +65,29 @@
         display: none !important;
       }
       [data-sidebar-toggle] [class$="_panelIcon"] { display: inline !important; }
+      [data-composer-card] button[class$="_primary"] {
+        --dsw-alias-button-info-fill: var(--dsw-alias-button-primary-fill);
+        --dsw-alias-button-info-hover: var(--dsw-alias-button-primary-hover);
+        --dsw-alias-label-on-color: var(--dsw-alias-label-primary-foreground);
+      }
+      button:disabled:not([role="switch"], [data-sending], [aria-busy="true"]),
+      :is(input:not([type="checkbox"], [type="radio"]), select, textarea):disabled,
+      :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"])[aria-disabled="true"] {
+        color: var(--dsw-alias-label-disabled) !important;
+        opacity: 1 !important;
+        --dsw-alias-menu-icon: var(--dsw-alias-label-disabled);
+      }
+      button:is([class$="_primary"], [class*="_primary "], [class$="_save"], [class*="_save "]):disabled:not([data-sending], [aria-busy="true"]) {
+        background: var(--dsw-alias-bg-layer-2) !important;
+        box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
+      }
+      label[class*="_checkbox"] input[type="checkbox"]:not(:checked):not(:indeterminate) {
+        border-color: var(--dsw-llmchat-control-border);
+      }
+      label:has(input[type="checkbox"]:disabled) {
+        color: var(--dsw-alias-label-disabled) !important;
+        opacity: 1 !important;
+      }
       .llmchat-model-setting-list { max-block-size: 17rem; overflow: auto; display: grid; }
       .llmchat-model-setting-option {
         display: flex; align-items: center; gap: .7rem; padding: .5rem .85rem;
