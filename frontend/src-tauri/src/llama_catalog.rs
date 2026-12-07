@@ -1,10 +1,28 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashMap, fs, io::Read, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, io::Read, num::NonZeroU32, path::{Path, PathBuf}};
 
 const GAME_REVIEW_MODEL: &str = "qwen3.5-llama-review";
 const GAME_REVIEW_BUDGET: u32 = 128;
 const GAME_LAYOUT_MODEL: &str = "llama-local-qwen3.5_3a4b";
+const LOCAL_REGISTRATION_SUFFIX: &str = ".llama-model.json";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LocalLaunchOptions {
+    ple: Option<PathBuf>,
+    mtp_draft_tokens: Option<NonZeroU32>,
+    reasoning_budget: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalRegistration {
+    model: PathBuf,
+    projector: Option<PathBuf>,
+    #[serde(default)]
+    launch: LocalLaunchOptions,
+}
 
 #[derive(Debug, Serialize)]
 pub struct LlamaModel {
@@ -15,6 +33,8 @@ pub struct LlamaModel {
     model: PathBuf,
     #[serde(skip)]
     projector: Option<PathBuf>,
+    #[serde(skip)]
+    launch: LocalLaunchOptions,
 }
 
 #[derive(Serialize)]
@@ -102,6 +122,7 @@ fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaMode
         id: router_id(source), source: source.into(), vision: !projector.is_empty(),
         model: model_blob(root, model[0])?,
         projector: projector.first().map(|layer| model_blob(root, layer)).transpose()?,
+        launch: LocalLaunchOptions::default(),
     })
 }
 
@@ -145,6 +166,27 @@ pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
     Ok(result)
 }
 
+fn split_gguf(filename: &str) -> Option<(&str, u32, u32)> {
+    let (prefix, total) = filename.strip_suffix(".gguf")?.rsplit_once("-of-")?;
+    let (stem, index) = prefix.rsplit_once('-')?;
+    if index.len() != 5 || total.len() != 5 || !index.bytes().chain(total.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((stem, index.parse().ok()?, total.parse().ok()?))
+}
+
+fn check_local_weight(path: &Path) -> Result<(), String> {
+    let Some((stem, index, total)) = path.file_name().and_then(|n| n.to_str()).and_then(split_gguf) else {
+        return check_gguf(path, None);
+    };
+    if index != 1 || total < 2 { return Err("分片模型必须指定第一分片".into()); }
+    for i in 1..=total {
+        let shard = path.with_file_name(format!("{stem}-{i:05}-of-{total:05}.gguf"));
+        check_gguf(&shard, None).map_err(|reason| format!("分片 {i}/{total}：{reason}"))?;
+    }
+    Ok(())
+}
+
 fn local_weight(folder: &Path) -> Result<PathBuf, String> {
     let single = folder.join("model.gguf");
     if single.exists() {
@@ -155,19 +197,30 @@ fn local_weight(folder: &Path) -> Result<PathBuf, String> {
     for entry in fs::read_dir(folder).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let filename = entry.file_name();
-        let Some((stem, total)) = filename.to_str().and_then(|s| s.strip_suffix(".gguf"))
-            .and_then(|s| s.rsplit_once("-00001-of-")) else { continue };
-        if total.len() != 5 || !total.bytes().all(|b| b.is_ascii_digit()) { continue; }
-        let count = total.parse::<u32>().map_err(|e| e.to_string())?;
-        if count < 2 { continue; }
+        let Some((_, 1, 2..)) = filename.to_str().and_then(split_gguf) else { continue };
         if first.is_some() { return Err("模型目录含有多套分片".into()); }
-        for i in 1..=count {
-            let path = folder.join(format!("{stem}-{i:05}-of-{total}.gguf"));
-            check_gguf(&path, None).map_err(|reason| format!("分片 {i}/{count}：{reason}"))?;
-        }
-        first = Some(entry.path());
+        let path = entry.path();
+        check_local_weight(&path)?;
+        first = Some(path);
     }
     first.ok_or_else(|| "找不到模型权重".into())
+}
+
+fn registered_model(path: &Path) -> Result<(PathBuf, Option<PathBuf>, LocalLaunchOptions), String> {
+    let raw = fs::read(path).map_err(|error| error.to_string())?;
+    let registration: LocalRegistration = serde_json::from_slice(&raw).map_err(|error| format!("模型登记格式无效：{error}"))?;
+    let folder = path.parent().ok_or("模型登记目录无效")?;
+    let model = folder.join(registration.model);
+    check_local_weight(&model)?;
+    let check_attachment = |attachment: PathBuf, label: &str| {
+        let attachment = folder.join(attachment);
+        check_gguf(&attachment, None).map_err(|reason| format!("{label}：{reason}"))?;
+        Ok::<_, String>(attachment)
+    };
+    let projector = registration.projector.map(|file| check_attachment(file, "视觉投影")).transpose()?;
+    let mut launch = registration.launch;
+    launch.ple = launch.ple.map(|file| check_attachment(file, "PLE")).transpose()?;
+    Ok((model, projector, launch))
 }
 
 pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, String> {
@@ -177,22 +230,26 @@ pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, S
     if !local.is_dir() { return Ok(catalog); }
     for entry in fs::read_dir(local).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
-        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() { continue; }
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))) else { continue; };
-        let folder = entry.path();
-        let projector = folder.join("mmproj.gguf");
+        let Some(name) = name.to_str().and_then(|name| if kind.is_dir() { Some(name) } else if kind.is_file() {
+            name.strip_suffix(LOCAL_REGISTRATION_SUFFIX)
+        } else { None }).filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))) else { continue; };
         let id = router_id(name);
         if catalog.models.iter().any(|entry| entry.id == id) { continue; }
-        let model = match local_weight(&folder).and_then(|model| {
-            if projector.exists() { check_gguf(&projector, None)?; }
-            Ok(model)
-        }) {
-            Ok(model) => model,
+        let path = entry.path();
+        let registered = if kind.is_dir() {
+            local_weight(&path).and_then(|model| {
+                let projector = path.join("mmproj.gguf");
+                if projector.exists() { check_gguf(&projector, None)?; }
+                Ok((model, projector.is_file().then_some(projector), LocalLaunchOptions::default()))
+            })
+        } else { registered_model(&path) };
+        let (model, projector, launch) = match registered {
+            Ok(registered) => registered,
             Err(reason) => { catalog.skipped.push(format!("{name}：{reason}")); continue; }
         };
-        let projector = projector.is_file().then_some(projector);
-        catalog.models.push(LlamaModel { id, source: name.into(), vision: projector.is_some(), model, projector });
+        catalog.models.push(LlamaModel { id, source: name.into(), vision: projector.is_some(), model, projector, launch });
     }
     catalog.models.sort_by(|a, b| a.id.cmp(&b.id));
     catalog.skipped.sort();
@@ -224,8 +281,15 @@ pub fn router_preset(
             let path = projector.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("视觉投影路径无效")?;
             preset.push_str(&format!("mmproj = {path}\n"));
         }
-        if model.id == GAME_REVIEW_MODEL {
-            preset.push_str(&format!("reasoning = on\nreasoning-budget = {GAME_REVIEW_BUDGET}\n"));
+        if let Some(ple) = &model.launch.ple {
+            let path = ple.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("PLE 路径无效")?;
+            preset.push_str(&format!("shard = {path}\n"));
+        }
+        if let Some(tokens) = model.launch.mtp_draft_tokens {
+            preset.push_str(&format!("spec-type = draft-mtp\nspec-draft-n-max = {tokens}\n"));
+        }
+        if let Some(budget) = model.launch.reasoning_budget.or((model.id == GAME_REVIEW_MODEL).then_some(GAME_REVIEW_BUDGET)) {
+            preset.push_str(&format!("reasoning = on\nreasoning-budget = {budget}\n"));
         }
     }
     Ok(preset)
@@ -290,6 +354,38 @@ mod tests {
     }
 
     #[test]
+    fn registers_external_shards_with_shared_vision_ple_and_mtp() {
+        let fixture = Fixture::new();
+        let primary = fixture.0.join("external/Qwen-00001-of-00002.gguf");
+        fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        fs::write(&primary, b"GGUF").unwrap();
+        let second = primary.with_file_name("Qwen-00002-of-00002.gguf");
+        fs::write(&second, b"GGUF").unwrap();
+        let projector = fixture.0.join("shared-projector.gguf");
+        fs::write(&projector, b"GGUF").unwrap();
+        fixture.manifest("models/external-qwen.llama-model.json", &serde_json::json!({
+            "model": primary,
+            "projector": "../shared-projector.gguf",
+            "launch": { "ple": second, "mtpDraftTokens": 2, "reasoningBudget": 64 },
+        }));
+        let local = fixture.0.join("models");
+        let catalog = scan_with_local(Path::new(""), &local).unwrap();
+        assert!(catalog.skipped.is_empty());
+        assert_eq!(catalog.models.len(), 1);
+        let model = &catalog.models[0];
+        assert_eq!(model.id, "llama-local-external-qwen");
+        assert!(model.vision);
+        let preset = router_preset(&catalog, ServiceConfig::new(None, 8192).unwrap(), &HashMap::new()).unwrap();
+        assert!(preset.contains(&format!("model = {}\n", primary.display())));
+        assert!(preset.contains(&format!("shard = {}\n", second.display())));
+        assert!(preset.contains("spec-type = draft-mtp\nspec-draft-n-max = 2\nreasoning = on\nreasoning-budget = 64\n"));
+        fs::remove_file(second).unwrap();
+        let incomplete = scan_with_local(Path::new(""), &local).unwrap();
+        assert!(incomplete.models.is_empty());
+        assert!(incomplete.skipped[0].contains("分片 2/2"));
+    }
+
+    #[test]
     fn reads_v2_only_models_and_gguf_variant_with_projector() {
         let fixture = Fixture::new();
         let model = fixture.blob('a', b"GGUF");
@@ -342,7 +438,7 @@ mod tests {
     fn model_preset_overrides_context_and_slots_independently() {
         let catalog = LlamaCatalog {
             models: ["common", "one-slot", "default-context", "larger-context"].into_iter()
-                .map(|id| LlamaModel { id: id.into(), source: id.into(), vision: false, model: "fixture.gguf".into(), projector: None })
+                .map(|id| LlamaModel { id: id.into(), source: id.into(), vision: false, model: "fixture.gguf".into(), projector: None, launch: LocalLaunchOptions::default() })
                 .collect(),
             skipped: vec![],
         };
