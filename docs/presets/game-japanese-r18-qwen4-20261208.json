@@ -189,6 +189,8 @@
     }
   },
   "llamaCpp": {
+    "runtimeBuild": "b13077",
+    "validationReport": "../game-model-revalidation-20261209.md",
     "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
     "contextPerSlot": 8192,
     "slots": 1,
