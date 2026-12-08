@@ -131,13 +131,23 @@ fn workbench_patch(models: &[LocalModel]) -> Result<(Vec<Value>, Vec<(String, St
         "deepseek-auth", "llm-deepseek", "llm-deepseek-account", "session-title-llm",
         "ui-settings-account", "ui-account-notifications", "ui-settings-models", "ui-connector-account",
         "mcp-account", "mcp-manager", "remote-connection", "ui-plugin-manager", "tool-plugin-manager",
+        "schedule", "ui-schedule", "entry-customization", "ui-agent-preset",
+        "ui-agent-team", "ui-subagent", "ui-settings-subagent", "ui-plan", "ui-goal",
+        "ui-workflow-run", "ui-jobs", "ui-message-feedback",
         "plugin-recommendations", "client-ui-plugin-recommendations", "ui-cordis", "session-telemetry-otel",
         "web-search-deepseek", "web-fetch-http", "web-deepseek-api", "tool-web",
         "ui-brand-official", "ui-settings-session-log", "session-log-deepseek", "desktop-product-telemetry",
         "product-analytics", "action-cards", "client-ui-action-cards", "creation-recommendations", "client-ui-creation-recommendations",
     ].into_iter().map(|id| json!({ "id": id, "disabled": true })).collect();
-    patch.push(serde_json::from_str::<Value>(LOCAL_STANDARD)
-        .map_err(|error| format!("DSH 本地标准预设无效：{error}"))?);
+    let standard = serde_json::from_str::<Value>(LOCAL_STANDARD)
+        .map_err(|error| format!("DSH 本地标准预设无效：{error}"))?;
+    // Existing sessions and saved defaults can still refer to these preset IDs.
+    for id in ["ptc", "minimal", "cordis"] {
+        patch.push(json!({ "id": format!("preset-{id}"), "config": {
+            "id": id, "plugins": standard["config"]["plugins"]
+        }}));
+    }
+    patch.push(standard);
     let mut providers = Vec::new();
     let mut keys = Vec::new();
     for (index, model) in models.iter().enumerate() {
@@ -432,6 +442,13 @@ mod tests {
         assert!(!serde_json::to_string(&patch).unwrap().contains("private"));
         let standard = patch.iter().find(|row| row["id"] == "preset-standard").unwrap();
         let plugins = standard["config"]["plugins"].as_array().unwrap();
+        for id in ["preset-ptc", "preset-minimal", "preset-cordis"] {
+            let legacy = patch.iter().find(|row| row["id"] == id).unwrap();
+            assert_eq!(legacy["config"]["plugins"], standard["config"]["plugins"]);
+        }
+        for id in ["schedule", "ui-schedule", "entry-customization", "ui-agent-preset"] {
+            assert!(patch.iter().any(|row| row["id"] == id && row["disabled"] == true));
+        }
         assert!(plugins.iter().any(|plugin| plugin["id"] == "tool-fs"));
         assert!(!plugins.iter().any(|plugin| plugin["id"] == "tool-workflow"));
         assert_eq!(keys[0].1, "private");

@@ -16,7 +16,7 @@ await new Promise(resolve => model.close(resolve));
 const endpoint = "http://127.0.0.1:" + port + "/v1/chat/completions";
 const code = `
   import assert from "node:assert/strict";
-  const endpoint = Object.values(JSON.parse(process.env.LLMCHAT_DSH_MODEL_ENDPOINTS))[0];
+  const endpoint = Object.keys(JSON.parse(process.env.LLMCHAT_DSH_MODEL_ENDPOINTS))[0];
   const send = prompt => fetch(endpoint, { method:"POST", body:JSON.stringify({prompt}) });
   const initial = await Promise.all([send("first"), send("second")]);
   assert.deepEqual(await Promise.all(initial.map(response=>response.text())), ["first","second"]);
@@ -27,7 +27,7 @@ const code = `
 `;
 const hook = new URL("../src-tauri/src/dsh_model_fetch.mjs", import.meta.url);
 const child = spawn(process.execPath, ["--import", hook.href, "--input-type=module", "-e", code], {
-  env: { ...process.env, LLMCHAT_DSH_MODEL_ENDPOINTS: JSON.stringify({2:endpoint}) },
+  env: { ...process.env, LLMCHAT_DSH_MODEL_ENDPOINTS: JSON.stringify({[endpoint]:2}) },
   stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
 });
 let starts = 0;

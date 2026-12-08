@@ -58,6 +58,8 @@
       [data-window-drag] > :has(> [class$="_brandIdentity"]),
       [data-sidebar-toggle] [class$="_railMark"],
       [class$="_headline"]:has(> [class$="_fishHitbox"]),
+      [data-slot="settings.general.item"] > [data-slot-item]:has([class$="_cubeRow"]),
+      [data-slot="settings.general.group.display.item"] > [data-plugin="@deepseek-ai/dsh-client-ui-settings-general"] [class$="_description"],
       [data-shortcut-modal="settings"] section[aria-labelledby$="-data"],
       [data-shortcut-modal="settings"] section[aria-labelledby$="-updates"],
       [data-model-menu] [data-menu-group-heading] {
