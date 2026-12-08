@@ -1,0 +1,198 @@
+{
+  "id": "builtin:japanese-r18",
+  "name": "日语 R18 配置",
+  "value": {
+    "detectedSource": "ja",
+    "text": {
+      "options": {
+        "kind": "llm",
+        "source": "ja",
+        "target": "zh-CN",
+        "onlySourceLanguage": false,
+        "skipTargetLanguage": false,
+        "includeContext": true,
+        "semanticReview": true,
+        "joinLines": true,
+        "lineMode": "local",
+        "engines": [],
+        "sceneAware": true,
+        "wrapMode": "natural"
+      },
+      "roles": {
+        "textScreen": {
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:textScreen"
+        },
+        "text": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:text",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "dialogue": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:dialogue",
+          "llamaParameters": {
+            "reasoning_budget_tokens": 64
+          }
+        },
+        "names": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:names",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "textReview": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:textReview",
+          "llamaParameters": {
+            "reasoning_budget_tokens": 64
+          }
+        },
+        "line": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:line",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        }
+      }
+    },
+    "images": {
+      "options": {
+        "mode": "manga",
+        "strategy": "full",
+        "concurrency": 1,
+        "confidence": 50,
+        "refine": {
+          "method": "llm",
+          "mode": "precise",
+          "concurrency": 1,
+          "confidence": 50
+        },
+        "translation": {
+          "source": "ja",
+          "target": "zh-CN",
+          "kind": "llm",
+          "provider": "llm",
+          "onlySourceLanguage": true,
+          "skipTargetLanguage": true,
+          "engines": []
+        },
+        "mosaic": {
+          "detector": "grid",
+          "screening": {
+            "localZoom": true,
+            "presenceThreshold": 0.47,
+            "boxThreshold": 0.25
+          },
+          "concurrency": 2,
+          "refine": false,
+          "refineModel": "llama-local-Qwen4-35B-A3B-Uncensored-Q4-K-M",
+          "refineGuardModel": "llama-local-Qwen4-35B-A3B-Uncensored-Q4-K-M",
+          "refineScope": "selected",
+          "refineConcurrency": 1,
+          "scope": "all",
+          "model": "jasna",
+          "steps": 35,
+          "protect": true,
+          "jasna": {
+            "options": {
+              "steps": 35,
+              "strength": 0.2,
+              "seed": 111,
+              "model": "basicvsrpp",
+              "secondary": "none",
+              "cli": {
+                "--output-pattern": "{original}_restored.mp4",
+                "--detection-model": "rfdetr-v6",
+                "--detection-score-threshold": ".25",
+                "--sd15-variants": "1",
+                "--sd15-freeu": false,
+                "--fp16": true
+              },
+              "fileConflict": "auto_rename",
+              "outdatedProgress": "start_over",
+              "sameAsInput": false,
+              "decoder": "auto",
+              "operation": "process",
+              "detectionMode": "mask-repair",
+              "queryRefine": false,
+              "preprocess": {
+                "mode": "none",
+                "mosaicBlockSize": 8,
+                "mosaicRetryExpansion": 16
+              }
+            }
+          }
+        },
+        "redrawProfile": "auto",
+        "imageOcrBudget": "adaptive"
+      },
+      "roles": {
+        "screen": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:screen",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "refine": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:refine",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "recognize": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:recognize",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "image": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:image",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "review": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:review",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        },
+        "layout": {
+          "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+          "concurrency": 1,
+          "prompt": "builtin:ja-zh-cn-r18:layout",
+          "llamaParameters": {
+            "reasoning_effort": "none"
+          }
+        }
+      }
+    }
+  },
+  "llamaCpp": {
+    "model": "llama-local-Qwen4-35B-A3B-GSQ-RCO-IQ2-S-abliterated",
+    "contextPerSlot": 8192,
+    "slots": 1,
+    "speculativeDecoding": "draft-mtp",
+    "mtpDraftTokens": 2
+  }
+}
