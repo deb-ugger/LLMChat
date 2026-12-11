@@ -321,39 +321,24 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
         if payload["mode"] == "mosaic-target-predict" { payload["regionClassifier"] = json!(REGION_CLASSIFIER); }
         let mut command = Command::new(&python);
         if experiment { command.current_dir(&root); }
-        #[cfg(windows)]
-        command.creation_flags(0x08000000);
-        #[cfg(windows)]
-        let scheme_job = if experiment {
-            crate::train_dataset::win::suspended(&mut command);
-            Some(crate::train_dataset::win::job()?)
-        } else { None };
-        let mut child = command
-            .args(["-X", "utf8", "-u", "-c", REDRAW_BOOTSTRAP])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-            .spawn().map_err(|e| format!("无法启动重绘任务：{e}"))?;
-        #[cfg(windows)]
-        if let Some(job) = scheme_job.as_ref() {
-            if let Err(error) = crate::train_dataset::win::assign(job, &child).and_then(|_|crate::train_dataset::win::resume(&child)) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error);
-            }
-        }
-        let mut errors = child.stderr.take().unwrap();
+        command.args(["-X", "utf8", "-u", "-c", REDRAW_BOOTSTRAP])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("无法启动重绘任务：{e}"))?;
+        let mut errors = child.take_stderr().unwrap();
         let diagnostics = std::thread::spawn(move || {
             let mut text = String::new();
             let _ = errors.read_to_string(&mut text);
             text
         });
-        let mut execute = || -> Result<serde_json::Value, String> {
-            let mut input = child.stdin.take().unwrap();
+        let mut input = child.take_stdin().unwrap();
+        let output = child.take_stdout().unwrap();
+        let (result, status) = child.communicate(|| {
             writeln!(input, "{}", worker.len()).map_err(|e| e.to_string())?;
             input.write_all(worker.as_bytes()).map_err(|e| e.to_string())?;
             serde_json::to_writer(&mut input, &payload).map_err(|e| e.to_string())?;
             input.flush().map_err(|e| e.to_string())?;
             drop(input);
-            for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+            for line in BufReader::new(output).lines() {
                 let event: serde_json::Value = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
                 if event["type"] == "result" && event["value"].is_object() { return Ok(event["value"].clone()); }
                 let value = event["value"].as_str().ok_or("重绘任务返回无效数据")?;
@@ -367,10 +352,7 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
                 }
             }
             Err("重绘进程结束，未收到结果".into())
-        };
-        let result = execute();
-        if result.is_err() { let _ = child.kill(); }
-        let status = child.wait().map_err(|e| e.to_string())?;
+        })?;
         let stderr = diagnostics.join().unwrap_or_default();
         if !status.success() && !stderr.trim().is_empty() {
             return Err(format!("重绘进程失败：{}", stderr.trim()));

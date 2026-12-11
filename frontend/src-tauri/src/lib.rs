@@ -1078,13 +1078,15 @@ fn file_stat(path: String) -> Result<(u64, u64), String> {
 
 mod frontend_preview;
 
-#[cfg(mobile)]
+#[cfg(all(mobile, not(test)))]
 #[tauri::mobile_entry_point]
 pub fn run() {
     run_with_context(|| tauri::generate_context!())
 }
 
 // The desktop binary owns the embedded pages, so a frontend edit can reuse this library.
+// The IPC broker and several native commands are excluded from the unit-test crate.
+#[cfg(not(test))]
 pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
     if let Some(code) = style_redraw::run_detection_cli(&std::env::args().collect::<Vec<_>>()) { std::process::exit(code); }
     let previous_hook = std::panic::take_hook();
