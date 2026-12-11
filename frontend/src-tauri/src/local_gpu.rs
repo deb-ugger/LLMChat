@@ -6,7 +6,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
@@ -266,7 +266,9 @@ pub fn track_llama(port: u16, pid: u32) {
 
 fn track(port: u16, pid: u32, device: RuntimeDevice) {
     if let (Some(broker), Some(process)) = (broker(), Process::open(pid)) {
-        broker.services.lock().unwrap().insert(port, Service { process, device });
+        let mut services = broker.services.lock().unwrap();
+        services.retain(|_, service| service.process.running());
+        services.insert(port, Service { process, device });
     }
 }
 
@@ -357,25 +359,10 @@ fn llama_device_matches(output: &str, device: &Device) -> bool {
 fn probe(program: &Path, args: &[&str]) -> Option<String> {
     if !program.is_file() { return None; }
     let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let mut child = command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return status.success().then(|| child.wait_with_output().ok())
-                .flatten().and_then(|output| String::from_utf8(output.stdout).ok());
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        thread::sleep(POLL);
-    }
+    command.args(args);
+    let (output, timed_out) = crate::managed_process::ManagedProcess::capture(&mut command, Some(Duration::from_secs(3))).ok()?;
+    if timed_out || !output.status.success() { return None; }
+    String::from_utf8(output.stdout).ok()
 }
 
 #[cfg(windows)]

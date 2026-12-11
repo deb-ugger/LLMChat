@@ -1,9 +1,10 @@
+use crate::managed_process::ManagedProcess;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Manager};
 
@@ -13,9 +14,10 @@ enum Position { Ready(f64, usize), NeedsReplay }
 type JobPosition = Arc<Mutex<Option<Position>>>;
 static POSITIONS: LazyLock<Mutex<HashMap<PathBuf, JobPosition>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static ROOTS_LOCK: Mutex<()> = Mutex::new(());
-// Keep only file positions, not transcript text. Each folder retains its latest search.
+// The preview pane pages through one transcript at a time.
 #[derive(Default)]
 struct PreviewIndex {
+    folder: PathBuf,
     length: u64,
     modified: Option<std::time::SystemTime>,
     committed: u64,
@@ -23,7 +25,7 @@ struct PreviewIndex {
     query: String,
     matches: Vec<(u64, usize)>,
 }
-static PREVIEW_INDEXES: LazyLock<Mutex<HashMap<PathBuf, PreviewIndex>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static PREVIEW_INDEX: LazyLock<Mutex<PreviewIndex>> = LazyLock::new(|| Mutex::new(PreviewIndex::default()));
 pub struct SpeechStorage(pub PathBuf);
 const PENDING_MARKER: &str = ".llmchat-speech-pending";
 const PENDING_SIGNATURE: &[u8] = b"llmchat-speech-pending-v1\n";
@@ -127,9 +129,10 @@ pub struct Chunk { pub from: f64, pub to: f64, pub cues: Vec<Cue>, pub text: Str
 #[derive(Serialize)]
 pub struct Preview { pub cues: Vec<Cue>, pub total: usize }
 
+#[cfg(test)]
 fn quiet_command(program: &Path) -> Command {
     let mut command = Command::new(program);
-    command.stdin(Stdio::null());
+    command.stdin(std::process::Stdio::null());
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
     command
 }
@@ -148,9 +151,9 @@ fn modified(path: &Path) -> Result<(u64, u64)> {
 }
 fn probe(tool_dir: &Path, source: &Path) -> Result<Source> {
     let (size, time) = modified(source)?;
-    let output = quiet_command(&tool_dir.join("ffprobe.exe"))
+    let output = ManagedProcess::output(Command::new(tool_dir.join("ffprobe.exe"))
         .args(["-v", "error", "-select_streams", "a:0", "-show_entries", "format=duration:stream=duration", "-of", "json"])
-        .arg(source).output().map_err(err)?;
+        .arg(source))?;
     if !output.status.success() { return Err(format!("无法读取音频：{}", String::from_utf8_lossy(&output.stderr))); }
     let data: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(err)?;
     let duration = data["format"]["duration"].as_str().or_else(|| data["streams"][0]["duration"].as_str())
@@ -389,7 +392,8 @@ fn cancel_job(folder: &Path) -> Result<()> {
             remove_file_if_present(&manifest)?;
         }
         *position = None;
-        PREVIEW_INDEXES.lock().unwrap().remove(folder);
+        let mut index = PREVIEW_INDEX.lock().unwrap();
+        if index.folder == folder { *index = PreviewIndex::default(); }
         if job.is_none() { return Ok(()); }
         // Do not recursively delete unexpected/user-added files.
         match fs::remove_dir(folder) {
@@ -409,10 +413,10 @@ fn decode_duration(job: &Job, offset: f64) -> Result<f64> {
 fn decode_chunk(dir: &Path, folder: &Path, offset: f64) -> Result<Vec<u8>> {
     let job = load_job(folder)?;
     let duration = decode_duration(&job, offset)?;
-    let output = quiet_command(&dir.join("ffmpeg.exe"))
+    let output = ManagedProcess::output(Command::new(dir.join("ffmpeg.exe"))
         .args(["-nostdin", "-v", "error", "-ss", &format!("{offset:.6}"), "-i"]).arg(&job.source.path)
         .args(["-t", &format!("{duration:.6}"), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-threads", "1", "-f", "f32le", "pipe:1"])
-        .output().map_err(err)?;
+    )?;
     if !output.status.success() { return Err(format!("音频解码失败：{}", String::from_utf8_lossy(&output.stderr))); }
     if output.stdout.is_empty() { return Err("当前断点没有可解码的音频".into()); }
     Ok(output.stdout)
@@ -532,16 +536,18 @@ pub async fn speech_cancel_job(folder: String) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || cancel_job(Path::new(&folder))).await.map_err(err)?
 }
 fn read_preview(folder: &Path, page: usize, query: &str) -> Result<Preview> {
+    read_indexed_preview(&mut PREVIEW_INDEX.lock().unwrap(), folder, page, query)
+}
+
+fn read_indexed_preview(index: &mut PreviewIndex, folder: &Path, page: usize, query: &str) -> Result<Preview> {
     load_job(folder)?;
     let needle = query.trim().to_lowercase();
     let file = File::open(folder.join("progress.jsonl")).map_err(err)?;
     let metadata = file.metadata().map_err(err)?;
-    let mut indexes = PREVIEW_INDEXES.lock().unwrap();
-    let index = indexes.entry(folder.to_path_buf()).or_default();
     // The journal is append-only; truncation/replacement or a new search rebuilds positions.
-    if index.query != needle || metadata.len() < index.length
+    if index.folder != folder || index.query != needle || metadata.len() < index.length
         || (metadata.len() == index.length && metadata.modified().ok() != index.modified) {
-        *index = PreviewIndex { query: needle, ..PreviewIndex::default() };
+        *index = PreviewIndex { folder: folder.to_owned(), query: needle, ..PreviewIndex::default() };
     }
     let mut reader = BufReader::new(file);
     reader.seek(SeekFrom::Start(index.committed)).map_err(err)?;
@@ -622,30 +628,38 @@ mod tests {
     fn preview_index_tracks_append_and_truncated_tail() {
         let (root, job) = fixture();
         let folder = Path::new(&job.folder);
+        let mut index = PreviewIndex::default();
         let make_chunk = |from: f64, to: f64, count: usize| Chunk { from, to,
             cues: (0..count).map(|i| Cue { start: from, end: to, text: format!("match {from} {i}") }).collect(), text: "fixture".into() };
         commit(folder, make_chunk(0.0, 20.0, 105), None).unwrap();
-        assert_eq!(read_preview(folder, 1, "match").unwrap().cues.len(), 5);
-        let committed = PREVIEW_INDEXES.lock().unwrap()[folder].committed;
+        assert_eq!(read_indexed_preview(&mut index, folder, 1, "match").unwrap().cues.len(), 5);
+        let committed = index.committed;
         commit(folder, make_chunk(20.0, 40.0, 10), None).unwrap();
-        let preview = read_preview(folder, 1, "MATCH").unwrap();
+        let preview = read_indexed_preview(&mut index, folder, 1, "MATCH").unwrap();
         assert_eq!(preview.total, 115);
         assert_eq!(preview.cues.len(), 15);
         assert_eq!(preview.cues[5].text, "match 20 0");
-        let indexed = PREVIEW_INDEXES.lock().unwrap()[folder].committed;
+        let indexed = index.committed;
         assert!(indexed > committed);
-        assert_eq!(read_preview(folder, 0, "match").unwrap().total, 115);
-        assert_eq!(PREVIEW_INDEXES.lock().unwrap()[folder].committed, indexed);
+        assert_eq!(read_indexed_preview(&mut index, folder, 0, "match").unwrap().total, 115);
+        assert_eq!(index.committed, indexed);
         let tail = serde_json::to_vec(&make_chunk(40.0, 60.0, 2)).unwrap();
         let mut journal = OpenOptions::new().append(true).open(folder.join("progress.jsonl")).unwrap();
         journal.write_all(&tail[..tail.len() / 2]).unwrap(); journal.flush().unwrap();
-        assert_eq!(read_preview(folder, 0, "match").unwrap().total, 115, "partial append is not visible");
+        assert_eq!(read_indexed_preview(&mut index, folder, 0, "match").unwrap().total, 115, "partial append is not visible");
         journal.write_all(&tail[tail.len() / 2..]).unwrap(); journal.write_all(b"\n").unwrap(); journal.flush().unwrap();
-        assert_eq!(read_preview(folder, 1, "match").unwrap().total, 117);
+        assert_eq!(read_indexed_preview(&mut index, folder, 1, "match").unwrap().total, 117);
         drop(journal);
         OpenOptions::new().write(true).open(folder.join("progress.jsonl")).unwrap().set_len(committed).unwrap();
-        assert_eq!(read_preview(folder, 1, "match").unwrap().total, 105, "truncation resets cached positions");
-        PREVIEW_INDEXES.lock().unwrap().remove(folder);
+        assert_eq!(read_indexed_preview(&mut index, folder, 1, "match").unwrap().total, 105, "truncation resets cached positions");
+        let (second_root, second_job) = fixture();
+        let second = Path::new(&second_job.folder);
+        commit(second, make_chunk(0.0, 20.0, 3), None).unwrap();
+        assert_eq!(read_indexed_preview(&mut index, second, 0, "match").unwrap().total, 3);
+        assert_eq!(index.folder, second);
+        assert_eq!(index.matches.len(), 3);
+        assert_eq!(read_indexed_preview(&mut index, folder, 1, "match").unwrap().total, 105);
+        cleanup(second_root);
         cleanup(root);
     }
     #[test]

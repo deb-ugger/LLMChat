@@ -1,3 +1,4 @@
+pub(super) use crate::managed_process::win;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::{BufRead, BufReader}, path::{Path, PathBuf}, process::{Command, Stdio},
     sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}};
@@ -158,6 +159,7 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
             "createdAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(error)?.as_millis() as u64,
             "state": "running", "limit": options.limit, "strategy": strategy});
         crate::training_results::write_metadata(&output.join("run.json"), &metadata)?;
+        crate::managed_process::check_start_allowed()?;
         let job = Arc::new(win::job()?);
         let cancelled = Arc::new(AtomicBool::new(false));
         let python = env.python.ok_or("训练环境尚未就绪，请先准备环境")?;
@@ -194,17 +196,20 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
                 }
                 last
             });
-            for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-                let Ok(line) = line else { break; };
-                if let Some(raw) = line.strip_prefix("PROGRESS ") {
-                    if let Ok(progress) = serde_json::from_str::<serde_json::Value>(raw) {
-                        emit("running", progress["phase"].as_str().unwrap_or("log"), progress["current"].as_u64().unwrap_or(0), progress["total"].as_u64().unwrap_or(0), line.clone());
-                        continue;
+            let stdout = child.stdout.take().unwrap();
+            let status = crate::managed_process::communicate_in_job(&mut child, &job, || {
+                for line in BufReader::new(stdout).lines() {
+                    let line = line.map_err(error)?;
+                    if let Some(raw) = line.strip_prefix("PROGRESS ") {
+                        if let Ok(progress) = serde_json::from_str::<serde_json::Value>(raw) {
+                            emit("running", progress["phase"].as_str().unwrap_or("log"), progress["current"].as_u64().unwrap_or(0), progress["total"].as_u64().unwrap_or(0), line.clone());
+                            continue;
+                        }
                     }
+                    emit("running", "log", 0, 0, line);
                 }
-                emit("running", "log", 0, 0, line);
-            }
-            let status = child.wait();
+                Ok(())
+            }).and_then(|(output, status)| output.map(|_| status));
             let message = errors.join().unwrap_or_default();
             let stopped = cancelled.load(Ordering::SeqCst);
             let (state, message) = if stopped { ("cancelled", "训练已中断".into()) }
@@ -220,70 +225,4 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
         });
         Ok(run_id)
     }).await.map_err(error)?
-}
-
-// The suspended parent is assigned before it can launch Python.
-#[cfg(windows)]
-pub(super) mod win {
-    use super::*;
-    use std::{ffi::c_void, os::windows::{io::AsRawHandle, process::CommandExt}};
-    type Raw = *mut c_void;
-    #[link(name="kernel32")]
-    unsafe extern "system" {
-        fn CreateJobObjectW(attributes: Raw, name: *const u16) -> Raw;
-        fn AssignProcessToJobObject(job: Raw, process: Raw) -> i32;
-        fn TerminateJobObject(job: Raw, code: u32) -> i32;
-        fn CloseHandle(handle: Raw) -> i32;
-        fn SetInformationJobObject(job: Raw, class: i32, value: Raw, length: u32) -> i32;
-        fn CreateSemaphoreW(attributes: Raw, initial: i32, maximum: i32, name: *const u16) -> Raw;
-        fn WaitForSingleObject(handle: Raw, milliseconds: u32) -> u32;
-        fn ReleaseSemaphore(handle: Raw, count: i32, previous: *mut i32) -> i32;
-    }
-    #[link(name="ntdll")]
-    unsafe extern "system" { fn NtResumeProcess(process: Raw) -> i32; }
-    pub struct Handle(usize);
-    impl Handle { fn raw(&self) -> Raw { self.0 as Raw } }
-    impl Drop for Handle { fn drop(&mut self) { unsafe { CloseHandle(self.raw()); } } }
-    pub struct Exclusive(Handle);
-    impl Drop for Exclusive {
-        fn drop(&mut self) { unsafe { ReleaseSemaphore(self.0.raw(),1,std::ptr::null_mut()); } }
-    }
-    pub fn exclusive() -> Result<Exclusive,String> {
-        let name="Local\\LLMChatTrainingEnvironment_v1\0".encode_utf16().collect::<Vec<_>>();
-        let raw=unsafe {CreateSemaphoreW(std::ptr::null_mut(),1,1,name.as_ptr())};
-        if raw.is_null(){return Err(std::io::Error::last_os_error().to_string());}
-        let handle=Handle(raw as usize);
-        match unsafe {WaitForSingleObject(handle.raw(),0)} {
-            0=>Ok(Exclusive(handle)),
-            0x102=>Err("已有训练任务正在运行".into()),
-            _=>Err(std::io::Error::last_os_error().to_string()),
-        }
-    }
-    pub fn job() -> Result<Handle,String> {
-        let handle=unsafe { CreateJobObjectW(std::ptr::null_mut(),std::ptr::null()) };
-        if handle.is_null() {return Err(std::io::Error::last_os_error().to_string());}
-        let handle=Handle(handle as usize);
-        #[repr(C)]
-        #[derive(Default)]
-        struct Basic { times:[i64;2], flags:u32, minimum:usize, maximum:usize, active:u32, affinity:usize, priority:u32, scheduling:u32 }
-        #[repr(C)]
-        #[derive(Default)]
-        struct Extended { basic:Basic, io:[u64;6], memory:[usize;4] }
-        let mut info=Extended::default();info.basic.flags=0x2000;
-        if unsafe {SetInformationJobObject(handle.raw(),9,&mut info as *mut _ as Raw,std::mem::size_of::<Extended>() as u32)}==0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        Ok(handle)
-    }
-    pub fn assign(job: &Handle, child: &std::process::Child) -> Result<(),String> {
-        if unsafe { AssignProcessToJobObject(job.raw(),child.as_raw_handle()) } == 0 {Err(std::io::Error::last_os_error().to_string())} else {Ok(())}
-    }
-    pub fn terminate(job: &Handle) -> Result<(),String> {
-        if unsafe { TerminateJobObject(job.raw(),1) } == 0 {Err(std::io::Error::last_os_error().to_string())} else {Ok(())}
-    }
-    pub fn resume(child: &std::process::Child) -> Result<(),String> {
-        if unsafe { NtResumeProcess(child.as_raw_handle()) } < 0 {Err("无法恢复训练进程".into())} else {Ok(())}
-    }
-    pub fn hidden(command: &mut Command) {command.creation_flags(0x08000000);}
-    pub fn suspended(command: &mut Command) {command.creation_flags(0x08000004);}
 }

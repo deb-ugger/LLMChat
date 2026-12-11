@@ -1,8 +1,6 @@
 use crate::managed_process::{self, ManagedProcess};
 use std::{collections::BTreeMap, io::{Read, Write}, net::{IpAddr, SocketAddr, TcpStream}, path::PathBuf, process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
 #[derive(Default)]
 pub struct OllamaChild(Mutex<BTreeMap<SocketAddr, (ManagedProcess, u8)>>);
@@ -66,11 +64,6 @@ fn probe(address: SocketAddr) -> Result<bool, String> {
         Some(value) if value["version"].is_string() => Ok(true),
         _ => Err("端口已被其他服务占用，未识别为 Ollama".into()),
     }
-}
-fn hidden(command: &mut Command) {
-    #[cfg(windows)]
-    command.creation_flags(0x08000000);
-    command.stdin(Stdio::null());
 }
 fn executable(models: &str) -> Result<PathBuf, String> {
     let root = PathBuf::from(models);
@@ -164,6 +157,8 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
         let program = executable(&models)?;
         let state = app.state::<OllamaChild>();
         let mut owned = state.0.lock().map_err(|e| e.to_string())?;
+        // A service may have exited between calls, including on a different port.
+        owned.retain(|_, (child, _)| !matches!(child.try_wait(), Ok(Some(_))));
         let log_directory = app.path().app_log_dir().map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&log_directory).map_err(|e| e.to_string())?;
         let log = log_directory.join("ollama-service.log");
@@ -178,7 +173,7 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
         if let Some(seconds) = idle_exit_seconds.or(saved_seconds) {
             command.env("OLLAMA_KEEP_ALIVE", format!("{seconds}s"));
         }
-        hidden(&mut command);
+        command.stdin(Stdio::null());
         if let Some((previous, _)) = owned.remove(&address) { previous.stop()?; }
         let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("启动 Ollama 失败：{e}"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -260,8 +255,8 @@ foreach ($processId in $ids) {{
 if (!$stopped) {{ throw '未能验证监听端口的 Ollama 服务进程，无法自动调整服务' }}
 "#);
         let mut command = Command::new("powershell.exe");
-        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]); hidden(&mut command);
-        let output = command.output().map_err(|e| e.to_string())?;
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        let output = ManagedProcess::output(&mut command)?;
         if !output.status.success() { return Err(format!("关闭 Ollama 失败：{}", String::from_utf8_lossy(&output.stderr))); }
     }
     for _ in 0..25 { if !probe(address)? { return Ok(()); } std::thread::sleep(Duration::from_millis(200)); }

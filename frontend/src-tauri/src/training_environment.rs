@@ -76,6 +76,7 @@ impl Stage {
 
 fn execute(command: &mut Command, events: &Channel<InstallEvent>, cancelled: &AtomicBool, stage: Stage, temporary: &Path) -> Result<(), TrainingFailure> {
     fs::create_dir_all(temporary).map_err(|cause|record(stage.failure(),cause.to_string()))?;
+    crate::managed_process::check_start_allowed()?;
     let job = Arc::new(win::job().map_err(|cause|record(stage.failure(),cause))?);
     win::suspended(command);
     command.env("TEMP",temporary).env("TMP",temporary)
@@ -98,22 +99,27 @@ fn execute(command: &mut Command, events: &Channel<InstallEvent>, cancelled: &At
         let _ = stderr.read_to_end(&mut bytes);
         String::from_utf8_lossy(&bytes).into_owned()
     });
+    let stream = child.stdout.take().unwrap();
     let mut stdout = String::new();
-    for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
-        stdout.push_str(&line);
-        stdout.push('\n');
-        let progress = ["Downloading ", "Collecting ", "Processing ", "Looking in ", "Installing collected", "Successfully installed", "复用镜像缓存 ", "torch 下载 ", "torchvision 下载 "]
-            .iter().any(|prefix|line.starts_with(prefix));
-        if progress {
-            let _ = events.send(InstallEvent { state: "installing".into(), message: line, diagnostic: None });
+    let (read, status) = crate::managed_process::communicate_in_job(&mut child, &job, || {
+        for line in BufReader::new(stream).lines() {
+            let line = line.map_err(|error| error.to_string())?;
+            stdout.push_str(&line);
+            stdout.push('\n');
+            let progress = ["Downloading ", "Collecting ", "Processing ", "Looking in ", "Installing collected", "Successfully installed", "复用镜像缓存 ", "torch 下载 ", "torchvision 下载 "]
+                .iter().any(|prefix|line.starts_with(prefix));
+            if progress {
+                let _ = events.send(InstallEvent { state: "installing".into(), message: line, diagnostic: None });
+            }
         }
-    }
-    let status = child.wait().map_err(|cause|record(stage.failure(), cause.to_string()))?;
+        Ok(())
+    }).map_err(|cause| record(stage.failure(), cause))?;
     let stderr = errors.join().unwrap_or_default();
     let raw = if stderr.is_empty() { stdout } else { format!("{stderr}\\n--- stdout ---\\n{stdout}") };
     if cancelled.load(Ordering::SeqCst) {
         return Err(record("准备已中断，可删除半成品并重新准备", raw));
     }
+    read.map_err(|cause| record(stage.failure(), cause))?;
     if !status.success() { return Err(record(stage.failure(), raw)); }
     let diagnostic = record("准备阶段已完成", raw);
     let _ = events.send(InstallEvent { state: "installing".into(), message: "准备阶段已完成".into(), diagnostic: Some(diagnostic) });

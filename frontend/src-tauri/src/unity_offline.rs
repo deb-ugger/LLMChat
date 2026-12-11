@@ -1,4 +1,5 @@
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use crate::managed_process::ManagedProcess;
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Manager};
 
@@ -29,19 +30,16 @@ pub async fn unity_offline_run(app: AppHandle, action: String, mut request: serd
         command.args([action, std::process::id().to_string()])
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         command.arg("--progress");
-        #[cfg(windows)] {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let mut child = command.spawn().map_err(|e| format!("无法启动嵌字组件：{e}"))?;
+        let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("无法启动嵌字组件：{e}"))?;
+        let mut stdout = child.take_stdout().ok_or("无法打开组件输出")?;
         // Drain output while sending a potentially large saved project to avoid a full pipe.
-        let stdin = child.stdin.take().ok_or("无法打开组件输入")?;
+        let stdin = child.take_stdin().ok_or("无法打开组件输入")?;
         let send = std::thread::spawn(move || -> Result<(), String> {
             let mut writer = BufWriter::new(stdin);
             serde_json::to_writer(&mut writer, &request).map_err(|e| e.to_string())?;
             writer.flush().map_err(|e| e.to_string())
         });
-        let stderr = child.stderr.take().ok_or("无法打开组件进度输出")?;
+        let stderr = child.take_stderr().ok_or("无法打开组件进度输出")?;
         let progress = std::thread::spawn(move || -> Result<String, String> {
             let mut errors = Vec::new();
             for line in BufReader::new(stderr).lines() {
@@ -53,14 +51,18 @@ pub async fn unity_offline_run(app: AppHandle, action: String, mut request: serd
             }
             Ok(errors.join("\n"))
         });
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        let (output, status) = child.communicate(|| {
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            Ok(bytes)
+        })?;
         let sent = send.join().map_err(|_| "写入嵌字请求失败")?;
         let errors = progress.join().map_err(|_| "读取嵌字进度失败")??;
-        if !output.status.success() {
-            return Err(if errors.is_empty() { format!("嵌字组件退出：{}", output.status) } else { errors });
+        if !status.success() {
+            return Err(if errors.is_empty() { format!("嵌字组件退出：{status}") } else { errors });
         }
         sent?;
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("嵌字组件响应无效：{e}"))
+        serde_json::from_slice(&output?).map_err(|e| format!("嵌字组件响应无效：{e}"))
     }).await;
     if let Some(path) = stop { let _ = std::fs::remove_file(path); }
     result.map_err(|e| e.to_string())?

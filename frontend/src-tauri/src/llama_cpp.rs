@@ -4,8 +4,6 @@ use serde_json::Value;
 use std::{collections::HashMap, fs, io::{Read, Write}, net::{SocketAddr, TcpListener, TcpStream}, path::{Path, PathBuf},
     process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 
 #[derive(Default)]
 pub struct LlamaCppService(Mutex<Option<ManagedService>>);
@@ -161,12 +159,6 @@ fn program() -> Result<PathBuf, String> {
     Ok(file)
 }
 
-fn hidden(command: &mut Command) {
-    #[cfg(windows)]
-    command.creation_flags(0x08000000);
-    command.stdin(Stdio::null());
-}
-
 #[cfg(windows)]
 fn stop_portable_listener(port: u16) -> Result<(), String> {
     let exe = program()?;
@@ -200,8 +192,7 @@ exit 0
     let mut command = Command::new("powershell.exe");
     command.args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("LLMCHAT_LLAMA_STOP_PORT", port.to_string()).env("LLMCHAT_LLAMA_STOP_EXE", exe);
-    hidden(&mut command);
-    let status = command.output().map_err(|e| format!("无法查询监听进程：{e}"))?.status;
+    let status = ManagedProcess::output(&mut command).map_err(|e| format!("无法查询监听进程：{e}"))?.status;
     match status.code() {
         Some(0) => Ok(()),
         Some(2) => Err(format!("无法确定端口 {port} 的唯一监听进程。请在原启动位置关闭服务。")),
@@ -291,7 +282,7 @@ pub async fn llama_cpp_start(
             "--no-cors-credentials", "--models-max", "1", "--sleep-idle-seconds", "30",
             "--models-preset"]).arg(&ini);
         command.stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
-        hidden(&mut command);
+        command.stdin(Stdio::null());
         if restart {
             stop_service(port, &mut guard)?;
             let target = address(port)?;

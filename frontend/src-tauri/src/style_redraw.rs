@@ -4,8 +4,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -103,9 +101,7 @@ fn local_global_python() -> Option<String> {
     if let Some(path) = candidates.into_iter().find(|path| usable(path)) { return Some(path.to_string_lossy().into_owned()); }
     let mut launcher = Command::new("py");
     launcher.args(["-I", "-S", "-X", "utf8", "-c", "import sys; print(sys.executable)"]);
-    #[cfg(windows)]
-    launcher.creation_flags(0x08000000);
-    let output = launcher.output().ok()?;
+    let output = ManagedProcess::output(&mut launcher).ok()?;
     if !output.status.success() { return None; }
     let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
     usable(&path).then(|| path.to_string_lossy().into_owned())

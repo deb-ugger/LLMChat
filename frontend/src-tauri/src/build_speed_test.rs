@@ -43,31 +43,31 @@ pub async fn run_build_speed_test(
             }
             command.arg("-Tests").arg(tests.join(","));
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        let mut child = command.spawn().map_err(|error| format!("无法启动构建测速：{error}"))?;
-        let mut stderr = child.stderr.take().unwrap();
+        let mut child = crate::managed_process::ManagedProcess::start(&mut command)
+            .map_err(|error| format!("无法启动构建测速：{error}"))?;
+        let mut stderr = child.take_stderr().unwrap();
+        let stdout = child.take_stdout().unwrap();
         let errors = std::thread::spawn(move || {
             let mut bytes = Vec::new();
             let _ = stderr.read_to_end(&mut bytes);
             String::from_utf8_lossy(&bytes).trim().to_owned()
         });
-        let mut result = None;
-        for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
-            if let Some(phase) = line.strip_prefix("PROGRESS ") {
-                let _ = progress.send(phase.to_owned());
-            } else if let Some(value) = line.strip_prefix("RESULT ") {
-                result = Some(serde_json::from_str(value));
+        let (result, status) = child.communicate(|| {
+            let mut result = None;
+            for line in BufReader::new(stdout).lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                if let Some(phase) = line.strip_prefix("PROGRESS ") {
+                    let _ = progress.send(phase.to_owned());
+                } else if let Some(value) = line.strip_prefix("RESULT ") {
+                    result = Some(serde_json::from_str(value));
+                }
             }
-        }
-        let status = child.wait().map_err(|error| error.to_string())?;
+            Ok(result)
+        })?;
         let message = errors.join().unwrap_or_default();
         if !status.success() {
             return Err(if message.is_empty() { format!("构建测速失败（{status}）") } else { message });
         }
-        result.ok_or_else(|| "构建测速未返回结果".to_string())?.map_err(|error| error.to_string())
+        result?.ok_or_else(|| "构建测速未返回结果".to_string())?.map_err(|error| error.to_string())
     }).await.map_err(|error| error.to_string())?
 }

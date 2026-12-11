@@ -100,10 +100,10 @@ fn helper(app:&tauri::AppHandle,python_path:Option<&str>,environment_dir:Option<
     let local=app.path().app_local_data_dir().map_err(|e|e.to_string())?;
     let environment=crate::training_environment::resolve(&local,python_path,environment_dir);
     let python=environment.python.or(environment.base).ok_or(environment.detail)?;
-    let mut command=Command::new(python.path);win::hidden(&mut command);
+    let mut command = Command::new(python.path);
     command.args(["-X","utf8"]).arg(resource(app)?.join("training-results.py")).arg(action);
     for (key,value) in args {command.arg(key).arg(value);}
-    let result=command.output().map_err(|e|e.to_string())?;
+    let result = crate::managed_process::ManagedProcess::output(&mut command)?;
     if !result.status.success(){return Err(String::from_utf8_lossy(&result.stderr).into());}
     serde_json::from_slice(&result.stdout).map_err(|e|e.to_string())
 }

@@ -1,6 +1,7 @@
 use crate::training_diagnostics::{record, TrainingFailure};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, time::{Duration, Instant}};
+use crate::managed_process::ManagedProcess;
+use std::{collections::HashSet, fs, path::{Path, PathBuf}, process::{Command, Output}, time::Duration};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct TrainingPython {
@@ -13,36 +14,16 @@ pub struct TrainingPython {
     pub issues: Vec<String>,
 }
 
-struct ProcessOutput { success: bool, stdout: Vec<u8>, stderr: Vec<u8> }
-
-fn output(mut command: Command) -> Result<ProcessOutput, TrainingFailure> {
+fn output(mut command: Command) -> Result<Output, TrainingFailure> {
     let program = command.get_program().to_string_lossy().into_owned();
-    command.env("PYTHONDONTWRITEBYTECODE","1");
-    crate::train_dataset::win::hidden(&mut command);
-    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| record(format!("{program} 无法启动，请确认解释器路径是否正确"), e.to_string()))?;
-    let read = |mut pipe: Box<dyn Read + Send>| std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        bytes
-    });
-    let stdout = read(Box::new(child.stdout.take().unwrap()));
-    let stderr = read(Box::new(child.stderr.take().unwrap()));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
-        if started.elapsed() > Duration::from_secs(20) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let bytes = stdout.join().unwrap_or_default();
-            let errors = stderr.join().unwrap_or_default();
-            return Err(record(format!("{program} 检查超过 20 秒，请确认该路径可正常启动"),
-                format!("{}\n{}", String::from_utf8_lossy(&errors), String::from_utf8_lossy(&bytes))));
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    };
-    let bytes = stdout.join().map_err(|_| "无法读取 Python 输出")?;
-    let errors = stderr.join().map_err(|_| "无法读取 Python 错误")?;
-    Ok(ProcessOutput { success: status.success(), stdout: bytes, stderr: errors })
+    command.env("PYTHONDONTWRITEBYTECODE", "1");
+    let (output, timed_out) = ManagedProcess::capture(&mut command, Some(Duration::from_secs(20)))
+        .map_err(|cause| record(format!("{program} 无法启动，请确认解释器路径是否正确"), cause))?;
+    if timed_out {
+        return Err(record(format!("{program} 检查超过 20 秒，请确认该路径可正常启动"),
+            format!("{}\n{}", String::from_utf8_lossy(&output.stderr), String::from_utf8_lossy(&output.stdout))));
+    }
+    Ok(output)
 }
 
 pub fn inspect(path: &Path) -> Result<TrainingPython, TrainingFailure> {
@@ -72,7 +53,7 @@ print(json.dumps(result, ensure_ascii=False))
     command.args(["-X", "utf8", "-c", script]);
     let result = output(command)?;
     let metadata = serde_json::from_slice::<serde_json::Value>(&result.stdout);
-    if !result.success {
+    if !result.status.success() {
         let version = metadata.as_ref().ok().and_then(|value|value["version"].as_str()).unwrap_or("未知版本");
         let kind = metadata.as_ref().ok().and_then(|value|value["failure"].as_str()).unwrap_or("process");
         let path = path.to_string_lossy().replace('\\', "/");
@@ -129,7 +110,7 @@ pub fn discover(configured: Option<&str>) -> Result<TrainingPython, TrainingFail
     let mut launcher = Command::new("py");
     launcher.args(["-3", "-c", "import sys;print(sys.executable)"]);
     if let Ok(result) = output(launcher) {
-        if result.success {
+        if result.status.success() {
             let path = String::from_utf8_lossy(&result.stdout).trim().to_owned();
             if !path.is_empty() { candidates.push(PathBuf::from(path)); }
         }

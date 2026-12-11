@@ -12,6 +12,15 @@ inline void runTool(const Path& tools, const Path& work, const std::string& name
     const auto executable = tools / name;
     if (!std::filesystem::exists(executable)) throw std::runtime_error("缺少 WOLF 工具 " + name + "，请先准备 resources/wolf");
 #ifdef _WIN32
+    struct Handle {
+        HANDLE value;
+        ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+    };
+    const Handle job{CreateJobObjectW(nullptr, nullptr)};
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job.value || !SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+        throw std::runtime_error("无法创建 WOLF 工具进程组，Windows 错误 " + std::to_string(GetLastError()));
     std::wstring command = L"\"" + executable.wstring() + L"\"";
     for (const auto& arg : args) command += L" \"" + arg + L"\"";
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -19,11 +28,30 @@ inline void runTool(const Path& tools, const Path& work, const std::string& name
     if (log == INVALID_HANDLE_VALUE) throw std::runtime_error("无法创建工具日志");
     STARTUPINFOW startup{}; startup.cb = sizeof(startup); startup.dwFlags = STARTF_USESTDHANDLES; startup.hStdOutput = log; startup.hStdError = log; startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     PROCESS_INFORMATION process{};
-    const bool ok = CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, work.c_str(), &startup, &process);
+    const bool ok = CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+                                   CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, work.c_str(), &startup, &process);
     CloseHandle(log); if (!ok) throw std::runtime_error("无法启动工具：" + name);
-    CloseHandle(process.hThread);
-    while (WaitForSingleObject(process.hProcess, 100) == WAIT_TIMEOUT) if (stopped()) { TerminateProcess(process.hProcess, 2); WaitForSingleObject(process.hProcess, INFINITE); CloseHandle(process.hProcess); throw std::runtime_error("WOLF 操作已中止"); }
-    DWORD code; GetExitCodeProcess(process.hProcess, &code); CloseHandle(process.hProcess);
+    const Handle child{process.hProcess}, thread{process.hThread};
+    if (!AssignProcessToJobObject(job.value, child.value)) {
+        const auto cause = GetLastError();
+        TerminateProcess(child.value, 1);
+        WaitForSingleObject(child.value, INFINITE);
+        throw std::runtime_error("无法接管 WOLF 工具，Windows 错误 " + std::to_string(cause));
+    }
+    if (ResumeThread(thread.value) == static_cast<DWORD>(-1))
+        throw std::runtime_error("无法运行 WOLF 工具，Windows 错误 " + std::to_string(GetLastError()));
+    for (;;) {
+        const DWORD result = WaitForSingleObject(child.value, 100);
+        if (result == WAIT_OBJECT_0) break;
+        if (result != WAIT_TIMEOUT) throw std::runtime_error("等待 WOLF 工具失败：" + name);
+        if (stopped()) {
+            TerminateJobObject(job.value, 2);
+            WaitForSingleObject(child.value, INFINITE);
+            throw std::runtime_error("WOLF 操作已中止");
+        }
+    }
+    DWORD code;
+    if (!GetExitCodeProcess(child.value, &code)) throw std::runtime_error("无法读取 WOLF 工具退出状态：" + name);
     if (code != 0) throw std::runtime_error(name + " 处理失败，日志：" + utf8path::pathUtf8(work / "tools.log"));
 #else
     throw std::runtime_error("WOLF 嵌入目前仅支持 Windows");
