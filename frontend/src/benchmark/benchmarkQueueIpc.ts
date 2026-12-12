@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { handleAppCommand } from "../appCommands";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -81,7 +82,7 @@ export function useBenchmarkQueueIpc() {
       if(disposed)return;
       const request=event.payload.request as {operation?:unknown};
       const formal=typeof request?.operation==="string"&&request.operation.startsWith("formal-");
-      const work=formal
+      const work=request?.operation === "formal-app" ? handleAppCommand(request) : formal
         ?formalHandler?formalHandler(request):Promise.resolve({version:1,ok:false,error:{code:"FORMAL_NOT_READY",message:"正式工作流接口尚未就绪"}})
         :handle(request);
       void work.then(reply=>invoke("benchmark_queue_reply",{id:event.payload.id,reply})).catch(error=>
