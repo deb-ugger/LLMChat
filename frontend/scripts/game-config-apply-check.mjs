@@ -94,6 +94,11 @@ const handle = new Function("environment", "with (environment) { return " + host
 const request = { session: "fixture", row: { name: "fixture", value } };
 assert.deepEqual(await handle({ ...request, action: "check-apply" }), planGameTestApply(value, blocked));
 assert.deepEqual(hostCalls, [], "preflight does not prepare models or write configuration");
+await assert.rejects(handle({ ...request, action: "apply", parts:["images","images"] }), /应用范围无效/);
+assert.deepEqual(hostCalls, []);
+await handle({ ...request, session:"", action:"apply", parts:["images"] },"fixture");
+assert.deepEqual(hostCalls,[["models","images"],["apply","images"]],"commands apply without an auxiliary session");
+hostCalls.length = 0;
 await assert.rejects(handle({ ...request, action: "apply", parts: ["text", "images"] }), /正文正在运行/);
 assert.deepEqual(hostCalls, []);
 await handle({ ...request, action: "apply", parts: ["images"] });

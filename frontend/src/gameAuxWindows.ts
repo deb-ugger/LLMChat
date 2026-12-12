@@ -38,6 +38,10 @@ export function gameTestSource(scope: string) {
   return source;
 }
 
+export function gameTestScopes() {
+  return [...testSources.keys()].filter(scope => !scope.endsWith(":"));
+}
+
 export function currentGameAuxWindow(): GameAuxKind | undefined {
   const label = isTauri() ? getCurrentWindow().label : new URLSearchParams(window.location.search).get("game-window");
   if (label === "game-help") return "help";

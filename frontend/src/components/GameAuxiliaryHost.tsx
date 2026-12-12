@@ -9,6 +9,7 @@ import { labelForModelId } from "../modelPresets";
 import { showAppNotice } from "./AppNotice";
 import { openBrowserAuxiliaryWindow } from "../auxiliaryWindows";
 import { logRuntimeError } from "../runtimeLog";
+import { registerPresetCommands } from "../gamePresetCommands";
 
 
 export function GameAuxiliaryHost() {
@@ -60,7 +61,7 @@ export function GameAuxiliaryHost() {
     };
     const open = (event: Event) => void openSetup((event as CustomEvent<GameAuxOpenSetup>).detail)
       .catch(error => showAppNotice(error instanceof Error ? error.message : String(error), "error"));
-    const handle = async (request: GameAuxRequest) => {
+    const handle = async (request: GameAuxRequest, directScope?: string) => {
       if (request.action === "open-benchmark-review") return openSetup(request.setup);
       if (request.action === "setup") {
         const setup = sessions[request.kind];
@@ -77,7 +78,7 @@ export function GameAuxiliaryHost() {
         const llamaImages = setup.current.images ? await availableGameLlamaImageModels() : undefined;
         return { ...setup, models: [...new Set([...setup.models, ...registered])], llamaImages };
       }
-      const setup = sessions.configuration;
+      const setup = directScope ? {kind:"configuration",scope:directScope,session:request.session} : sessions.configuration;
       if (setup?.kind !== "configuration" || setup.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
       const source = gameTestSource(setup.scope);
       if (request.action === "capture") return source.capture();
@@ -106,11 +107,9 @@ export function GameAuxiliaryHost() {
             ...(layout && layoutFallback ? { layout: { ...layout, model: layoutFallback } } : {}),
           } } }
           : value;
-        for (const part of parts) {
-          if (!plan.allowed.includes(part)) throw new Error("应用范围无效");
-          await prepareGameTestModels(effective, source.models, part);
-        }
-        if (sessions.configuration?.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
+        if (new Set(parts).size !== parts.length || parts.some(part => !plan.allowed.includes(part))) throw new Error("应用范围无效");
+        for (const part of parts) await prepareGameTestModels(effective, source.models, part);
+        if (!directScope && sessions.configuration?.session !== request.session) throw new Error("配置窗口的游戏工程已切换");
         const latest = gameTestSource(setup.scope);
         const currentPlan = planGameTestApply(effective, latest.blockedParts?.() ?? {}, request.part);
         const changed = currentPlan.blocked.filter(item => parts.includes(item.part));
@@ -120,10 +119,12 @@ export function GameAuxiliaryHost() {
           reviewFallback && "图片复核使用 " + labelForModelId(reviewFallback),
           layoutFallback && "图片排版使用 " + labelForModelId(layoutFallback),
         ].filter(Boolean);
+        if (directScope) return replacements;
         showAppNotice("已应用「" + request.row.name + "」的" + parts.map(part => gameTestPartLabels[part]).join("、") + "配置" +
           (replacements.length ? "。llama.cpp 部分模型当前不可用，" + replacements.join("、") : ""));
       } finally { applying = false; }
     };
+    const unregister = registerPresetCommands((scope, row, parts) => handle({action:"apply",session:"",row,parts},scope));
     channel.onmessage = async event => {
       if (event.data?.type !== "request") return;
       const { id, request } = event.data as { id: string; request: GameAuxRequest };
@@ -135,7 +136,7 @@ export function GameAuxiliaryHost() {
       }
     };
     window.addEventListener(gameAuxOpenEvent, open);
-    return () => { active = false; window.removeEventListener(gameAuxOpenEvent, open); channel.close(); };
+    return () => { active = false; unregister(); window.removeEventListener(gameAuxOpenEvent, open); channel.close(); };
   }, []);
   return null;
 }
