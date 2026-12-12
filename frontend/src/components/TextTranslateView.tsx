@@ -1,3 +1,4 @@
+import { buildTextSourceProject } from "../textSourceImport";
 import { ContextMenu } from "./ContextMenu";
 import { useAppCommands } from "../appCommands";
 import { textCommands } from "../taskCommands";
@@ -17,7 +18,7 @@ import { TextProtectionOptions } from "./TextProtectionOptions";
 import { contextSections, matchesTextIssue, mtoolParents, protectText, protectionRegex, termMatches, textContext, textIssueLabels, type TextIssueKind } from "../textTranslationTools";
 import { ClosingProgress, useClosingProgress } from "./ClosingProgress";
 import { protectMarkdown } from "../textProjectFormats";
-import { runTextJob, type ParsedText, type TextChecks } from "../textProcessing";
+import { runTextJob, type TextChecks } from "../textProcessing";
 import { createTextBatchClient, createTextRunRequests, usesPlainTextTranslation, type BatchTextItem } from "../textTranslationBatch";
 import { loadLlmRuntime } from "../llmRuntime";
 import { logRuntimeError } from "../runtimeLog";
@@ -30,11 +31,6 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type Settings, type TextProjectListItem } from "../api";
 import { toFriendlyError } from "../friendlyError";
 import {
-  assTextLooksEmpty,
-  type AssDocument,
-  type SrtCue,
-} from "../subtitle";
-import {
   buildGroupTranslatePayload,
   buildSubtitleCueGroups,
   splitGroupTranslation,
@@ -44,7 +40,6 @@ import { retimeProjectSubtitles, type RetimeStepEvent } from "../subtitleRetime"
 import { resolveFeatureLlm, setVendorModelsOverrideCache } from "../modelPresets";
 import {
   addTokens,
-  createProject,
   defaultProjectName,
   emptyTokenStats,
   isProjectFileName,
@@ -66,7 +61,6 @@ import {
   promptForScenario,
   resolveTextPromptScenario,
   shouldSkipEntry,
-  splitTextChunks,
   type GlossaryEntry,
   type ReplaceRule,
   type TransEntry,
@@ -791,22 +785,16 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     opts?: {
       folder?: string | null;
       overwrite?: boolean;
-      sourceFile?: File | null;
+      source?: { name: string; text: string };
     },
   ) => {
     const folder = opts?.folder ?? p.folder ?? projectFolder;
-    let sourceFileName: string | undefined;
-    let sourceContent: string | undefined;
-    if (opts?.sourceFile && p.format !== "epub") {
-      sourceFileName = opts.sourceFile.name;
-      sourceContent = await opts.sourceFile.text();
-    }
     const saved = await api.saveTextProject({
       project: projectSnapshot({ ...p, folder: folder || undefined }),
       folder: folder || undefined,
       overwrite: opts?.overwrite ?? true,
-      sourceFileName,
-      sourceContent,
+      sourceFileName: opts?.source?.name,
+      sourceContent: opts?.source?.text,
     });
     setProjectFolder(saved.folder);
     setProjectFolderPath(saved.folderPath);
@@ -1023,7 +1011,6 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     }
 
     const text = file.name.toLowerCase().endsWith(".epub") ? "" : await file.text();
-    const lower = file.name.toLowerCase();
     const sourceLang = languages?.sourceLang || settings.textTranslateSource || "ja";
     const targetLang = languages?.targetLang || settings.textTranslateTarget || "zh-CN";
     const model = textLlm.model || "";
@@ -1046,119 +1033,14 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
       return;
     }
 
-    let built: TextProject | null = null;
-
-    if (lower.endsWith(".epub") || lower.endsWith(".vtt") || lower.endsWith(".md")) {
-      const format = lower.endsWith(".epub") ? "epub" : lower.endsWith(".vtt") ? "vtt" : "markdown";
-      const parsed = await runTextJob<ParsedText>({ kind: "parse", format, input: format === "epub" ? new Uint8Array(await file.arrayBuffer()) : text });
-      built = createProject({ name, format, sourceLang, targetLang, model, entries: parsed.entries,
-        prompt: promptForScenario(settings, format === "vtt" ? "subtitle" : "plain"), glossary: glossaryFromSettings,
-        preReplace: preFromSettings, postReplace: postFromSettings, sourceFileName: file.name,
-        sourceMeta: format === "epub" ? { epub: parsed.metadata as import("../textProjectFormats").EpubSource } : { textRanges: parsed.metadata as import("../textProjectFormats").TextRanges } });
-    } else if (lower.endsWith(".srt")) {
-      const cues = await runTextJob<SrtCue[]>({ kind: "parse", format: "srt", input: text });
-      if (!cues.length) throw new Error("未能解析 SRT 字幕");
-      const entries: TransEntry[] = cues.map((c, i) => ({
-        id: `srt-${i}`,
-        src: c.text,
-        dst: "",
-        status: classifyEntryStatus(c.text, ""),
-        metaIndex: i,
-      }));
-      built = createProject({
-        name,
-        format: "srt",
-        sourceLang,
-        targetLang,
-        model,
-        prompt: promptForScenario(settings, "subtitle"),
-        glossary: glossaryFromSettings,
-        preReplace: preFromSettings,
-        postReplace: postFromSettings,
-        entries,
-        sourceFileName: file.name,
-        sourceMeta: { srtCues: cues },
-      });
-    } else if (lower.endsWith(".ass") || lower.endsWith(".ssa")) {
-      const assDoc = await runTextJob<AssDocument>({ kind: "parse", format: "ass", input: text });
-      if (!assDoc.dialogues.length) throw new Error("未能解析 ASS 对白行");
-      const entries: TransEntry[] = assDoc.dialogues.map((d, i) => {
-        const empty = assTextLooksEmpty(d.text);
-        return {
-          id: `ass-${i}`,
-          src: d.text,
-          dst: empty ? d.text : "",
-          status: empty ? "skipped" : classifyEntryStatus(d.text, ""),
-          metaIndex: i,
-        };
-      });
-      built = createProject({
-        name,
-        format: "ass",
-        sourceLang,
-        targetLang,
-        model,
-        prompt: promptForScenario(settings, "subtitle"),
-        glossary: glossaryFromSettings,
-        preReplace: preFromSettings,
-        postReplace: postFromSettings,
-        entries,
-        sourceFileName: file.name,
-        sourceMeta: { assDoc },
-      });
-    } else if (lower.endsWith(".json") || text.trimStart().startsWith("{")) {
-      const { entries } = await runTextJob<{ entries: TransEntry[] }>({ kind: "parse", format: "json", input: text });
-      built = createProject({
-        name,
-        format: "json",
-        sourceLang,
-        targetLang,
-        model,
-        prompt: promptForScenario(settings, "mtool"),
-        glossary: glossaryFromSettings,
-        preReplace: preFromSettings,
-        postReplace: postFromSettings,
-        entries,
-        sourceFileName: file.name,
-      });
-    } else {
-      const chunks = splitTextChunks(text, 1200);
-      const entries: TransEntry[] =
-        chunks.length > 1
-          ? chunks.map((c, i) => ({
-              id: `p-${i}`,
-              src: c,
-              dst: "",
-              status: classifyEntryStatus(c, ""),
-            }))
-          : [
-              {
-                id: "p-0",
-                src: text,
-                dst: "",
-                status: classifyEntryStatus(text, ""),
-              },
-            ];
-      built = createProject({
-        name,
-        format: "plain",
-        sourceLang,
-        targetLang,
-        model,
-        prompt: promptForScenario(settings, "plain"),
-        glossary: glossaryFromSettings,
-        preReplace: preFromSettings,
-        postReplace: postFromSettings,
-        entries,
-        sourceFileName: file.name,
-        sourceMeta: { plainText: text },
-      });
-    }
-
+    const built = await buildTextSourceProject(file, text, settings, {
+      name, sourceLang, targetLang, model,
+      glossary: glossaryFromSettings, preReplace: preFromSettings, postReplace: postFromSettings,
+    });
     const saved = await persistProject(built, {
       folder: built.name,
       overwrite: false,
-      sourceFile: file,
+      source: built.format === "epub" ? undefined : { name: file.name, text },
     });
     openWorkbench(
       storedProject(built, saved),
