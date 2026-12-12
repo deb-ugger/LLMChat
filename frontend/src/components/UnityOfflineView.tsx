@@ -44,7 +44,7 @@ import { gameAvailableModels, GameModelSelect, GameOcrBudgetSelect, GameProcessi
 import { normalizeGameOcrInputBudget, type GameOcrInputBudget } from "../gameImageRecognitionInput";
 import { prepareUnityImageSources, readUnitySourceImage } from "../unityImagePreview";
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
-import { defaultGameTextFilters, matchesGameTextFilters, limitGameText } from "./GameTextFilterMenu";
+import { useTextResults } from "./unity-offline/useTextResults";
 import { GameWorkDirectory } from "./GameWorkDirectory";
 import { useGameFileDrop } from "../hooks/useGameFileDrop";
 import { imageImportPng,type GameImportSource } from "../gameImageImport";
@@ -53,13 +53,12 @@ import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "r
 import { createPortal } from "react-dom";
 import { GAME_IMAGE_SCREENING_LANES, LOCAL_REFINE_MODELS, gameImageRegionLanguageFilter, gameImageTranslationReadiness, localGameImageScreeningLanes } from "../gameImageScreening";
 import { defaultUnityImageScreening, needsUnityImageScreening, recognizeUnityReviewCrops, refineUnityImages, refineUnityImagesLocally, screenUnityImages, unityImageRefinementPending, type UnityImageScreeningOptions } from "../unityImageFiltering";
-import { gameImageJapaneseTextIssue, gameTextNeedsNoTranslation, preserveTargetGameText } from "../gameDisplayText";
+import { gameImageJapaneseTextIssue, preserveTargetGameText } from "../gameDisplayText";
 import { dirname, join, resourceDir } from "@tauri-apps/api/path";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readFileBytes } from "../localDocFile";
 import { exportUnityTranslations, readUnityTranslationRows, applyUnityTranslationRows, unityTranslationFileName, UnityTranslationImportError, type UnityTranslationImportMode, type UnityTranslationImportIssue } from "../unityTranslationFiles";
 import { ClosingProgress } from "./ClosingProgress";
-import { unityTranslationQuality } from "../unityTranslationQuality";
 import { unityTranslationReadiness, unityCurrentPartProgress } from "../unityTranslationReadiness";
 import { UnityExitDialog } from "./UnityExitDialog";
 import { api, type Settings, type TranslateProvider, type UnityGameInfo, type OcrMode } from "../api";
@@ -84,7 +83,6 @@ import { createUnityEnginePool, loadUnityEngines, normalizeUnityEngines, default
 import { UnityDescriptionSelect, UNITY_WRAP_CHOICES, UNITY_LINE_CHOICES, UNITY_SEGMENT_CHOICES } from "./UnityDescriptionSelect";
 import { unityImageTranslationInputs, runImageRegionTranslation, runImageTranslation, unityImagePhaseNames, unityImagePhases,
   useImageOrchestration, type UnityImagePhase } from "./unity-offline/useImageOrchestration";
-import { usePersistedWidth } from "../hooks/usePersistedWidth";
 import { useGameWorkspaceSplit } from "../hooks/useGameWorkspaceSplit";
 import { generateOfflinePatch, offlineExportMessage } from "./unity-offline/offlineExport";
 import { mapOfflineDeploymentProgress, useOfflineDeploy } from "./unity-offline/useOfflineDeploy";
@@ -101,7 +99,6 @@ export type { UnityOfflineHandle } from "./unity-offline/useProjectSwitch";
 const GENERATION_STEPS = UNITY_STEPS;
 type TranslationFileStatus = { action: "download" | "import"; state: "working" | "preview" | "done" | "cancelled" | "error"; detail: string; path?: string; folder?: string; issues?: UnityTranslationImportIssue[]; needsValidation?: boolean };
 type ImportPreview = { path: string; entries: UnityEntry[]; issues?: UnityTranslationImportIssue[]; remapped?: number; view: { search: string; reviewFilter: "all" | "unfinished" | "quality" | "target"; page: number; imagePart: boolean; activeStep: number } };
-const EMPTY_ENTRIES: UnityEntry[] = [];
 type UnityImageResetPhase = Exclude<UnityImagePhase, "redraw">;
 const imageResetDescriptions: Record<UnityImageResetPhase, string> = {
   filter: "清除初筛、复筛、识别、图片译文和译图，保留原图和文本译文。",
@@ -170,7 +167,6 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const [textScreenModel, setTextScreenModel] = useState<string | undefined>();
   const { textScreened, setTextScreened, textScreening, setTextScreening, textScreenStarted, setTextScreenStarted,
     textScreenPaused, setTextScreenPaused, translationQueue, retryFailureIds } = useTextOrchestration();
-  const [textFilters, setTextFilters] = useState({ ...defaultGameTextFilters });
   const confirmation = useGameActionConfirm(text => logAction(text)); const confirm = confirmation.confirm;
   const [target, setTarget] = useState("zh-CN");
   const [joinLines, setJoinLines] = useState(true);
@@ -215,13 +211,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const followProgress = useRef(true);
   const restoredStageRoot = useRef("");
   const [fontPath, setFontPath] = useState("");
-  const [search, setSearch] = useState("");
-  const [reviewFilter, setReviewFilter] = useState<"all" | "unfinished" | "quality" | "target">("all");
   const lastDownloadScope = useRef<"all" | "filtered">("all");
-  const errorsOnly = reviewFilter === "unfinished";
-  const [qualityIssueId, setQualityIssueId] = useState<string | null>(null);
   const [importMode, setImportMode] = useState<UnityTranslationImportMode>("fill");
-  const [page, setPage] = useState(0);
   const [workflowBusy, setBusy] = useState("");
   const busy = workflowBusy || (mosaicBusy ? "图片去码" : "");
   const imageLeaveGuard=useRef<((change:()=>void)=>void)|null>(null);
@@ -251,7 +242,6 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const importPreviewRef = useRef(importPreview); importPreviewRef.current = importPreview;
   const applyImportRef = useRef<() => Promise<boolean>>(async () => false);
   const pendingEdits = useRef(new Set<string>());
-  const tableEntries = importPreview?.entries ?? project?.entries ?? EMPTY_ENTRIES;
   const [message, setMessage] = useState("");
   const [patch, setPatch] = useState<UnityPatch | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -268,15 +258,13 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     root, run: unityRun, measure: measureDeploymentStage, setBusy, setMessage, logAction, onInstallationChange,
   });
 
+  const scanOptions = { includeCode, textMode, typeDirectory, codeAssemblies };
   const [checkpoint, setCheckpoint] = useState<RunCheckpoint | null>(null);
   const checkpointRef = useRef<RunCheckpoint | null>(null);
   const { translationJobs, abort, startWorkflow, runWorkflow, startTranslationPart, stop, stopPart, resumeTask } = usePauseResume(() => ({
     root, project, patch, checkpoint, checkpointRef, latest, running, taskWrites, projectWrites, elapsedOrigins,
-    translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices,
-    source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage,
-    lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency,
-    imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters,
-    picture, imagePart, imageTask, imageThreshold, imageMode, imageEditorAbort, imageEditorWork,
+    scanOptions,
+    picture, imagePart, imageTask, imageEditorAbort, imageEditorWork,
     imageConfigurationCommit, textConfigurationCommit, retryFailureIds, textScreened, followProgress,
     importPreviewRef, applyingTestConfiguration, restoring, preparingRescan, needsScan, scanUpdate, busy, dirty, mosaicBusy,
     settings, promptState, isTextReady: () => textReady, getExecution: () => execution.current,
@@ -284,8 +272,6 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     confirm, logAction, setActionError, setPreparingRescan, setPatch, setFontPlan, setActiveStep, setImagePart, setBusy,
     setMessage, setTextScreened, setLocalActivity,
   }));
-  const imageMode = useRef(imageOcrMode); imageMode.current = imageOcrMode;
-  const imageThreshold = useRef(imageConfidenceThreshold); imageThreshold.current = imageConfidenceThreshold;
   const [restoring, setRestoring] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState("");
   const reportRestore = (notices: string[]) => {
@@ -298,14 +284,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     fileStatus?.state === "error" ? "error" : "info", fileStatus?.state === "error" || fileStatus?.state === "preview");
   useOutputMessage(["游戏翻译", "Unity", "生成补丁", "字体"], patch?.fontMappings?.join("\n"));
   const [workRoot, setWorkRoot] = useState("");
-  const [rowIssue, setRowIssue] = useState<UnityEntry | null>(null);
-  const [rowJump, setRowJump] = useState<{ id: string; sequence: number; error: boolean } | null>(null);
   const { workspaceRef, workspaceStyle, panelRef, panelStyle, dividerProps } = useGameWorkspaceSplit(active && activeStep !== 3, mosaicPage);
   const workflowRef = useRef<HTMLElement>(null);
-  const sourceWidth = usePersistedWidth("unity-offline-source-width", 112, 80, 280);
-  const [originalRatio, setOriginalRatio] = useState(() => Math.min(70, Math.max(20, Number(localStorage.getItem("unity-offline-original-ratio")) || 45)));
-  const tableRef = useRef<HTMLTableElement>(null);
-  const columnDrag = useRef<{ x: number; ratio: number; width: number; latest: number } | null>(null);
   const checkpointKey = "llmchat-unity-run:" + root.toLowerCase();
   const textConfigurationCommit = useRef<GameStepConfigurationCommit | null>(null);
   const imageConfigurationCommit = useRef<GameStepConfigurationCommit | null>(null);
@@ -316,7 +296,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const running = useRef<Promise<void> | null>(null);
   const latest = useRef(project); latest.current = project;
   const publish = (value: UnityProject) => { latest.current = value; setProject(value); };
-  const scanUpdate = unityScanUpdate(project, checkpoint, { includeCode, textMode, typeDirectory, codeAssemblies });
+  const scanUpdate = unityScanUpdate(project, checkpoint, scanOptions);
   const needsScan = scanUpdate.level === "required";
   useEffect(() => { workflowRef.current?.scrollTo({ top: 0 }); }, [activeStep, imagePart, mosaicPage]);
   useProjectMount<RunCheckpoint>(root, {
@@ -483,73 +463,15 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const generation = localActivity && localActivity.value.step === activeStep && (activeStep !== 2 || localActivity.images === imagePart) ? localActivity.value : (activeStep === 2 && currentParts ? currentParts[imagePart ? "images" : "text"]
     : generationState?.step === 2 && !(checkpoint?.imageOnly && checkpoint.imageTask === "redraw")
       ? unityCurrentPartProgress(generationState, checkpoint?.imageOnly ? "images" : "text", readiness, !!checkpoint?.layoutOnly) : generationState) ?? null;
-  const qualityCache = useMemo(() => new WeakMap<UnityEntry, { source: string; translation: string; warnings: string[] }>(), [target]);
-  const qualityIssues = useMemo(() => {
-    const issues = new Map<string, string[]>();
-    for (const entry of tableEntries) {
-      if (!importPreview && !scope.ids.has(entry.id)) continue;
-      let cached = qualityCache.get(entry);
-      if (!cached || cached.source !== entry.source || cached.translation !== entry.translation) {
-        cached = { source: entry.source, translation: entry.translation, warnings: unityTranslationQuality(entry.source, entry.translation, target) };
-        qualityCache.set(entry, cached);
-      }
-      const warnings = cached.warnings;
-      if (warnings.length) issues.set(entry.id, warnings);
-    }
-    return issues;
-  }, [tableEntries, importPreview, scope.ids, target, qualityCache]);
-  const qualityIssue = qualityIssueId ? qualityIssues.get(qualityIssueId) : undefined;
-  const entryProblem = (entry: UnityEntry) => entry.error || (!importPreview && entry.translation ? unityTranslationError(entry.source, entry.translation) : "");
-  const textSearchSnapshot = useRef<{ key: string; ids: Set<string> } | null>(null);
-  const targetTextIds = useMemo(() => new Set((project?.entries || []).filter(entry => gameTextNeedsNoTranslation(entry.source, target)).map(entry => entry.id)), [project?.folder, project?.entries.length, target]);
-  const [locateAcrossLanguages, setLocateAcrossLanguages] = useState(false);
-  useEffect(() => setLocateAcrossLanguages(false), [project?.folder, source, onlySourceLanguage]);
-  const textSearchKey = JSON.stringify([locateAcrossLanguages, project?.folder, importPreview?.path, search, source, target, reviewFilter, errorsOnly, textFilters]);
   const hasTextDraft = !!importPreview || dirty && [...pendingEdits.current].some(key => key.startsWith("文本与译文：") || key.startsWith("文本勾选："));
-  const matched = useMemo(() => {
-    // Preserve result membership while typing; render the latest entry values.
-    if (search && hasTextDraft && textSearchSnapshot.current?.key === textSearchKey) {
-      const ids = textSearchSnapshot.current.ids;
-      return tableEntries.filter(entry => ids.has(entry.id));
-    }
-    const results = tableEntries.filter(e => matchesGameTextFilters(textFilters, e.selected, !!e.translation && !unityTranslationError(e.source, e.translation) && !e.error, !!e.error, qualityIssues.has(e.id), targetTextIds.has(e.id)) && (importPreview || locateAcrossLanguages || scope.ids.has(e.id)) && (!errorsOnly || (importPreview ? e.error : e.error || unityTranslationError(e.source, e.translation))) && (reviewFilter !== "quality" || qualityIssues.has(e.id)) && (reviewFilter !== "target" || targetTextIds.has(e.id)) && (!search || `${e.source}\n${e.translation}\n#${e.id} · ${e.kind}${e.locale ? ` · ${unityLanguageLabel(unityEntryLanguage(e))}` : ""}\n${e.file}\n${e.container}\n${e.locator}\n对象 #${e.objectId === "0" ? e.id : e.objectId}`.toLowerCase().includes(search.toLowerCase())));
-    textSearchSnapshot.current = search ? { key: textSearchKey, ids: new Set(results.map(entry => entry.id)) } : null;
-    return results;
-  }, [tableEntries, importPreview, search, scope, errorsOnly, reviewFilter, qualityIssues, hasTextDraft, textSearchKey, targetTextIds, textFilters, locateAcrossLanguages]);
-  const filtered = useMemo(() => limitGameText(matched, textFilters.limit), [matched, textFilters.limit]);
-  const checkedCount = filtered.reduce((count, entry) => count + Number(entry.selected), 0);
-  const hasMixedSelection = checkedCount > 0 && checkedCount < filtered.length;
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 40));
-  const visiblePage = Math.max(0, Math.min(page, pageCount - 1));
-  const rows = filtered.slice(visiblePage * 40, (visiblePage + 1) * 40);
+  const textResults = useTextResults({ project, importPreview, importIssues, scope, source, target,
+    onlySourceLanguage, hasTextDraft, busy, translationQueue });
+  const { search, reviewFilter, page, filtered, setSearch, setPage, setReviewFilter, setQualityIssueId, setRowIssue,
+    setRowJump, locateTranslationFailure, entryProblem, rowRetryQueued, rowQueueStatus } = textResults;
   const translationFailures = useMemo(() => project?.entries.filter(entry => !!entry.error) || [], [project?.entries]);
   useEffect(() => {
     if (project?.root && !dirty && !saving && !importPreview) rememberRecentGameFailures(project.root, "text", translationFailures.length);
   }, [project?.root, dirty, saving, importPreview, translationFailures.length]);
-  const locateTranslationFailure = (id: string) => {
-    const item = tableEntries.find(entry => entry.id === id);
-    if (!item) return;
-    let index = filtered.findIndex(entry => entry.id === id);
-    if (index < 0) {
-      const allLanguages = locateAcrossLanguages || (!importPreview && !scope.ids.has(id));
-      const candidates = tableEntries.filter(entry => importPreview || allLanguages || scope.ids.has(entry.id));
-      index = candidates.findIndex(entry => entry.id === id);
-      setLocateAcrossLanguages(allLanguages);
-      textSearchSnapshot.current = null;
-      setSearch(""); setReviewFilter("all"); setTextFilters({ ...defaultGameTextFilters });
-    }
-    setRowIssue(null); setQualityIssueId(null);
-    setPage(Math.floor(index / 40));
-    setRowJump(previous => ({ id, sequence: (previous?.sequence || 0) + 1, error: !!(entryProblem(item) || fileStatus?.issues?.some(issue => issue.id === id)) }));
-  };
-  useEffect(() => {
-    if (!rowJump) return;
-    const row = Array.from(tableRef.current?.querySelectorAll<HTMLTableRowElement>("tbody tr[data-entry-id]") || []).find(element => element.dataset.entryId === rowJump.id);
-    row?.scrollIntoView({ block: "center", inline: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    row?.focus({ preventScroll: true });
-    const timer = window.setTimeout(() => setRowJump(previous => previous === rowJump ? null : previous), 2200);
-    return () => window.clearTimeout(timer);
-  }, [rowJump]);
   const update = (id: string, value: Partial<UnityProject["entries"][number]>) => {
     if (importPreviewRef.current) {
       setImportPreview(previous => previous && { ...previous, entries: previous.entries.map(entry => {
@@ -598,9 +520,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     try { await work; logAction(`${label}完成`, "success", outputStage, taskKey); if (label !== "准备任务") showLocalActivity(`${label}完成${label === "重新识别准备" ? "，请点击开始识别" : ""}`, /准备|清理/.test(label) ? "pending" : "done", imagePart, /准备|清理/.test(label) ? 0 : 1, 1); return true; } catch (e) { const text = e instanceof Error ? e.message : String(e); lastOperationError.current = text; reportError(text); logAction(`${label}失败：${text}`, "error", outputStage, taskKey); showLocalActivity(`${label}失败：${text}`, "error"); return false; }
     finally { running.current = null; setBusy(""); }
   }
-  function projectCheckpoint(p: UnityProject, incomplete = false, completed: number | null = 1, total: number | null = 1): RunCheckpoint {
-    return { step: 1, endStep: 1, automatic: false, finished: !incomplete, projectFolder: p.folder, scanFolder: incomplete ? p.folder : "", patchFolder: "", patch: null,
-      translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters, scopeVersion: 1,
+  function projectCheckpoint(p: UnityProject | null, incomplete = false, completed: number | null = 1, total: number | null = 1): RunCheckpoint {
+    return { step: 1, endStep: 1, automatic: false, finished: !incomplete, projectFolder: p?.folder || "", scanFolder: incomplete ? p?.folder || "" : "", patchFolder: "", patch: null,
+      ...execution.current.parameters, ...scanOptions, fontPath, extraCharacters, scopeVersion: 1,
       progress: { step: 1, state: incomplete ? "stopped" : "done", detail: incomplete ? "已加载扫描检查点" : "已加载保存工程", completed: completed || 0, total } };
   }
   async function loadProject(folder: string, previousFolder?: string, onLoading?: (detail: string) => void) {
@@ -1036,7 +958,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const progressPercent = generation?.total ? Math.floor(generation.completed / generation.total * 100) : generation?.state === "done" && generation.total === 0 ? 100 : null;
   const progressIsImage = generation?.step === 2 && (localActivity && generation === localActivity.value ? localActivity.images : activeStep === 2 && checkpoint?.translationRuns ? imagePart : !!checkpoint?.imageOnly);
   const resumable = !preparingRescan && !!checkpoint && !checkpoint.finished;
-  const { pausedScan, scanOptionsChanged } = getPausedScanState(checkpoint, { includeCode, textMode, typeDirectory, codeAssemblies });
+  const { pausedScan, scanOptionsChanged } = getPausedScanState(checkpoint, scanOptions);
   const locked = !!busy || restoring || resumable || saving || applyingTestConfiguration || !!importPreview;
   const entriesLocked = !!busy || restoring || saving || resumable && (checkpoint.step !== 2 || !!checkpoint.imageOnly);
   async function skipRemaining() { await skipTranslationPart(!!checkpoint?.imageOnly); }
@@ -1049,13 +971,6 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   </> : <>{busy && abort.current ? <button className="unity-btn" onClick={stop} disabled={abort.current.signal.aborted}>中止</button> : !busy && resumable && <button className="unity-btn" onClick={resumeTask} disabled={testing || restoring} title={testTitle}>{needsScan || scanOptionsChanged ? "重新扫描并继续" : checkpoint.layoutOnly ? "恢复断行" : `${generation?.state === "error" && progressPercent === null ? "重试" : "恢复"}${checkpoint.automatic ? "一键流程" : checkpoint.imageOnly ? "图片翻译" : GENERATION_STEPS[checkpoint.step - 1]}`}</button>}{!busy && resumable && checkpoint.step === 2 && <button className="unity-btn unity-btn-warning unity-important-action" disabled={restoring || needsScan} data-tooltip={needsScan ? "需要先重新扫描" : "保留已完成结果，未处理内容保持原样"} aria-label={needsScan ? "需要先重新扫描" : "保留已完成结果，未处理内容保持原样"} onClick={() => void skipRemaining()}>{checkpoint?.imageOnly ? "跳过剩余图片" : "跳过剩余文本"}</button>}</>;
   const failureMessage = generation?.state === "error" ? generation.failure || error : error;
   const failure = failureMessage ? explainUnityFailure(failureMessage) : null;
-  const currentRowIssue = rowIssue && tableEntries.find(entry => entry.id === rowIssue.id);
-  const rowFailure = rowIssue ? explainUnityFailure(currentRowIssue && entryProblem(currentRowIssue) || rowIssue.error) : null;
-  const rowQueueStatus = rowIssue ? translationQueue.current?.status(rowIssue.id) : undefined;
-  const rowRetryQueued = rowQueueStatus === "pending" || rowQueueStatus === "active" || !!rowIssue && busy === `重试条目 #${rowIssue.id}`;
-  useEffect(() => {
-    if (currentRowIssue && currentRowIssue.translation && !entryProblem(currentRowIssue)) setRowIssue(null);
-  }, [tableEntries, rowIssue?.id]);
   const errorPanel = failure && <details className="unity-current-failure" open role="alert" aria-label="当前任务失败">
     <summary>{generation?.state === "error" ? `${generation.step === 2 && progressIsImage ? "图片翻译" : GENERATION_STEPS[generation.step - 1]} · 失败` : "当前操作 · 失败"}</summary><p>{failure.reason}</p><p>处理方法：{failure.action}</p>
     {/所选字体缺少/.test(failureMessage || "") && <div className="unity-row-error-actions"><button className="unity-btn" disabled={!!busy || restoring} onClick={() => { setActiveStep(3); followProgress.current = false; if (!fontPlan) void checkFontPlan(); else requestAnimationFrame(() => workflowRef.current?.querySelector(".unity-font-plan")?.scrollIntoView({ block: "center", behavior: "smooth" })); }}>查看缺字清单</button>{fontPlan && <button className="unity-btn" onClick={() => void openTranslationFile(fontPlan.folder + "/字库检查.txt")}>打开检查报告</button>}</div>}
@@ -1485,7 +1400,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     dirty: hasTextDraft && !importPreview, target, preview: !!importPreview,
     project: () => importPreviewRef.current || latest.current,
     validate: unityTranslationError, problem: entryProblem,
-    select: (ids, selected) => { textSearchSnapshot.current = null; editTextEntries(ids, { selected }); },
+    select: (ids, selected) => { textResults.clearSearchSnapshot(); editTextEntries(ids, { selected }); },
     edit: update,
     save: async () => {
       if (!textDraftOriginals.current.size) return true;
@@ -1547,7 +1462,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       }
       await unityRun("save", { project: next }); publish(next);
       remember({ ...projectCheckpoint(next), translationRuns: checkpointRef.current?.translationRuns, step: 2, endStep: 2, automatic: false, finished: false, layoutOnly: true, joinLines: true, lineMode, lineModel, progress: { step: 2, state: "running", detail: "仅重新断行，复用已有译文", completed: 0, total: null } });
-      await taskWrites.current; await runWorkflow(2, 2, true);
+      await taskWrites.current; await runWorkflow({ startStep: 2, resume: true });
     });
   };
   const launchGame = () => {
@@ -1619,11 +1534,6 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       {warningDetails.some(w => w.category !== "stream") && <details aria-label="其他输出提示"><summary>其他提示 · {warningDetails.filter(w => w.category !== "stream").length} 项</summary>{warningDetails.filter(w => w.category !== "stream").map((info, i) => <div className="unity-warning-item" key={`w${i}`}><p>{info.reason}</p>{info.technical && <details><summary>技术详情</summary><pre>{info.technical}</pre></details>}</div>)}</details>}
     </>}</section>;
 
-  const finishColumnDrag = () => {
-    if (!columnDrag.current) return;
-    const ratio = columnDrag.current.latest; columnDrag.current = null;
-    setOriginalRatio(ratio); localStorage.setItem("unity-offline-original-ratio", String(ratio));
-  };
   const partRunning = currentParts?.[currentPart]?.state === "running";
   const partStopping = translationJobs.current?.isStopping(currentPart) || false;
   const imagePartPaused = currentParts?.images.state === "stopped" || currentParts?.images.state === "error";
@@ -1808,8 +1718,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     if (activeStep === 2 && imagePart && tab.id !== "2.2" && imageLeaveGuard.current) imageLeaveGuard.current(change);
     else change();
   };
-  const startResourceScan = () => preparingRescan ? startWorkflow(1, 1, false, false, true)
-    : scanStarted ? restartStage(1) : startWorkflow(1, 1);
+  const startResourceScan = () => preparingRescan ? startWorkflow({ startStep: 1, updateScan: true })
+    : scanStarted ? restartStage(1) : startWorkflow({ startStep: 1 });
   const cardActions = <>
       {activeStep !== 2 && !(activeStep === 3 && busy) && taskAction}
       {activeStep === 1 && !busy && !restoring && <button className="unity-btn unity-btn-primary" disabled={testing || !root || !output} title={testTitle}
@@ -2063,7 +1973,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                   detail: automatic ? "已应用到游戏" : "补丁已生成", completed: generated.files, total: generated.files } });
             } else {
               if (part) {
-                await runWorkflow(2, 2, false, false, false, part, false, part === "images", { parts, finishedParts, controller });
+                await runWorkflow({ startStep: 2, part, imageChain: part === "images", deployment: { parts, finishedParts, controller } });
                 const saved = latest.current || current;
                 if (part === "text") {
                   const scope = unityLanguageScope(saved.entries, source, onlySourceLanguage);
@@ -2182,7 +2092,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       generate: () => runDeployment("export"),
       openPatchFolder: () => { if (patch) void openFolder(patch.folder); },
       regenerate: () => runDeployment("export"),
-      apply: () => { if (activePatch) void startWorkflow(4, 4); },
+      apply: () => { if (activePatch) void startWorkflow({ startStep: 4 }); },
       uninstall: () => void uninstallPatch(),
       removeLayer: phase => void removeLayer(phase, {
         project, patch, locked, ask: confirmation.ask, operation, uninstall: uninstallPatch,
@@ -2298,22 +2208,15 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       step: runningFlowStep, state: flowProgressState },
     renderConfiguration: renderTranslationConfiguration,
     qualitySummary: !imagePart && !importPreview ? {
-      count: qualityIssues.size, checked: done, active: textFilters.quality || reviewFilter === "quality",
-      toggle: () => {
-        setSearch("");
-        setLocateAcrossLanguages(false);
-        setTextFilters({ ...defaultGameTextFilters, quality: !(textFilters.quality || reviewFilter === "quality") });
-        setReviewFilter("all");
-        setPage(0);
-      },
+      count: textResults.qualityIssues.size, checked: done, active: textResults.qualityActive, toggle: textResults.toggleQuality,
     } : undefined,
-    onRun: imagePart && !testConfigurationDisabled && !project?.imagesSkipped && !imagesReady ? () => void startWorkflow(2, 2, false, false, false, "images", true) : undefined,
+    onRun: imagePart && !testConfigurationDisabled && !project?.imagesSkipped && !imagesReady ? () => void startWorkflow({ startStep: 2, part: "images", imageChain: true }) : undefined,
     steps: imagePart ? [
             { id: "filter", title: "筛选图片", models: [{role:"screen",id:imageScreeningOptions.filterModel}],
               summary: imageScreeningOptions.filterModel !== undefined ? "大模型筛选" : imageScreeningOptions.strategy === "full" ? "完整范围筛选" : "分级快速筛选",
               state: imagesNeedScreen ? "current" : "done",
               run: imagesNeedScreen ? () => startTranslationPart("images", "filter") : undefined,
-              runGroup: !recognitionReady && !project?.imagesSkipped ? () => void startWorkflow(2, 2, false, false, false, "images", "filter") : undefined,
+              runGroup: !recognitionReady && !project?.imagesSkipped ? () => void startWorkflow({ startStep: 2, part: "images", imageChain: "filter" }) : undefined,
               stop: partRunning && imageTask.current === "filter" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping,
               runDisabled: restoring || saving || !scanReady || !!busy,
@@ -2338,7 +2241,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               state: !recognitionReady ? "waiting" : imageTextDone || imageReviewReady ? "done" : "current",
               run: recognitionReady && !imageTextDone && !imageReviewReady ? () => startTranslationPart("images", "translate") : undefined,
               runGroup: recognitionReady && !imageTextDone && !project?.imagesSkipped ? () => imageReviewReady
-                ? startTranslationPart("images", "review") : void startWorkflow(2, 2, false, false, false, "images", "translate") : undefined,
+                ? startTranslationPart("images", "review") : void startWorkflow({ startStep: 2, part: "images", imageChain: "translate" }) : undefined,
               stop: partRunning && imageTask.current === "translate" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping,
               runDisabled: partActionDisabled, clear: canClearImageStep && imageTranslationAttempted ? () => void restartStage(2, true, "translate") : undefined },
@@ -2365,7 +2268,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               stopDisabled: partStopping, runDisabled: restoring || saving || !scanReady || !!busy },
           ] : [
             { id: "screen", title: "筛选文本", groupedParameters: true, models: [{role:"textScreen",id:textScreenModel}], summary: textScreenModel !== undefined ? "大模型判断是否需要翻译" : "按语言规则筛选", state: screenComplete ? "done" : "current", run: !screenComplete && selected.length ? () => void screenCurrentText() : undefined,
-              runGroup: !textReady && selected.length && !project?.textSkipped ? () => void startWorkflow(2, 2, false, false, false, "text", "screen") : undefined,
+              runGroup: !textReady && selected.length && !project?.textSkipped ? () => void startWorkflow({ startStep: 2, part: "text", imageChain: "screen" }) : undefined,
               stop: textScreening ? () => abort.current?.abort() : partRunning && runningFlowStep === "screen" ? () => stopPart("text") : undefined,
               runLabel: textScreenPaused ? "继续" : "开始",
               stopDisabled: !!abort.current?.signal.aborted,
@@ -2657,35 +2560,18 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
       } }}
       text={!deploymentPage && !mosaicPage && !(activeStep === 2 && imagePart) ? {
         textDropRoot, dropHandlers: textDrop.handlers, active, busy, restoring, saving, testTitle, scanReady, project, importPreview, importMode,
-        textFilters, matchedCount: matched.length, filteredCount: filtered.length, errorsOnly, search,
+        results: textResults,
         retryUnfinishedDisabled: testing || !!busy || restoring || !scanReady || !connectionReady || applied || !selected.some(entry => entry.error || unityTranslationError(entry.source, entry.translation)),
-        discardDisabled: !project||saving||!!busy||restoring||!importPreview&&(!dirty||![...pendingEdits.current].some(key=>key.startsWith("文本与译文：")||key.startsWith("文本勾选："))),
-        saveDisabled: !project || !hasTextDraft&&!importPreview || saving || !!busy || restoring,
-        tableRef, sourceWidth: sourceWidth.width, originalRatio,
-        sourceDivider: { onMouseDown: e => sourceWidth.beginResize(e, "grow-right"), onKeyDown: e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); sourceWidth.setWidth(sourceWidth.width + (e.key === "ArrowRight" ? 8 : -8)); } } },
-        originalDivider: {
-          onPointerDown: e => { e.preventDefault(); columnDrag.current = { x: e.clientX, ratio: originalRatio, latest: originalRatio, width: tableRef.current!.getBoundingClientRect().width }; e.currentTarget.setPointerCapture(e.pointerId); },
-          onPointerMove: e => { const drag = columnDrag.current; if (!drag) return; drag.latest = Math.max(20, Math.min(70, drag.ratio + (e.clientX - drag.x) / drag.width * 100)); tableRef.current?.style.setProperty("--unity-original-width", String(drag.latest) + "%"); },
-          onPointerUp: finishColumnDrag, onPointerCancel: finishColumnDrag,
-          onKeyDown: e => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); const ratio = Math.max(20, Math.min(70, originalRatio + (e.key === "ArrowRight" ? 2 : -2))); setOriginalRatio(ratio); localStorage.setItem("unity-offline-original-ratio", String(ratio)); } },
-        },
-        entriesLocked, checkedCount, hasMixedSelection, rows, rowJump, target, source, skipTargetLanguage, textScreened, qualityIssues,
-        locateAcrossLanguages, scope, selectedCount: selected.length, done, visiblePage, pageCount, rowIssue, rowFailure, rowRetryQueued, qualityIssue, qualityIssueId,
+        changesDisabled: !project || saving || !!busy || restoring || !hasTextDraft,
+        entriesLocked, target, source, skipTargetLanguage, textScreened, scope, selectedCount: selected.length, done,
         retryIssueTitle: applied || patch ? "请先清理现有补丁再重试" : rowRetryQueued ? "该条目已在翻译队列中" : busy && rowQueueStatus !== "failed" ? "请在当前任务结束后单独重试此条目" : "重新加入翻译队列，保留已有译文和草稿",
         retryIssueDisabled: testing || rowRetryQueued || restoring || !scanReady || !connectionReady || applied || !!patch || !!busy && rowQueueStatus !== "failed",
         onDownload: range => void downloadTranslations(range), onImport: mode => { setImportMode(mode); void uploadTranslations(undefined,mode); },
-        onLimitChange: limit => { setTextFilters(previous => ({ ...previous, limit })); setPage(0); },
-        onFilterChange: value => { setTextFilters(value); setLocateAcrossLanguages(false); setReviewFilter("all"); setPage(0); },
-        onRetryUnfinished: () => void startWorkflow(2, 2, !!checkpoint?.layoutOnly, false, false, "text"),
-        onSearch: value => { setSearch(value); setPage(0); },
+        onRetryUnfinished: () => void startWorkflow({ startStep: 2, resume: !!checkpoint?.layoutOnly, part: "text" }),
         onDiscard: () => importPreview ? cancelImportPreview() : void discardTextChanges(),
         onSave: () => void (importPreview ? applyImportPreview(importMode) : saveUserChanges("text")),
-        onCheckFiltered: checked => { textSearchSnapshot.current = null; editTextEntries(new Set(filtered.map(row => row.id)), { selected: checked }); },
-        entryProblem, onUpdateEntry: update,
-        onOpenRowIssue: entry => { setQualityIssueId(null); setRowIssue({ ...entry, error: entryProblem(entry) }); },
-        onOpenQualityIssue: id => { setRowIssue(null); setQualityIssueId(id); }, onPage: setPage,
-        onCheckImport: () => checkImportPreview(), onRetryIssue: id => void retryTranslationEntry(id), onCloseRowIssue: () => setRowIssue(null),
-        onLocateQualityIssue: () => locateTranslationFailure(qualityIssueId!), onCloseQualityIssue: () => setQualityIssueId(null),
+        onCheckFiltered: checked => { textResults.clearSearchSnapshot(); editTextEntries(new Set(filtered.map(row => row.id)), { selected: checked }); },
+        onUpdateEntry: update, onCheckImport: () => checkImportPreview(), onRetryIssue: id => void retryTranslationEntry(id),
       } : undefined} />
   </div>;
 });

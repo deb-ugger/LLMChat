@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from "react";
-import type { Settings, OcrMode } from "../../api";
+import type { Settings } from "../../api";
 import type { OutputLevel } from "../../appOutput";
 import { isBenchmarkRunning } from "../../benchmark/benchmarkRunner";
 import { gameImageRedrawSelected } from "../../gameImageSelection";
@@ -27,12 +27,22 @@ type Execution = ReturnType<Parameters<typeof runTextBranch<RunCheckpoint>>[3]["
   imageArtifactsReady: (project: UnityProject, run: RunCheckpoint, signal: AbortSignal) => Promise<boolean>;
 };
 
-type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
-  "translationKind" | "llmModel" | "dialogueModel" | "nameModel" | "imageModel" | "imageReviewModel" | "engine" |
-  "source" | "target" | "joinLines" | "wrapMode" | "textScreenModel" | "includeContext" | "skipTargetLanguage" |
-  "onlySourceLanguage" | "lineMode" | "lineModel" | "imageOcrMode" | "imageOcrBudget" | "imageVisionModel" | "imageLayoutModel" |
-  "imageRedrawProfile" | "imageConcurrency" | "imageConfidenceThreshold" | "imageScreeningOptions" | "fontPath" | "extraCharacters"
-> & {
+type WorkflowRequest = {
+  startStep: number;
+  endStep?: number;
+  resume?: boolean;
+  automatic?: boolean;
+  part?: UnityTranslationPart;
+  imageChain?: boolean | ImageGroup | "screen";
+};
+type PreparedWorkflow = WorkflowRequest & {
+  rescan?: boolean;
+  preparedRescan?: boolean;
+  deployment?: { parts: UnityTranslationPart[]; finishedParts: Set<UnityTranslationPart>; controller: AbortController };
+};
+
+type WorkflowOptions = {
+  scanOptions: ScanOptions;
   root: string;
   project: UnityProject | null;
   patch: DeploymentPatch | null;
@@ -43,12 +53,9 @@ type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
   taskWrites: RefObject<Promise<unknown>>;
   projectWrites: RefObject<Promise<unknown>>;
   elapsedOrigins: RefObject<Partial<Record<"scan" | UnityTranslationPart, number>>>;
-  engineChoices: RunCheckpoint["engines"];
   picture: { source: string; target: string; kind: RunCheckpoint["translationKind"] };
   imagePart: boolean;
   imageTask: RefObject<UnityImagePhase>;
-  imageThreshold: RefObject<number>;
-  imageMode: RefObject<OcrMode>;
   imageEditorAbort: RefObject<AbortController | null>;
   imageEditorWork: RefObject<Promise<void> | null>;
   imageConfigurationCommit: RefObject<GameStepConfigurationCommit | null>;
@@ -70,7 +77,7 @@ type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
   isTextReady: () => boolean;
   getExecution: () => Execution;
   publish: (project: UnityProject) => void;
-  projectCheckpoint: (project: UnityProject) => RunCheckpoint;
+  projectCheckpoint: (project: UnityProject | null) => RunCheckpoint;
   remember: (checkpoint: RunCheckpoint) => void;
   save: () => Promise<void>;
   saveTranslation: (project: UnityProject, part: UnityTranslationPart) => Promise<void>;
@@ -103,51 +110,49 @@ export function getPausedScanState(checkpoint: RunCheckpoint | null, scanOptions
 export function usePauseResume(getOptions: () => WorkflowOptions) {
   const translationJobs = useRef<ReturnType<typeof createUnityTranslationJobs> | null>(null);
   const abort = useRef<AbortController | null>(null);
-  async function startWorkflow(startStep: number, endStep: number, resume = false, automatic = startStep < endStep, updateScan = false, part?: UnityTranslationPart, imageChain: boolean | ImageGroup | "screen" = false) {
+  async function startWorkflow(request: WorkflowRequest & { updateScan?: boolean }) {
+    const { startStep, endStep = startStep, resume, updateScan } = request;
     const { importPreviewRef, setActionError, busy, applyingTestConfiguration, imageEditorWork, restoring, running,
-      checkpointRef, includeCode, textMode, typeDirectory, codeAssemblies, needsScan, preparingRescan, confirm, scanUpdate,
+      checkpointRef, scanOptions, needsScan, preparingRescan, confirm, scanUpdate,
       setPreparingRescan, operation } = getOptions();
     if (importPreviewRef.current) { setActionError("请先应用或取消右侧的导入预览"); return; }
     if (isBenchmarkRunning() || busy || applyingTestConfiguration || imageEditorWork.current || restoring || running.current) return;
     const changedScanOptions = resume && checkpointRef.current?.step === 1
-      ? unityScanOptionChanges(checkpointRef.current, { includeCode, textMode, typeDirectory, codeAssemblies }) : [];
+      ? unityScanOptionChanges(checkpointRef.current, scanOptions) : [];
     const rescan = (needsScan || updateScan || preparingRescan || changedScanOptions.length > 0) && (resume ? checkpointRef.current?.step ?? startStep : startStep) <= 2;
     if (rescan && !preparingRescan && !await confirm(`重新扫描将保留旧工程，复用原文、原图及定位匹配的译文、图片识别结果和译图；未安装补丁与字库检查会失效，已安装补丁及原件备份保留至再次应用。新工程及复用结果保存完成后清理可移除的旧工程。${scanUpdate.reasons.length ? "\n" + scanUpdate.reasons.join("\n") : ""}${endStep >= 2 ? "扫描完成后再继续翻译。" : ""}`, { title: needsScan ? "需要重新扫描" : "可选更新扫描", kind: "warning", okLabel: "重新扫描并继续", cancelLabel: "取消" })) return;
     setPreparingRescan(false);
-    await operation("准备任务", () => runWorkflow(startStep, endStep, resume, automatic, rescan, part, preparingRescan, imageChain), true);
+    await operation("准备任务", () => runWorkflow({ ...request, rescan, preparedRescan: preparingRescan }), true);
   }
-  async function runWorkflow(startStep: number, endStep: number, resume = false, automatic = startStep < endStep, rescan = false, part?: UnityTranslationPart, preparedRescan = false, imageChain: boolean | ImageGroup | "screen" = false, deployment?: { parts: UnityTranslationPart[]; finishedParts: Set<UnityTranslationPart>; controller: AbortController }) {
+  async function runWorkflow({ startStep, endStep = startStep, resume = false, automatic = startStep < endStep,
+    rescan = false, part, preparedRescan = false, imageChain = false, deployment }: PreparedWorkflow) {
     const {
       root, project, patch, checkpointRef, latest, taskWrites, projectWrites, elapsedOrigins,
-      translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices,
-      source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage,
-      lineMode, lineModel, imageOcrMode, imageOcrBudget, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency,
-      imageConfidenceThreshold, imageScreeningOptions, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters,
-      picture, imagePart, imageTask, imageThreshold, imageMode, imageConfigurationCommit, textConfigurationCommit,
+      scanOptions,
+      picture, imagePart, imageTask, imageConfigurationCommit, textConfigurationCommit,
       retryFailureIds, textScreened, followProgress, dirty, settings, promptState, isTextReady, getExecution, logAction,
       publish, projectCheckpoint, remember, save, saveTranslation, loadProject, scan, applyNewTextLanguage, exportPatch, applyPatch,
       setPatch, setFontPlan, setActiveStep, setImagePart, setBusy, setMessage, setTextScreened,
     } = getOptions();
     const controller = deployment?.controller ?? new AbortController(); abort.current = controller;
+    const defaults = projectCheckpoint(project);
     let run: RunCheckpoint = resume && checkpointRef.current ? { ...checkpointRef.current, endStep } : {
-      step: startStep, endStep, automatic, finished: false, imageOnly: startStep === 2 && (part ? part === "images" : automatic ? isTextReady() : imagePart),
+      ...defaults, step: startStep, endStep, automatic, finished: false, imageOnly: startStep === 2 && (part ? part === "images" : automatic ? isTextReady() : imagePart),
       imageChain: imageChain !== "screen" && !!imageChain, group: typeof imageChain === "string" ? imageChain :
         deployment && part === "text" ? "screen" : undefined,
-      imageScreeningOptions, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold,
-      imageOcrBudget, imageOcrBudgetSnapshot: imageOcrBudget ?? "original",
-      projectFolder: startStep === 1 && endStep === 1 ? "" : project?.folder || "", scanFolder: "", patchFolder: "", patch: startStep === 4 ? patch : null,
+      imageOcrBudgetSnapshot: defaults.imageOcrBudget ?? "original",
+      projectFolder: startStep === 1 && endStep === 1 ? "" : defaults.projectFolder, patch: startStep === 4 ? patch : null,
       previousProjectFolder: startStep === 1 && endStep === 1 ? checkpointRef.current?.previousProjectFolder || project?.folder : undefined,
-      translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engines: engineChoices, source, target, joinLines, wrapMode, textScreenModel, includeContext, skipTargetLanguage, onlySourceLanguage, lineMode, lineModel, includeCode, fontPath, textMode, codeAssemblies, typeDirectory, extraCharacters, scopeVersion: 1,
       partial: !!project?.textSkipped || startStep >= 3 && !!checkpointRef.current?.partial,
       translationRuns: checkpointRef.current?.translationRuns,
       scanElapsedMs: startStep === 1 ? 0 : checkpointRef.current?.scanElapsedMs || 0,
       progress: { step: startStep, state: "running", detail: "准备处理", completed: 0, total: null },
     };
     if (automatic) run.automatic = true;
-    if (resume && run.step === 1) run.source = source;
+    if (resume && run.step === 1) run.source = defaults.source;
     if (part) run.imageOnly = part === "images";
     if (rescan) {
-      run = { ...run, step: 1, imageOnly: !!run.imageChain || part === "images", projectFolder: "", scanFolder: "", previousProjectFolder: checkpointRef.current?.previousProjectFolder || project?.folder || checkpointRef.current?.projectFolder || checkpointRef.current?.scanFolder, source, includeCode, textMode, codeAssemblies, typeDirectory,
+      run = { ...run, step: 1, imageOnly: !!run.imageChain || part === "images", projectFolder: "", scanFolder: "", previousProjectFolder: checkpointRef.current?.previousProjectFolder || project?.folder || checkpointRef.current?.projectFolder || checkpointRef.current?.scanFolder, source: defaults.source, ...scanOptions,
         translationFailure: run.progress.step === 2 && run.progress.state === "error" ? run.progress.failure : run.translationFailure,
         progress: { step: 1, state: "running", detail: "重新提取游戏组件文本，已有工程和译文保留", completed: 0, total: null } };
       run.scanElapsedMs = 0;
@@ -170,7 +175,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
       if (rescan && project && !preparedRescan) {
         if (dirty) await save();
         await taskWrites.current;
-        await unityRun("reset-step", { root, step: 3, path: project.folder, task: { ...(checkpointRef.current || projectCheckpoint(project)), previousProjectFolder: undefined } });
+        await unityRun("reset-step", { root, step: 3, path: project.folder, task: { ...(checkpointRef.current || defaults), previousProjectFolder: undefined } });
         setPatch(null); setFontPlan(null);
         run.patch = null; run.patchFolder = "";
       }
@@ -293,7 +298,10 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
                       };
                     },
                   });
-                } else await getExecution().translateImages(current, job, { ...run, ...getExecution().parameters, imageConfidenceThreshold: imageThreshold.current, imageOcrMode: imageMode.current }, value => reportPart(part, value));
+                } else {
+                  const execution = getExecution();
+                  await execution.translateImages(current, job, { ...run, ...execution.parameters }, value => reportPart(part, value));
+                }
                 return;
               }
               await runTextBranch(current, job, value => reportPart(part, value), {
@@ -370,8 +378,10 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
     if (phase) imageTask.current = phase;
     const jobs = translationJobs.current;
     if (jobs) { jobs.start(part, part === "images" && !!phase); return; }
-    if (phase) return void startWorkflow(2, 2, false, false, false, "images");
-    void startWorkflow(2, checkpoint?.automatic && !checkpoint.finished ? checkpoint.endStep : 2, !!checkpoint && !checkpoint.finished, !!checkpoint?.automatic && !checkpoint.finished, false, part);
+    if (phase) return void startWorkflow({ startStep: 2, part: "images" });
+    const paused = checkpoint && !checkpoint.finished ? checkpoint : null;
+    void startWorkflow({ startStep: 2, endStep: paused?.automatic ? paused.endStep : 2,
+      resume: !!paused, automatic: paused?.automatic ?? false, part });
   };
   const stop = () => {
     const { logAction, imageEditorAbort, setMessage } = getOptions();
@@ -386,7 +396,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
   };
   const resumeTask = () => {
     const { checkpoint } = getOptions();
-    return checkpoint && void startWorkflow(checkpoint.step, checkpoint.endStep, true, checkpoint.automatic);
+    return checkpoint && void startWorkflow({ startStep: checkpoint.step, endStep: checkpoint.endStep, resume: true, automatic: checkpoint.automatic });
   };
 
   return { translationJobs, abort, startWorkflow, runWorkflow, startTranslationPart, stop, stopPart, resumeTask };

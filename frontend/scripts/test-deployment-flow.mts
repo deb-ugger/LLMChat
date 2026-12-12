@@ -86,7 +86,7 @@ async function runWithStubs(plan, options: { abortAfter?: string; failAt?: strin
       return {project:latest.current};
     },
     exportPatch:async () => { action("apply"); return {folder:"patch",files:1}; }, applyPatch:async () => {},
-    runWorkflow:async (_start,_end,_resume,_auto,_rescan,part,_prepared,_chain,context) => {
+    runWorkflow:async ({part,deployment:context}) => {
       assert.deepEqual(context.parts,[part]);
       action(part === "images" ? "image" : part);
       context.finishedParts.add(part);
