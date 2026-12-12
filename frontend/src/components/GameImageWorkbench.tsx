@@ -225,10 +225,16 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   };
   useEffect(()=>()=>{if(uiTimer.current)clearTimeout(uiTimer.current);if(reading.current){operationEpoch.current++;abort.current?.abort();void post("stop-read").catch(error=>logRuntimeError("image-preload-stop",error));}},[post]);
 
-  const readImage=useCallback(async (image:UnityImage,translated=false,thumbnail=false,signal?:AbortSignal)=>{
-    const query=new URLSearchParams({gamePath,id:image.id,translated:translated?"1":"0"});const response=await fetch(`${API_BASE}/api/game-images/preview?${query}`,{signal});if(!response.ok){const value=await response.json();throw new Error(value.error||"图片读取失败");}const blob=await response.blob();if(!thumbnail)return blob;
-    const bitmap=await createImageBitmap(blob);try{const ratio=Math.min(1,256/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));canvas.getContext("2d")!.drawImage(bitmap,0,0,canvas.width,canvas.height);return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error("无法生成缩略图")),"image/png"));}finally{bitmap.close();}
-  },[gamePath]);
+  const readImage = useCallback(async (image: UnityImage, translated = false, thumbnail = false, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ gamePath, id: image.id, translated: translated ? "1" : "0" });
+    if (thumbnail) query.set("thumbnail", "1");
+    const response = await fetch(`${API_BASE}/api/game-images/preview?${query}`, { signal });
+    if (!response.ok) {
+      const value = await response.json();
+      throw new Error(value.error || "图片读取失败");
+    }
+    return response.blob();
+  }, [gamePath]);
   useEffect(()=>{onBusy(!!busy&&(busy!=="读取图片工程"||active));return()=>onBusy(false);},[busy,active,onBusy]);
   useEffect(()=>()=>{abort.current?.abort();},[gamePath]);
   const persist=async(image:UnityImage)=>{const saved=await post<UnityImage>("save",{image:normalizeUnityImageSelection(image)});edits.current.delete(image.id);originals.current.delete(image.id);update(saved);};
