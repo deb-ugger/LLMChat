@@ -595,9 +595,10 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     const indexes = new Map(next.entries.map((entry, index) => [entry.id, index]));
     let checkpointFailed = false;
     const checkpoint = async (changes: UnityEntry[], initial = false) => {
-      changes = scenePlan.checkpoint(changes);
+      changes = scenePlan.checkpoint(changes).map(entry => ({ ...entry }));
       const sceneChanges = scenePlan.takeChanges();
-      const sceneTranslations = initial ? next.sceneTranslations || [] : sceneChanges;
+      const savedScenes = next.sceneTranslations;
+      const sceneTranslations = initial ? savedScenes || [] : sceneChanges;
       if (!initial) for (const entry of changes) {
         if (entry.translation && !entry.error && !gameTextImportPartial(entry))
           (entry as GameTextEntry).translationResult = { translation: entry.translation, target: options.target };
@@ -615,7 +616,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
         const saved = baseline.current;
         if (saved?.sourcePath === next.sourcePath) {
           for (const entry of changes) saved.entries[indexes.get(entry.id)!] = entry;
-          saved.sceneTranslations = next.sceneTranslations;
+          saved.sceneTranslations = savedScenes;
           if (initial) { saved.options = options; saved.workflow = next.workflow; saved.glossary = next.glossary; }
         }
         if (!initial) for (const entry of changes) {
@@ -661,8 +662,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             const saved = savedEntries.get(entry.id);
             return !saved || !sameTextEdit(entry, saved);
           });
-          await checkpoint(dirtyEntries.map(entry => ({ ...entry })), true);
+          await checkpoint(dirtyEntries, true);
         }
+        abort.signal.throwIfAborted();
         const general = await api.getSettings();
         const glossary = mergeGameGlossary(general.textGlossary, next.glossary || [], options.target);
         const fixedTerms = new Map(glossary.map(term => [term.src, term.dst]));
@@ -807,6 +809,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
           reportGameStepItems(promptState.scope + ":text", phase, result.total, remaining.retry);
           if (remaining.manual || remaining.retry) report(`语义复核本轮完成，已处理 ${result.total} 条，修订 ${result.changed} 条，待人工确认 ${remaining.manual} 条，待重试 ${remaining.retry} 条`, "warning");
         }
+        abort.signal.throwIfAborted();
         finishScenes();
         if (next.workflow.freshTerms && next.entries.every(entry => !entry.selected || !!entry.translation && !entry.error && !gameTextImportPartial(entry)))
           next.workflow = { ...next.workflow, freshTerms: false };
@@ -1162,7 +1165,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     </div>;
   };
   return <>{active && visible && loading && openedGame.current !== gamePath && <UnityProjectLoading project={gamePath.split(/[\\/]/).filter(Boolean).at(-1) || "游戏工程"} path={gamePath} detail="正在读取文本、译文和处理进度…"/>}{confirmation.dialog}{closingPhase&&<ClosingProgress phase={closingPhase}/>}{drop.overlay}
-    {active && visible && project && detailRequest && detailEntry && <GameTextEntryEditor project={project} entry={detailEntry} target={options.target} disabled={busy}
+    {active && visible && project && detailRequest && detailEntry && <GameTextEntryEditor key={JSON.stringify([options.target, detailEntry.id, detailRequest.scene])} project={project} entry={detailEntry} target={options.target} disabled={busy}
       requestedReview={{ sceneKey: detailRequest.scene && gameSceneKey(detailRequest.scene), issues: detailRequest.issues, onClose: () => setDetailRequest(undefined) }}
       onChange={patch => edit(detailEntry.id, patch)} onSceneChange={editScene} />}
     {controls && createPortal(<div className="engine-workflow-content" hidden={!visible || step !== 2}><div className="unity-step-panel"><GamePromptContext.Provider value={draftPromptState}><GameFlowSequence restoring={loading} formalScope={project && !loading && active ? gamePath : undefined} runningParameters={[

@@ -106,6 +106,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
   const checkpoint = async (items: GameTextReviewItem[]) => {
     if (!items.length) return;
     await options.persist(items.map(item => item.entry));
+    signal.throwIfAborted();
     completed += items.length;
     options.progress?.(completed, pending.length, status());
   };

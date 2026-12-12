@@ -3,7 +3,7 @@ import { DialogFrame } from "./ConfirmDialog";
 import { gameFormatTokens } from "../gameDisplayText";
 import { currentGameSemanticReview, gameSemanticIssueLabel, gameSemanticReviewReason, gameSemanticReviewReasonComplete,
   gameTextNumberValues, gameTextPerspectiveEvidence, outstandingGameSemanticIssues, type GameSemanticEntry, type GameSemanticIssue } from "../gameTextSemantics";
-import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, type GameSceneTranslation } from "../gameTextScenes";
+import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneLabel, gameSceneReference, type GameSceneTranslation } from "../gameTextScenes";
 import { createGameTextValidator, gameTextImportPartial, type GameTextEntry, type GameTextProject } from "../gameTextProject";
 import { gameLegacyTermVariantMarks, gameTextFailureMarks } from "../gameTextDiagnostics";
 import { gameTranslationHeading, type TranslationMarks, type TranslationSpan } from "../translationCandidate";
@@ -55,9 +55,7 @@ export function GameTextEntryEditor({ project, entry, target, disabled, onChange
   const readReference = (position: number): GameSemanticEntry => {
     const location = locations[position]?.location;
     const scene = location && scenes.find(value => gameSceneKey(value) === gameSceneKey(location));
-    return scene ? { ...entry, translation: scene.translation, translationTarget: scene.target, error: scene.error,
-      semanticReview: scene.semanticReview, rejectedTranslation: scene.rejectedTranslation, layoutDraft: undefined,
-      sceneContextPending: !scene.contextKnown } : { ...entry, sceneContextPending: locations.length > 1 };
+    return locations.length > 1 ? gameSceneReference(entry, target, !!scenes.length, scene) : { ...entry, sceneContextPending: false };
   };
   const beginEditing = (sceneKey?: string): TextReviewEditor => {
     const position = preferredPosition(sceneKey);

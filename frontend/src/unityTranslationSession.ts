@@ -174,6 +174,7 @@ export async function translateUnitySession(entries: UnityEntry[], cache: Map<st
       if (!cached) requests++;
       phase(cached ? "reusing" : "translating");
       const translated = cached || await session.translate(entry.source, entry);
+      session.signal.throwIfAborted();
       received = translated;
       const translationProblem = validate(entry.source, translated);
       if (translationProblem) throw new Error(translationProblem);

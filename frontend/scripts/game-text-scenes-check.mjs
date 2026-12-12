@@ -23,6 +23,77 @@ assert.equal(multilingual.sceneTranslations[2].translation, "Ready?");
 const latest = multilingual.sceneTranslations;
 multiPlan.checkpoint([]);
 assert.equal(multilingual.sceneTranslations, latest);
+const languageSwitch = structuredClone(project);
+Object.assign(languageSwitch.entries[0], {
+  layoutDraft: "旧排版", layoutDraftTarget: "zh-CN", rejectedTranslation: { text: "旧候选", target: "zh-CN" },
+});
+const switched = scenes.createGameScenePlan(languageSwitch, languageSwitch.entries, "en");
+assert.ok(switched.entries.every(entry => !entry.translation && !entry.layoutDraft && !entry.rejectedTranslation && entry.translationTarget === "en"));
+assert.ok(switched.takeChanges().every(scene => !scene.translation && scene.target === "en"));
+assert.deepEqual(languageSwitch.sceneTranslations.filter(s => s.target === "zh-CN"), project.sceneTranslations);
+const firstEnglish = { ...languageSwitch.sceneTranslations.find(s=>s.target === "en"), translation:"Are you alright?", contextKnown:true };
+firstEnglish.semanticReview = { translation:firstEnglish.translation,target:"en",state:"checked",reason:"人工确认当前译文",issues:[] };
+const edited = scenes.editGameScene(structuredClone(project), firstEnglish);
+assert.deepEqual(edited.sceneTranslations.filter(s=>s.target === "en").map(s=>s.translation), ["Are you alright?",""]);
+assert.throws(()=>scenes.editGameScene(edited,{...firstEnglish,command:999}), /场景位置/);
+const disabled = structuredClone(edited);
+scenes.createGameScenePlan(disabled,disabled.entries,"en",false);
+assert.deepEqual(disabled.sceneTranslations,project.sceneTranslations);
+const partialEdit = structuredClone(edited);
+partialEdit.sceneTranslations.pop();
+assert.equal(scenes.editGameScene(partialEdit,firstEnglish).sceneTranslations.at(-1).translation,"");
+const secondEnglish = { ...languageSwitch.sceneTranslations.at(-1), translation:"Ready?", contextKnown:true };
+const changed = scenes.editGameScene(partialEdit,secondEnglish);
+assert.deepEqual(changed.sceneTranslations.filter(s=>s.target==="en").map(s=>s.translation), ["Are you alright?","Ready?"]);
+const restarting = scenes.createGameScenePlan(edited, edited.entries, "en");
+restarting.takeChanges();
+const checkpointed = [];
+const controller = new AbortController();
+let queue;
+await assert.rejects(scenes.translateUnitySession(restarting.entries,new Map(),{
+  signal:controller.signal, targetLanguage:"en", key:scenes.gameDialogueReuseKey, validate:scenes.gameTextProblem,
+  onQueue:value=>{queue=value;},
+  translate:async (_text,entry)=>{assert.equal(entry.id,restarting.entries[1].id); controller.abort(); return "Late response";},
+  persist:async entries=>{restarting.checkpoint(entries); checkpointed.push(...restarting.takeChanges());},
+}),{name:"AbortError"});
+assert.equal(queue,null);
+assert.deepEqual(checkpointed,[]);
+const recoveredProject = JSON.parse(JSON.stringify(edited));
+const recoveredPlan = scenes.createGameScenePlan(recoveredProject,recoveredProject.entries,"en");
+recoveredPlan.takeChanges();
+const stale = { ...recoveredPlan.entries[1] };
+const requested = [];
+await scenes.translateUnitySession(recoveredPlan.entries,new Map(),{
+  signal:new AbortController().signal, targetLanguage:"en", key:scenes.gameDialogueReuseKey, validate:scenes.gameTextProblem,
+  translate:async (_text,entry)=>{requested.push(entry.id);return secondEnglish.translation;},
+  persist:async entries=>{recoveredPlan.checkpoint(entries);checkpointed.push(...recoveredPlan.takeChanges());},
+});
+assert.deepEqual(requested,[recoveredPlan.entries[1].id]);
+assert.deepEqual(checkpointed.map(s=>[s.file,s.translation]),[[secondEnglish.file,"Ready?"]]);
+recoveredPlan.checkpoint([stale]);
+assert.equal(recoveredPlan.takeChanges()[0].translation,"Ready?");
+assert.deepEqual(recoveredPlan.entries[0].semanticReview,firstEnglish.semanticReview);
+const recheck = await scenes.reviewGameText(recoveredPlan.entries,{target:"en",terms:[],recheckReviewed:true,
+  signal:new AbortController().signal, request:async()=>assert.fail("人工定稿不应重审"),validate:scenes.gameTextProblem,persist:async()=>{}});
+assert.equal(recheck.total,0);
+const pendingReview = {...recoveredPlan.entries[1],sceneContextPending:true};
+const reviewAbort = new AbortController();
+let reviewedSnapshot;
+await assert.rejects(scenes.reviewGameText([pendingReview], {target:"en", terms:[], signal:reviewAbort.signal,
+  request:async()=>[{id:0,verdict:"keep",reason:"第二处场景是准备确认"}],validate:scenes.gameTextProblem,
+  persist:async entries=>{reviewedSnapshot=structuredClone(entries); reviewAbort.abort();},
+  progress:done=>assert.equal(done,0,"取消时不再发布已完成进度"),
+}), {name:"AbortError"});
+assert.equal(reviewedSnapshot[0].semanticReview.state,"checked");
+const lateDraft = {id:"draft",source:"上行\n下行",translation:"",error:""};
+const abortDraft = new AbortController();
+await assert.rejects(scenes.translateUnitySession([lateDraft],new Map(),{
+  signal:abortDraft.signal, targetLanguage:"en",retainDraft:true,persistDraftBeforeFormat:true,
+  translate:async()=>{abortDraft.abort();return "late\ndraft";},format:async()=>assert.fail("不排版迟到响应"),
+  validate:()=>"",persist:async()=>assert.fail("不保存迟到草稿"),
+}),{name:"AbortError"});
+assert.equal(lateDraft.layoutDraft,undefined);
+console.log("PASS target isolation, manual scene review, cancellation, late draft and delta recovery");
 assert.equal(plan.entries.length,2); assert.equal(project.sceneTranslations.length,2); assert.ok(project.sceneTranslations.every(value=>!value.contextKnown),"materialize unresolved scene scopes before first request/checkpoint");
 const partial=structuredClone(project);
 partial.entries[0].error="1 处场景译文失败：控制符缺失";
