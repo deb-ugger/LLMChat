@@ -62,13 +62,24 @@ function Get-PortableDesktopCacheArguments([string]$TargetRoot) {
     # Watch the desktop inputs and the shipped files. The sidecar can change
     # independently, and portable settings and caches belong to the user.
     $inputs = @(
-        'scripts', 'tools/UnityOffline', 'tools/UnityOffline/obj/project.assets.json', 'tools/FontSymbols',
+        'tools/UnityOffline', 'tools/UnityOffline/obj/project.assets.json', 'tools/FontSymbols',
+        'tools/dsh-runtime/package.json', 'tools/dsh-runtime/package-lock.json',
+        'scripts/build.ps1', 'scripts/build-incremental.ps1', 'scripts/build-frontend.ps1',
+        'scripts/make-portable.ps1', 'scripts/portable-build.cmd', 'scripts/convert-unity-wtp.py',
+        'scripts/convert-mosaic-detector.py', 'scripts/training-requirements.txt',
+        'scripts/mosaic-region-training.ps1', 'scripts/train-mosaic-region-classifier.py',
+        'scripts/region_classifier.py', 'scripts/training-results.py',
+        # Embedded by style_redraw.rs; diagnostics and test logs are not build inputs.
+        'scripts/jasna-auto-detect.py', 'scripts/jasna-detect-eval.py',
+        'scripts/jasna-query-refine.py', 'scripts/jasna-trt-parity.py',
         'config.ini.example', 'build.cmd', '.cargo',
         'frontend/src', 'frontend/public', 'frontend/build', 'frontend/dist', 'frontend/.cargo',
         'frontend/node_modules/.package-lock.json',
         'frontend/src-tauri/src', 'frontend/src-tauri/capabilities', 'frontend/src-tauri/permissions',
         'frontend/src-tauri/icons', 'frontend/src-tauri/resources', 'frontend/src-tauri/.cargo'
     ) | ForEach-Object { Join-Path $projectRoot $_ }
+    $inputs += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'scripts') -File -Filter 'prepare-*.ps1' |
+        Select-Object -ExpandProperty FullName)
     # Scheme environments, their Python packages and generated results are read at runtime.
     $inputs += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'assets') -Force |
         Where-Object Name -ne 'scheme-tests' | Select-Object -ExpandProperty FullName)
@@ -77,9 +88,19 @@ function Get-PortableDesktopCacheArguments([string]$TargetRoot) {
 
     $outputs = @(Join-Path $portable 'llmchat.exe')
     $outputs += @('build.cmd','resources/web-assets','resources/ffmpeg','resources/unity',
-        'resources/wolf','fonts/NotoSansCJKsc-Regular.otf','fonts/OFL.txt','fonts/SOURCE.txt') |
+        'resources/wolf','resources/training','resources/licenses/oar-ocr-LICENSE.txt',
+        'fonts/NotoSansCJKsc-Regular.otf','fonts/OFL.txt','fonts/SOURCE.txt') |
         ForEach-Object { Join-Path $portable $_ } |
         Where-Object { Test-Path -LiteralPath $_ }
+    $runtime = Join-Path $portable 'resources/dsh-runtime'
+    $pointer = Join-Path $runtime 'current.txt'
+    if (Test-Path -LiteralPath $pointer -PathType Leaf) {
+        $outputs += $pointer
+        $version = [IO.File]::ReadAllText($pointer).Trim()
+        if ($version -match '^[0-9a-f]{64}$') {
+            $outputs += @(Get-DshRuntimeFiles (Join-Path $runtime $version))
+        }
+    }
 
     $environment = @(Get-ChildItem Env: | Where-Object {
         $_.Name -like 'VITE_*' -or $_.Name -like 'TAURI_*' -or

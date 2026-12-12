@@ -25,9 +25,13 @@ function Get-BuildFiles([string[]]$Paths) {
     }
 }
 function Get-BuildInventory([string[]]$Paths, [switch]$Inputs) {
+    # The Windows PowerShell and pwsh collation rules differ for punctuation in
+    # paths. Use the same ordering for every producer and consumer of the cache.
+    $files = [Collections.Generic.SortedDictionary[string,IO.FileInfo]]::new([StringComparer]::Ordinal)
+    foreach ($file in Get-BuildFiles $Paths) { $files[$file.FullName] = $file }
     $hasher = if ($Inputs) { [Security.Cryptography.SHA256]::Create() }
     try {
-        $rows = @(foreach ($file in @(Get-BuildFiles $Paths | Sort-Object FullName -Unique)) {
+        $rows = @(foreach ($file in $files.Values) {
             $digest = ''
             if ($Inputs -and ($file.Name -like '.env*' -or $file.Extension -in @('.ts','.tsx','.js','.mjs','.cjs','.css','.html','.cs','.csproj','.json','.toml','.ps1','.cmd','.py','.txt','.props','.targets','.rs','.lock'))) {
                 $stream = [IO.File]::OpenRead($file.FullName)
@@ -45,9 +49,15 @@ function Get-BuildInventory([string[]]$Paths, [switch]$Inputs) {
 function Test-BuildCache([string]$Name, [string[]]$Inputs, [string[]]$Outputs, [string]$Identity) {
     $path = Join-Path $script:BuildCacheRoot "$Name.json"
     if (!(Test-Path -LiteralPath $path)) { return $false }
-    try { $saved = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { return $false }
+    try { $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { return $false }
     foreach ($output in $Outputs) { if (!(Test-Path -LiteralPath $output)) { return $false } }
     return $saved.identity -ceq $Identity -and $saved.inputs -ceq (Get-BuildInventory $Inputs -Inputs) -and $saved.outputs -ceq (Get-BuildInventory $Outputs)
+}
+function Get-DshRuntimeFiles([string]$Directory) {
+    foreach ($relative in @('node_modules/.llmchat-lock', 'node_modules/node-win-x64/bin/node.exe',
+        'node_modules/node-win-x64/LICENSE', 'node_modules/@deepseek-ai/dsh/lib/bin.js')) {
+        Join-Path $Directory $relative
+    }
 }
 function Save-BuildCache([string]$Name, [string[]]$Inputs, [string[]]$Outputs, [string]$Identity) {
     foreach ($output in $Outputs) { if (!(Test-Path -LiteralPath $output)) { throw "Missing build output: $output" } }

@@ -200,7 +200,8 @@ Copy-BuildTree $training (Join-Path $out 'resources/training')
 $dshRuntime = Join-Path $root 'tools/dsh-runtime'
 $dshDestination = Join-Path $out "resources/dsh-runtime/$dshLockHash"
 $dshMarker = Join-Path $dshDestination 'node_modules/.llmchat-lock'
-if (!(Test-Path -LiteralPath $dshMarker) -or ((Get-Content -LiteralPath $dshMarker -Raw).Trim() -ne $dshLockHash)) {
+$missingRuntime = Get-DshRuntimeFiles $dshDestination | Where-Object { ![IO.File]::Exists($_) } | Select-Object -First 1
+if ($missingRuntime -or [IO.File]::ReadAllText($dshMarker).Trim() -ne $dshLockHash) {
     $sourceModules = Join-Path $dshRuntime 'node_modules'
     $targetModules = Join-Path $dshDestination 'node_modules'
     & robocopy.exe $sourceModules $targetModules /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XJ /XF '.llmchat-lock'
