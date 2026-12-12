@@ -1,5 +1,8 @@
 import { StatusBadge, type StatusTone } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { flushSync } from "react-dom";
+import { registerAppCommands } from "../appCommands";
+import { jasnaCommands, jasnaExtensions, type JasnaCommandRun } from "../jasnaCommands";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { open as choose, save as chooseSavePath } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
@@ -231,7 +234,8 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   }
   const [history,setHistory] = useState<JasnaOutputRecord[]>(()=>restoreJasnaHistory(initial));
   const [viewer, setViewer] = useState<{ name: string; views: GameImageViews }>();
-  const task = useRef<{ controller: AbortController; promptId?: string } | undefined>(undefined);
+  const task = useRef<{ controller: AbortController; promptId?: string; id?: string } | undefined>(undefined);
+  const mounted = useRef(false);
   const persistedStatus = busy ? "上次处理未完成" : status;
   const snapshot = useMemo<JasnaSession>(() => ({ items, selected, options, drafts, status: persistedStatus, history,
     viewState: { tab, resultIndex, dataset: { path: datasetPath, open: datasetOpen, selected: [...datasetSelected], active: datasetActive, search: datasetSearch, filter: datasetFilter, page: datasetPage } },
@@ -324,7 +328,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
   }
   async function addFiles(folder = false) {
     try {
-      const paths = await choose({ multiple: true, directory: folder, filters: [{ name: "图片和视频", extensions: ["png","jpg","jpeg","webp","bmp","tif","tiff","mp4","mkv","avi","mov","wmv","flv","webm"] }] });
+      const paths = await choose({ multiple: true, directory: folder, filters: [{ name: "图片和视频", extensions: jasnaExtensions }] });
       if (!paths) return;
       let values = typeof paths === "string" ? [paths] : paths;
       if (folder) {
@@ -445,25 +449,25 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     if(preprocessing){setTab("预处理");setCliErrors(previous=>({...previous,["preprocess."+preprocessing.key]:preprocessing.message}));return;}
     return { ...options, operation, ...(images ? { steps: Number(drafts.steps), strength: Number(drafts.strength), seed: Number(drafts.seed) } : {}) };
   }
-  async function run() {
+  async function run(request?: JasnaCommandRun) {
     if (task.current) return;
-    const operation = benchmarkPage ? "benchmark" : options.operation ?? "process";
+    const operation = request ? "process" : benchmarkPage ? "benchmark" : options.operation ?? "process";
     const pending = items.filter(item => item.state !== "done" && item.state !== "skipped");
-    let targets = pending.length ? pending : items;
+    let targets = request?.items ?? (pending.length ? pending : items);
     if (operation === "benchmark") {
       const item: Item = { id: crypto.randomUUID(), input: "Jasna 性能测试", kind: "benchmark", state: "queued" };
       targets = [item];
     } else targets = targets.filter(item => item.kind !== "benchmark");
     if (operation === "stream") targets = targets.filter(item => item.kind !== "folder" && !isJasnaImage(item.input));
     if (!targets.length) { showAppNotice("请添加待处理文件"); return; }
-    const settings = validatedOptions(targets, operation); if (!settings) return;
+    const settings = request?.settings ?? validatedOptions(targets, operation); if (!settings) return;
     if (operation === "process" && settings.cli?.["--post-export-action"] === "command" && !String(settings.cli["--post-export-command"] || "").trim()) {
       setTab("输出");showAppNotice("请填写队列完成后的命令", "error");return;
     }
-    if (!config.executable || !config.python || ((settings.operation ?? "process") === "process" && !settings.sameAsInput && !config.outputDirectory)) { showAppNotice("请完成程序、调度环境及输出目录配置"); return; }
+    const environment = request?.environment ?? { ...config };
+    if (!environment.executable || !environment.python || ((settings.operation ?? "process") === "process" && !settings.sameAsInput && !environment.outputDirectory)) { showAppNotice("请完成程序、调度环境及输出目录配置"); return; }
     if (settings.operation === "benchmark") setItems(previous => [...previous, ...targets]);
-    const current = { controller: new AbortController(), promptId: undefined as string | undefined };
-    const environment = { ...config };
+    const current = { controller: new AbortController(), promptId: undefined as string | undefined, id: request?.id };
     task.current = current; setBusy(true);
     const update = (id: string, patch: Partial<Item>) => setItems(previous => previous.map(item => item.id === id ? { ...item, ...patch } : item));
     let successful = 0;
@@ -572,7 +576,7 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
         }
       }
       let action = String(latestSession.current.options.cli?.["--post-export-action"] || "none");
-      if (!current.controller.signal.aborted && operation === "process" && successful > 0 && action !== "none") {
+      if (!request && !current.controller.signal.aborted && operation === "process" && successful > 0 && action !== "none") {
         if (action === "shutdown") {
           current.promptId = undefined;
           const deadline = Date.now() + 60_000;
@@ -696,6 +700,22 @@ function JasnaWorkspace({ active, onRunningChange, initial }: { active: boolean;
     drafts,errors,cliErrors,setCliErrors,editNumber,finishNumber,changeCli,finishCliNumber,models,loaded,checkingModels,modelError,refreshModels,setImageWorkbench,
     downloadingDetector,downloadDetector};
   const {renderInfo,renderCli}=createJasnaParameterControls(configurationProps);
+  // The records window keeps all tabs mounted. Resolve config lazily for a
+  // command received before this tab has ever been visible.
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const unregister = registerAppCommands("jasna", jasnaCommands({
+      config: async () => loaded ? config : loadJasnaConfig(),
+      options, status, items: () => latestSession.current.items,
+      busy: () => !mounted.current || busy || checking || !!decision || imageWorkbench || selectingProgram,
+      current: () => task.current && { id: task.current.id, stopping: task.current.controller.signal.aborted },
+      update: rows => flushSync(() => setItems(rows)),
+      validate: rows => validatedOptions(rows, "process"),
+      run: request => { void run(request).catch(error => setStatus("队列运行失败：" + String(error))); },
+      stop,
+    }));
+    return () => { mounted.current = false; unregister(); };
+  });
   return <section ref={pageRef} className="jasna-page" aria-label="Jasna">
     <header className="jasna-toolbar">
       <strong>Jasna</strong>
