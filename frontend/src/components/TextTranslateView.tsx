@@ -388,6 +388,8 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
   const openDropRef = useRef<HTMLDivElement | null>(null);
   const flushProgressRef = useRef<(() => void) | null>(null);
   const checkpointRef = useRef<Promise<unknown>>(Promise.resolve());
+  const activeRunRef = useRef<Promise<void> | null>(null);
+  const stoppingRef = useRef<Promise<void> | null>(null);
   const elapsedBaseRef = useRef(0);
   const runStartedAtRef = useRef<number | null>(null);
   const projectRef = useRef(project);
@@ -590,32 +592,45 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
 
   const stop = useCallback(
     async (opts?: { silent?: boolean; requireSave?: boolean }) => {
-      flushProgressRef.current?.();
-      abortRef.current?.abort();
-      abortRef.current = null;
-      const stoppedGeneration = ++genRef.current;
-      setBusy(true);
-      busyRef.current = true;
-      if (pipelineActiveRef.current) {
-        setPipeline((p) =>
-          p
-            ? {
-                ...p,
-                error: "已停止",
-                detail: "已停止，进度已保存",
-              }
-            : p,
-        );
+      if (!stoppingRef.current) {
+        flushProgressRef.current?.();
+        abortRef.current?.abort();
+        abortRef.current = null;
+        const stoppedGeneration = ++genRef.current;
+        setBusy(true);
+        busyRef.current = true;
+        const update = (detail: string) => {
+          if (!opts?.silent) setStatusLine(detail);
+          if (pipelineActiveRef.current) setPipeline(p => p && { ...p, error: "已停止", detail });
+        };
+        update("正在停止并保存进度…");
+        // Serialize the full snapshot after any pending write. The run closes its journal after this save.
+        const saved = checkpointRef.current.catch(() => {}).then(() => persistFullSnapshot({ resetRunning: true, requireSave: true }));
+        checkpointRef.current = saved;
+        stoppingRef.current = Promise.allSettled([saved, activeRunRef.current]).then(([snapshot, run]) => {
+          if (snapshot.status === "rejected") throw snapshot.reason;
+          if (run.status === "rejected") throw run.reason;
+          update("已停止，进度已保存");
+        }).catch(cause => {
+          const message = toFriendlyError(cause, "保存工程失败");
+          setError(message);
+          update("已停止，进度保存失败，请重试保存");
+          throw cause;
+        }).finally(() => {
+          stoppingRef.current = null;
+          if (genRef.current === stoppedGeneration) {
+            checkpointRef.current = Promise.resolve();
+            runStartedAtRef.current = null;
+            setBusy(false); busyRef.current = false;
+          }
+        });
       }
       try {
-        await checkpointRef.current.catch(() => {});
-        await persistFullSnapshot({ resetRunning: true, requireSave: opts?.requireSave });
-      } finally {
-        if (genRef.current === stoppedGeneration) { setBusy(false); busyRef.current = false; }
-      }
-      if (genRef.current === stoppedGeneration) {
-        runStartedAtRef.current = null;
-        if (!opts?.silent) setStatusLine("已停止，进度已保存");
+        await stoppingRef.current;
+        return true;
+      } catch (cause) {
+        if (opts?.requireSave) throw cause;
+        return false;
       }
     },
     [persistFullSnapshot],
@@ -1183,7 +1198,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     setBusy(true); busyRef.current = true; setError(null); setStatusLine("正在检查译文…");
     try {
       const checks = await runTextJob<TextChecks>({ kind: "check", project: { ...base, sourceMeta: undefined }, ids: ids ? [...ids] : undefined }, controller.signal);
-      if (projectRef.current !== base) return;
+      if (controller.signal.aborted || projectRef.current !== base) return;
       const byId = new Map(checks.map(check => [check.id, check]));
       patchProject(p => ({ ...p, entries: p.entries.map(entry => {
         const check = byId.get(entry.id); return check ? { ...entry, status: check.error ? "error" : "done", error: check.error || undefined, warning: check.warning || undefined } : entry;
@@ -1191,7 +1206,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
       setStatusLine(`检查完成 · ${checks.length} 条`);
       showAppNotice(`译文检查完成 · ${checks.length} 条`);
     } catch (error) { if (!controller.signal.aborted) setError(toFriendlyError(error, "检查译文失败")); }
-    finally { setBusy(false); busyRef.current = false; if (abortRef.current === controller) abortRef.current = null; }
+    finally { if (abortRef.current === controller) { setBusy(false); busyRef.current = false; abortRef.current = null; } }
   };
 
   const buildExportPayload = async (p: TextProject) => {
@@ -1227,12 +1242,12 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     return savedName;
   };
 
-  const runTranslate = useCallback(async (
+  const executeTranslation = useCallback(async (
     projectOverride?: TextProject,
     opts?: { forceRetime?: boolean; selectedIds?: Set<string>; review?: boolean },
   ) => {
     let active = projectOverride ?? projectRef.current;
-    if (!active || busyRef.current) return;
+    if (!active) return;
     if (opts?.review && (!textLlm.apiUrl || !(textLlm.model || active.model))) {
       setError("请先配置文本翻译的大模型接口和模型；审校会产生接口用量"); return;
     }
@@ -1333,13 +1348,15 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
         setProject(active);
         projectRef.current = active;
         try {
-          await persistProject(active, {
+          checkpointRef.current = persistProject(active, {
             folder: active.folder || projectFolderRef.current,
             overwrite: true,
           });
+          await checkpointRef.current;
         } catch {
           /* keep going */
         }
+        if (gen !== genRef.current) return;
         const skipNote =
           result.skippedWindows > 0
             ? `（${result.skippedWindows} 窗回退原轴）`
@@ -1667,7 +1684,8 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
 
     try {
       const initial = liveEntries.changes();
-      await api.beginTextRun(runId, folder || active.name, projectSnapshot({ ...active, prompt, entries: liveEntries.snapshot() }));
+      checkpointRef.current = api.beginTextRun(runId, folder || active.name, projectSnapshot({ ...active, prompt, entries: liveEntries.snapshot() }));
+      await checkpointRef.current;
       backendRunStarted = true; liveEntries.acknowledge(initial);
       const workers = await Promise.allSettled(Array.from({ length: Math.min(concurrency * (useBatch ? 4 : 1), workUnits.length) }, worker));
       const failedWorker = workers.find((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -1698,22 +1716,26 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
       projectRef.current = finalProject;
       runStartedAtRef.current = null;
       try {
-        await persistProject(finalProject, {
+        checkpointRef.current = persistProject(finalProject, {
           folder: folder || projectFolderRef.current,
           overwrite: true,
         });
+        await checkpointRef.current;
       } catch (cause) {
         throw new Error(`工程保存失败：${toFriendlyError(cause)}`);
       }
+      if (gen !== genRef.current) return;
       if (failCount === 0 && !opts?.selectedIds) {
         try {
           const path = await exportResult(finalProject);
+          if (gen !== genRef.current) return;
           setStatusLine(
             path
               ? `完成 · 成功 ${okCount} · 已导出：${path} · Token ${tokenAcc.totalTokens} · ${formatDuration(finalElapsed - elapsedBase)}`
               : `完成 · 成功 ${okCount} · 未导出（已取消选择路径） · Token ${tokenAcc.totalTokens} · ${formatDuration(finalElapsed - elapsedBase)}`,
           );
         } catch {
+          if (gen !== genRef.current) return;
           setStatusLine(
             `完成 · 成功 ${okCount} · 导出失败 · Token ${tokenAcc.totalTokens} · ${formatDuration(finalElapsed - elapsedBase)}`,
           );
@@ -1737,8 +1759,13 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     } catch (cause) {
       logRuntimeError("text-translation", cause);
       if (gen === genRef.current) {
+        if (ac.signal.aborted) {
+          const interrupted = workEntries.filter(entry => liveEntries.get(entry.id)?.status === "running");
+          liveEntries.update(interrupted.map(entry => entry.id), entry => ({ ...entry, status: "pending" }));
+          flushProgress();
+        }
         setError(toFriendlyError(cause));
-        setStatusLine("任务已停止；当前译文仍保留在页面中，请查看错误信息");
+        setStatusLine("任务已停止。已完成的译文保留在当前页面，未完成条目可继续翻译。");
       }
     } finally {
       if (backendRunStarted) {
@@ -1761,6 +1788,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
         runStartedAtRef.current = null;
       }
       if (gen === genRef.current) {
+        checkpointRef.current = Promise.resolve();
         setBusy(false);
         busyRef.current = false;
         abortRef.current = null;
@@ -1777,6 +1805,14 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     textLlm.apiKey,
     textLlm.model,
   ]);
+
+  const runTranslate = async (...args: Parameters<typeof executeTranslation>) => {
+    if (busyRef.current) return;
+    const running = executeTranslation(...args);
+    activeRunRef.current = running;
+    try { await running; }
+    finally { if (activeRunRef.current === running) activeRunRef.current = null; }
+  };
 
   const onDragEnter = (side: "new" | "open") => (e: DragEvent) => {
     e.preventDefault();
@@ -2117,9 +2153,11 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
           className="text-tool-btn"
           onClick={() => {
             void (async () => {
-              if (busy) await stop();
-              else if (project) await persistFullSnapshot();
-              setPhase("home");
+              try {
+                if (busy) { if (!await stop()) return; }
+                else await persistFullSnapshot({ requireSave: true });
+                setPhase("home");
+              } catch (cause) { setError(toFriendlyError(cause, "保存工程失败")); }
             })();
           }}
         >
