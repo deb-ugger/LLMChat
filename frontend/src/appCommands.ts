@@ -20,7 +20,7 @@ export function appCapabilities() {
   return Object.fromEntries([...modules].map(([id, actions]) => [id, Object.keys(actions).sort()]));
 }
 
-let activate: ((module: string) => boolean) | undefined;
+let activate: ((module: string) => boolean | Promise<boolean>) | undefined;
 export function registerAppRouter(open: NonNullable<typeof activate>) {
   activate = open;
   return () => { if (activate === open) activate = undefined; };
@@ -35,8 +35,8 @@ const fail = (requestId: unknown, code: string, message: string) =>
 async function execute(requestId: string, module: string, action: string, args: AppArgs) {
   try {
     const registered = modules.has(module);
-    if (!registered && !activate?.(module)) return fail(requestId, "UNKNOWN_MODULE", "没有此模块或应用尚未就绪");
-    if (registered && action !== "status" && action !== "describe" && action !== "actions") activate?.(module);
+    if (!registered && !await activate?.(module)) return fail(requestId, "UNKNOWN_MODULE", "没有此模块或应用尚未就绪");
+    if (registered && action !== "status" && action !== "describe" && action !== "actions") await activate?.(module);
     // Lazy panels register only once React has committed the component.
     const deadline = Date.now() + 7500;
     while (!modules.has(module) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 30));

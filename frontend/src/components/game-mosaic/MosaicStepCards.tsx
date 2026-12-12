@@ -104,7 +104,7 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
       redraw: !redraw.batchReason ? redraw.start : undefined,
     };
     const titles = { screen: "筛选打码图片", refine: "复筛打码图片", redraw: "重绘打码区域" };
-    return order.map(id => {
+    const targets = order.map(id => {
       const outcome = stage[id].status;
       const state = formalTaskState(outcome?.state);
       const resumable = state === "paused" || state === "failed";
@@ -115,6 +115,11 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
         pause: state === "running" && !aborting ? () => onStop(id) : undefined,
         start: resumable ? undefined : activate, resume: resumable ? activate : undefined };
     });
+    const detection = targets.find(row => row.state === "running" && row.id !== "mosaic.redraw")
+      ?? targets[continueReview ? 1 : 0];
+    const start = !actionsDisabled && !testing && detectionCount && detection.state !== "running" ? detect : undefined;
+    const resume = detection.state === "failed" || detection.state === "paused";
+    return [...targets, { ...detection, id:"mosaic.detect", label:"检测打码区域", start:resume ? undefined : start, resume:resume ? start : undefined }];
   });
   const activeStep = order.find(id => stage[id].status?.state === "running") ??
     order.find(id => benchmarkProgress?.state === "running" && benchmarkProgress.step === benchmarkSteps[id]);
@@ -128,6 +133,11 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
   const detectionStep = activeDetection ?? focused ??
     (continueReview || reviewEnabled && !screen.remainingCount && refine.reviewedCount ? "refine" : "screen");
   const detectionCount = continueReview ? refine.pendingCount : screen.remainingCount || screen.targetCount;
+  function detect() {
+    setFocused(undefined);
+    if (continueReview) refine.start();
+    else screen.start(false, reviewEnabled);
+  }
   const detectionAction = continueReview ? "继续检测" : screen.action + "检测";
   const stepNames = { screen: "初筛", refine: "复筛" };
   const cancelRedraw = <button type="button" className="unity-btn" disabled={redraw.cancelling}
@@ -307,11 +317,7 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
         <button type="button" className="unity-btn unity-btn-primary game-flow-start"
           disabled={testing || actionsDisabled || !detectionCount} title={testTitle}
           data-tooltip={continueReview ? "复筛剩余的已勾选图片" : reviewEnabled ? "初筛完成后，自动复筛仍勾选的图片" : "仅执行初筛"}
-          onClick={() => {
-            setFocused(undefined);
-            if (continueReview) refine.start();
-            else screen.start(false, reviewEnabled);
-          }}>{detectionAction} · {detectionCount}</button>,
+          onClick={detect}>{detectionAction} · {detectionCount}</button>,
         detectionStep === "screen" ? screenSettings : refineSettings, detectionTools)}
       {stepCard("redraw", "重绘与确认", <>
         <button type="button" className="unity-btn game-flow-start" disabled={!!redraw.batchReason} title={testTitle}

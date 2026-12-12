@@ -1,3 +1,4 @@
+import { registerAppCommands, type AppArgs } from "../appCommands";
 import { jasnaMaskOptions, loadJasnaConfig } from "../jasna";
 import { formatMosaicParameters, type BenchmarkParameter } from "../benchmark/benchmarkParameters";
 import { archiveFormalMosaicImages } from "../benchmark/formalRunHistory";
@@ -1520,6 +1521,60 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
       reason: guideCandidateReason,
       run: () => generate([active], [model], "reference"),
     };
+  useLayoutEffect(() => {
+    if (!paneVisible) return;
+    const writable = (args: AppArgs) => {
+      if (args.path !== gamePath) throw Error("请使用当前工程路径");
+      if (actionsDisabled || task.current || isBenchmarkRunning()) throw Error("任务正在运行，暂不可修改");
+    };
+    const getImage = (args: AppArgs) => {
+      writable(args);
+      const image = usable.find(item => item.id === args.id);
+      if (!image) throw Error("当前工程没有此图片");
+      return image;
+    };
+    return registerAppCommands("mosaic", {
+      describe: () => ({list:"offset?, limit?", select:"path, ids, checked", save:"path, id", discard:"path, id",
+        adopt:"path, id, candidate, confirm=true", run:"formal-start mosaic.detect 或 mosaic.redraw"}),
+      status: () => ({path:gamePath, busy, error, total:usable.length, checked:selected.length, dirty:hasMosaicDrafts(gamePath)}),
+      list: ({offset=0,limit=50}) => {
+        if (typeof offset!=="number" || !Number.isSafeInteger(offset) || offset<0 ||
+            typeof limit!=="number" || !Number.isInteger(limit) || limit<1 || limit>200) throw Error("无效的分页参数");
+        return usable.slice(offset,offset+limit).map(image => {
+          const row = resultFor(draftRows,image);
+          const candidate = candidateRows.current[image.id];
+          return {id:image.id,name:image.name,checked:row.checked,saved:row.saved,boxes:row.boxes,
+            error:mosaicProcessingError(row), candidates:candidate?.revision===image.sourceHash
+              ? candidate.versions.map(({id,model,seconds})=>({id,model,seconds})) : []};
+        });
+      },
+      select: args => {
+        writable(args);
+        if (!Array.isArray(args.ids) || !args.ids.length || typeof args.checked !== "boolean") throw Error("需要 ids 和 checked");
+        const ids = new Set(args.ids);
+        const rows = usable.filter(row => ids.has(row.id));
+        if (rows.length !== ids.size) throw Error("存在其他工程的图片");
+        setMosaicChecked(rows,args.checked);
+        return {staged:rows.length};
+      },
+      save: async args => {
+        const image=getImage(args);
+        if (storage) await storage.saveDraftChanges(image.id);
+        else saveMosaicDrafts(gamePath,image.id);
+        return {saved:!mosaicDraftsOf(gamePath).has(image.id)};
+      },
+      discard: args => discardImageDraft(getImage(args)),
+      adopt: args => {
+        const image=getImage(args);
+        const candidate=candidateRows.current[image.id];
+        const version=candidate?.versions.find(row=>row.id===args.candidate);
+        if (!version || candidate.revision!==image.sourceHash || args.confirm!==true || hasMosaicDrafts(gamePath))
+          throw Error("请先保存编辑，核对当前候选并传入 confirm=true");
+        approve(image,version.blob);
+        return {accepted:true};
+      },
+    });
+  });
   if (deploymentHandle && !paneVisible) return null;
   const getRow = (image: UnityImage) => resultFor(draftRows, image);
   const isAdopted = (image: UnityImage) => !!resultFor(rows, image).saved;

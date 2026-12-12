@@ -1,3 +1,4 @@
+import { useTrainingCommands } from "./trainingCommands";
 import { useSystemCommands } from "./systemCommands";
 import { registerAppRouter, useAppCommands } from "./appCommands";
 import { WindowControls } from "./components/WindowControls";
@@ -275,7 +276,20 @@ export default function App() {
     setPage(destination);
     return true;
   };
-  useLayoutEffect(() => registerAppRouter(id => ["chat","literature","image","redraw","speech","text","game","project","presets"].includes(id) && openModule(id)));
+  useTrainingCommands();
+  useLayoutEffect(() => registerAppRouter(async id => {
+    const view = id === "game-images" ? "view.images" : id === "game-text" ? "view.text" : id === "mosaic" ? "view.mosaic" : undefined;
+    if (!view) return ["chat","literature","image","redraw","speech","text","game","project","presets"].includes(id) && openModule(id);
+    if (!openModule("game")) return false;
+    const deadline = Date.now() + 3500;
+    do {
+      const scope = currentFormalProject();
+      const target = scope && readFormalWorkflowTargets(scope).find(item => item.id === view);
+      if (target && target.open) { await target.open(); return true; }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
+    throw Error("请先使用 game.open 打开支持该操作的游戏工程");
+  }));
   useSystemCommands(settings, saveSettingsPatch, {
     page:page === "unity" ? "game" : page, ready:backendReady, output:outputExpanded,
   }, openModule);
