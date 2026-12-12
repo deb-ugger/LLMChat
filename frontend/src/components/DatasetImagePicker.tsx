@@ -10,6 +10,18 @@ import "../styles/trainingDatasets.css";
 import "./datasetImagePicker.css";
 
 export type DatasetBrowseSample = { image: AnnotatedImage; read: TrainingDataset["data"]["read"]; sourcePath?: string };
+function SampleTile({ sample }: { sample: DatasetBrowseSample }) {
+  const { image, read } = sample;
+  const [naturalSize, setNaturalSize] = useState("");
+  return <>
+    <span className="training-dataset-thumbnail" onLoad={event => {
+      if (!image.width && event.target instanceof HTMLImageElement) setNaturalSize(event.target.naturalWidth + " × " + event.target.naturalHeight);
+    }}><SamplePicture image={image} read={read} /></span>
+    <span className="training-dataset-tile-meta"><strong title={image.name}>{image.name}</strong>
+      <small>{image.width ? image.width + " × " + image.height : naturalSize}</small></span>
+  </>;
+}
+
 export const datasetBrowseSamples = (dataset: TrainingDataset): DatasetBrowseSample[] => dataset.data.images.map(image => ({ image, read: dataset.data.read,
   sourcePath: dataset.reference.path.replaceAll("\\", "/").replace(/[^/]+$/, "") + "images/" + image.sourceHash + ".png" }));
 
@@ -74,7 +86,7 @@ export function DatasetImageList({ samples, shown, total, activeId, selected, se
         const active = activeId === sample.image.id, picked = selected.has(sample.image.id);
         return <li key={sample.image.id} className="training-dataset-tile scheme-test-tile" data-image-id={sample.image.id} data-image-name={sample.image.name} data-active={active} data-selected={picked} role="option" aria-selected={picked}>
           <button type="button" className="training-dataset-sample" tabIndex={active || (!activeInPage && index === 0) ? 0 : -1} aria-current={active ? "true" : undefined} disabled={busy} onClick={() => onActivate(sample.image.id)}>
-            <span className="training-dataset-thumbnail"><SamplePicture image={sample.image} read={sample.read} /></span><span className="training-dataset-tile-meta"><strong title={sample.image.name}>{sample.image.name}</strong><small>{sample.image.width} × {sample.image.height}</small></span>
+            <SampleTile sample={sample} />
           </button>
           <label className="dataset-picker-check"><input type="checkbox" aria-label={"选中 " + sample.image.name} checked={picked} disabled={busy} onChange={event => {
             const checked = event.target.checked; setSelected(previous => { const next = new Set(previous); if (checked) next.add(sample.image.id); else next.delete(sample.image.id); return next; });
