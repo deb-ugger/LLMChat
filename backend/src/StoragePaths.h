@@ -319,7 +319,7 @@ inline std::vector<fs::path> cleanTargets(const std::string& id)
             for (const auto& job : pendingSpeechJobs()) out.insert(out.end(), job.files.begin(), job.files.end());
         }
     } else if (id == "webcache") {
-        for (const auto& name : {"Cache", "Code Cache", "GPUCache", "DawnCache", "GrShaderCache", "Service Worker/CacheStorage"})
+        for (const auto& name : {"Cache", "Code Cache", "GPUCache", "DawnCache", "GrShaderCache"})
             out.push_back(get("webview") / "EBWebView" / "Default" / name);
     } else throw std::runtime_error("未知清理类别");
     std::sort(out.begin(), out.end());
@@ -331,7 +331,7 @@ inline json cleanupInfo(DirectorySizes* sizes = nullptr)
     json rows = json::array();
     for (const auto& item : std::vector<std::pair<std::string, std::string>>{
         {"logs", "Unity 输出日志及备份"}, {"temp", "临时文件与异常中断残留"},
-        {"webcache", "WebView 渲染、网络及浏览器下载的模型缓存（模型需重新下载；保留账号、设置和阅读记录）"},
+        {"webcache", "WebView 渲染与网络缓存（保留语音模型、账号、设置和阅读记录）"},
         {"ocr", "已下载 OCR 模型（使用时需要重新下载）"}, {"unity", "Unity 安装包、字体和工具缓存"},
         {"chats", "全部聊天记录及历史备份（不可恢复）"}, {"usage", "全部用量记录及历史备份（不可恢复）"},
         {"projects", "全部托管翻译工程（包括工程内原文和译文，不可恢复）"}}) {
