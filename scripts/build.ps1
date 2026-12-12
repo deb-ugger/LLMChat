@@ -291,8 +291,7 @@ try {
         Push-Location $frontend
         try {
             $hookConfig = Join-Path $script:BuildCacheRoot 'prepared-tauri.json'
-            $override = @{ build = @{ beforeBuildCommand = '' } } | ConvertTo-Json -Compress
-            [IO.File]::WriteAllText($hookConfig,$override,[Text.UTF8Encoding]::new($false))
+            [IO.File]::WriteAllText($hookConfig,$script:DesktopHookOverride,[Text.UTF8Encoding]::new($false))
             Invoke-DesktopCompiler -Cli $cli -HookConfig $hookConfig -TargetRoot $targetRoot
             $releaseBuilt = $true
         } finally { Pop-Location }

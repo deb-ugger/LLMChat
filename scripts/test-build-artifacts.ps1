@@ -20,6 +20,15 @@ try {
         $expected = [Math]::Min([Environment]::ProcessorCount, $case[1])
         if ((Get-BuildJobs) -ne $expected) { throw "Memory policy failed: $ram" }
     }
+    function Write-BuildLog([string]$Message) {}
+    function cargo {
+        $script:seenConfig = $env:TAURI_CONFIG
+        $global:LASTEXITCODE = 0
+    }
+    $originalConfig = [Environment]::GetEnvironmentVariable('TAURI_CONFIG')
+    Invoke-DesktopCompiler -TargetRoot $root -Tests -Filters @('fixture')
+    if ($script:seenConfig -cne '{"build":{"beforeBuildCommand":""}}' -or
+        [Environment]::GetEnvironmentVariable('TAURI_CONFIG') -cne $originalConfig) { throw 'Tauri configuration drift' }
     $script:commit = 3
     if ((Get-BuildJobs) -ne 1) { throw 'Low virtual memory ignored' }
     $logs = 'backend/build/incremental/logs'

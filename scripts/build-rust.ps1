@@ -1,5 +1,8 @@
 # The release and test entry points must agree on the inputs watched by cc-rs.
 # Restore the calling shell even if cargo, the Tauri CLI or a test fails.
+# tauri-build checks this value byte-for-byte, including when running cargo test.
+$script:DesktopHookOverride = '{"build":{"beforeBuildCommand":""}}'
+
 function Set-CompilerVariable([string]$Key, $Value) {
     # In PowerShell 7.5+ a null string argument passed to .NET can become
     # an empty variable. cc-rs distinguishes "not present" from an empty value.
@@ -11,6 +14,7 @@ function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$Targ
     $previous = @{}
     $normalized = @()
     $values = @{ RUST_MIN_STACK='33554432'; CARGO_LOG='cargo::core::compiler::fingerprint=info' }
+    if ($Tests) { $values.TAURI_CONFIG = $script:DesktopHookOverride }
     $jobs = Get-BuildParallelism
     $values.CARGO_BUILD_JOBS = [string]$jobs.Count
     foreach ($key in @('CARGO_BUILD_JOBS','RUST_MIN_STACK','CARGO_LOG')) {
@@ -28,7 +32,6 @@ function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$Targ
     }
     $script:CargoLibraries = @{}
     $script:CargoReasons = [Collections.Generic.HashSet[string]]::new()
-    $script:MissingFingerprint = $false
     $timing = Join-Path $TargetRoot 'cargo-timings\cargo-timing.html'
     $oldReport = [IO.File]::GetLastWriteTimeUtc($timing)
     try {
@@ -88,7 +91,6 @@ function Write-CompilerOutput {
         } elseif ($line -match 'cargo::core::compiler::fingerprint') {
             # Keep the root cause but never log old/new environment variable values.
             if ($line -match 'fingerprint error for (.+)$') {
-                $script:MissingFingerprint = $true
                 [void]$script:CargoReasons.Add("no previous fingerprint: $($Matches[1])")
             } elseif ($line -match 'dirty: (.+?) (?:v|\d).*?DirtyReason: (.+)$') {
                 $reason = $Matches[1] + ' ' + $Matches[2]
@@ -99,9 +101,7 @@ function Write-CompilerOutput {
             } elseif ($line -match 'EnvVarChanged.+?var: "([^"]+)"') {
                 [void]$script:CargoReasons.Add("environment: $($Matches[1])")
             }
-        } elseif ($script:MissingFingerprint -and $line -match 'os error 2\)') {
-            $script:MissingFingerprint = $false
-        } elseif ($line -match '^\s*(?:Compiling|Dirty) (.+)$') {
+        } elseif ($line -match '^\s*(?:Compiling|Dirty|error(?:\[E\d+\])?:) (.+)$') {
             Write-BuildLog $line
         } else { Write-Output $line }
     }
