@@ -121,17 +121,19 @@ impl<R: Read> Directory<R> {
             }
             let kind = self.u32()?;
             let offset = self.u64()?;
-            if offset > self.size - self.pos { return Err(Broken("张量偏移超出文件范围")); }
+            // Offsets start at the aligned end of the complete directory, including
+            // entries we have not read yet. This bound also applies to unknown formats.
+            end = end.max(offset);
             let Some((block, bytes)) = quant_size(kind) else { known_sizes = false; continue; };
             if elements % block != 0 { known_sizes = false; continue; }
             let len = (elements / block).checked_mul(bytes).ok_or(Broken("张量长度溢出"))?;
             end = end.max(offset.checked_add(len).ok_or(Broken("张量偏移溢出"))?);
         }
         if tensors == 0 { return Err(Unsupported("文件没有张量，请核对用途")); }
-        if !known_sizes { return Err(Unsupported("含未知量化类型或非标准块尺寸，未核对文件末尾")); }
         let aligned = |n: u64| n.div_ceil(alignment).saturating_mul(alignment);
         let available = self.size.checked_sub(aligned(self.pos)).ok_or(Broken("张量数据被截断"))?;
         if end > available { return Err(Broken("张量数据被截断")); }
+        if !known_sizes { return Err(Unsupported("含未知量化类型或非标准块尺寸，未核对文件末尾")); }
         let extra = available.saturating_sub(aligned(end));
         if extra > 0 { notes.push(format!("最后一个张量对齐后还有 {extra} 字节，请核对文件来源")); }
         Ok(())
@@ -142,12 +144,13 @@ impl<R: Read> Directory<R> {
 // Only compute an end position for recognized formats.
 fn quant_size(kind: u32) -> Option<(u64, u64)> {
     Some(match kind {
-        0 | 26 => (1, 4), 1 | 25 | 30 => (1, 2), 24 => (1, 1), 27 | 28 => (1, 8),
+        0 | 26 => (1, 4), 1 | 25 | 30 => (1, 2), 24 | 43 => (1, 1), 27 | 28 => (1, 8),
         2 | 20 => (32, 18), 3 => (32, 20), 6 => (32, 22), 7 => (32, 24), 8 => (32, 34),
         10 => (256, 84), 11 | 21 => (256, 110), 12 => (256, 144), 13 => (256, 176),
         14 => (256, 210), 15 => (256, 292), 16 | 35 => (256, 66), 17 => (256, 74),
         18 => (256, 98), 19 => (256, 50), 22 => (256, 82), 23 => (256, 136),
         29 => (256, 56), 34 => (256, 54), 39 => (32, 17), 40 => (64, 36), 41 => (128, 18),
+        42 => (64, 18),
         _ => return None,
     })
 }
@@ -205,6 +208,20 @@ mod tests {
         }
         data[24..32].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(check(&data).is_err());
+    }
+
+    #[test]
+    fn checks_offsets_even_when_quantization_is_unknown() {
+        let mut data = fixture("normal", 200);
+        assert!(check(&data).unwrap()[0].contains("量化"));
+        // A relative offset of 33 exceeds the 32 bytes in the tensor data section.
+        let kind = data.windows(4).position(|bytes| bytes == 200_u32.to_le_bytes()).unwrap();
+        data[kind+4..kind+12].copy_from_slice(&33_u64.to_le_bytes());
+        assert!(check(&data).is_err());
+        assert!(check(&fixture("", 43)).unwrap().is_empty());
+        let mut v2 = fixture("", 0);
+        v2[4] = 2;
+        assert!(check(&v2).unwrap().is_empty());
     }
 
     #[test]
