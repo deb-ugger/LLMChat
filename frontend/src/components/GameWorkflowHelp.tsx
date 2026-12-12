@@ -23,7 +23,7 @@ type HelpModule = {
   steps: HelpStep[];
 };
 
-const modules: HelpModule[] = [
+export const helpModules: HelpModule[] = [
   {
     id: "unity", label: "游戏翻译", tagline: "把译文和图写回游戏", group: "日常",
     steps: [
@@ -199,7 +199,7 @@ const runtimeSteps: HelpStep[] = [
     pit: "用本地模型端点时软件要保持运行；卸载先卸插件再卸框架。" },
 ];
 
-const moduleById = new Map(modules.map(item => [item.id, item]));
+const moduleById = new Map(helpModules.map(item => [item.id, item]));
 const groupOrder: HelpModule["group"][] = ["日常", "资源与识别", "系统"];
 
 function StepCard({ step, index }: { step: HelpStep; index: number }) {
@@ -228,13 +228,13 @@ export function ApplicationHelpPage({ onBack }: { onBack: () => void }) {
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"guide" | "stuck">("guide");
   const titleId = useId();
-  const current = moduleById.get(section) ?? modules[0];
+  const current = moduleById.get(section) ?? helpModules[0];
 
   const hits = useMemo(() => {
     const keyword = query.trim();
     if (!keyword) return undefined;
     const result: { module: HelpModule; step: HelpStep }[] = [];
-    for (const item of modules) {
+    for (const item of helpModules) {
       for (const step of item.steps) {
         const text = [item.label, step.title, step.role, step.input, step.output, step.pit ?? ""].join(" ");
         if (text.toLowerCase().includes(keyword.toLowerCase())) result.push({ module: item, step });
@@ -250,7 +250,7 @@ export function ApplicationHelpPage({ onBack }: { onBack: () => void }) {
       <h1 id={titleId}>帮助</h1>
       {groupOrder.map(group => <div key={group} className="help-nav-group">
         <p className="help-nav-title">{group}</p>
-        {modules.filter(item => item.group === group).map(item => <button key={item.id} type="button"
+        {helpModules.filter(item => item.group === group).map(item => <button key={item.id} type="button"
           className={item.id === section && !hits ? "help-nav-item on" : "help-nav-item"}
           onClick={() => open(item.id)}>{item.label}</button>)}
       </div>)}
@@ -311,7 +311,7 @@ export function ApplicationHelpPage({ onBack }: { onBack: () => void }) {
 export function GameWorkflowHelpPage({ mode, supportsImages, onClose }: Omit<GameHelpSetup, "kind"> & { onClose: () => void }) {
   const titleId = useId();
   const runtime = mode === "unity-runtime";
-  const steps = runtime ? runtimeSteps : modules[0].steps.filter(step => supportsImages || (step.title !== "图片翻译" && step.title !== "图片去码"));
+  const steps = runtime ? runtimeSteps : helpModules[0].steps.filter(step => supportsImages || (step.title !== "图片翻译" && step.title !== "图片去码"));
   return <main className="help-page is-window" aria-labelledby={titleId}>
     <div className="help-body">
       <header className="help-head">

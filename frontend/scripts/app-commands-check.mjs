@@ -3,7 +3,7 @@ import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 const output = await build({ entryPoints:[fileURLToPath(new URL("../src/appCommands.ts",import.meta.url))],
   write:false, bundle:true, format:"esm", platform:"node", define:{"process.env.NODE_ENV":'"production"'} });
-const {registerAppCommands, handleAppCommand, registerAppRouter, appCapabilities} =
+const {registerAppCommands, handleAppCommand, registerAppRouter, registerBenchmarkWindow, appCapabilities} =
   await import("data:text/javascript;base64,"+Buffer.from(output.outputFiles[0].text).toString("base64"));
 let calls=0;
 const remove=registerAppCommands("fixture",{
@@ -32,4 +32,11 @@ const end=registerAppRouter(id=>{
 assert.equal((await send({action:"status"})).data,42);
 close();end();
 assert.deepEqual(appCapabilities(),{});
+let forwarded=0;
+registerBenchmarkWindow(async raw=>{forwarded++;return {ok:true,data:raw.module};});
+const remote={...req,module:"jasna",requestId:crypto.randomUUID()};
+assert.equal((await handleAppCommand(remote)).data,"jasna");
+assert.equal((await handleAppCommand(remote)).ok,true);
+assert.equal(forwarded,1);
+assert.equal((await send({module:"other"})).error.code,"UNKNOWN_MODULE");
 console.log("PASS lazy registration, validation, redaction, idempotent dispatch, conflicts and cleanup");

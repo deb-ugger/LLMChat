@@ -1,5 +1,7 @@
 # 游戏翻译正式流程接口
 
+全软件入口见[本机应用 API](app-api.md)。游戏工程可以通过 game.open 传入 path 打开。合并后的运行目标包括 text.translation、images.recognition、images.translation 和 mosaic.detect，保留每个子步骤的原始标识。普通出图 images.render 和 AI 重绘 images.redraw 可分别调用。可用目标以当前工程状态返回的 formal 为准。
+
 Windows 客户端通过同用户、同安装目录的命名管道连接主窗口。软件需包含队列 IPC 和正式流程处理器。先打开游戏工程，查询软件返回的工程标识、步骤和可用操作。
 
 ```powershell

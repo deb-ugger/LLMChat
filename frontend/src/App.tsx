@@ -10,7 +10,7 @@ import { createFormalWorkflowApi } from "./benchmark/formalWorkflowApi";
 import { currentFormalProject, readFormalWorkflowTargets } from "./benchmark/formalWorkflowTargets";
 import { registerFormalQueueHandler } from "./benchmark/benchmarkQueueIpc";
 import { readGameFormalHistory } from "./gameTextBenchmark";
-import { ApplicationHelpPage } from "./components/GameWorkflowHelp";
+import { ApplicationHelpPage, helpModules } from "./components/GameWorkflowHelp";
 import { openGameTextBenchmark } from "./components/GameTextBenchmarkHost";
 import { GlobalOutputView, OutputBadge } from "./components/GlobalOutputView";
 import { initializeAppOutput, writeOutput } from "./appOutput";
@@ -293,7 +293,7 @@ export default function App() {
   useSystemCommands(settings, saveSettingsPatch, {
     page:page === "unity" ? "game" : page, ready:backendReady, output:outputExpanded,
   }, openModule);
-  useAppCommands("help", { status:()=>pageLabels, open:()=>openModule("help"), back:()=>{if(page==="help")toggleHelp();} });
+  useAppCommands("help", { status:()=>pageLabels, list:()=>helpModules, open:()=>openModule("help"), back:()=>{if(page==="help")toggleHelp();} });
   useAppCommands("benchmark", {
     status:()=>{const snapshot=benchmarkRunner.snapshot();return { running:snapshot.running, formalBusy:snapshot.formalBusy,
       jobs:snapshot.jobs.map(job=>({id:job.id,label:job.label,step:job.step,status:job.status})) };},

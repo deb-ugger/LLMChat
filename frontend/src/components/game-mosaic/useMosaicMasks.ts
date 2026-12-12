@@ -153,7 +153,7 @@ export function useMosaicMasks({ gamePath, active, activeResult, members, usable
 
   return {
     tool, draft, transformed, resizeTarget, activeBoxes, selection, hasSelection,
-    selectBox, clearUndo, resetDrawing,
+    selectBox, clearUndo, resetDrawing, editMask,
     canUndo: maskUndo.length > 0, canCopy: maskCopyTargets.length > 0, toggleTool,
     deleteLast: () => { if (active && activeResult) editMask(active, activeResult.boxes.slice(0, -1)); },
     clear,

@@ -1535,7 +1535,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     };
     return registerAppCommands("mosaic", {
       describe: () => ({list:"offset?, limit?", select:"path, ids, checked", save:"path, id", discard:"path, id",
-        adopt:"path, id, candidate, confirm=true", run:"formal-start mosaic.detect 或 mosaic.redraw"}),
+        masks:"path, id, boxes=[[x0,y0,x1,y1]]", adopt:"path, id, candidate, confirm=true", run:"formal-start mosaic.detect 或 mosaic.redraw"}),
       status: () => ({path:gamePath, busy, error, total:usable.length, checked:selected.length, dirty:hasMosaicDrafts(gamePath)}),
       list: ({offset=0,limit=50}) => {
         if (typeof offset!=="number" || !Number.isSafeInteger(offset) || offset<0 ||
@@ -1562,6 +1562,20 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
         if (storage) await storage.saveDraftChanges(image.id);
         else saveMosaicDrafts(gamePath,image.id);
         return {saved:!mosaicDraftsOf(gamePath).has(image.id)};
+      },
+      masks: args => {
+        const image=getImage(args);
+        if (!Array.isArray(args.boxes) || !args.boxes.length && args.confirm!==true)
+          throw Error("请传入 boxes 数组，清空蒙版需要 confirm=true");
+        const boxes=args.boxes.map(value=>{
+          if (!Array.isArray(value) || value.length!==4 || !value.every(Number.isInteger) ||
+            value[0]<0 || value[1]<0 || value[2]>image.width || value[3]>image.height ||
+            value[2]-value[0]<4 || value[3]-value[1]<4) throw Error("蒙版越界或尺寸不足 4 像素");
+          return value as [number,number,number,number];
+        });
+        if (new Set(boxes.map(box=>JSON.stringify(box))).size!==boxes.length) throw Error("存在重复蒙版");
+        masks.editMask(image,boxes);
+        return {staged:true};
       },
       discard: args => discardImageDraft(getImage(args)),
       adopt: args => {

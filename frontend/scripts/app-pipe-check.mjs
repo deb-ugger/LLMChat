@@ -44,8 +44,11 @@ const results=[];
 function call(module,action,args={},id=randomUUID(),expect=true) {
   let raw;
   try {
+    const file=path.join(tmp,"args.json");
+    const input=module==="literature" && action==="start" ? ["-ArgumentsFile",file] : ["-ArgumentsJson",JSON.stringify(args)];
+    if (input[0]==="-ArgumentsFile") writeFileSync(file,JSON.stringify(args));
     raw=execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File",path.join(repo,"scripts","app-api.ps1"),
-      "-ApplicationDirectory",app,"-Module",module,"-Action",action,"-ArgumentsJson",JSON.stringify(args),"-RequestId",id],
+      "-ApplicationDirectory",app,"-Module",module,"-Action",action,...input,"-RequestId",id],
       {windowsHide:true,encoding:"utf8",timeout:50000,maxBuffer:9*1024*1024});
   } catch(error) { if(!error.stdout)throw error;raw=error.stdout; }
   const r=JSON.parse(raw.trim());
@@ -78,16 +81,18 @@ try {
   }
   const sample=path.join(tmp,"sample.txt");
   writeFileSync(sample,"北の村で待っている。");
-  const media=call("literature","start",{text:"sample section",translate:false});
+  const media=call("literature","start",{text:"sample section 日本語",translate:false});
   assert.equal(call("literature","status",{taskId:media.taskId}).state,"done");
-  assert.ok(JSON.stringify(call("literature","result",{taskId:media.taskId})).includes("sample section"));
+  assert.ok(JSON.stringify(call("literature","result",{taskId:media.taskId})).includes("sample section 日本語"));
   call("literature","export",{taskId:media.taskId,path:path.join(tmp,"extracted.json")});
   assert.ok(readFileSync(path.join(tmp,"extracted.json"),"utf8").includes("sample section"));
   call("text","import",{path:sample,sourceLang:"ja",targetLang:"zh-CN"});
   assert.ok(call("text","result").total>0);
   call("text","save");
   const game=path.join(tmp,"game");
-  for(const dir of ["js","data"]) mkdirSync(path.join(game,dir),{recursive:true});
+  for(const dir of ["js","data","img/pictures"]) mkdirSync(path.join(game,dir),{recursive:true});
+  writeFileSync(path.join(game,"img/pictures","menu.png"),
+    Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64"));
   writeFileSync(path.join(game,"js","rmmz_core.js"),"// test");
   writeFileSync(path.join(game,"data","System.json"),JSON.stringify({gameTitle:"機能確認",hasEncryptedImages:false}));
   writeFileSync(path.join(game,"data","Items.json"),JSON.stringify([null,{id:1,name:"薬草",description:"回復",note:""}]));
@@ -128,6 +133,23 @@ try {
   call("game-text","select",{scope:rows.scope,ids:[rows.items[0].id],selected:true});
   call("game-text","save",{scope:rows.scope});
   assert.ok(formal("status").formal.some(row=>row.target==="text.translation"));
+  const images=call("game-images","list");
+  assert.equal(images.total,1);
+  const pic={project:images.project,id:images.items[0].id};
+  assert.equal(call("game-images","select",{...pic,project:"stale",selected:false},randomUUID(),false).code,"ACTION_FAILED");
+  call("game-images","redraw",{...pic,queued:true});
+  assert.equal(call("game-images","get",pic).redraw,true);
+  call("game-images","redraw",{...pic,queued:false});
+  assert.equal(call("game-images","get",pic).redraw,false);
+  call("game-images","save",{project:images.project});
+  assert.ok(formal("status").formal.some(row=>row.target==="images.recognition"));
+  assert.equal(call("mosaic","status").total,1);
+  assert.ok(formal("status").formal.some(row=>row.target==="mosaic.detect"));
+  if(process.env.CHECK_BENCHMARK_WINDOW) {
+    assert.ok(call("jasna","actions").includes("status"));
+    assert.ok(call("forms","status").windows.includes("game-benchmark"));
+    assert.ok(call("forms","list",{window:"game-benchmark"}).total>0);
+  }
   const log=readFileSync(path.join(cfg.data,"logs/runtime.log"),"utf8");
   assert.ok(!log.includes('"kind":"frontend-error"'), "frontend error in "+tmp);
   console.log("PASS",results.length,"pipe requests",caps.pages);

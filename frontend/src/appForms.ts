@@ -1,4 +1,4 @@
-import { registerAppCommands, type AppArgs } from "./appCommands";
+import { appCapabilities, handleAppCommand, registerAppCommands, registerBenchmarkWindow, type AppArgs } from "./appCommands";
 import { withFileChoice } from "./appFileDialog";
 import { redactRuntimeMessage } from "./runtimeLog";
 
@@ -61,7 +61,9 @@ export function formAction(action:string, args: AppArgs) {
       const before=node.value;
       node.focus();
       setter.call(node,value);
-      if (!node.validity.valid) { setter.call(node,before); throw Error("输入值不符合约束"); }
+      if (!node.validity.valid || node instanceof HTMLInputElement && node.type === "number" && value && !node.value) {
+        setter.call(node,before); node.blur(); throw Error("输入值不符合约束");
+      }
       node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? "change" : "input",{bubbles:true}));
       node.blur();
     }
@@ -78,10 +80,16 @@ export function formAction(action:string, args: AppArgs) {
 export function attachAppForms(name: string) {
   const channel = new BroadcastChannel("llmchat-app-forms-v1");
   if (name !== "main") {
-    channel.onmessage = ({data})=>{
+    channel.onmessage = async ({data})=>{
       if (data?.op==="discover") channel.postMessage({op:"present",name});
       if (data?.op!=="request" || data.window!==name) return;
-      try { channel.postMessage({op:"response",id:data.request, data:formAction(data.action,data.args)}); }
+      try {
+        if (name==="game-benchmark" && data.command?.module==="jasna") {
+          const deadline=Date.now()+8000;
+          while (!appCapabilities().jasna && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
+          channel.postMessage({op:"response",id:data.request,data:await handleAppCommand(data.command)});
+        } else channel.postMessage({op:"response",id:data.request, data:formAction(data.action,data.args)});
+      }
       catch(error) { channel.postMessage({op:"response",id:data.request,error:String(error)}); }
     };
     channel.postMessage({op:"present",name});
@@ -94,12 +102,12 @@ export function attachAppForms(name: string) {
     if(data?.op==="closed")windows.delete(data.name);
   };
   channel.postMessage({op:"discover"});
-  const dispatch=(action:string)=>(args:AppArgs)=>{
+  const dispatch=(action:string,command?:AppArgs)=>(args:AppArgs)=>{
     if (!args.window || args.window==="main") return formAction(action,args);
     if (!windows.has(String(args.window))) throw Error("窗口不存在");
     return new Promise((resolve,reject)=>{
       const request=crypto.randomUUID();
-      const timer=setTimeout(()=>{remove();windows.delete(String(args.window));reject(Error("辅助窗口未响应"));},5000);
+      const timer=setTimeout(()=>{remove();windows.delete(String(args.window));reject(Error("辅助窗口未响应"));},command?18000:5000);
       const reply=({data}:MessageEvent)=>{
         if(data?.op!=="response" || data.id!==request) return;
         remove();
@@ -107,9 +115,17 @@ export function attachAppForms(name: string) {
       };
       function remove(){clearTimeout(timer);channel.removeEventListener("message",reply);}
       channel.addEventListener("message",reply);
-      channel.postMessage({op:"request",request,action,window:args.window,args});
+      channel.postMessage({op:"request",request,action,window:args.window,args,command});
     });
   };
+  registerBenchmarkWindow(async command => {
+    if (!windows.has("game-benchmark")) {
+      window.dispatchEvent(new CustomEvent("llmchat-open-game-benchmark"));
+      const deadline=Date.now()+7000;
+      while(!windows.has("game-benchmark") && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    return dispatch("jasna",command)({window:"game-benchmark"});
+  });
   registerAppCommands("forms",{
     describe:()=>({list:"window?, filter?, offset?, limit?",invoke:"window?, id, confirm=true, paths?",set:"window?, id, value, confirm=true",menu:"window?, id, confirm=true"}),
     status:()=>({windows:[...windows]}),list:dispatch("list"),invoke:dispatch("invoke"),set:dispatch("set"),menu:dispatch("menu"),

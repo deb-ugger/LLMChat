@@ -20,6 +20,10 @@ export function appCapabilities() {
   return Object.fromEntries([...modules].map(([id, actions]) => [id, Object.keys(actions).sort()]));
 }
 
+type WindowHandler = (request: AppArgs) => Promise<unknown>;
+let benchmarkWindow: WindowHandler | undefined;
+export function registerBenchmarkWindow(handler: WindowHandler) { benchmarkWindow = handler; }
+
 let activate: ((module: string) => boolean | Promise<boolean>) | undefined;
 export function registerAppRouter(open: NonNullable<typeof activate>) {
   activate = open;
@@ -69,13 +73,20 @@ export async function handleAppCommand(raw: unknown): Promise<unknown> {
     new TextEncoder().encode(JSON.stringify([module, action, args]))))).join(".");
   const prior = recent.get(requestId);
   if (prior) return digest === prior.digest ? prior.reply : fail(requestId, "REQUEST_CONFLICT", "相同请求编号的参数不一致");
-  if (["actions","status","describe","result","list","capabilities"].includes(action)) return execute(requestId,module,action,args);
+  const dispatch = async () => {
+    if (module === "jasna" && benchmarkWindow && !modules.has(module)) {
+      try { return await benchmarkWindow(raw); }
+      catch (cause) { return fail(requestId,"MODULE_NOT_READY",String(cause)); }
+    }
+    return execute(requestId,module,action,args);
+  };
+  if (["actions","status","describe","result","list","capabilities"].includes(action)) return dispatch();
   if (recent.size >= 64) {
     const oldest = [...recent].find(([, entry]) => entry.done);
     if (!oldest) return fail(requestId, "BUSY", "有过多操作尚未完成");
     recent.delete(oldest[0]);
   }
-  const entry = { digest, done: false, reply: execute(requestId, module, action, args) as Promise<unknown> };
+  const entry = { digest, done: false, reply: dispatch() };
   recent.set(requestId, entry);
   const result = await entry.reply;
   entry.done = true;
