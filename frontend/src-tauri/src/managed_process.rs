@@ -17,7 +17,7 @@ pub fn check_start_allowed() -> Result<(), String> {
 pub struct ManagedProcess {
     child: Child,
     #[cfg(windows)]
-    job: win::Handle,
+    job: std::sync::Arc<win::Handle>,
 }
 
 impl ManagedProcess {
@@ -26,7 +26,7 @@ impl ManagedProcess {
         #[cfg(windows)]
         let job = {
             win::suspended(command);
-            win::job()?
+            std::sync::Arc::new(win::job()?)
         };
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         #[cfg(windows)]
@@ -38,6 +38,15 @@ impl ManagedProcess {
             return Err(error);
         }
         Ok(Self { child, #[cfg(windows)] job })
+    }
+
+    /// Long-lived service handles stay in application state even after a crash.
+    /// Reap workers when the service exits, without waiting for another UI action.
+    pub fn start_service(command: &mut Command) -> Result<Self, String> {
+        let service = Self::start(command)?;
+        #[cfg(windows)]
+        win::watch_service(&service.child, &service.job)?;
+        Ok(service)
     }
 
     pub fn output(command: &mut Command) -> Result<Output, String> {
@@ -121,9 +130,76 @@ fn read_pipe(mut pipe: impl Read) -> Result<Vec<u8>, String> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{SocketAddr, TcpListener};
     use std::process::Stdio;
     use std::time::Duration;
+
+    #[test]
+    fn dropping_a_running_service_closes_its_job() {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "managed_process::tests::worker_exit_releases_inherited_stderr"])
+            .env("LLMCHAT_TEST_PIPE_ROLE", "descendant").stdout(Stdio::null());
+        let service = ManagedProcess::start_service(&mut command).unwrap();
+        println!("early drop service={}", service.id());
+        let ManagedProcess { mut child, job } = service;
+        drop(job);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("service monitor held the job open");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn service_exit_releases_descendants_while_owner_is_retained() {
+        const ROLE: &str = "LLMCHAT_TEST_SERVICE_ROLE";
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "managed_process::tests::service_exit_releases_descendants_while_owner_is_retained", "--nocapture"]);
+        match std::env::var(ROLE).as_deref() {
+            Ok("listener") => {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                println!("LISTEN {}", listener.local_addr().unwrap());
+                std::io::stdout().flush().unwrap();
+                std::thread::sleep(Duration::from_secs(15));
+                return;
+            }
+            Ok("service") => {
+                let mut listener = command.env(ROLE, "listener").stdout(Stdio::piped()).spawn().unwrap();
+                let address = BufReader::new(listener.stdout.take().unwrap()).lines().map_while(Result::ok)
+                    .find_map(|line| line.strip_prefix("LISTEN ").map(str::to_owned)).unwrap();
+                eprintln!("{} {address}", listener.id());
+                // Simulate the service crashing while its worker still owns stderr and a port.
+                std::process::exit(1);
+            }
+            _ => {}
+        }
+        command.env(ROLE, "service").stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut service = ManagedProcess::start_service(&mut command).unwrap();
+        let stderr = service.take_stderr().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut stderr = BufReader::new(stderr);
+            let mut line = String::new();
+            stderr.read_line(&mut line).unwrap();
+            let _ = send.send(line);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            let _ = send.send(String::new());
+        });
+        let line = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (pid, address) = line.trim().split_once(' ').unwrap();
+        let address: SocketAddr = address.parse().unwrap();
+        println!("service={} listener={pid} address={address}", service.id());
+        let released = receive.recv_timeout(Duration::from_secs(3)).is_ok();
+        drop(service);
+        reader.join().unwrap();
+        TcpListener::bind(address).expect("worker port still occupied");
+        assert!(released, "service exit left a worker holding stderr until the owner was dropped");
+    }
 
     #[test]
     fn timed_probe_closes_both_pipes_and_reaps_the_child() {
@@ -192,7 +268,7 @@ pub(crate) fn communicate_in_job<T>(
 #[cfg(windows)]
 pub(crate) mod win {
     use std::process::Command;
-    use std::{ffi::c_void, os::windows::{io::AsRawHandle, process::CommandExt}};
+    use std::{ffi::c_void, os::windows::{io::{AsHandle, AsRawHandle}, process::CommandExt}, sync::Arc};
     type Raw = *mut c_void;
     #[link(name="kernel32")]
     unsafe extern "system" {
@@ -246,6 +322,17 @@ pub(crate) mod win {
     }
     pub fn terminate(job: &Handle) -> Result<(),String> {
         if unsafe { TerminateJobObject(job.raw(),1) } == 0 {Err(std::io::Error::last_os_error().to_string())} else {Ok(())}
+    }
+    pub fn watch_service(child: &std::process::Child, job: &Arc<Handle>) -> Result<(), String> {
+        let process = child.as_handle().try_clone_to_owned().map_err(|error| error.to_string())?;
+        // A strong job handle here would defeat KILL_ON_JOB_CLOSE on early return.
+        let job = Arc::downgrade(job);
+        std::thread::Builder::new().name("service-exit".into()).spawn(move || {
+            if unsafe { WaitForSingleObject(process.as_raw_handle(), u32::MAX) } == 0 {
+                if let Some(job) = job.upgrade() { let _ = terminate(&job); }
+            }
+        }).map_err(|error| error.to_string())?;
+        Ok(())
     }
     pub fn resume(child: &std::process::Child) -> Result<(),String> {
         if unsafe { NtResumeProcess(child.as_raw_handle()) } < 0 {Err("无法恢复工作进程".into())} else {Ok(())}

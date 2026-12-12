@@ -293,7 +293,7 @@ pub async fn llama_cpp_start(
             }
         }
         if let Some(previous) = guard.take() { previous.child.stop()?; }
-        let mut child = ManagedProcess::start(&mut command).map_err(|e| format!("启动 llama.cpp 失败：{e}"))?;
+        let mut child = ManagedProcess::start_service(&mut command).map_err(|e| format!("启动 llama.cpp 失败：{e}"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Err(error) = managed_process::check_start_allowed() {

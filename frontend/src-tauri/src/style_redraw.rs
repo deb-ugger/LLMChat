@@ -52,7 +52,7 @@ fn start_managed_comfy(root: &Path, python: &Path) -> Result<(), String> {
     command.current_dir(root).arg("-s").arg(root.join("ComfyUI").join("main.py"))
         .args(["--windows-standalone-build", "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch"])
         .stdin(Stdio::null()).stdout(Stdio::from(log.try_clone().map_err(|e| e.to_string())?)).stderr(Stdio::from(log));
-    let child = ManagedProcess::start(&mut command).map_err(|e| format!("无法启动本地 ComfyUI：{e}"))?;
+    let child = ManagedProcess::start_service(&mut command).map_err(|e| format!("无法启动本地 ComfyUI：{e}"))?;
     let _ = crate::runtime_log("comfy-started", &format!("Owned ComfyUI pid={}", child.id()));
     *service = Some(child);
     Ok(())

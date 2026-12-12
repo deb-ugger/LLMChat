@@ -226,7 +226,7 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             .env("DSH_PERMISSION_MODE", "workspace-write").env("NO_PROXY", "127.0.0.1,localhost,::1").envs(keys)
             .stdin(if can_start_models { Stdio::piped() } else { Stdio::null() })
             .stderr(Stdio::null()).stdout(Stdio::piped());
-        let mut child = ManagedProcess::start(&mut command)?;
+        let mut child = ManagedProcess::start_service(&mut command)?;
         let mut stdin = child.take_stdin();
         let stdout = child.take_stdout().ok_or("无法读取 DSH 启动状态")?;
         let pid = child.id();
