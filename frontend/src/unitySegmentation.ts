@@ -26,7 +26,8 @@ export class UnitySegmentation {
       const id = ++this.next;
       this.pending.set(id, { resolve: ends => { cleanup(); resolve(ends); }, reject: error => { cleanup(); reject(error); } });
       signal.addEventListener("abort", abort, { once: true });
-      this.worker!.postMessage({ id, text, base: runtimeAssetBase() });
+      try { this.worker!.postMessage({ id, text, base: runtimeAssetBase() }); }
+      catch (error) { this.dispose(error instanceof Error ? error : new Error(String(error))); }
     });
   }
   dispose(error = new Error("本地多语言分段任务已结束")) {

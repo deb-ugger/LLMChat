@@ -204,7 +204,7 @@ export function runMosaicBenchmark(step: MosaicBenchmarkStep, images: UnityImage
     const selection = { ...config.prompts };
     if (screenModel) rememberBenchmarkExecution(selection, scope, step, Math.max(1, Math.min(4, options.concurrency ?? 2)));
     const lane = async () => {
-      const grid = step === "mosaicScreen" && !detector ? createMosaicGridScanner() : undefined;
+      const grid = step === "mosaicScreen" && !detector ? createMosaicGridScanner(signal) : undefined;
       try {
         while (cursor < pending.length) {
           signal.throwIfAborted();

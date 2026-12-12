@@ -18,6 +18,7 @@ export function runTextJob<T>(job: TextJob, signal?: AbortSignal): Promise<T> {
     signal?.addEventListener("abort", abort, { once: true });
     worker.onmessage = event => { finish(); event.data.error ? reject(new Error(event.data.error)) : resolve(event.data.result); };
     worker.onerror = event => { finish(); reject(new Error(event.message || "文本处理失败")); };
+    worker.onmessageerror = () => { finish(); reject(new Error("无法读取文本处理结果")); };
     const transfer = job.kind === "parse" && job.input instanceof Uint8Array ? [job.input.buffer] : job.kind === "export" && job.attachment ? [job.attachment.buffer] : [];
     try { worker.postMessage(job, transfer as ArrayBuffer[]); } catch (error) { finish(); reject(error); }
   });

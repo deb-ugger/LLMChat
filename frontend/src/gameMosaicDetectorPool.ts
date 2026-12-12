@@ -17,9 +17,10 @@ export async function openMosaicDetectorPool(prepared: MosaicDetectorInit, optio
   const stop = (error: unknown) => {
     if (stopped) return;
     stopped = true;
-    for (const lane of lanes) {
+    for (const lane of lanes.splice(0)) {
       finishTiming(lane); lane.reject(error); lane.job?.reject(error);
-      lane.worker.onmessage = null; lane.worker.onerror = null; lane.worker.terminate();
+      lane.worker.onmessage = lane.worker.onerror = lane.worker.onmessageerror = null;
+      lane.worker.terminate();
     }
     for (const job of pending.splice(0)) job.reject(error);
     cache.clear(); signal?.removeEventListener("abort", abort);
@@ -29,7 +30,8 @@ export async function openMosaicDetectorPool(prepared: MosaicDetectorInit, optio
     if (stopped) return;
     for (const lane of lanes) if (lane.ready && !lane.job && pending.length) {
       lane.job = pending.shift()!;
-      lane.worker.postMessage({ type: "scan", id: lane.job.id, blob: lane.job.blob });
+      try { lane.worker.postMessage({ type: "scan", id: lane.job.id, blob: lane.job.blob }); }
+      catch (error) { stop(error); return; }
     }
   };
   const reportDevice = () => {
@@ -49,6 +51,7 @@ export async function openMosaicDetectorPool(prepared: MosaicDetectorInit, optio
       const worker = options.createWorker?.() ?? new Worker(new URL("./gameMosaicDetectorWorker.ts", import.meta.url), { type: "module" });
       const lane: Lane = { worker, ready: false, resolve, reject }; lanes.push(lane);
       worker.onerror = event => stop(new Error(event.message || "ONNX 工作线程异常退出"));
+      worker.onmessageerror = () => stop(new Error("无法读取 ONNX 工作线程消息"));
       worker.onmessage = ({ data }) => {
         if (stopped) return;
         if (data.type === "ready") { lane.ready = true; lane.resolve(); dispatch(); }

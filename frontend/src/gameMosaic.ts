@@ -52,17 +52,39 @@ export async function scanMosaic(blob: Blob): Promise<MosaicScan> {
   return scanMosaicPixels(image.data, image.width, image.height);
 }
 
-export function createMosaicGridScanner() {
+export function createMosaicGridScanner(signal: AbortSignal) {
+  signal.throwIfAborted();
   const worker = new Worker(new URL("./gameMosaicGridWorker.ts", import.meta.url), { type: "module" });
+  let stopped = false;
+  let rejectActive: ((reason: unknown) => void) | undefined;
+  const stop = (reason: unknown) => {
+    if (stopped) return;
+    stopped = true;
+    signal.removeEventListener("abort", abort);
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+    worker.terminate();
+    rejectActive?.(reason);
+    rejectActive = undefined;
+  };
+  const abort = () => stop(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  worker.onerror = event => stop(new Error(event.message || "方格检测线程出错"));
+  worker.onmessageerror = () => stop(new Error("无法读取方格检测结果"));
   return {
     // Each screening lane owns a worker and sends one image at a time.
     scan: (blob: Blob) => new Promise<MosaicScan>((resolve, reject) => {
-      worker.onmessage = ({ data }: MessageEvent<MosaicScan | { error: string }>) =>
-        "error" in data ? reject(new Error(data.error)) : resolve(data);
-      worker.onerror = event => reject(new Error(event.message || "方格检测线程出错"));
-      worker.postMessage(blob);
+      if (stopped) throw signal.reason ?? new Error("方格检测线程已释放");
+      rejectActive = reject;
+      worker.onmessage = ({ data }: MessageEvent<MosaicScan | { error: string }>) => {
+        rejectActive = undefined;
+        worker.onmessage = null;
+        if ("error" in data) reject(new Error(data.error));
+        else resolve(data);
+      };
+      try { worker.postMessage(blob); }
+      catch (error) { stop(error); }
     }),
-    release: () => worker.terminate(),
+    release: () => stop(new DOMException("方格检测已结束", "AbortError")),
   };
 }
 

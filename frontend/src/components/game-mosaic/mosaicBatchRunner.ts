@@ -191,7 +191,7 @@ export async function runMosaicScreen(plan: MosaicScreenPlan, signal: AbortSigna
     setRows(previous => ({ ...previous, ...changes }));
   };
   async function lane() {
-    const scanner = detector ?? createMosaicGridScanner();
+    const scanner = detector ?? createMosaicGridScanner(signal);
     try {
       while (!signal.aborted && cursor < targets.length) {
         const start = cursor;

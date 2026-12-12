@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
-import { fixtureModules } from "./test_fixtureModules.mts";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+function loadModule(name, dependencies = {}, globals = {}) {
+  const file = new URL("../src/" + name + ".ts", import.meta.url);
+  const code = ts.transpileModule(readFileSync(file, "utf8").replaceAll("import.meta.url", JSON.stringify(file.href)), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exports = {};
+  new Function("exports", "require", ...Object.keys(globals), code)(exports, id => dependencies[id] ?? {}, ...Object.values(globals));
+  return exports;
+}
 
 const active = new Set();
 let cleanup, preview, previous, sequence = 0;
-const { useImageBlobUrl } = fixtureModules({
+const { useImageBlobUrl } = loadModule("hooks/useImageBlobUrl", {
   react: {
     useState: () => [preview, value => { preview = value; }],
     useEffect(effect, [blob]) {
@@ -24,7 +35,7 @@ const { useImageBlobUrl } = fixtureModules({
       assert.ok(active.delete(url), "a preview URL must be released exactly once");
     },
   },
-})("hooks/useImageBlobUrl");
+});
 
 for (let index = 0; index < 100; index++) {
   const original = new Blob(["image-" + index]);
@@ -42,3 +53,44 @@ useImageBlobUrl(new Blob(["unmount"]));
 cleanup();
 assert.equal(active.size, 0);
 console.log("PASS 100 preview switches and clears plus unmount, 201 URLs released");
+
+const workers = new Set();
+class Worker {
+  constructor() { workers.add(this); }
+  postMessage(data) {
+    if (data.type === "init") queueMicrotask(() => this.onmessage?.({ data: { type: "ready" } }));
+    else if (data.type === "scan" || typeof data.text === "string") throw new DOMException("invalid message", "DataCloneError");
+    else if (data.kind === "parse") queueMicrotask(() => this.onmessageerror?.());
+    // A grid scan intentionally never responds until cancellation.
+  }
+  terminate() { assert.ok(workers.delete(this)); }
+}
+const { openMosaicDetectorPool } = loadModule("gameMosaicDetectorPool");
+const prepared = { bytes: new ArrayBuffer(1), presenceBytes: new ArrayBuffer(1) };
+const pool = await openMosaicDetectorPool(prepared, { concurrency: 2, createWorker: () => new Worker() });
+await assert.rejects(pool.scan(new Blob(["invalid"])), /invalid message/);
+assert.equal(workers.size, 0);
+const unreadable = new Worker();
+unreadable.postMessage = () => queueMicrotask(() => unreadable.onmessageerror?.());
+await assert.rejects(openMosaicDetectorPool(prepared, { concurrency: 1, createWorker: () => unreadable }), /无法读取/);
+assert.equal(workers.size, 0);
+
+const { createMosaicGridScanner } = loadModule("gameMosaic", {}, { Worker });
+const controller = new AbortController();
+const scanner = createMosaicGridScanner(controller.signal);
+const scan = scanner.scan(new Blob(["in-flight"]));
+controller.abort();
+await assert.rejects(scan, { name: "AbortError" });
+scanner.release();
+assert.equal(workers.size, 0);
+const { runTextJob } = loadModule("textProcessing", {}, { Worker });
+const { UnitySegmentation } = loadModule("unitySegmentation", {
+  "./runtimeAssets": { runtimeAssetBase: () => "https://fixture.invalid/" },
+}, { Worker });
+for (let index = 0; index < 40; index++) {
+  const signal = new AbortController().signal;
+  await assert.rejects(new UnitySegmentation().sentenceEnds("example", signal), /invalid message/);
+  await assert.rejects(runTextJob({ kind: "parse", input: "test" }, signal), /无法读取/);
+  assert.equal(workers.size, 0);
+}
+console.log("PASS cancellation during grid work and failed detector, text and segmentation messages release all workers");
