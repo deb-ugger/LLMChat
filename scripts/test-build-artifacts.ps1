@@ -24,10 +24,13 @@ try {
     if ((Get-BuildJobs) -ne 1) { throw 'Low virtual memory ignored' }
     $logs = 'backend/build/incremental/logs'
     $target = 'frontend/src-tauri/target'
-    $current = @("$logs/build.log","$logs/build.temp-cleanup.json","$logs/user.png",
+    $assets = "$target/release/build/llmchat-0123456789abcdef/out/tauri-codegen-assets"
+    $keep = ('c' * 64) + '.js'
+    $expired = ('d' * 64) + '.css'
+    $current = @("$assets/$keep","$assets/user.css","$target/release/deps/llmchat_lib-1234567890123456.exe","$logs/build.log","$logs/build.temp-cleanup.json","$logs/user.png",
         "$target/cargo-timings/cargo-timing.html","$target/release/config.ini","$target/release/deps/libllmchat_lib-0123456789abcdef.rlib",
         "$target/release/deps/libonig-1234567890123456.rlib","$target/release/incremental/other/test.o")
-    $obsolete = @("$logs/build-20261212-134343-845-29520.log","$logs/build-20261212-134343-845-29520.temp-cleanup.json",
+    $obsolete = @("$assets/$expired","$logs/build-20261212-134343-845-29520.log","$logs/build-20261212-134343-845-29520.temp-cleanup.json",
         "$target/cargo-timings/cargo-timing-20261212T063446552Z-144af1dea895bdc3.html",
         "$target/release/deps/libllmchat_lib-0123456789abcde0.rlib","$target/release/incremental/llmchat_lib-1ezagm1sw1q5g/cache.bin")
     foreach ($name in $current + $obsolete) { Write-ArtifactFixture $name }
@@ -36,11 +39,20 @@ try {
     $script:CargoReasons=[Collections.Generic.HashSet[string]]::new()
     '{"reason":"compiler-artifact","filenames":["C:\\root\\libllmchat_lib-0123456789abcdef.rlib"]}' | Write-CompilerOutput
     if ($script:CargoLibraries.libllmchat_lib -ne '0123456789abcdef') { throw 'Missing Cargo library identity' }
+    $depInfo = Join-Path $root "$target/release/deps/llmchat.d"
+    [IO.File]::WriteAllText($depInfo, "$assets/$keep" + ':')
+    $oldTest = "$target/release/deps/llmchat_lib-0000000000000000.exe"
+    Write-ArtifactFixture $oldTest
+    '{"reason":"compiler-artifact","profile":{"test":true},"executable":"llmchat_lib-1234567890123456.exe","filenames":[]}' | Write-CompilerOutput
     $scope=Join-Path $root $target
     $summary=Remove-BuildArtifacts $root $scope $script:CargoLibraries -ReleaseBuilt
     if ($summary.Failed -or $summary.Files -ne $obsolete.Count) { throw "Wrong cleanup count: $($summary.Files)" }
     if ((Remove-BuildArtifacts $root $scope $script:CargoLibraries -ReleaseBuilt).Files) { throw 'Second cleanup removed active files' }
     foreach ($name in $current) { if (!(Test-Path -LiteralPath (Join-Path $root $name))) { throw "Active file removed: $name" } }
+    if ((Remove-BuildArtifacts $root $scope $script:CargoLibraries -TestBuilt).Files -ne 1) { throw 'Stale test output not removed' }
+    if (!(Test-Path (Join-Path $root "$target/release/deps/llmchat_lib-1234567890123456.exe"))) { throw 'Current test removed' }
+    [IO.File]::WriteAllText($depInfo, "$assets/$expired" + ':')
+    if ((Remove-BuildArtifacts $root $scope $script:CargoLibraries -ReleaseBuilt -WarningAction SilentlyContinue).Files) { throw 'Incomplete dep-info pruned active assets' }
     $source=Join-Path $root 'src'
     $preview=Join-Path $root 'preview'
     Write-ArtifactFixture 'src/index.html'

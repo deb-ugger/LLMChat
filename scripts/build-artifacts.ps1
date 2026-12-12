@@ -11,7 +11,7 @@ function Test-ArtifactDirectory([string]$Root, [string]$Directory) {
     return $true
 }
 
-function Remove-BuildArtifacts([string]$Root, [string]$TargetRoot, [hashtable]$Libraries, [switch]$ReleaseBuilt) {
+function Remove-BuildArtifacts([string]$Root, [string]$TargetRoot, [hashtable]$Libraries, [switch]$ReleaseBuilt, [switch]$TestBuilt) {
     $stats = @{ Files=0; Bytes=0L; Failed=0 }
     function Remove-GeneratedItem([IO.FileSystemInfo]$Entry) {
         try {
@@ -62,6 +62,44 @@ function Remove-BuildArtifacts([string]$Root, [string]$TargetRoot, [hashtable]$L
                 }
             }
         }
+        # Rust dep-info records exactly the compressed assets embedded by
+        # tauri-codegen. Do not prune a partial or unrecognised dependency file.
+        $build = Join-Path $owned 'release/build'
+        $manifest = Join-Path $deps 'llmchat.d'
+        if ($ReleaseBuilt -and (Test-ArtifactDirectory $Root $build) -and
+            (Test-ArtifactDirectory $Root $deps) -and [IO.File]::Exists($manifest)) {
+            $assetPattern = '[a-f0-9]{64}(?:\.[A-Za-z0-9_-]+)?'
+            $keep = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            $pattern = '(llmchat-[a-f0-9]{16})[\\/]out[\\/]tauri-codegen-assets[\\/](' + $assetPattern + '):$'
+            $recognized = $true
+            foreach ($line in [IO.File]::ReadAllLines($manifest)) {
+                if (!$line.EndsWith(':') -or !$line.Contains('tauri-codegen-assets')) { continue }
+                if ($line -notmatch $pattern) { $recognized = $false; break }
+                $dir = Join-Path $build "$($Matches[1])\out\tauri-codegen-assets"
+                $file = Join-Path $dir $Matches[2]
+                if (![IO.File]::Exists($file)) { $recognized = $false; break }
+                [void]$keep.Add($file)
+            }
+            if ($recognized -and $keep.Count) {
+                foreach ($folder in ([IO.DirectoryInfo]$build).EnumerateDirectories('llmchat-*')) {
+                    if ($folder.Name -notmatch '^llmchat-[a-f0-9]{16}$') { continue }
+                    $assets = Join-Path $folder.FullName 'out\tauri-codegen-assets'
+                    if (!(Test-ArtifactDirectory $Root $assets)) { continue }
+                    foreach ($file in ([IO.DirectoryInfo]$assets).EnumerateFiles()) {
+                        if (!$keep.Contains($file.FullName) -and $file.Name -match ('^' + $assetPattern + '$')) {
+                            Remove-GeneratedItem $file
+                        }
+                    }
+                }
+            } else { Write-Warning 'No complete Tauri dependency list; keeping existing embedded asset cache.' }
+        }
+        # Only a fresh Cargo test-artifact record identifies the executable to keep.
+        if ($TestBuilt -and $Libraries['test'] -and (Test-ArtifactDirectory $Root $deps)) {
+            foreach ($file in ([IO.DirectoryInfo]$deps).EnumerateFiles('llmchat_lib-*')) {
+                if ($file.Name -match '^llmchat_lib-([a-f0-9]{16})\.(?:exe|pdb|exp|lib)$' -and
+                    $Matches[1] -ne $Libraries['test']) { Remove-GeneratedItem $file }
+            }
+        }
         # Release incremental compilation was retired after MSVC link failures.
         $incremental = Join-Path $owned 'release/incremental'
         if ($ReleaseBuilt -and !$env:CARGO_INCREMENTAL -and !$env:CARGO_PROFILE_RELEASE_INCREMENTAL -and
@@ -87,8 +125,13 @@ function Publish-FrontendAssets([string]$PreviewRoot, [string]$Source) {
     $marker = Join-Path $folder '.llmchat-preview'
     if (Test-Path -LiteralPath $folder) {
         if (!(Test-ArtifactDirectory $PreviewRoot $folder) -or ![IO.File]::Exists($marker)) { throw "Not a managed preview: $folder" }
-        foreach ($file in ([IO.DirectoryInfo]$folder).GetFileSystemInfos()) {
-            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked preview file: $file" }
+        $pendingFolders = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+        $pendingFolders.Push([IO.DirectoryInfo]$folder)
+        while ($pendingFolders.Count) {
+            foreach ($file in $pendingFolders.Pop().GetFileSystemInfos()) {
+                if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked preview file: $file" }
+                if ($file -is [IO.DirectoryInfo]) { $pendingFolders.Push($file) }
+            }
         }
         # Use the previous manifest to prune only superseded generated assets.
         foreach ($relative in [IO.File]::ReadAllLines($marker)) {

@@ -335,7 +335,7 @@ try {
     if ($locked) {
         try {
             try {
-                $removed = Remove-BuildArtifacts -Root $projectRoot -TargetRoot $targetRoot -Libraries $script:CargoLibraries -ReleaseBuilt:$releaseBuilt
+                $removed = Remove-BuildArtifacts -Root $projectRoot -TargetRoot $targetRoot -Libraries $script:CargoLibraries -ReleaseBuilt:$releaseBuilt -TestBuilt:($RustTests -and !$buildResult)
                 Write-BuildLog ('Superseded outputs: removed {0} files; {1:N2} MiB; kept after errors: {2}' -f $removed.Files, ($removed.Bytes / 1MB), $removed.Failed)
             } catch { Write-Warning "Artifact cleanup failed: $($_.Exception.Message)" }
             try {

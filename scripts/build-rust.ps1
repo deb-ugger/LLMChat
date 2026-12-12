@@ -75,6 +75,10 @@ function Write-CompilerOutput {
         if ($line.StartsWith('{"reason":')) {
             if ($line.Contains('"reason":"compiler-artifact"') -and $line.Contains('llmchat')) {
                 $record = $line | ConvertFrom-Json
+                if ($record.profile.test -and $record.executable -and
+                    [IO.Path]::GetFileName($record.executable) -match '^llmchat_lib-([a-f0-9]{16})\.exe$') {
+                    $script:CargoLibraries['test'] = $Matches[1]
+                }
                 foreach ($file in $record.filenames) {
                     if ([IO.Path]::GetFileName($file) -match '^(libllmchat_(?:lib|native_ocr))-(\w{16})\.rlib$') {
                         $script:CargoLibraries[$Matches[1]] = $Matches[2]
