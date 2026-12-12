@@ -8,11 +8,7 @@ $frontend = Join-Path $root 'frontend'
 $cacheName = 'frontend'
 if ($OutputRoot) {
     $env:LLMCHAT_FRONTEND_OUTPUT_ROOT = [IO.Path]::GetFullPath($OutputRoot)
-    $hash = [Security.Cryptography.SHA256]::Create()
-    try {
-        $pathKey = $env:LLMCHAT_FRONTEND_OUTPUT_ROOT.TrimEnd('\','/').ToUpperInvariant()
-        $cacheName = 'integration-frontend-' + [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($pathKey))).Replace('-','')
-    } finally { $hash.Dispose() }
+    $cacheName = 'integration-frontend'
 } else {
     $env:LLMCHAT_FRONTEND_OUTPUT_ROOT = $null
 }
@@ -31,10 +27,11 @@ $outputs = @($dist,(Join-Path $dist 'index.html'),$assets)
 $environment = @(Get-ChildItem Env: | Where-Object { $_.Name -like 'VITE_*' -or $_.Name -like 'TAURI_*' -or $_.Name -eq 'NODE_ENV' } | Sort-Object Name | ForEach-Object { $_.Name + '=' + $_.Value }) -join "`n"
 $hasher = [Security.Cryptography.SHA256]::Create()
 try { $environmentHash = [BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($environment))).Replace('-','') } finally { $hasher.Dispose() }
-$identity = "node=$(& node --version);mode=production;environment=$environmentHash"
+$identity = "node=$(& node --version);mode=production;environment=$environmentHash;output=$OutputRoot"
 $cached = Test-BuildCache $cacheName $inputs $outputs $identity
 Write-Output ('Frontend cache {0}: {1:N1}s' -f $(if ($cached) { 'hit' } else { 'miss' }), $clock.Elapsed.TotalSeconds)
 if ($cached) { exit 0 }
+Write-Output "Frontend cache reason: $script:BuildCacheReason"
 $clock.Restart()
 Push-Location $frontend
 try {

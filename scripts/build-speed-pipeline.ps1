@@ -85,10 +85,8 @@ function Measure-Preview([string]$Scenario, [string]$Name) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $front = Measure-PipelineStep 'build-frontend.ps1' "preview-$Scenario"
     Assert-FrontendProbe $Name
-    $destination = Join-Path $checkout "preview/versions/$Scenario"
-    $null = [IO.Directory]::CreateDirectory($destination)
-    Copy-BuildTree (Join-Path $frontend 'dist') $destination
-    [IO.File]::WriteAllText((Join-Path $checkout 'preview/active-version'), $Scenario, $utf8)
+    . (Join-Path $pipelineScripts 'build-artifacts.ps1')
+    $null = Publish-FrontendAssets (Join-Path $checkout 'preview') (Join-Path $frontend 'dist')
     $records.Add([pscustomobject]@{ test='frontend-preview'; scenario=$Scenario; seconds=[Math]::Round($clock.Elapsed.TotalSeconds, 3); front=$front })
 }
 

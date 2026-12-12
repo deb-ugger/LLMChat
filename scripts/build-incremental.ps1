@@ -51,12 +51,47 @@ function Get-BuildInventory([string[]]$Paths, [switch]$Inputs) {
         if ($hasher) { $hasher.Dispose() }
     }
 }
+function Get-BuildDifference([string]$Before, [string]$After) {
+    $saved = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($row in ($Before -split "`n")) {
+        if ($row) { $saved[$row.Split('|')[0]] = $row }
+    }
+    $changes = @(foreach ($row in ($After -split "`n")) {
+        if (!$row) { continue }
+        $file = $row.Split('|')[0]
+        if (!$saved.ContainsKey($file)) { "added $file" }
+        elseif ($saved[$file] -cne $row) { "changed $file" }
+        [void]$saved.Remove($file)
+    })
+    $changes += @($saved.Keys | ForEach-Object { "removed $_" })
+    $extra = if ($changes.Count -gt 5) { " (+$($changes.Count - 5) more)" } else { '' }
+    return (($changes | Select-Object -First 5) -join ', ') + $extra
+}
+
 function Test-BuildCache([string]$Name, [string[]]$Inputs, [string[]]$Outputs, [string]$Identity) {
+    $script:BuildCacheReason = 'no saved inventory'
     $path = Join-Path $script:BuildCacheRoot "$Name.json"
     if (!(Test-Path -LiteralPath $path)) { return $false }
-    try { $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch { return $false }
-    foreach ($output in $Outputs) { if (!(Test-Path -LiteralPath $output)) { return $false } }
-    return $saved.identity -ceq $Identity -and $saved.inputs -ceq (Get-BuildInventory $Inputs -Inputs) -and $saved.outputs -ceq (Get-BuildInventory $Outputs)
+    try { $saved = [IO.File]::ReadAllText($path) | ConvertFrom-Json } catch {
+        $script:BuildCacheReason = 'unreadable inventory'
+        return $false
+    }
+    if ($saved.identity -cne $Identity) { $script:BuildCacheReason = 'toolchain, environment or target changed'; return $false }
+    foreach ($output in $Outputs) {
+        if (!(Test-Path -LiteralPath $output)) { $script:BuildCacheReason = "missing output $output"; return $false }
+    }
+    $current = Get-BuildInventory $Inputs -Inputs
+    if ($saved.inputs -cne $current) {
+        $script:BuildCacheReason = 'inputs: ' + (Get-BuildDifference $saved.inputs $current)
+        return $false
+    }
+    $current = Get-BuildInventory $Outputs
+    if ($saved.outputs -cne $current) {
+        $script:BuildCacheReason = 'outputs: ' + (Get-BuildDifference $saved.outputs $current)
+        return $false
+    }
+    $script:BuildCacheReason = 'unchanged'
+    return $true
 }
 function Get-DshRuntimeFiles([string]$Directory) {
     foreach ($relative in @('node_modules/.llmchat-lock', 'node_modules/node-win-x64/bin/node.exe',
@@ -83,8 +118,17 @@ function Copy-BuildTree([string]$Source, [string]$Destination) {
     $prefix = (Get-Item -LiteralPath $Source).FullName.TrimEnd('\') + '\'
     foreach ($file in Get-ChildItem -LiteralPath $Source -Recurse -File) { Copy-BuildFile $file.FullName (Join-Path $Destination $file.FullName.Substring($prefix.Length)) }
 }
-function Get-BuildJobs {
+function Get-BuildParallelism {
     $cpu = [Environment]::ProcessorCount
-    try { $freeGB = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory / 1MB; return [Math]::Max(1,[Math]::Min(4,[Math]::Min($cpu,[Math]::Floor($freeGB / 3)))) }
-    catch { return [Math]::Max(1,[Math]::Min(2,$cpu)) }
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $free = [double]$os.FreePhysicalMemory / 1MB
+        # Keep 2 GiB available, allow one job per 2 GiB of remaining RAM.
+        # Also respect commit headroom on systems with a small pagefile.
+        if ($null -ne $os.FreeVirtualMemory) { $free = [Math]::Min($free, [double]$os.FreeVirtualMemory / 1MB) }
+        $jobs = [Math]::Max(1, [Math]::Min(4, [int][Math]::Floor(($free - 2) / 2)))
+        $reason = ('available={0:N1} GiB, cpu={1}' -f $free,$cpu)
+    } catch { $jobs = 2; $reason = 'memory query unavailable' }
+    [pscustomobject]@{ Count=[Math]::Min($cpu,$jobs); Reason=$reason }
 }
+function Get-BuildJobs { (Get-BuildParallelism).Count }

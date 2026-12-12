@@ -7,6 +7,8 @@ param(
     [switch]$ForceClose,
     [string]$FrontendPreviewDirectory,
     [switch]$Full,
+    [switch]$RustTests,
+    [string[]]$TestFilter = @(),
     [switch]$IntegrationPreview,
     [ValidateRange(1024,65535)][int]$PreviewPort = 17801
 )
@@ -22,7 +24,12 @@ $buildClock = [Diagnostics.Stopwatch]::StartNew()
 $stageClock = [Diagnostics.Stopwatch]::StartNew()
 $stageTimes = [ordered]@{}
 $logDirectory = Join-Path $script:BuildCacheRoot 'logs'
-$logPath = Join-Path $logDirectory ('build-{0:yyyyMMdd-HHmmss-fff}-{1}.log' -f (Get-Date), $PID)
+$logPath = Join-Path $logDirectory $(if ($RustTests) { 'rust-tests.log' } else { 'build.log' })
+$releaseBuilt = $false
+$targetRoot = $null
+$script:CargoLibraries = @{}
+. (Join-Path $PSScriptRoot 'build-artifacts.ps1')
+. (Join-Path $PSScriptRoot 'build-rust.ps1')
 function Write-BuildLog([string]$Message) {
     Write-Host $Message
     [IO.File]::AppendAllText($logPath, $Message + [Environment]::NewLine)
@@ -65,6 +72,7 @@ function Get-PortableDesktopCacheArguments([string]$TargetRoot) {
         'tools/UnityOffline', 'tools/UnityOffline/obj/project.assets.json', 'tools/FontSymbols',
         'tools/dsh-runtime/package.json', 'tools/dsh-runtime/package-lock.json',
         'scripts/build.ps1', 'scripts/build-incremental.ps1', 'scripts/build-frontend.ps1',
+        'scripts/build-rust.ps1', 'scripts/build-artifacts.ps1', 'frontend/src-tauri/native-ocr',
         'scripts/make-portable.ps1', 'scripts/portable-build.cmd', 'scripts/convert-unity-wtp.py',
         'scripts/convert-mosaic-detector.py', 'scripts/training-requirements.txt',
         'scripts/mosaic-region-training.ps1', 'scripts/train-mosaic-region-classifier.py',
@@ -174,7 +182,7 @@ function Invoke-ParallelPreparation([string[]]$Groups, [string]$PreviewOutput, [
 
 try {
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
-    Write-BuildLog ('Build started {0:O}' -f (Get-Date))
+    $startedAt = Get-Date
     Write-Output '[1/6] Acquiring the repository build lock...'
     $waiting = $false
     do {
@@ -187,7 +195,21 @@ try {
         Start-Sleep -Seconds 2
     } while ($true)
 
+    # A waiting build must never truncate the active owner's report.
+    [IO.File]::WriteAllText($logPath,'')
+    Write-BuildLog ('Build started {0:O}' -f $startedAt)
     Complete-BuildStage 'Lock wait'
+    $targetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $projectRoot 'frontend/src-tauri/target' }
+    if ($RustTests) {
+        $NoLaunch = $true
+        Assert-BuildTools @('cargo')
+        Write-BuildLog 'Build mode: Rust tests'
+        Push-Location (Join-Path $projectRoot 'frontend')
+        try { Invoke-DesktopCompiler -TargetRoot $targetRoot -Tests -Filters $TestFilter }
+        finally { Pop-Location }
+        Complete-BuildStage 'Rust tests'
+        return
+    }
     if ($Distribution -and ($IntegrationPreview -or $FrontendPreviewDirectory)) { throw 'Distribution mode cannot be combined with a frontend or integration preview.' }
     if ($IntegrationPreview) {
         if ($FrontendPreviewDirectory -or $Full -or $PreviewPort -eq 17800) {
@@ -215,25 +237,15 @@ try {
         $previewRoot = [IO.Path]::GetFullPath($FrontendPreviewDirectory)
         Invoke-BuildScript 'build-frontend.ps1'
         Complete-BuildStage 'Frontend build'
-        $version = [guid]::NewGuid().ToString('N')
-        $versionDir = Join-Path $previewRoot ("versions\" + $version)
-        $dist = Join-Path $projectRoot 'frontend\dist'
-        if (!(Test-Path -LiteralPath (Join-Path $dist 'index.html') -PathType Leaf)) { throw 'Missing compiled frontend entry.' }
-        New-Item -ItemType Directory -Path $versionDir -Force | Out-Null
-        Copy-BuildTree $dist $versionDir
-        $pointer = Join-Path $previewRoot 'active-version'
-        $pending = Join-Path $previewRoot ("active-" + $version + ".tmp")
-        [IO.File]::WriteAllText($pending, $version)
-        if ([IO.File]::Exists($pointer)) {
-            [IO.File]::Replace($pending, $pointer, (Join-Path $previewRoot 'previous-version'))
-        } else { [IO.File]::Move($pending, $pointer) }
+        $version = Publish-FrontendAssets $previewRoot (Join-Path $projectRoot 'frontend/dist')
         Complete-BuildStage 'Publish frontend preview'
         Write-BuildLog "Frontend preview ready: $previewRoot ($version)"
         return
     }
-    $targetRoot = if ($env:CARGO_TARGET_DIR) { [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) } else { Join-Path $projectRoot 'frontend/src-tauri/target' }
     $desktopCache = Get-PortableDesktopCacheArguments $targetRoot
     $backendOnly = !$Distribution -and !$Full -and (Test-BuildCache @desktopCache)
+    $reason = if ($Full -or $Distribution) { 'forced full desktop' } else { $script:BuildCacheReason }
+    Write-BuildLog "Desktop cache: $reason"
     if ($backendOnly) {
         Assert-BuildTools @('cmake')
         Write-BuildLog 'Build mode: backend only'
@@ -277,35 +289,14 @@ try {
         $frontend = Join-Path $projectRoot 'frontend'
         $cli = Join-Path $frontend 'node_modules\@tauri-apps\cli\tauri.js'
         Push-Location $frontend
-        $previousRustStack = [Environment]::GetEnvironmentVariable('RUST_MIN_STACK', 'Process')
-        $previousCargoJobs = [Environment]::GetEnvironmentVariable('CARGO_BUILD_JOBS', 'Process')
         try {
-            # Defaults used successfully for this checkout's large embedded frontend.
-            # Keep explicit caller settings and restore this shell's environment below.
-            if ([string]::IsNullOrWhiteSpace($previousRustStack)) { $env:RUST_MIN_STACK = '33554432' }
-            if ([string]::IsNullOrWhiteSpace($previousCargoJobs)) { $env:CARGO_BUILD_JOBS = [string](Get-BuildJobs) }
-            Write-Output "Rust build settings: CARGO_BUILD_JOBS=$env:CARGO_BUILD_JOBS; RUST_MIN_STACK=$env:RUST_MIN_STACK bytes"
-            # The parallel workers already produced frontend/dist and the tools.
-            # The direct Tauri entry point keeps its configured hook.
-            New-Item -ItemType Directory -Path $script:BuildCacheRoot -Force | Out-Null
             $hookConfig = Join-Path $script:BuildCacheRoot 'prepared-tauri.json'
             $override = @{ build = @{ beforeBuildCommand = '' } } | ConvertTo-Json -Compress
             [IO.File]::WriteAllText($hookConfig,$override,[Text.UTF8Encoding]::new($false))
-            & node $cli build --no-bundle --config $hookConfig -- --timings | Write-ToolOutput
-            if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed; portable files were not replaced.' }
-        } finally {
-            [Environment]::SetEnvironmentVariable('RUST_MIN_STACK', $previousRustStack, 'Process')
-            [Environment]::SetEnvironmentVariable('CARGO_BUILD_JOBS', $previousCargoJobs, 'Process')
-            Pop-Location
-        }
-
+            Invoke-DesktopCompiler -Cli $cli -HookConfig $hookConfig -TargetRoot $targetRoot
+            $releaseBuilt = $true
+        } finally { Pop-Location }
         Complete-BuildStage 'Desktop build'
-        $cargoTiming = Join-Path $targetRoot 'cargo-timings\cargo-timing.html'
-        if (Test-Path -LiteralPath $cargoTiming) {
-            $savedTiming = [IO.Path]::ChangeExtension($logPath, '.cargo.html')
-            Copy-Item -LiteralPath $cargoTiming -Destination $savedTiming
-            Write-BuildLog "Cargo compile timings: $savedTiming"
-        }
     }
 
     Write-Output '[6/6] Updating and verifying the portable application...'
@@ -343,22 +334,27 @@ try {
 } finally {
     if ($locked) {
         try {
-            . (Join-Path $PSScriptRoot 'build-temp-cleanup.ps1')
-            $cleanup = Invoke-BuildTempCleanup -ReportPath ([IO.Path]::ChangeExtension($logPath, '.temp-cleanup.json'))
-            Write-BuildLog ('Temp cleanup: deleted {0} files, {1} directories and {2} links; freed {3:N2} GiB; remaining {4} items' -f
-                $cleanup.DeletedFiles, $cleanup.DeletedDirectories, $cleanup.DeletedLinks, ($cleanup.DeletedBytes / 1GB), $cleanup.RemainingCount)
-            Write-BuildLog "Temp cleanup report: $($cleanup.ReportPath)"
-        } catch {
-            Write-BuildLog "Temp cleanup failed: $($_.Exception.Message)"
-        } finally { Complete-BuildStage 'Temp cleanup' }
-        $release = Invoke-BuildLock @('release', '-Global', '-Owner', $Owner)
-        if ($release.Code -ne 0) { [Console]::Error.WriteLine($release.Output); $buildResult = 1 }
-    }
-    if (Test-Path -LiteralPath $logPath) {
-        foreach ($name in $stageTimes.Keys) { Write-BuildLog ('{0}: {1:N1}s' -f $name,$stageTimes[$name]) }
-        Write-BuildLog ('Total build time: {0:N1}s' -f $buildClock.Elapsed.TotalSeconds)
-        Write-BuildLog "Build result: $buildResult"
-        Write-Output "Build log: $logPath"
+            try {
+                $removed = Remove-BuildArtifacts -Root $projectRoot -TargetRoot $targetRoot -Libraries $script:CargoLibraries -ReleaseBuilt:$releaseBuilt
+                Write-BuildLog ('Superseded outputs: removed {0} files; {1:N2} MiB; kept after errors: {2}' -f $removed.Files, ($removed.Bytes / 1MB), $removed.Failed)
+            } catch { Write-Warning "Artifact cleanup failed: $($_.Exception.Message)" }
+            try {
+                . (Join-Path $PSScriptRoot 'build-temp-cleanup.ps1')
+                $cleanup = Invoke-BuildTempCleanup -ReportPath ([IO.Path]::ChangeExtension($logPath, '.temp-cleanup.json'))
+                Write-BuildLog ('Temp cleanup: deleted {0} files, {1} directories and {2} links; freed {3:N2} GiB; remaining {4} items ({5} preserved)' -f
+                    $cleanup.DeletedFiles, $cleanup.DeletedDirectories, $cleanup.DeletedLinks, ($cleanup.DeletedBytes / 1GB), $cleanup.RemainingCount, $cleanup.PreservedFiles)
+                Write-BuildLog "Temp cleanup report: $($cleanup.ReportPath)"
+            } catch {
+                Write-BuildLog "Temp cleanup failed: $($_.Exception.Message)"
+            } finally { Complete-BuildStage 'Temp cleanup' }
+            foreach ($name in $stageTimes.Keys) { Write-BuildLog ('{0}: {1:N1}s' -f $name,$stageTimes[$name]) }
+            Write-BuildLog ('Total build time: {0:N1}s' -f $buildClock.Elapsed.TotalSeconds)
+            Write-BuildLog "Build result: $buildResult"
+            Write-Output "Build log: $logPath"
+        } finally {
+            $release = Invoke-BuildLock @('release', '-Global', '-Owner', $Owner)
+            if ($release.Code -ne 0) { [Console]::Error.WriteLine($release.Output); $buildResult = 1 }
+        }
     }
 }
 if ($buildResult -eq 0 -and !$NoLaunch) {

@@ -1,0 +1,89 @@
+# The release and test entry points must agree on the inputs watched by cc-rs.
+# Restore the calling shell even if cargo, the Tauri CLI or a test fails.
+function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$TargetRoot, [switch]$Tests, [string[]]$Filters) {
+    $previous = @{}
+    $normalized = @()
+    $values = @{ RUST_MIN_STACK='33554432'; CARGO_LOG='cargo::core::compiler::fingerprint=info' }
+    $jobs = Get-BuildParallelism
+    $values.CARGO_BUILD_JOBS = [string]$jobs.Count
+    foreach ($key in @('CARGO_BUILD_JOBS','RUST_MIN_STACK','CARGO_LOG')) {
+        $value = [Environment]::GetEnvironmentVariable($key, 'Process')
+        if (![string]::IsNullOrWhiteSpace($value)) { $values[$key] = $value }
+    }
+    if ($env:VSCMD_VER) {
+        foreach ($key in @('VCINSTALLDIR','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE')) {
+            $value = [Environment]::GetEnvironmentVariable($key,'User')
+            if (!$value) { $value = [Environment]::GetEnvironmentVariable($key,'Machine') }
+            $values[$key] = $value
+            $normalized += $key
+        }
+        if ($env:__VSCMD_PREINIT_PATH) { $values.PATH = $env:__VSCMD_PREINIT_PATH }
+    }
+    $script:CargoLibraries = @{}
+    $script:CargoReasons = [Collections.Generic.HashSet[string]]::new()
+    $timing = Join-Path $TargetRoot 'cargo-timings\cargo-timing.html'
+    $oldReport = [IO.File]::GetLastWriteTimeUtc($timing)
+    try {
+        foreach ($key in $values.Keys) {
+            $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+            [Environment]::SetEnvironmentVariable($key,$values[$key],'Process')
+        }
+        $origin = if ($previous.CARGO_BUILD_JOBS) { 'explicit' } else { $jobs.Reason }
+        Write-BuildLog "Rust jobs=$env:CARGO_BUILD_JOBS ($origin), stack=$env:RUST_MIN_STACK, normalized=$($normalized -join ',')"
+        $preference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $global:LASTEXITCODE = -1
+            if ($Tests) {
+                & cargo test --manifest-path src-tauri/Cargo.toml --release --locked --offline --features tauri/custom-protocol --lib --timings --message-format=json-render-diagnostics -- @Filters --test-threads=1 2>&1 | Write-CompilerOutput
+            } else {
+                & node $Cli build --no-bundle --config $HookConfig -- --timings --message-format=json-render-diagnostics 2>&1 | Write-CompilerOutput
+            }
+            $exit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $preference }
+        if ($exit -ne 0) { throw "Desktop compiler failed (exit $exit). Portable files were not replaced." }
+    } finally {
+        foreach ($key in $previous.Keys) {
+            [Environment]::SetEnvironmentVariable($key,$previous[$key],'Process')
+        }
+        if ($script:CargoReasons.Count) {
+            Write-BuildLog ("Cargo invalidations: " + (($script:CargoReasons | Select-Object -First 12) -join ' | '))
+        }
+        if ([IO.File]::Exists($timing) -and [IO.File]::GetLastWriteTimeUtc($timing) -ne $oldReport) {
+            $saved = [IO.Path]::ChangeExtension($logPath, '.cargo.html')
+            Copy-Item -LiteralPath $timing -Destination $saved -Force
+            $html = [IO.File]::ReadAllText($saved)
+            $stats = [regex]::Matches($html,'<td>(Fresh units|Dirty units|Max concurrency|Total time):</td><td>([^<]+)</td>') |
+                ForEach-Object { $_.Groups[1].Value + '=' + $_.Groups[2].Value }
+            Write-BuildLog ("Cargo: " + ($stats -join ', '))
+            Write-BuildLog "Cargo compile timings: $saved"
+        }
+    }
+}
+
+function Write-CompilerOutput {
+    process {
+        $line = [string]$_
+        if ($line.StartsWith('{"reason":')) {
+            if ($line.Contains('"reason":"compiler-artifact"') -and $line.Contains('llmchat')) {
+                $record = $line | ConvertFrom-Json
+                foreach ($file in $record.filenames) {
+                    if ([IO.Path]::GetFileName($file) -match '^(libllmchat_(?:lib|native_ocr))-(\w{16})\.rlib$') {
+                        $script:CargoLibraries[$Matches[1]] = $Matches[2]
+                    }
+                }
+            }
+        } elseif ($line -match 'cargo::core::compiler::fingerprint') {
+            # Keep the root cause but never log old/new environment variable values.
+            if ($line -match 'dirty: (.+?) (?:v|\d).*?DirtyReason: (.+)$') {
+                $reason = $Matches[1] + ' ' + $Matches[2]
+                $reason = ($reason -split '(?:old_value|new_value|old:|new:|old_val|new_val)')[0].TrimEnd(',',' ')
+                [void]$script:CargoReasons.Add($reason)
+            } elseif ($line -match 'stale: (.+)$') {
+                [void]$script:CargoReasons.Add("stale: $($Matches[1])")
+            }
+        } elseif ($line -match '^\s*(?:Compiling|Dirty) (.+)$') {
+            Write-BuildLog $line
+        } else { Write-Output $line }
+    }
+}

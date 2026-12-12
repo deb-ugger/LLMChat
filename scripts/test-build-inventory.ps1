@@ -21,6 +21,9 @@ foreach ($source in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'frontend
         if ($path -notin $watched) { throw "Desktop cache misses embedded input: $path" }
     }
 }
+foreach ($required in @('frontend/src-tauri/native-ocr/Cargo.toml','frontend/src-tauri/native-ocr/src/lib.rs','scripts/build-rust.ps1','scripts/build-artifacts.ps1')) {
+    if ([IO.Path]::GetFullPath((Join-Path $projectRoot $required)) -notin $watched) { throw "Unwatched build dependency $required" }
+}
 if ((Join-Path $PSScriptRoot 'test-build-inventory.ps1') -in $watched) { throw 'Test-only edits invalidate the desktop build.' }
 if ((Join-Path $projectRoot 'tools/dsh-runtime/package-lock.json') -notin $watched) { throw 'Missing DSH runtime lockfile.' }
 
@@ -51,6 +54,7 @@ try {
     [IO.File]::WriteAllText($inputFile, 'two')
     [IO.File]::SetLastWriteTimeUtc($inputFile, $stamp)
     if (Test-BuildCache @arguments) { throw 'A same-size edit with its timestamp restored must invalidate the cache.' }
+    if ($script:BuildCacheReason -notlike '*changed *script.rs*') { throw "Missing invalidation reason: $script:BuildCacheReason" }
     [IO.File]::WriteAllText($inputFile, 'one')
     if (!(Test-BuildCache @arguments)) { throw 'Restoring the source contents must restore the hit.' }
     [IO.File]::Delete($outputs[-1])
