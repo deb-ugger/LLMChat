@@ -38,7 +38,7 @@ function matchesLog(row: OutputRow, needle: string) {
 
 export function GlobalOutputView({ onClose }: { onClose: () => void }) {
   useLayoutEffect(viewAppOutput, []);
-  const { rows, warning, logPath } = useAppOutput();
+  const { rows, warning, logPath, hasOlder } = useAppOutput();
   const [windowHeight, setWindowHeight] = useState(() => window.innerHeight);
   const minHeight = 120;
   const maxHeight = Math.max(minHeight, windowHeight - 120);
@@ -55,7 +55,7 @@ export function GlobalOutputView({ onClose }: { onClose: () => void }) {
   const [exporting, setExporting] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [historyState, setHistoryState] = useState<"recent" | "loading" | "full">("recent");
-  const canLoadHistory = !!logPath && historyState !== "full";
+  const canLoadHistory = hasOlder && !!logPath && historyState !== "full";
   const search = useRef<HTMLInputElement>(null);
   const logEditor = useRef<OutputVimLogHandle>(null);
   const searchKeyword = searchOpen ? query.trim() : "";
@@ -107,8 +107,8 @@ export function GlobalOutputView({ onClose }: { onClose: () => void }) {
     logEditor.current?.focus();
   };
   useEffect(() => {
-    if (searchOpen && logPath) void showHistory();
-  }, [searchOpen, logPath]);
+    if (searchOpen && hasOlder && logPath) void showHistory();
+  }, [searchOpen, hasOlder, logPath]);
   const onDrawerKey = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {

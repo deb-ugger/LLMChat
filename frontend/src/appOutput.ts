@@ -23,8 +23,9 @@ export const outputCountsForBadge = (level: OutputLevel): level is BadgeLevel =>
 let notices: UnreadOutput | undefined;
 let viewing = false;
 let historyVisible = false;
+let hasOlder = false;
 let viewGeneration = 0;
-let snapshot = { rows, warning, logPath, unread: noUnread };
+let snapshot = { rows, warning, logPath, hasOlder, unread: noUnread };
 const listeners = new Set<() => void>();
 function storedUnreadNotices(): UnreadOutput {
   try {
@@ -39,7 +40,7 @@ function setUnreadNotices(value: UnreadOutput) {
   localStorage.setItem(unreadKey, JSON.stringify(value));
 }
 const publish = () => {
-  snapshot = { rows, warning: warning || historyWarning, logPath, unread: unreadNotices() };
+  snapshot = { rows, warning: warning || historyWarning, logPath, hasOlder, unread: unreadNotices() };
   for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -56,7 +57,7 @@ export function viewAppOutput() {
     viewing = false;
     historyVisible = false;
     viewGeneration++;
-    if (rows.length > limit) { rows = rows.slice(-limit); publish(); }
+    if (rows.length > limit) { hasOlder = true; rows = rows.slice(-limit); publish(); }
   };
 }
 
@@ -80,6 +81,10 @@ async function flushPending() {
       }
     }
     warning = "";
+    if (!historyVisible && logPath && rows.length > limit) {
+      hasOlder = true;
+      rows = rows.slice(-limit);
+    }
   } catch (error) { warning = `输出日志写入失败：${String(error)}`; }
   finally { writing = undefined; publish(); }
 }
@@ -136,9 +141,10 @@ function visibleOutput(text: string) {
 
 function readRecords(text: string) {
   const records: OutputRow[] = [];
-  let incomplete = false;
+  let incomplete = false, lineCount = 0;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
+    lineCount++;
     try {
       const row: OutputRow = JSON.parse(line);
       if (row && typeof row.text === "string" && typeof row.id === "string") {
@@ -147,7 +153,7 @@ function readRecords(text: string) {
       } else incomplete = true;
     } catch { incomplete = true; }
   }
-  return { records, incomplete };
+  return { records, incomplete, lineCount };
 }
 
 function readLegacyRecords(text: string) {
@@ -164,7 +170,10 @@ function append(row: OutputRow) {
     setUnreadNotices({ ...unread, [row.level]: unread[row.level] + 1 });
   }
   rows = rows.concat(row);
-  if ((!viewing || (!historyVisible && logPath && !warning)) && rows.length > limit) rows = rows.slice(-limit);
+  if ((!viewing || (!historyVisible && logPath && !warning)) && rows.length > limit) {
+    hasOlder = true;
+    rows = rows.slice(-limit);
+  }
   if (isTauri()) {
     pending.push(row);
     if ((!ready || warning) && pending.length > limit) pending = pending.slice(-limit);
@@ -185,9 +194,14 @@ export async function exportAppOutput() {
   if (isTauri()) {
     await initializeAppOutput();
     await flush();
+    // A failed write leaves unsaved rows in the retry queue. Snapshot them
+    // before the read, as a new write may move them into an in-flight batch.
+    const unsaved = pending.slice();
     const result = await api.readOutputLog(limit, false, true);
     const history = readRecords(result.text || "");
-    records = history.records;
+    records = unsaved.length
+      ? [...new Map([...history.records, ...unsaved].map(row => [row.id, row])).values()]
+      : history.records;
     if (history.incomplete) { historyWarning = "部分输出历史不完整，已导出可读取的记录。"; publish(); }
   }
   return records.map(row => `${formatOutputTime(row.time)} ${formatOutputMessage(row)}`)
@@ -199,14 +213,17 @@ export async function loadAppOutputHistory() {
   await initializeAppOutput();
   if (!isTauri() || generation !== viewGeneration || !viewing) return [];
   await flush();
+  if (!viewing || generation !== viewGeneration) return [];
+  let readWarning = "";
   const [full, legacy] = await Promise.all([
     api.readOutputLog(2000, false, true),
     api.readOutputLog(2000, true).catch(error => {
-      historyWarning = `历史游戏日志读取失败：${String(error)}`;
+      readWarning = `历史游戏日志读取失败：${String(error)}`;
       return { text: "" };
     }),
   ]);
   if (!viewing || generation !== viewGeneration) return [];
+  historyWarning = readWarning;
   const { records, incomplete } = readRecords(full.text || "");
   if (incomplete) historyWarning = "部分输出历史不完整，已加载可读取的记录。";
   const merged = new Map([...readLegacyRecords(legacy.text || ""), ...records, ...rows].map(row => [row.id, row]));
@@ -220,10 +237,11 @@ export function initializeAppOutput() {
   if (!isTauri()) return Promise.resolve();
   initialization ??= (async () => {
     try {
-      const response = await api.readOutputLog(limit);
-      const { records: history, incomplete } = readRecords(response.text || "");
+      const response = await api.readOutputLog(limit + 1);
+      const { records: history, incomplete, lineCount } = readRecords(response.text || "");
       if (incomplete) historyWarning = "部分输出历史不完整，已加载可读取的记录。";
-      const remaining = limit - history.length - rows.length;
+      // Ask for one extra line so a short log never offers an empty older page.
+      const remaining = limit + 1 - history.length - rows.length;
       if (remaining > 0) {
         const legacy = await api.readOutputLog(remaining, true).catch(error => {
           historyWarning = `历史游戏日志读取失败：${String(error)}`;
@@ -232,7 +250,9 @@ export function initializeAppOutput() {
         history.unshift(...readLegacyRecords(legacy.text || ""));
       }
       logPath = response.logPath || "";
-      rows = [...new Map([...history, ...rows].map(row => [row.id, row])).values()].slice(-limit);
+      const merged = new Map([...history, ...rows].map(row => [row.id, row]));
+      hasOlder = hasOlder || merged.size > limit || !!historyWarning || lineCount > limit;
+      rows = [...merged.values()].slice(-limit);
     } catch (error) { historyWarning = `输出历史读取失败：${String(error)}`; }
     ready = true;
     publish();
