@@ -1,5 +1,12 @@
 # The release and test entry points must agree on the inputs watched by cc-rs.
 # Restore the calling shell even if cargo, the Tauri CLI or a test fails.
+function Set-CompilerVariable([string]$Key, $Value) {
+    # In PowerShell 7.5+ a null string argument passed to .NET can become
+    # an empty variable. cc-rs distinguishes "not present" from an empty value.
+    if ($null -eq $Value) { Remove-Item -LiteralPath "Env:$Key" -ErrorAction SilentlyContinue }
+    else { [Environment]::SetEnvironmentVariable($Key,$Value,'Process') }
+}
+
 function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$TargetRoot, [switch]$Tests, [string[]]$Filters) {
     $previous = @{}
     $normalized = @()
@@ -11,7 +18,7 @@ function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$Targ
         if (![string]::IsNullOrWhiteSpace($value)) { $values[$key] = $value }
     }
     if ($env:VSCMD_VER) {
-        foreach ($key in @('VCINSTALLDIR','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE')) {
+        foreach ($key in @('VCINSTALLDIR','VCToolsVersion','WindowsSdkDir','WindowsSDKVersion','LIB','INCLUDE','VSCMD_ARG_TGT_ARCH','VSCMD_ARG_HOST_ARCH','VSCMD_VER','VSINSTALLDIR','VCToolsInstallDir')) {
             $value = [Environment]::GetEnvironmentVariable($key,'User')
             if (!$value) { $value = [Environment]::GetEnvironmentVariable($key,'Machine') }
             $values[$key] = $value
@@ -21,12 +28,13 @@ function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$Targ
     }
     $script:CargoLibraries = @{}
     $script:CargoReasons = [Collections.Generic.HashSet[string]]::new()
+    $script:MissingFingerprint = $false
     $timing = Join-Path $TargetRoot 'cargo-timings\cargo-timing.html'
     $oldReport = [IO.File]::GetLastWriteTimeUtc($timing)
     try {
         foreach ($key in $values.Keys) {
             $previous[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
-            [Environment]::SetEnvironmentVariable($key,$values[$key],'Process')
+            Set-CompilerVariable $key $values[$key]
         }
         $origin = if ($previous.CARGO_BUILD_JOBS) { 'explicit' } else { $jobs.Reason }
         Write-BuildLog "Rust jobs=$env:CARGO_BUILD_JOBS ($origin), stack=$env:RUST_MIN_STACK, normalized=$($normalized -join ',')"
@@ -44,7 +52,7 @@ function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$Targ
         if ($exit -ne 0) { throw "Desktop compiler failed (exit $exit). Portable files were not replaced." }
     } finally {
         foreach ($key in $previous.Keys) {
-            [Environment]::SetEnvironmentVariable($key,$previous[$key],'Process')
+            Set-CompilerVariable $key $previous[$key]
         }
         if ($script:CargoReasons.Count) {
             Write-BuildLog ("Cargo invalidations: " + (($script:CargoReasons | Select-Object -First 12) -join ' | '))
@@ -75,13 +83,20 @@ function Write-CompilerOutput {
             }
         } elseif ($line -match 'cargo::core::compiler::fingerprint') {
             # Keep the root cause but never log old/new environment variable values.
-            if ($line -match 'dirty: (.+?) (?:v|\d).*?DirtyReason: (.+)$') {
+            if ($line -match 'fingerprint error for (.+)$') {
+                $script:MissingFingerprint = $true
+                [void]$script:CargoReasons.Add("no previous fingerprint: $($Matches[1])")
+            } elseif ($line -match 'dirty: (.+?) (?:v|\d).*?DirtyReason: (.+)$') {
                 $reason = $Matches[1] + ' ' + $Matches[2]
                 $reason = ($reason -split '(?:old_value|new_value|old:|new:|old_val|new_val)')[0].TrimEnd(',',' ')
                 [void]$script:CargoReasons.Add($reason)
-            } elseif ($line -match 'stale: (.+)$') {
-                [void]$script:CargoReasons.Add("stale: $($Matches[1])")
+            } elseif ($line -match 'stale: changed (.+)$') {
+                [void]$script:CargoReasons.Add("changed: $($Matches[1])")
+            } elseif ($line -match 'EnvVarChanged.+?var: "([^"]+)"') {
+                [void]$script:CargoReasons.Add("environment: $($Matches[1])")
             }
+        } elseif ($script:MissingFingerprint -and $line -match 'os error 2\)') {
+            $script:MissingFingerprint = $false
         } elseif ($line -match '^\s*(?:Compiling|Dirty) (.+)$') {
             Write-BuildLog $line
         } else { Write-Output $line }

@@ -121,7 +121,10 @@ $env:LLMCHAT_BUILD_LOCK_FAIL = if ($Failure -eq 'lock') { '1' } else { '' }
 $env:LLMCHAT_BUILD_UNITY_FAIL = if ($Failure -eq 'unity') { '1' } else { '' }
 $env:CARGO_BUILD_JOBS = if ($Failure -eq 'custom') { '3' } else { $null }
 $env:RUST_MIN_STACK = if ($Failure -eq 'custom') { '67108864' } else { $null }
+$env:VSCMD_VER='fixture'
+$env:VCINSTALLDIR='fixture'
 function node {
+    if ($env:VCINSTALLDIR -eq 'fixture' -or [Environment]::GetEnvironmentVariable('VCINSTALLDIR') -ceq '') { throw 'Developer variables leaked into Cargo.' }
     [IO.File]::AppendAllText($env:LLMCHAT_BUILD_TRACE, "desktop`n")
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'compiler-env.json'), (@{ jobs=$env:CARGO_BUILD_JOBS; stack=$env:RUST_MIN_STACK } | ConvertTo-Json -Compress))
     $global:LASTEXITCODE = if ($Failure -eq 'desktop') { 7 } else { 0 }
@@ -135,6 +138,7 @@ function Get-CimInstance([string]$ClassName) {
 }
 & (Join-Path $PSScriptRoot 'scripts\build.ps1') -Owner build-fixture -NoLaunch -Full
 $result = $LASTEXITCODE
+if ($env:VCINSTALLDIR -ne 'fixture' -or $env:VSCMD_VER -ne 'fixture') { throw 'Caller environment was not restored.' }
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'compiler-after.json'), (@{ jobs=$env:CARGO_BUILD_JOBS; stack=$env:RUST_MIN_STACK } | ConvertTo-Json -Compress))
 exit $result
 '@

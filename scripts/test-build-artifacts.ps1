@@ -12,8 +12,12 @@ function Write-ArtifactFixture([string]$Name) {
 function Get-CimInstance { [pscustomobject]@{ FreePhysicalMemory=$script:ram * 1MB;FreeVirtualMemory=$script:commit * 1MB } }
 try {
     $script:commit = 20
-    foreach ($ram in @(1,4,6,8,10,32)) {
-        $expected = [Math]::Min([Environment]::ProcessorCount, [Math]::Max(1,[Math]::Min(4,[int]($ram/2)-1)))
+    $env:LLMCHAT_BUILD_ENV_PROBE = 'present'
+    Set-CompilerVariable LLMCHAT_BUILD_ENV_PROBE $null
+    if ($null -ne [Environment]::GetEnvironmentVariable('LLMCHAT_BUILD_ENV_PROBE')) { throw 'Compiler variable was not removed' }
+    foreach ($case in @(@(1,1),@(4,1),@(6,2),@(7.7,3),@(8,3),@(9,4),@(32,4))) {
+        $ram = $case[0]
+        $expected = [Math]::Min([Environment]::ProcessorCount, $case[1])
         if ((Get-BuildJobs) -ne $expected) { throw "Memory policy failed: $ram" }
     }
     $script:commit = 3

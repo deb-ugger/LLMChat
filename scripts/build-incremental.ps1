@@ -123,10 +123,10 @@ function Get-BuildParallelism {
     try {
         $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
         $free = [double]$os.FreePhysicalMemory / 1MB
-        # Keep 2 GiB available, allow one job per 2 GiB of remaining RAM.
+        # Keep 2 GiB available, allow one job per 1.75 GiB of remaining RAM.
         # Also respect commit headroom on systems with a small pagefile.
         if ($null -ne $os.FreeVirtualMemory) { $free = [Math]::Min($free, [double]$os.FreeVirtualMemory / 1MB) }
-        $jobs = [Math]::Max(1, [Math]::Min(4, [int][Math]::Floor(($free - 2) / 2)))
+        $jobs = [Math]::Max(1, [Math]::Min(4, [int][Math]::Floor(($free - 2) / 1.75)))
         $reason = ('available={0:N1} GiB, cpu={1}' -f $free,$cpu)
     } catch { $jobs = 2; $reason = 'memory query unavailable' }
     [pscustomobject]@{ Count=[Math]::Min($cpu,$jobs); Reason=$reason }
