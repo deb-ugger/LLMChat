@@ -1,4 +1,5 @@
 import { getLayoutRect } from "../viewportLayout";
+import { useRedrawCommands } from "../redrawCommands";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -695,6 +696,7 @@ function RedrawWorkspace({ active, game, onBusy, mosaicWorkflow }: {
 }
 
 export default function StyleRedraw({ active = true, mosaicWorkflow }: { active?: boolean; mosaicWorkflow?: MosaicComfyWorkflow }) {
+  useRedrawCommands();
   return <RedrawWorkspace active={active} mosaicWorkflow={mosaicWorkflow} />;
 }
 

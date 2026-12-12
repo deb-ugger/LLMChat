@@ -5,7 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { SearchableSelect } from "./SearchableSelect";
 import { showAppNotice } from "./AppNotice";
 import { workflowControls, workflowEdits, type WorkflowControl } from "../comfyWorkflowFields";
-import { readFileBytes } from "../localDocFile";
+import { uploadWorkflowImage } from "../redrawCommands";
 import { useGameActionConfirm } from "./GameActionConfirm";
 import { watchComfyQueue, type QueueActivity } from "../comfyPolling";
 
@@ -16,14 +16,6 @@ type Inventory = { directory: string; model: string[]; clip: string[]; vae: stri
 const directoryKey = "llmchat-comfy-directory";
 const workflowKey = "llmchat-comfy-saved-workflow";
 
-function filePayload(file: Blob) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
-    reader.onerror = () => reject(new Error("无法读取所选图片"));
-    reader.readAsDataURL(file);
-  });
-}
 
 function WorkflowImagePreview({ text, label }: { text: string; label: string }) {
   const [source, setSource] = useState("");
@@ -238,12 +230,7 @@ export function ComfyWorkflowEditor<Queue extends QueueActivity>({ active, rende
     uploading.current = true;
     setWorking("upload"); setError("");
     try {
-      const file = typeof source === "string" ? new Blob([await readFileBytes(source)]) : source;
-      const result = await invoke<{ name: string }>("run_style_redraw", {
-        directory: inventory.directory, image: await filePayload(file), steps: 1, regions: [],
-        mode: "workflow-input", profile: { name }, progress: new Channel<string>(),
-      });
-      setField(field, result.name);
+      setField(field, await uploadWorkflowImage(inventory.directory, source));
     } catch (cause) { showAppNotice(String(cause), "error"); }
     finally { uploading.current = false; setWorking(null); }
   };

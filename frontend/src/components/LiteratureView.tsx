@@ -1,4 +1,6 @@
 import { useOutputMessage, writeOutput } from "../appOutput";
+import { useMediaCommands, mediaLanguage } from "../mediaCommands";
+import { processDocument } from "../documentCommands";
 import { useOcrModels } from "../ocr/useOcrModels";
 import { normalizePdfExtractedText as normalizePdfSelectionText } from "./PdfSelection";
 import { OcrModeOptions } from "./OcrModeOptions";
@@ -336,7 +338,7 @@ export function LiteratureView({
   }, []);
 
   const translateOnly = useCallback(
-    async (text: string, reqId: number) => {
+    async (text: string, reqId: number, request?: { source: string; target: string; signal: AbortSignal }) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
@@ -362,11 +364,11 @@ export function LiteratureView({
             : [];
         const tr = await api.translate(
           trimmed,
-          { signal: ac.signal },
+          { signal: request ? AbortSignal.any([ac.signal, request.signal]) : ac.signal },
           {
             provider,
-            source: translateSource || "en",
-            target: translateTarget || "zh-CN",
+            source: request?.source || translateSource || "en",
+            target: request?.target || translateTarget || "zh-CN",
             maxLength: translateMaxLength || 0,
             autoChunk: translateAutoChunk !== false,
             ...(provider === "llm"
@@ -386,6 +388,11 @@ export function LiteratureView({
               : { feature: "literature" }),
           },
         );
+        if (request) {
+          request.signal.throwIfAborted();
+          ac.signal.throwIfAborted();
+          if (reqId !== reqIdRef.current) throw new DOMException("选段已更换", "AbortError");
+        }
         if (reqId !== reqIdRef.current) return;
         const out = (tr.translation || "").trim();
         if (
@@ -393,6 +400,7 @@ export function LiteratureView({
           /<!doctype\s*html/i.test(out) ||
           /<\s*html[\s>]/i.test(out)
         ) {
+          if (request) throw new Error("文献翻译未返回有效译文");
           setTranslation("");
           setError(
             !out
@@ -408,7 +416,9 @@ export function LiteratureView({
           trimmed,
           out,
         );
+        return out;
       } catch (err) {
+        if (request) throw err;
         if (ac.signal.aborted || reqId !== reqIdRef.current) return;
         setTranslation("");
         setError(toFriendlyError(err, "翻译失败，请稍后重试"));
@@ -505,6 +515,27 @@ export function LiteratureView({
     },
     [fillDict, runLookup, translateClearLineBreaks],
   );
+
+  useMediaCommands("literature", "文献翻译", async (args, task) => {
+    if (loading) throw new Error("文献翻译正在进行");
+    const request = { signal: task.signal, source: mediaLanguage(args.source, translateSource),
+      target: mediaLanguage(args.target, translateTarget) };
+    const id = ++reqIdRef.current;
+    clearSegmentHistory();
+    return processDocument(args, task, { ocr: ocrMode }, async (text, translate) => {
+      if (id !== reqIdRef.current) throw new DOMException("已切换选段", "AbortError");
+      const input = normalizePdfSelectionText(text, translateClearLineBreaks);
+      setSource(input);
+      setTranslation("");
+      if (!translate) return "";
+      const out = await translateOnly(input, id, request);
+      if (!out) throw new Error("选段没有可翻译的正文");
+      return out;
+    });
+  }, () => ({ start: { input: "text 或 path（PDF / EPUB）", page: "起始页或章节，从 1 开始",
+    endPage: "结束页或章节，可填 last，默认仅起始页", translate: true, source: translateSource, target: translateTarget,
+    method: ["smart", "native", "mixed", "ocr"], ocr: ["fast", "precise", "english"] },
+    export: { path: "绝对路径 .json 或 .txt", overwrite: false } }));
 
   const onRetranslate = useCallback(() => {
     void (async () => {

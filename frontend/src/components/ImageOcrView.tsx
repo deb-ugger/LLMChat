@@ -19,6 +19,9 @@ import { createPortal } from "react-dom";
 import { api,type OcrMode } from "../api";
 import { copyText } from "../clipboard";
 import { imageOcrBounds, isJunkText, recognizeImageWithModel } from "../ocr/modelImageOcr";
+import { mediaChoice, mediaFlag, mediaLanguage, mediaPath, useMediaCommands, type MediaTask } from "../mediaCommands";
+import { readFileBytes } from "../localDocFile";
+import { redactRuntimeMessage } from "../runtimeLog";
 import type { ChatModelOption } from "../chatModels";
 import { toFriendlyError } from "../friendlyError";
 import { highlightSearchNodes } from "../highlightText";
@@ -624,7 +627,6 @@ export function ImageOcrView({
   const toastTimerRef = useRef<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
   const [ocrModeMenuOpen, setOcrModeMenuOpen] = useState(false);
-  const selectedVision = useVision ? visionModel : undefined;
   const { status: ocrModelStatus, error: modelStatusError, refresh: refreshOcrModels, ensure: ensureOcrMode } = useOcrModels();
   const [ocrModeBusy, setOcrModeBusy] = useState<OcrMode | null>(null);
   const [ocrModeError, setOcrModeError] = useState<string | null>(null);
@@ -974,6 +976,7 @@ export function ImageOcrView({
       pageId: string,
       list: OcrBlock[],
       onProgress?: (done: number, total: number) => void,
+      languages?: { source: string; target: string },
     ) => {
       const scope = translationTasksRef.current;
       const controller = scope.start(pageId);
@@ -995,13 +998,6 @@ export function ImageOcrView({
           }));
         }
 
-        const pending: OcrBlock[] = list.map((b) =>
-          b.text.trim() && !isLiteralOcrToken(b.text)
-            ? { ...b, status: "pending", translation: "" }
-            : { ...b, status: "done", translation: b.text.trim() },
-        );
-        patchPage(pageId, { blocks: pending });
-
         const next: OcrBlock[] = list.map((b) =>
           b.text.trim() && !isLiteralOcrToken(b.text)
             ? { ...b, status: "pending", translation: "" }
@@ -1019,7 +1015,7 @@ export function ImageOcrView({
                 const tr = await api.translate(
                   next[idx].text,
                   { signal },
-                  translateOpts,
+                  languages ? { ...translateOpts, ...languages } : translateOpts,
                 );
                 throwIfAborted(signal);
                 next[idx] = {
@@ -1068,7 +1064,12 @@ export function ImageOcrView({
   );
 
   const runOcrForPage = useCallback(
-    async (pageId: string, file: File) => {
+    async (pageId: string, file: File, request?: MediaTask & {
+      mode: "fast" | "precise" | "english" | "manga" | "vision"; translate: boolean; source: string; target: string;
+    }) => {
+      const mode = request && request.mode !== "vision" ? request.mode : normalizedOcrMode;
+      const vision = request ? request.mode === "vision" : useVision;
+      const visual = vision ? visionModel : undefined;
       if (!pagesRef.current.some((p) => p.id === pageId)) return;
       const scope = recognitionTasksRef.current;
       const controller = scope.start(pageId);
@@ -1082,7 +1083,7 @@ export function ImageOcrView({
         setTotalElapsedMs((total) => total + elapsed);
         accountedUntil = now;
       };
-      const preparing = useVision ? "正在准备视觉模型…" : "正在加载本地 PaddleOCR 识别模型…";
+      const preparing = vision ? "正在准备视觉模型…" : "正在加载本地 PaddleOCR 识别模型…";
       patchPage(pageId, {
         elapsedMs: 0,
         recognitionMs: 0,
@@ -1094,45 +1095,52 @@ export function ImageOcrView({
       setError(null);
       let taskPaddle: LocalPaddleOcr | null = null;
       let taskManga: LocalMangaOcr | null = null;
+      let release: Promise<unknown> | undefined;
+      const dispose = () => release ??= Promise.allSettled([taskPaddle?.dispose(), taskManga?.dispose()]);
+      const stop = () => controller.abort();
+      const cancel = () => { translationTasksRef.current.cancel(pageId); void dispose(); };
+      request?.signal.addEventListener("abort", stop, { once: true });
+      if (request) controller.signal.addEventListener("abort", cancel, { once: true });
       const reportStage = (text: string) => {
         if (!current()) return;
+        request?.report(text);
         accountTime();
         patchPage(pageId, { elapsedMs: performance.now() - startedAt, statusText: text });
         setStatus(text);
       };
       try {
-        if (useVision && !selectedVision) throw new Error("视觉大模型不可用。请到设置选择模型，或切换为本地 OCR。");
+        if (vision && !visual) throw new Error("视觉大模型不可用。请到设置选择模型，或切换为本地 OCR。");
         const page = pagesRef.current.find((p) => p.id === pageId);
         if (!page) return;
         let iw: number, ih: number;
 
         let lineBoxes: Pick<BBoxLine, "text" | "x0" | "y0" | "x1" | "y1">[];
-        let recognitionEngine = `PaddleOCR ${OCR_MODE_LABELS[normalizedOcrMode]}`;
-        if (selectedVision) {
-          recognitionEngine = selectedVision.label;
-          const result = await recognizeImageWithModel({ model, apiUrl, apiKey }, selectedVision.id, file, controller.signal, reportStage);
+        let recognitionEngine = `PaddleOCR ${OCR_MODE_LABELS[mode]}`;
+        if (visual) {
+          recognitionEngine = visual.label;
+          const result = await recognizeImageWithModel({ model, apiUrl, apiKey }, visual.id, file, controller.signal, reportStage);
           ({ width: iw, height: ih, lines: lineBoxes } = result);
         } else try {
           ({ w: iw, h: ih } = await loadImageSize(page.imageUrl));
           if (!current()) return;
           const cachedModeStatus = ocrModelStatus?.modes.find(
-            (mode) => mode.id === normalizedOcrMode,
+            (item) => item.id === mode,
           );
           let modelInstallKnown =
-            normalizedOcrMode === "fast" ||
+            mode === "fast" ||
             paddleOcrRef.current !== null ||
             mangaOcrRef.current !== null ||
             cachedModeStatus !== undefined;
           let modelInstalled =
-            normalizedOcrMode === "fast" ||
+            mode === "fast" ||
             paddleOcrRef.current !== null ||
             mangaOcrRef.current !== null ||
             cachedModeStatus?.installed === true;
-          if (!modelInstalled && normalizedOcrMode !== "fast") {
+          if (!modelInstalled && mode !== "fast") {
             try {
               const latestStatus = await refreshOcrModels();
               const latestModeStatus = latestStatus?.modes.find(
-                (mode) => mode.id === normalizedOcrMode,
+                (item) => item.id === mode,
               );
               modelInstallKnown = latestModeStatus !== undefined;
               modelInstalled = latestModeStatus?.installed === true;
@@ -1141,11 +1149,11 @@ export function ImageOcrView({
             }
           }
           if (!current()) return;
-          const modeLabel = OCR_MODE_LABELS[normalizedOcrMode];
+          const modeLabel = OCR_MODE_LABELS[mode];
           const loadingText =
-            normalizedOcrMode === "fast"
+            mode === "fast"
               ? "正在加载本地 PP-OCRv6 快速模型…"
-              : normalizedOcrMode === "manga" && modelInstalled
+              : mode === "manga" && modelInstalled
                 ? "正在准备漫画前置 PaddleOCR 模型…"
               : modelInstalled
                 ? `正在加载本地 PaddleOCR ${modeLabel}模型…`
@@ -1153,9 +1161,8 @@ export function ImageOcrView({
                   ? `正在下载并准备 PaddleOCR ${modeLabel}模型（首次使用，完成后会缓存）…`
                   : `正在准备 PaddleOCR ${modeLabel}模型…`;
           reportStage(loadingText);
-          const paddle =
-            paddleOcrRef.current ??
-            (paddleOcrRef.current = new LocalPaddleOcr(normalizedOcrMode));
+          const paddle = request ? new LocalPaddleOcr(mode) :
+            (paddleOcrRef.current ??= new LocalPaddleOcr(mode));
           taskPaddle = paddle;
           const result = await withTimeout(
             paddle.recognize(file, reportStage),
@@ -1178,18 +1185,16 @@ export function ImageOcrView({
               };
             })
             .filter((line): line is BBoxLine => line !== null);
-          if (normalizedOcrMode === "manga") {
+          if (mode === "manga") {
             const regions = groupMangaRegions(rawLines);
             if (!regions.length) throw new Error("没有检测到可识别的漫画文字区域");
-            const manga =
-              mangaOcrRef.current ??
-              (mangaOcrRef.current = new LocalMangaOcr());
+            const manga = request ? new LocalMangaOcr() : (mangaOcrRef.current ??= new LocalMangaOcr());
             taskManga = manga;
             const recognized: BBoxLine[] = [];
             const bitmap = await createImageBitmap(file);
             try {
               for (let index = 0; index < regions.length; index += 1) {
-                if (!current() || mangaOcrRef.current !== manga)
+                if (!current() || !request && mangaOcrRef.current !== manga)
                   throw new Error("识别已取消");
                 const progressText = `正在识别漫画气泡 ${index + 1}/${regions.length}…`;
                 if (index === 0) reportStage("正在准备本地 Manga OCR 模型");
@@ -1218,10 +1223,9 @@ export function ImageOcrView({
         } catch (paddleError) {
           if (paddleOcrRef.current === taskPaddle) paddleOcrRef.current = null;
           if (mangaOcrRef.current === taskManga) mangaOcrRef.current = null;
-          void taskPaddle?.dispose();
-          void taskManga?.dispose();
+          await dispose();
           throw new Error(
-            `${normalizedOcrMode === "manga" ? "漫画 OCR" : "PaddleOCR"} 识别失败：${toFriendlyError(paddleError, "初始化失败")}`,
+            `${mode === "manga" ? "漫画 OCR" : "PaddleOCR"} 识别失败：${toFriendlyError(paddleError, "初始化失败")}`,
           );
         }
 
@@ -1243,7 +1247,7 @@ export function ImageOcrView({
         });
         setStatus(`${recognitionEngine} 识别到 ${list.length} 段文字`);
 
-        if (autoTranslateRef.current && list.length > 0) {
+        if ((request?.translate ?? autoTranslateRef.current) && list.length > 0) {
           patchPage(pageId, {
             statusText: `正在翻译 0/${list.length}…`,
           });
@@ -1251,9 +1255,10 @@ export function ImageOcrView({
           list = await translateBlocks(pageId, list, (done, total) => {
             if (!current()) return;
             const msg = `正在翻译 ${done}/${total}…`;
+            request?.report(msg, done, total);
             patchPage(pageId, { statusText: msg });
             setStatus(msg);
-          });
+          }, request ? { source: request.source, target: request.target } : undefined);
           if (!current()) return;
           const doneMsg = summarizeTranslateStatus(list);
           patchPage(pageId, {
@@ -1265,6 +1270,7 @@ export function ImageOcrView({
         } else {
           patchPage(pageId, { busy: false });
         }
+        return { width: iw, height: ih, blocks: list };
       } catch (e) {
         if (!current()) return;
         if (isAbortError(e)) {
@@ -1283,7 +1289,13 @@ export function ImageOcrView({
           patchPage(pageId, { busy: false, statusText: null });
         }
         setStatus(null);
+        if (request) throw e;
       } finally {
+        request?.signal.removeEventListener("abort", stop);
+        if (request) {
+          controller.signal.removeEventListener("abort", cancel);
+          await dispose();
+        }
         if (current()) {
           accountTime();
           patchPage(pageId, { elapsedMs: performance.now() - startedAt });
@@ -1291,7 +1303,7 @@ export function ImageOcrView({
         scope.finish(pageId, controller);
       }
     },
-    [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks, useVision, selectedVision, model, apiUrl, apiKey],
+    [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks, useVision, visionModel, model, apiUrl, apiKey],
   );
 
   const drainQueue = useCallback(async () => {
@@ -1357,7 +1369,7 @@ export function ImageOcrView({
   );
 
   const addImageFiles = useCallback(
-    (files: File[]) => {
+    (files: File[], queue = true) => {
       const images = files.filter(looksLikeImageFile);
       if (!images.length) {
         setError("未找到可识别的图片文件");
@@ -1382,7 +1394,7 @@ export function ImageOcrView({
           error: null,
           busy: true,
         });
-        queueRef.current.push({ pageId: id, file });
+        if (queue) queueRef.current.push({ pageId: id, file });
       }
       // Publish before starting the queue; React may defer state updaters.
       const next = [...pagesRef.current, ...created];
@@ -1402,23 +1414,19 @@ export function ImageOcrView({
         ) as HTMLElement | null;
         el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       }, 50);
-      void drainQueue();
+      if (queue) void drainQueue();
+      return created;
     },
     [drainQueue],
   );
 
-
-
-  const downloadTranslatedImage = async () => {
-    const page = pages.find(p => p.id === selectedPageId) || pages[0];
-    if (!page) return;
-    const current = () => pagesRef.current.some(p => p.id === page.id);
+  const renderTranslatedImage = async (page: OcrPage) => {
     const canvas = document.createElement("canvas");
     try {
       const image = new Image();
       image.src = page.imageUrl;
       await image.decode();
-      if (!current()) return;
+      if (!pagesRef.current.some(p => p.id === page.id)) throw new Error("原图已从识别工程移除");
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;
       const context = canvas.getContext("2d");
@@ -1459,13 +1467,66 @@ export function ImageOcrView({
       }
       const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("无法生成译图");
-      if (current()) downloadBrowserFile(blob, page.file.name.replace(/\.[^.]+$/, ".png"), "图片文字识别");
-    } catch (error) {
-      if (current()) setError(String(error));
+      return blob;
     } finally {
       canvas.width = canvas.height = 0;
     }
   };
+
+  const downloadTranslatedImage = async () => {
+    const page = pages.find(p => p.id === selectedPageId) || pages[0];
+    if (!page) return;
+    try {
+      const blob = await renderTranslatedImage(page);
+      if (pagesRef.current.some(p => p.id === page.id))
+        downloadBrowserFile(blob, page.file.name.replace(/\.[^.]+$/, ".png"), "图片文字识别");
+    } catch (error) {
+      if (pagesRef.current.some(p => p.id === page.id)) setError(String(error));
+    }
+  };
+
+  useMediaCommands("image", "图片文字识别", async (args, task) => {
+    if (busy || drainingRef.current || translationTasksRef.current.active) throw new Error("图片处理队列正在运行");
+    const path = mediaPath(args.path, ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"]);
+    const mode = mediaChoice(args.mode, ["fast", "precise", "english", "manga", "vision"] as const,
+      useVision ? "vision" : normalizedOcrMode === "native" ? "fast" : normalizedOcrMode);
+    const translate = mediaFlag(args.translate);
+    const source = mediaLanguage(args.source, translateSource || "auto");
+    const target = mediaLanguage(args.target, translateTarget);
+    const generation = sessionGenRef.current;
+    setBusy(true);
+    drainingRef.current = true;
+    let page: OcrPage | undefined;
+    try {
+      task.report("正在读取原图");
+      const bytes = await readFileBytes(path);
+      task.signal.throwIfAborted();
+      if (generation !== sessionGenRef.current) throw new DOMException("工程已清除", "AbortError");
+      const file = new File([bytes], path.split(/[\\/]/).at(-1)!);
+      page = addImageFiles([file], false)?.[0];
+      if (!page) throw new Error("图片文件无法载入");
+      const result = await runOcrForPage(page.id, file, { ...task, mode, translate, source, target });
+      if (!result) throw new DOMException("图片处理已取消", "AbortError");
+      const blocks = result.blocks.map(block => block.status === "error"
+        ? { ...block, translation: redactRuntimeMessage(block.translation) } : block);
+      const snapshot = { ...page, blocks };
+      const failed = result.blocks.filter(block => block.status === "error").length;
+      return {
+        data: { pageId: page.id, mode, translate, failed, ...result, blocks },
+        text: blocks.map(block => block.translation || block.text).join("\n"),
+        png: translate && !failed ? async () => new Uint8Array(await (await renderTranslatedImage(snapshot)).arrayBuffer()) : undefined,
+      };
+    } finally {
+      if (generation === sessionGenRef.current) {
+        if (page && task.signal.aborted) patchPage(page.id, { busy: false, statusText: "已中止" });
+        drainingRef.current = false;
+        if (queueRef.current.length) void drainQueue();
+        else { setBusy(false); setStatus(null); }
+      }
+    }
+  }, () => ({ start: { path: "本机图片绝对路径", mode: ["fast", "precise", "english", "manga", "vision"],
+    translate: false, source: translateSource, target: translateTarget, visionModel: visionModel?.id },
+    export: { path: "绝对路径 .json、.txt 或译图 .png", overwrite: false } }));
   const handledIncomingIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (!incomingImage) return;

@@ -48,13 +48,11 @@ import {
 LocalPaddleOcr,
 OCR_MODE_LABELS,
 normalizeOcrMode,
-type PaddleOcrLine,
 } from "../ocr/paddleOcr";
-import { planPdfOcrTiles,tileOwnsLine } from "../ocr/pdfOcrLayout";
+import { PDF_DOCUMENT_OPTIONS, extractPdfPage } from "../pdfPageExtraction";
 import { isAbortError,throwIfAborted } from "../ocr/taskScope";
 import {
 clearPageImageHotspots,
-collectPageImageRects,
 copyImageBlob,
 findImageAtPoint,
 saveImageBlob,
@@ -66,16 +64,7 @@ AnnotationMode,
 getDocument,
 type PDFDocumentProxy,
 } from "../pdfjsBootstrap";
-import {
-buildStructuredPdfText,
-extractNativePdfLines,
-mergeMixedPdfLines,
-nativeTextLooksUsable,
-paddleLinesToPdfLines,
-PdfTextCache,
-planMixedPdfTiles,
-type PixelRect
-} from "../pdfOcr";
+import { PdfTextCache } from "../pdfOcr";
 import {
 loadPdfSession,
 loadRecentPdf,
@@ -94,22 +83,9 @@ findActiveOutlineKeyByPage,
 type DocOutlineNode,
 } from "./DocOutlineTree";
 
-const PDF_DOCUMENT_OPTIONS = {
-  cMapUrl: `${import.meta.env.BASE_URL}cmaps/`,
-  cMapPacked: true,
-  standardFontDataUrl: `${import.meta.env.BASE_URL}standard_fonts/`,
-} as const;
 
 type PdfSearchHit = { page: number; matchIndex: number; offset: number; snippet: string };
 
-function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("无法生成 PDF 页面图片"))),
-      "image/png",
-    );
-  });
-}
 
 export type { ViewMode };
 
@@ -2016,7 +1992,6 @@ export function PdfPane({
   const extractCurrentPage = useCallback(
     async (method: "smart" | "mixed" | "ocr") => {
       const forceOcr = method === "ocr";
-      const mixed = method === "mixed";
       const pdf = pdfRef.current;
       if (!pdf || extractionRef.current) return;
       const currentPage = Math.max(1, Math.min(pdf.numPages, pageNumberRef.current));
@@ -2043,131 +2018,23 @@ export function PdfPane({
       setPageOcrBusy(true);
       setPageOcrStatus(forceOcr ? `正在使用${OCR_MODE_LABELS[mode]}识别第 ${currentPage} 页…` : `正在提取第 ${currentPage} 页…`);
       try {
-        const page = await pdf.getPage(currentPage);
-        checkCurrent();
-        const unitViewport = page.getViewport({ scale: 1 });
-        const imagePdfRects = await collectPageImageRects(page).catch(error => {
-          if (mixed) throw error;
-          return [];
-        });
-        checkCurrent();
-        const toPixelRects = (scale: number): PixelRect[] => {
-          const viewport = page.getViewport({ scale });
-          return imagePdfRects.map((rect) => {
-            const [x1, y1] = viewport.convertToViewportPoint(rect.xMin, rect.yMin);
-            const [x2, y2] = viewport.convertToViewportPoint(rect.xMax, rect.yMax);
-            return {
-              x0: Math.min(x1, x2),
-              y0: Math.min(y1, y2),
-              x1: Math.max(x1, x2),
-              y1: Math.max(y1, y2),
-            };
-          });
-        };
-
-        const nativeLines = forceOcr ? [] : await extractNativePdfLines(page);
-        checkCurrent();
-        if (mixed ? !imagePdfRects.length : !forceOcr && nativeTextLooksUsable(nativeLines)) {
-          const structured = buildStructuredPdfText(
-            nativeLines,
-            unitViewport.width,
-            unitViewport.height,
-            toPixelRects(1),
-          );
-          if (!structured.text) throw new Error("本页没有可提取的正文");
-          const status = `第 ${currentPage} 页使用原生文字层 · ${structured.keptLines} 行${
-            structured.listItems ? ` · ${structured.listItems} 个列表项` : ""
-          }${structured.tableCount ? ` · ${structured.tableCount} 个表格/${structured.tableRows} 行` : ""
-          }${structured.removedPageNumbers ? ` · 已排除 ${structured.removedPageNumbers} 个页码` : ""}${
-            structured.removedImageLines ? ` · 已排除 ${structured.removedImageLines} 行图片文字` : ""
-          }`;
-          pageTextCacheRef.current.set(cacheKey, { text: structured.text, status });
-          onTextSelected(structured.text);
-          setPageOcrStatus(status);
-          return;
-        }
-
-        const longestSide = Math.max(unitViewport.width, unitViewport.height);
-        const renderScale = Math.min(4, Math.max(2.5, 2800 / Math.max(1, longestSide)));
-        const viewport = page.getViewport({ scale: renderScale });
-        const pageWidth = Math.max(1, Math.ceil(viewport.width));
-        const pageHeight = Math.max(1, Math.ceil(viewport.height));
-        const imageRects = toPixelRects(renderScale);
-        const pageArea = pageWidth * pageHeight;
-        const isScannedPage = imageRects.some(
-          (rect) => ((rect.x1 - rect.x0) * (rect.y1 - rect.y0)) / pageArea >= 0.68,
-        );
-        const excludedImageRects = mixed || isScannedPage ? [] : imageRects;
-        await pageOcrReleaseRef.current;
-        checkCurrent();
-        let entry = pageOcrEngineRef.current;
-        if (!entry || entry.mode !== mode) {
-          await entry?.engine.dispose();
+        const result = await extractPdfPage(pdf, currentPage, method, mode, task, checkCurrent, async () => {
+          await pageOcrReleaseRef.current;
           checkCurrent();
-          entry = { mode, engine: new LocalPaddleOcr(mode) };
-          pageOcrEngineRef.current = entry;
-        }
-        const lines: PaddleOcrLine[] = [];
-        const tiles = mixed ? planMixedPdfTiles(imageRects, pageWidth, pageHeight) : planPdfOcrTiles(pageWidth, pageHeight);
-        for (let index = 0; index < tiles.length; index += 1) {
-          checkCurrent();
-          const tile = tiles[index];
-          const canvas = document.createElement("canvas");
-          canvas.width = tile.width;
-          canvas.height = tile.height;
-          const context = canvas.getContext("2d", { alpha: false });
-          if (!context) throw new Error("无法创建 PDF OCR 画布");
-          try {
-            task.renderTask = page.render({
-              canvasContext: context, viewport,
-              transform: [1, 0, 0, 1, -tile.x, -tile.y],
-            });
-            await task.renderTask.promise;
-            task.renderTask = null;
+          let entry = pageOcrEngineRef.current;
+          if (!entry || entry.mode !== mode) {
+            await entry?.engine.dispose();
             checkCurrent();
-            context.fillStyle = "#fff";
-            for (const rect of excludedImageRects) {
-              context.fillRect(
-                rect.x0 - tile.x - 2, rect.y0 - tile.y - 2,
-                rect.x1 - rect.x0 + 4, rect.y1 - rect.y0 + 4,
-              );
-            }
-            const blob = await canvasToPngBlob(canvas);
-            // The PNG now owns the pixels; release the raster before OCR decodes it.
-            canvas.width = canvas.height = 0;
-            checkCurrent();
-            setPageOcrStatus(`正在使用${OCR_MODE_LABELS[mode]}识别第 ${currentPage} 页${tiles.length > 1 ? ` · 分块 ${index + 1}/${tiles.length}` : ""}…`);
-            const recognition = await entry.engine.recognize(blob);
-            checkCurrent();
-            for (const line of recognition.lines) {
-              if (tileOwnsLine(tile, line)) lines.push({
-                ...line,
-                x0: line.x0 + tile.x, x1: line.x1 + tile.x,
-                y0: line.y0 + tile.y, y1: line.y1 + tile.y,
-              });
-            }
-          } finally {
-            task.renderTask = null;
-            canvas.width = canvas.height = 0;
+            entry = { mode, engine: new LocalPaddleOcr(mode) };
+            pageOcrEngineRef.current = entry;
           }
-        }
-        const scanned = paddleLinesToPdfLines(lines);
-        const structured = buildStructuredPdfText(
-          mixed ? mergeMixedPdfLines(nativeLines, scanned, renderScale) : scanned,
-          pageWidth,
-          pageHeight,
-          excludedImageRects,
-        );
-        if (!structured.text) throw new Error("本页没有识别到可复制的正文");
-        const status = `第 ${currentPage} 页使用${mixed ? "原生文字层与" : ""}${OCR_MODE_LABELS[mode]} · ${structured.keptLines} 行${
-          structured.listItems ? ` · ${structured.listItems} 个列表项` : ""
-        }${structured.tableCount ? ` · ${structured.tableCount} 个表格/${structured.tableRows} 行` : ""
-        }${structured.removedPageNumbers ? ` · 已排除 ${structured.removedPageNumbers} 个页码` : ""}${
-          excludedImageRects.length ? ` · 已屏蔽 ${excludedImageRects.length} 个图片区域` : ""
-        }`;
-        pageTextCacheRef.current.set(cacheKey, { text: structured.text, status });
-        onTextSelected(structured.text);
-        setPageOcrStatus(status);
+          return entry.engine;
+        }, setPageOcrStatus);
+        checkCurrent();
+        if (!result.text) throw new Error("本页没有可提取的正文");
+        pageTextCacheRef.current.set(cacheKey, result);
+        onTextSelected(result.text);
+        setPageOcrStatus(result.status);
       } catch (reason) {
         if (signal.aborted || extractionRef.current !== task || isAbortError(reason)) return;
         setPageOcrStatus(
