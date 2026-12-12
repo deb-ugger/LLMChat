@@ -183,6 +183,22 @@ void rpgScenes(const fs::path& game) {
     require(patched["events"][1]["pages"][0]["list"][3]["parameters"][0]=="伤得重吗？" && patched["events"][2]["pages"][0]["list"][3]["parameters"][0]=="准备好了吗？","same source patched independently at its physical event location");
     require(Json::parse(bytes(game/"data/Map001.json"))==map,"scene patch generation leaves game files intact");
     auto pending=scene(2,"准备好了吗？"); pending["contextKnown"]=false;
+    const auto checkpointScenes = [&](const Json& rows, bool replace = false) {
+        gametext::checkpoint({{"gamePath",gamePath},{"sourcePath",project["sourcePath"]},{"entries",Json::array()},
+                              {"sceneTranslations",rows},{"replaceSceneTranslations",replace}});
+    };
+    auto english = scene(1,"Ready?");
+    english["target"] = "en";
+    checkpointScenes(Json::array({english, scene(1, "旧译文")}));
+    checkpointScenes(Json::array({scene(1, "更新后")}));
+    checkpointScenes(Json::array());
+    auto replay = gametext::load({{"gamePath",gamePath},{"sourcePath",project["sourcePath"]}});
+    const auto& merged = replay["sceneTranslations"];
+    require(merged.size() == 3 && merged[0] == english && merged[1] == scene(1,"更新后"), "checkpoint order and language isolation");
+    checkpointScenes(project["sceneTranslations"], true);
+    bool duplicateRejected = false;
+    try { checkpointScenes(Json::array({pending, pending})); } catch (const std::exception&) { duplicateRejected = true; }
+    require(duplicateRejected, "reject duplicate location and language in one checkpoint");
     gametext::checkpoint({{"gamePath",gamePath},{"sourcePath",project["sourcePath"]},{"entries",Json::array()},{"sceneTranslations",Json::array({pending})}});
     project=gametext::load({{"gamePath",gamePath},{"sourcePath",project["sourcePath"]}}); project["gamePath"]=gamePath;
     require(project["glossary"].size()==1 && project["sceneTranslations"].size()==2,"glossary and scene deltas survive checkpoint resume");

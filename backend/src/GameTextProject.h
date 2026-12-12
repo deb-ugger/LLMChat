@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <map>
 #include <set>
 #include <vector>
@@ -186,7 +187,6 @@ inline std::set<std::string> linkedDialogueNames(const fs::path& directory) {
 struct DialogueContexts {
     Json pages = Json::array();
     std::map<std::string, std::vector<std::pair<size_t, size_t>>> positions;
-    std::set<std::string> repeated;
     std::set<std::string> mapNames;
 };
 inline DialogueContexts collectDialogueContexts(const fs::path& directory, const Json& originals) {
@@ -223,7 +223,6 @@ inline DialogueContexts collectDialogueContexts(const fs::path& directory, const
                 if (originals.contains(text)) {
                     auto& positions = result.positions[text];
                     positions.emplace_back(result.pages.size(), lines.size());
-                    if (positions.size() > 1) result.repeated.insert(text);
                 }
                 if (!speaker.empty()) speakers[std::to_string(lines.size())] = speaker;
                 lines.push_back(text);
@@ -350,11 +349,15 @@ inline Json load(const Json& request) {
     const bool messageCore = layout.enabled;
     const auto linkedNames = messageCore ? linkedDialogueNames(contextData) : std::set<std::string>{};
     Json previous = Json::object(), rows = Json::array();
-    if (saved.contains("entries")) for (const auto& row : saved.at("entries")) previous[row.at("source").get<std::string>()] = row;
+    if (saved.contains("entries")) for (auto& row : saved.at("entries")) {
+        const auto key = row.at("source").get<std::string>();
+        previous[key] = std::move(row);
+    }
     bool sameSource = previous.size() == originals.size();
     for (auto it = originals.begin(); it != originals.end(); ++it) if (!previous.contains(it.key())) { sameSource = false; break; }
     const auto batches = checkpoints(base);
     const auto sourcePath = utf8path::pathUtf8(path);
+    std::optional<rpgscenes::CheckpointIndex> sceneUpdates;
     for (auto it = batches.upper_bound(saved.value("checkpointSequence", uint64_t{0})); it != batches.end(); ++it) {
         auto batch = read(it->second);
         if (batch.at("sourcePath") != sourcePath) continue;
@@ -364,13 +367,26 @@ inline Json load(const Json& request) {
         }
         if (batch.contains("options")) saved["options"] = std::move(batch["options"]);
         if (batch.contains("glossary")) saved["glossary"] = batch["glossary"];
-        if (batch.contains("sceneTranslations")) saved["sceneTranslations"] = batch.value("replaceSceneTranslations", false)
-            ? rpgscenes::records(batch["sceneTranslations"]) : rpgscenes::merge(saved.value("sceneTranslations", Json::array()), batch["sceneTranslations"]);
+        if (batch.contains("sceneTranslations")) {
+            auto& scenes = batch["sceneTranslations"];
+            if (batch.value("replaceSceneTranslations", false)) {
+                sceneUpdates.reset();
+                saved["sceneTranslations"] = rpgscenes::records(std::move(scenes));
+            } else {
+                if (!sceneUpdates) {
+                    sceneUpdates.emplace();
+                    if (saved.contains("sceneTranslations")) sceneUpdates->apply(std::move(saved["sceneTranslations"]));
+                }
+                sceneUpdates->apply(std::move(scenes));
+            }
+        }
         if (batch.contains("workflow")) {
             saved["workflow"] = std::move(batch["workflow"]);
             sameSource = true;
         }
     }
+    if (sceneUpdates) saved["sceneTranslations"] = std::move(*sceneUpdates).finish();
+    rows.get_ref<Json::array_t&>().reserve(originals.size());
     size_t index = 0, positionRepairs = 0;
     for (auto it = originals.begin(); it != originals.end(); ++it) {
         Json row = {{"id", std::to_string(++index)}, {"source", it.key()}, {"translation", ""}, {"selected", true}, {"error", ""}, {"file", "MTool.json"}, {"container", ""}, {"objectId", std::to_string(index)}, {"locator", it.key()}, {"kind", "游戏文本"}};
@@ -381,15 +397,19 @@ inline Json load(const Json& request) {
                 for (const auto& [page, line] : position->second) row["dialoguePositions"].push_back({{"page", page}, {"line", line}});
             }
         }
-        else if (const auto message = systemMessages.find(it.key()); message != systemMessages.end() && !dialogue.repeated.contains(it.key()))
+        else if (const auto message = systemMessages.find(it.key()); message != systemMessages.end())
             row["rpgSystemMessage"] = message->second;
-        else if (const auto kind = textKinds.find(it.key()); kind != textKinds.end() && !kind->second.empty() && !dialogue.repeated.contains(it.key())) {
+        else if (const auto kind = textKinds.find(it.key()); kind != textKinds.end() && !kind->second.empty()) {
             row["rpgTextKind"] = kind->second;
             if (const auto context = textContexts.find(it.key()); context != textContexts.end()) row["rpgTextContext"] = context->second;
         }
-        if (previous.contains(it.key())) for (const auto& key : {"translation", "selected", "error"}) row[key] = previous[it.key()].at(key);
+        if (auto old = previous.find(it.key()); old != previous.end()) {
+            for (const auto* key : {"translation", "selected", "error"}) row[key] = std::move(old->at(key));
+            for (const auto* key : {"screeningDraft", "layoutDraft", "translationTarget", "layoutDraftTarget", "importPartial", "translationResult", "semanticReview", "rejectedTranslation"}) {
+                if (auto field = old->find(key); field != old->end()) row[key] = std::move(*field);
+            }
+        }
         if (literalTerms.contains(it.key())) row["rpgTerm"] = true;
-        if (previous.contains(it.key())) for (const auto* key : {"screeningDraft", "layoutDraft", "translationTarget", "layoutDraftTarget", "importPartial", "translationResult", "semanticReview", "rejectedTranslation"}) if (previous[it.key()].contains(key)) row[key] = previous[it.key()][key];
         flagPromptLeak(row, it.key());
         if (messageCore) {
             Json repairs = Json::array();

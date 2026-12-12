@@ -47,23 +47,31 @@ export function editGameScene(project: GameSceneProject, scene: GameSceneTransla
 }
 
 export function createGameScenePlan(project: GameSceneProject, selected: GameSemanticEntry[], target: string, enabled = true) {
-  const entries: GameSemanticEntry[] = [], bindings = new Map<string, { parent: GameSemanticEntry; location: GameSceneLocation; initiallyTranslated: boolean }>();
+  const entries: GameSemanticEntry[] = [], bindings = new Map<string, { parent: GameSemanticEntry; location: GameSceneLocation; initiallyTranslated: boolean; key: string }>();
   const groups = new Map<string, GameSemanticEntry[]>(), changedScenes = new Map<string, GameSceneTranslation>();
   if (!enabled) {
     const sources = new Set(selected.map(entry => entry.source));
     project.sceneTranslations = (project.sceneTranslations || []).filter(scene => !sources.has(scene.source));
   }
+  const records = new Map<string, GameSceneTranslation>();
+  const savedSources = new Set<string>();
+  for (const scene of project.sceneTranslations ?? []) {
+    records.set(scene.target + ":" + gameSceneKey(scene), scene);
+    if (scene.target === target) savedSources.add(scene.source);
+  }
   for (const entry of selected) {
     const locations = enabled && entry.dialoguePositions?.length && project.dialoguePages ? gameEntrySceneLocations(project, entry) : [];
     if (locations.length <= 1) { entries.push(entry); continue; }
-    const saved = new Map(gameEntrySceneTranslations(project, entry, target).map(scene => [gameSceneKey(scene), scene]));
+    const hasSaved = savedSources.has(entry.source);
     const variants = locations.map(({ position, location }) => {
-      const record = saved.get(gameSceneKey(location));
+      const key = target + ":" + gameSceneKey(location);
+      const saved = records.get(key);
+      const record = saved?.source === entry.source ? saved : undefined;
       const value: GameSemanticEntry = { ...entry, id: `${entry.id}@${position.page}:${position.line}`, dialoguePosition: position, dialoguePositions: undefined,
-        translation: record?.translation ?? (saved.size ? "" : entry.translation), error: record?.error ?? (saved.size ? "" : entry.error),
-        rejectedTranslation: saved.size ? record?.rejectedTranslation : entry.rejectedTranslation,
+        translation: record?.translation ?? (hasSaved ? "" : entry.translation), error: record?.error ?? (hasSaved ? "" : entry.error),
+        rejectedTranslation: hasSaved ? record?.rejectedTranslation : entry.rejectedTranslation,
         translationTarget: record?.target ?? entry.translationTarget, semanticReview: record?.semanticReview, sceneContextPending: !record?.contextKnown };
-      bindings.set(value.id, { parent: entry, location, initiallyTranslated: !!value.translation.trim() });
+      bindings.set(value.id, { parent: entry, location, key, initiallyTranslated: !!value.translation.trim() });
       return value;
     });
     groups.set(entry.id, variants); entries.push(...variants);
@@ -71,7 +79,7 @@ export function createGameScenePlan(project: GameSceneProject, selected: GameSem
   const byId = new Map(project.entries.map(entry => [entry.id, entry])), liveEntries = new Map(entries.map(entry => [entry.id, entry]));
   const merge = (changes: readonly UnityEntry[], final = false) => {
     const parents = new Set<GameSemanticEntry>();
-    const records = new Map((project.sceneTranslations || []).map(scene => [scene.target + ":" + gameSceneKey(scene), scene]));
+    let scenesChanged = false;
     for (const raw of changes) {
       const entry = raw as GameSemanticEntry, binding = bindings.get(entry.id);
       if (!binding) { const parent = byId.get(entry.id); if (parent) parents.add(parent); continue; }
@@ -80,11 +88,12 @@ export function createGameScenePlan(project: GameSceneProject, selected: GameSem
       if (!binding.initiallyTranslated && live.translation.trim() && !live.error) live.sceneContextPending = false;
       const record: GameSceneTranslation = { ...binding.location, source: live.source, translation: live.translation, target,
         error: live.error, contextKnown: !live.sceneContextPending, semanticReview: live.semanticReview, rejectedTranslation: live.rejectedTranslation };
-      const key = gameSceneKey(record);
-      records.set(target + ":" + key, record);
-      changedScenes.set(key, record); parents.add(binding.parent);
+      records.set(binding.key, record);
+      changedScenes.set(binding.key, record);
+      scenesChanged = true;
+      parents.add(binding.parent);
     }
-    if (changedScenes.size) project.sceneTranslations = [...records.values()];
+    if (scenesChanged) project.sceneTranslations = [...records.values()];
     for (const parent of parents) {
       const variants = groups.get(parent.id); if (!variants) continue;
       const canonical = variants.find(value => value.translation.trim() && !value.error) || variants[0];

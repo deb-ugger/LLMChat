@@ -1,6 +1,7 @@
 #pragma once
 #include <nlohmann/json.hpp>
 #include <map>
+#include <set>
 #include <tuple>
 #include <regex>
 #include <limits>
@@ -23,28 +24,51 @@ inline Key key(const Json& value) {
     if (!std::regex_match(file, files) || !std::regex_match(slot, slots)) throw std::runtime_error("场景译文的文件或文本位置无效");
     return {file, index(value, "event"), index(value, "page"), index(value, "command"), slot};
 }
-inline Json records(const Json& values) {
-    if (!values.is_array()) throw std::runtime_error("场景译文必须是数组");
-    std::map<std::pair<Key, std::string>, Json> seen;
-    for (const auto& value : values) {
-        const auto location = key(value);
-        if (!value.contains("source") || !value["source"].is_string() || value["source"].get_ref<const std::string&>().empty() ||
-            !value.contains("translation") || !value["translation"].is_string() ||
-            !value.contains("target") || !value["target"].is_string() || value["target"].get_ref<const std::string&>().empty())
+using RecordKey = std::pair<Key, std::string>;
+
+inline RecordKey recordKey(const Json& value) {
+    auto location = key(value);
+    for (const auto* field : {"source", "translation", "target"}) {
+        const auto found = value.find(field);
+        if (found == value.end() || !found->is_string())
             throw std::runtime_error("场景译文缺少原文、译文或目标语言");
-        if (!seen.emplace(std::pair{location, value["target"].get<std::string>()}, value).second)
+    }
+    if (value["source"].get_ref<const std::string&>().empty() || value["target"].get_ref<const std::string&>().empty())
+        throw std::runtime_error("场景译文缺少原文、译文或目标语言");
+    return {std::move(location), value["target"].get<std::string>()};
+}
+
+inline Json records(Json values) {
+    if (!values.is_array()) throw std::runtime_error("场景译文必须是数组");
+    std::set<RecordKey> seen;
+    for (const auto& value : values) {
+        if (!seen.insert(recordKey(value)).second)
             throw std::runtime_error("同一场景位置出现了重复译文");
     }
     return values;
 }
-inline Json merge(const Json& previous, const Json& updates) {
-    std::map<std::pair<Key, std::string>, Json> values;
-    for (const auto& value : records(previous)) values[{key(value), value["target"].get<std::string>()}] = value;
-    for (const auto& value : records(updates)) values[{key(value), value["target"].get<std::string>()}] = value;
-    Json result = Json::array();
-    for (const auto& [id, value] : values) result.push_back(value);
-    return result;
-}
+
+// One index for an entire replay. Duplicate positions are invalid within a
+// batch, while later batches may update the same position and target.
+class CheckpointIndex {
+    std::map<RecordKey, Json> rows_;
+public:
+    void apply(Json batch) {
+        if (!batch.is_array()) throw std::runtime_error("场景译文必须是数组");
+        std::set<RecordKey> seen;
+        for (auto& row : batch) {
+            auto id = recordKey(row);
+            if (!seen.insert(id).second) throw std::runtime_error("同一场景位置出现了重复译文");
+            rows_.insert_or_assign(std::move(id), std::move(row));
+        }
+    }
+    Json finish() && {
+        Json result = Json::array();
+        result.get_ref<Json::array_t&>().reserve(rows_.size());
+        for (auto& [id, row] : rows_) result.push_back(std::move(row));
+        return result;
+    }
+};
 struct Scene {
     std::string source, translation;
     bool usable = false;
@@ -56,12 +80,14 @@ public:
     bool empty() const { return values_.empty(); }
     void load(const Json& values) {
         clear();
-        for (const auto& value : records(values)) {
+        if (!values.is_array()) throw std::runtime_error("场景译文必须是数组");
+        for (const auto& value : values) {
+            auto location = recordKey(value).first;
             const auto review = value.value("semanticReview", Json::object());
             const auto state = review.is_object() ? review.value("state", "") : "";
             const auto translated = value["translation"].get<std::string>();
             const bool reviewed = state != "uncertain" && state != "failed";
-            if (!values_.emplace(key(value), Scene{value["source"].get<std::string>(), translated,
+            if (!values_.emplace(std::move(location), Scene{value["source"].get<std::string>(), translated,
                 !translated.empty() && value.value("error", "").empty() && value.value("contextKnown", false) && reviewed}).second)
                 throw std::runtime_error("同一场景位置存在多份译文，请重新保存当前目标语言的文本工程");
         }
