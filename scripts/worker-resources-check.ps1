@@ -2,6 +2,9 @@ $ErrorActionPreference = 'Stop'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('llmchat-workers-' + [guid]::NewGuid().ToString('N'))
 $publish = Join-Path $PSScriptRoot 'prepare-workers.ps1'
 try {
+    $distribution = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'package-distribution.ps1'))
+    $allowlist = [regex]::Match($distribution, '(?s)\$files\s*=\s*@\((.*?)\)').Groups[1].Value
+    if (!$allowlist.Contains("'resources/worker-bundle.json'")) { throw 'Missing workers in distribution' }
     $path = & $publish -Destination $fixture
     if ($path -ne (Join-Path $fixture 'resources/worker-bundle.json')) { throw 'Missing worker bundle' }
     if (& $publish -Destination $fixture) { throw 'Unexpected rewrite' }

@@ -9,6 +9,7 @@ $lockScript = Join-Path $PSScriptRoot 'file-lock.ps1'
 
 # Allowlist application files. Never enumerate the user's portable data folders.
 $files = @(
+    'resources/worker-bundle.json',
     'llmchat.exe', 'llmchat-backend.exe', 'llmchat-backend-x86_64-pc-windows-msvc.exe',
     'fonts/NotoSansCJKsc-Regular.otf', 'fonts/OFL.txt', 'fonts/SOURCE.txt',
     'resources/wolf/WolfTL.exe', 'resources/wolf/WOLFTL-LICENSE.txt', 'resources/wolf/SOURCE.txt',
