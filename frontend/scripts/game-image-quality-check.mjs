@@ -523,8 +523,10 @@ assert.match(sheet, /33\.33/);
   localStorage.getItem = key => key === "llmchat-comfy-directory" ? "E:/ComfyUI" : oldGetItem(key);
   globalThis.isTauri = true;
   globalThis.createImageBitmap = async () => ({ width: 100, height: 40, close() {} });
+  let sourceReads = 0;
   globalThis.FileReader = class {
     async readAsDataURL(blob) {
+      if (blob === input) sourceReads++;
       this.result = "data:image/png;base64," + Buffer.from(await blob.arrayBuffer()).toString("base64");
       this.onload();
     }
@@ -568,7 +570,7 @@ assert.match(sheet, /33\.33/);
     assert.ok(snapshots.some(({detail}) => detail.includes("正在保存重绘结果")));
     assert.equal(gameImageRedrawSummary(snapshots.at(-1), false, true).percent, 100);
 
-    let regionsToWrite;
+    let regionsToWrite, checkedOutput;
     const untouched = {...region, text: "開始"};
     const needsModel = { ...region, text: "終了", translation: "结束", x0: 45, x1: 95, redrawWorkflow: "texture" };
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
@@ -580,15 +582,30 @@ assert.match(sheet, /33\.33/);
       assert.deepEqual(args.regions, [{ box: [45, 1, 95, 11], translation: "结束", workflow: "texture" }]);
       return { image: "Y29tYmluZWQ=", renderedBoxes: [[44, 1, 96, 11]] };
     };
+    sourceReads = 0;
     assert.deepEqual(await redrawGameImages([picture], "auto", "zh-CN", signal, {
       read: async () => input, prepare: async () => [untouched, needsModel],
+      classification: { model: "vision" },
+      rereadOutline: async (blob, rows, context, _report, rendered) => {
+        assert.equal(rendered, true);
+        assert.equal(await blob.text(), "combined");
+        assert.deepEqual(context, []);
+        assert.deepEqual(rows.map(({x0, x1}) => [x0, x1]), [[44, 96]]);
+        return [{ text: "结東" }];
+      },
       write: async (_image, output, regions) => {
         assert.equal(await output.text(), "combined");
         regionsToWrite = regions;
         return { path: "rendered/mixed.png", hash: "mixed" };
       },
-      persist: async () => {},
+      persist: async value => { checkedOutput = value; },
     }, value => snapshots.push(value), () => {}), { total: 1, failed: 0 });
+    assert.equal(sourceReads, 1, "Layout and generation reuse the original encoding");
+    assert.equal(checkedOutput.completed, true);
+    assert.equal(checkedOutput.regions[0].reviewReason, undefined);
+    assert.equal(checkedOutput.regions[1].translation, "结束");
+    assert.match(checkedOutput.regions[1].reviewReason, /结東/);
+    assert.match(checkedOutput.screening.reason, /1 区待核对/);
     assert.deepEqual(regionsToWrite.map(({x0, x1}) => [x0, x1]), [[1, 42], [44, 96]]);
     assert.ok(snapshots.some(({detail, redrawFraction}) => detail.includes("本地已处理 1 区") && redrawFraction === 0.5));
 

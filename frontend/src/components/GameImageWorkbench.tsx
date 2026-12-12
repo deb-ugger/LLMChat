@@ -934,8 +934,8 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       translateAnnotation: translator.translate,
       compactOutline: reviewModel ? (image, region, limit, report) => compactGameImageCaption(settings, reviewModel,
         image, region, limit, target, controller.signal, promptState.selection, report, names?.confirmedTerms) : undefined,
-      rereadOutline: (blob, rows, context, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
-        context, controller.signal, promptState.selection, report),
+      rereadOutline: (blob, rows, context, report, rendered) => rereadGameRedrawRows(settings, visionModel, blob, rows,
+        context, controller.signal, promptState.selection, report, rendered),
       read: image => readImage(image, false, false, controller.signal),
       write: (image, blob, renderedRegions) => measureGameAsync(promptState.scope + ":images", "saveMs", () =>
         write(image, blob, renderedConfirmation(image, renderedRegions, target, true))),

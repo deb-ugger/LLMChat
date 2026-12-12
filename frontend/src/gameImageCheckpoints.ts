@@ -4,7 +4,8 @@ import { logRuntimeError } from "./runtimeLog";
 
 type Data = {
   ocr: { lines: [number, PaddleOcrLine][]; checked: number[] };
-  redraw: { image: Blob; renderedBoxes?: [number, number, number, number][] };
+  redraw: { image: Blob; renderedBoxes?: [number, number, number, number][];
+    proof?: { model: string; lines: (string | null)[] } };
   "redraw-routing": Record<number, RedrawProfile>;
 };
 type CacheEntry<T> = { key: string; value: T; savedAt: number; bytes: number };

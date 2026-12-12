@@ -193,8 +193,8 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
         translateAnnotation: translate,
         compactOutline: reviewModel ? (image, region, limit, report) => compactGameImageCaption(settings, reviewModel,
           image, region, limit, run.target, controller.signal, promptState.selection, report, names.confirmedTerms) : undefined,
-        rereadOutline: (blob, rows, context, report) => rereadGameRedrawRows(settings, visionModel, blob, rows,
-          context, controller.signal, promptState.selection, report),
+        rereadOutline: (blob, rows, context, report, rendered) => rereadGameRedrawRows(settings, visionModel, blob, rows,
+          context, controller.signal, promptState.selection, report, rendered),
         read: image => readUnitySourceImage(p, image, controller.signal),
         write: (image, blob) => measureGameAsync(scope, "saveMs", () => writeImage(p, image, blob)),
         persist: async image => {

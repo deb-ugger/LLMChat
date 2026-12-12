@@ -151,17 +151,18 @@ function redrawProgramDirectory() {
     invoke<string[]>("find_redraw_directories").then(paths => paths[0] || "").catch(() => ""));
 }
 
-async function runProgram<T>(blob: Blob, mode: "layout" | "auto-layout" | "ocr-prepare" | "model", profile: object,
+async function runProgram<T>(source: Blob | string, mode: "layout" | "auto-layout" | "ocr-prepare" | "model", profile: object,
   regions: { box: Box; text?: string; translation: string; workflow?: RedrawProfile; manualWorkflow?: boolean }[], signal: AbortSignal, report?: OllamaOutput, steps = 1,
   directory?: string): Promise<T | undefined> {
   if (!isTauri()) return undefined;
   const programDirectory = directory ?? await redrawProgramDirectory();
   if (!programDirectory) return undefined;
   const preparingOcr = mode === "ocr-prepare";
-  const encodedImage = preparingOcr ? undefined : await toBase64(blob);
+  const encode = () => typeof source === "string" ? source : toBase64(source);
+  const encodedImage = preparingOcr ? undefined : await encode();
   const task = (preparingOcr ? ocrPreparationQueue : programQueue).then(async () => {
     signal.throwIfAborted();
-    const image = encodedImage ?? await toBase64(blob);
+    const image = encodedImage ?? await encode();
     signal.throwIfAborted();
     const progress = new Channel<string>();
     progress.onmessage = message => { if (!signal.aborted) report?.(message, "info"); };
@@ -244,7 +245,7 @@ type ImageRedrawIO = {
   translateAnnotation?: (source: string) => Promise<string>;
   compactOutline?: (image: UnityImage, region: UnityImageRegion, limit: number, report: OllamaOutput) => Promise<string | undefined>;
   rereadOutline?: (blob: Blob, rows: readonly GameOcrLine[], context: readonly GameOcrLine[],
-    report: OllamaOutput) => Promise<(GameOcrLine | undefined)[]>;
+    report: OllamaOutput, rendered?: boolean) => Promise<(GameOcrLine | undefined)[]>;
   read: (image: UnityImage) => Promise<Blob>;
   write: (image: UnityImage, blob: Blob, renderedRegions: UnityImageRegion[]) => Promise<{ path: string; hash: string }>;
   persist: (image: UnityImage) => Promise<void>;
@@ -408,18 +409,19 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
     const screening = saved ? savedGameImageRedraw(image, saved.hash)
       : { ...gameImageRedrawScreening(image), redrawSelected: false, redrawError: undefined };
     const detail = retained ? `保留原字 ${retained} 区，待核对` : unchanged ? "译文与原图一致，保留原图" : "已保存重绘结果";
+    const reason = reviewReason && retained ? detail + " · " + reviewReason : reviewReason || detail;
     await io.persist({ ...image, regions, ocrCompleted: true,
       ...(saved ? { renderedFile: saved.path, renderedHash: saved.hash, renderedKind: "generated" as const,
         renderedInput: undefined, renderedTarget: target } : { selected: false }),
       noTranslationNeeded: !!unchanged, completed: !!saved, error: "",
-      screening: { ...screening, state: saved ? "candidate" : unchanged ? "not-needed" : "review", reason: reviewReason || detail, boxes: regions.length,
+      screening: { ...screening, state: saved ? "candidate" : unchanged ? "not-needed" : "review", reason, boxes: regions.length,
         ...(unchanged && { redrawOnly: false, redrawResultHash: undefined }),
         sourceSkip: undefined, manualGroup: undefined, refineFailed: undefined, reviewSelected: false } });
-    if (retained || reviewReason) report(image.name + " · " + (reviewReason || detail), "warning");
+    if (retained || reviewReason) report(image.name + " · " + reason, "warning");
     completed++;
     redrawFraction = 0;
     io.onActivity?.(image.id, false);
-    update(image.name + " · " + (reviewReason || detail));
+    update(image.name + " · " + reason);
   };
   update("正在载入重绘配置");
   if (!queue.length) return { total: 0, failed };
@@ -535,6 +537,8 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       if (!directory) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
       const prepared = wordmarkRegions ?? await io.prepare(image, input, reportImage);
       const selected = imageRedrawRegions(image, prepared, target);
+      // Layout, compact-caption retries and generation all consume the same original PNG.
+      const sourceImage = profileId === "auto" ? await toBase64(input) : input;
       let localImage: string | undefined;
       const localRegions: UnityImageRegion[] = [];
       const retained = new Map<number, string>();
@@ -566,7 +570,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
             misErasedPixels: number | null; guardedOverlapPixels: number | null; adjacentTextOverlapPixels: number | null;
             unclassifiedContinuationPixels: number | null; remainingOutlinePixels: number | null }[];
         };
-        const output = (profile: object) => runProgram<LayoutResult>(input, "auto-layout", profile,
+        const output = (profile: object) => runProgram<LayoutResult>(sourceImage, "auto-layout", profile,
           layoutRegions, signal, reportImage, 1, directory);
         let layout = await output(automaticProfile);
         if (layout?.annotations?.length) {
@@ -588,7 +592,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           const retryIndices = new Set(items.map(({ index }) => index));
           const guarded = [...protectBoxes, ...layoutRegions.flatMap(({ box }, index) => retryIndices.has(index) ? [] : [box]),
             ...(layout.renderedBoxes || []).filter((box): box is Box => !!box)];
-          const retry = await runProgram<LayoutResult>(input, "auto-layout",
+          const retry = await runProgram<LayoutResult>(sourceImage, "auto-layout",
             { ...automaticProfile, protectBoxes: guarded, outlineRetry: kind, priorLocalImage: layout.image },
             items.map(({ region }) => ({ box: imageRedrawBox(image, region), text: region.text, translation: region.translation })),
             signal, reportImage, 1, directory);
@@ -716,13 +720,13 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
           retained.set(index, retainedTinyRedrawReason);
           return [];
         }
-        return [{ region, workflow }];
+        return [{ index, region, workflow }];
       });
       let selectedIndex = 0;
       const preparedRegions = retained.size ? prepared.map(region => {
         const reason = region.selected ? retained.get(selectedIndex++) : undefined;
         return reason ? { ...region, reviewReason: reason } : region;
-      }) : prepared;
+      }) : prepared.slice();
       if (!remaining.length) {
         const bytes = localImage && Uint8Array.from(atob(localImage), char => char.charCodeAt(0));
         const blob = bytes ? await checkedRedrawSize(image, new Blob([bytes], { type: "image/png" })) : undefined;
@@ -756,7 +760,7 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
       } else {
         update(image.name + " · 正在等待 ComfyUI 重绘");
         const seed = Number.parseInt(key.slice(0, 12), 16);
-        const result = await runProgram<{ image: string; workflowMs?: number; renderedBoxes?: Box[] }>(input, "model",
+        const result = await runProgram<{ image: string; workflowMs?: number; renderedBoxes?: Box[] }>(sourceImage, "model",
           { ...profile, kind: profileId, seed, requireAllRegions: true, localImage }, regions,
           signal, imageReport(image, modelRegions, redrawFraction), steps, directory);
         if (!result) throw new Error("请先在 AI 风格重绘中设置 ComfyUI 目录");
@@ -772,7 +776,38 @@ export async function redrawGameImages(images: UnityImage[], profileId: GameImag
         const [x0, y0, x1, y1] = box;
         return { ...region, x0, y0, x1, y1 };
       });
-      return { blob: checkpoint.image, regions: preparedRegions, renderedRegions: [...localRegions, ...renderedRegions] };
+      let reviewReason: string | undefined;
+      const model = io.classification?.model;
+      if (model && io.rereadOutline) {
+        try {
+          let proof = checkpoint.proof;
+          if (proof?.model !== model) {
+            update(image.name + " · 正在核对重绘文字");
+            const rows = await io.rereadOutline(checkpoint.image, renderedRegions, [], reportImage, true);
+            signal.throwIfAborted();
+            proof = { model, lines: rows.map(row => row?.text ?? null) };
+            await saveImageCheckpoint("redraw", key, { ...checkpoint, proof });
+          }
+          const normalize = (text: string) => text.normalize("NFKC").replace(/\s/g, "");
+          const indices = preparedRegions.flatMap((region, index) => region.selected ? [index] : []);
+          let pending = 0;
+          for (const [ordinal, { index, region }] of remaining.entries()) {
+            const actual = proof.lines[ordinal];
+            if (actual && normalize(actual) === normalize(region.translation)) continue;
+            const reason = actual ? `重绘文字回读为「${actual}」，请核对译图` : "未能清晰回读重绘文字，请核对译图";
+            const i = indices[index];
+            preparedRegions[i] = { ...preparedRegions[i], reviewReason: reason };
+            reportImage(`区域 ${index + 1} · ${reason}`, "info");
+            pending++;
+          }
+          if (pending) reviewReason = `重绘文字有 ${pending} 区待核对`;
+          else reportImage(`重绘文字回读一致 ${remaining.length} 区`, "info");
+        } catch (error) {
+          signal.throwIfAborted();
+          reviewReason = "重绘文字回读失败，请核对译图：" + (error instanceof Error ? error.message : String(error));
+        }
+      }
+      return { blob: checkpoint.image, regions: preparedRegions, reviewReason, renderedRegions: [...localRegions, ...renderedRegions] };
     });
   }
   return { total: queue.length, failed };

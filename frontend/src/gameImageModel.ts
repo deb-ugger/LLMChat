@@ -170,16 +170,23 @@ export function gameRedrawRowCrop(row: GameOcrLine, context: readonly GameOcrLin
   return { left, top, width, height, drawnWidth: Math.round(width * scale), drawnHeight: Math.round(height * scale) };
 }
 
-/** Only enlarge unresolved rows. Do not include a stronger neighbouring label in a tight crop. */
+/** Source rereads need context. Check the final pixels in isolation without supplying expected text. */
 export async function rereadGameRedrawRows(settings: Settings, model: string, input: Blob, rows: readonly GameOcrLine[],
-  otherRows: readonly GameOcrLine[], signal: AbortSignal, selection: GamePromptSelection, report: OllamaOutput) {
+  otherRows: readonly GameOcrLine[], signal: AbortSignal, selection: GamePromptSelection, report: OllamaOutput, rendered = false) {
+  const hunyuan = isLocalHunyuanOcr(model, loadLocalModelProfiles()[model]);
   const bitmap = await createImageBitmap(input);
   const result: (GameOcrLine | undefined)[] = [];
   try {
     for (let start = 0; start < rows.length; start += 8) {
       signal.throwIfAborted();
       const batch = rows.slice(start, start + 8);
-      const boxes = batch.map(region => gameRedrawRowCrop(region, otherRows, bitmap.width, bitmap.height));
+      const boxes = batch.map(region => {
+        if (!rendered) return gameRedrawRowCrop(region, otherRows, bitmap.width, bitmap.height);
+        const { x0: left, y0: top, x1, y1 } = region;
+        const width = x1 - left, height = y1 - top;
+        const scale = Math.min(4, 640 / width, 256 / height);
+        return { left, top, width, height, drawnWidth: Math.max(1, Math.round(width * scale)), drawnHeight: Math.max(1, Math.round(height * scale)) };
+      });
       const columns = batch.length >= 2 ? 2 : 1;
       const columnWidth = Math.max(...boxes.map(box => box.drawnWidth)) + 12;
       const rowHeight = Math.max(...boxes.map(box => box.drawnHeight)) + 22;
@@ -194,17 +201,25 @@ export async function rereadGameRedrawRows(settings: Settings, model: string, in
       const tiles = boxes.map((box, index) => {
         const x = index % columns * columnWidth + 6, y = Math.floor(index / columns) * rowHeight + 17;
         context.fillStyle = "#222";
-        context.fillText("[" + (index + 1) + "]", x, y - 4);
+        if (!rendered) context.fillText("[" + (index + 1) + "]", x, y - 4);
         context.drawImage(bitmap, box.left, box.top, box.width, box.height, x, y, box.drawnWidth, box.drawnHeight);
         return { ...box, x, y };
       });
-      const prompt = "逐个查看拼图中的编号裁剪图，抄录每张裁剪图中心最近的一整行可读游戏文字。保留实际字形、数字、正负号和百分号。" +
+      const prompt = (rendered ? "逐块逐行抄录所有可见文字，不翻译、不纠错、不补字。保留实际字形、标点、数字、正负号和百分号。" :
+        "逐个查看拼图中的编号裁剪图，抄录每张裁剪图中心最近的一整行可读游戏文字。保留实际字形、数字、正负号和百分号。") +
         "框出整行笔画，排除邻近文字、图标、窗框、背景纹理和编号。看不清的裁剪图不输出。只返回 JSON regions；每项包含 text、confidence（0–100）" +
         "和 x0、y0、x1、y1（相对整个拼图、归一化到 0–1000）。";
-      const raw = await requestGameModelJson(settings, model, prompt, signal, canvas.toDataURL("image/png"), "game-images", report,
+      const raw = await requestGameModelJson(settings, model, hunyuan ? hunyuanOcrPrompt : prompt, signal, canvas.toDataURL("image/png"), "game-images", report,
         { selection, role: "recognize", redrawImageOcr: true, outputItems: batch.length });
-      const lines = parseGameImageRegions(raw, canvas.width, canvas.height);
-      result.push(...tiles.map((tile, index) => locateRedrawReadLine(lines, tile, batch[index])));
+      signal.throwIfAborted();
+      const lines = (hunyuan ? parseHunyuanOcrRegions : parseGameImageRegions)(raw, canvas.width, canvas.height);
+      result.push(...tiles.map((tile, index) => {
+        if (!rendered) return locateRedrawReadLine(lines, tile, batch[index]);
+        const inside = lines.filter(line => line.x0 >= tile.x - 2 && line.x1 <= tile.x + tile.drawnWidth + 2 &&
+          line.y0 >= tile.y - 2 && line.y1 <= tile.y + tile.drawnHeight + 2);
+        if (!inside.length || inside.some(line => line.confidence !== null && line.confidence < 75)) return undefined;
+        return { ...inside[0], text: gameOcrReadingOrder(inside).map(line => line.text).join("\n") };
+      }));
     }
     return result;
   } finally { bitmap.close(); }
