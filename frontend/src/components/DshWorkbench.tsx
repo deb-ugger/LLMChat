@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatModelConnection } from "../api";
 import type { ChatModelOption } from "../chatModels";
 import { llamaCppContextKey, loadLlamaCppModelOverrides } from "../gameLlamaReview";
+import { measuredLlamaContext, type LlamaServiceStatus } from "../llamaRuntimeStatus";
 import { localModelStartup } from "../localModelService";
 import { labelForModelId } from "../modelPresets";
 import { onThemeChange } from "../theme";
@@ -22,7 +23,18 @@ function workbenchPalette() {
 }
 
 function prepare(models: LocalModel[]) {
-  const operation = preparation.catch(() => {}).then(() => invoke<void>("dsh_prepare_workbench", { models }));
+  const operation = preparation.catch(() => {}).then(async () => {
+    // All llamaCpp startups use the configured loopback port. Never load a worker to inspect it.
+    const service = models.find(item => item.startup?.kind === "llamaCpp")?.startup;
+    if (service?.kind === "llamaCpp") {
+      const status = await invoke<LlamaServiceStatus>("llama_cpp_status", { port: service.port }).catch(() => undefined);
+      for (const model of models) {
+        if (model.startup?.kind !== "llamaCpp" || model.startup.port !== service.port) continue;
+        model.contextWindow = measuredLlamaContext(status, model.model) ?? model.contextWindow;
+      }
+    }
+    await invoke<void>("dsh_prepare_workbench", { models });
+  });
   preparation = operation;
   return operation;
 }

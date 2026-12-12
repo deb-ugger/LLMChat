@@ -2,15 +2,8 @@ import { StatusBadge } from "./StatusBadge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useId, useState } from "react";
-import { localLlamaCppUrl, startLlamaCppService, type LlamaCppSlots } from "../gameLlamaReview";
-
-type WorkerState = "loaded" | "unloaded" | "loading" | "sleeping" | "unloading";
-type ServiceStatus = {
-  running: boolean;
-  managed: boolean;
-  config: { slots: LlamaCppSlots; contextPerSlot: number } | null;
-  runtime: { model: string | null; state: WorkerState; slots: number | null; contextPerSlot: number | null } | null;
-};
+import { loadLlamaCppModelOverrides, localLlamaCppUrl, startLlamaCppService, type LlamaCppSlots } from "../gameLlamaReview";
+import { llamaRuntimeDetails, type LlamaServiceStatus, type WorkerState } from "../llamaRuntimeStatus";
 const workerStates: Record<WorkerState, string> = {
   unloaded: "等待加载模型",
   loading: "正在加载模型",
@@ -24,7 +17,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
   disabled?: boolean;
   notify: (message: string, ok?: boolean) => void;
 }) {
-  const [status, setStatus] = useState<ServiceStatus>();
+  const [status, setStatus] = useState<LlamaServiceStatus>();
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [showActions, setShowActions] = useState(false);
@@ -41,7 +34,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       if (polling || document.hidden) return;
       polling = true;
       try {
-        const value = await invoke<ServiceStatus>("llama_cpp_status", { port: port() });
+        const value = await invoke<LlamaServiceStatus>("llama_cpp_status", { port: port() });
         if (live) { setStatus(value); setProblem(""); }
       } catch (error) {
         if (live) { setStatus(undefined); setProblem(String(error)); }
@@ -67,7 +60,8 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
         if (!directory.trim()) throw new Error("请先选择模型目录并保存设置");
         await startLlamaCppService({ ...args, directory, contextSize, slots, restart: action === "restart" });
       }
-      setStatus({ running: !stop, managed: !stop, config: stop ? null : { slots, contextPerSlot: contextSize }, runtime: null });
+      setStatus({ running: !stop, managed: !stop, config: stop ? null : { slots, contextPerSlot: contextSize },
+        runtime: null, buildInfo: null, launches: [] });
       setProblem("");
       setShowActions(false);
       notify(stop ? "llama.cpp 服务已关闭" : action === "restart" ? "llama.cpp 服务已重启" : "llama.cpp 服务已开启");
@@ -105,14 +99,16 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
     : status.running ? status.managed ? "服务已开启" : "外部服务已开启" : "服务未开启";
   const runtime = status?.runtime;
   const config = status?.config;
+  const report = status?.running ? llamaRuntimeDetails(status, { slots, contextPerSlot: contextSize }, loadLlamaCppModelOverrides()) : null;
+  const mismatch = !!report?.differences.length;
   const detail = status?.running && !busy ? [
     runtime && workerStates[runtime.state],
-    runtime?.slots ? `${runtime.slots} 槽` : config && `通用 ${config.slots} 槽`,
-    runtime?.contextPerSlot && `每槽 ${runtime.contextPerSlot.toLocaleString()} token`,
+    report?.summary,
+    mismatch && "配置有差异",
   ].filter(Boolean).join(" · ") : "";
   const actionLabel = status ? "管理 llama.cpp 服务" : label;
   return <>
-    <StatusBadge as="button" className="ollama-service-status" dot tone={busy ? "info" : status?.running ? "success" : status ? "warning" : "neutral"}
+    <StatusBadge as="button" className="ollama-service-status" dot tone={busy ? "info" : mismatch ? "warning" : status?.running ? "success" : status ? "warning" : "neutral"}
       disabled={disabled || busy || !status}
       aria-label={[actionLabel, detail].filter(Boolean).join(" · ")}
       data-tooltip={problem || [status?.running && !status.managed ? "可关闭本机随软件安装的 llama-server" : actionLabel,
@@ -126,6 +122,11 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       description={status?.running ? "关闭或重启会中断正在使用 llama.cpp 的请求。" : undefined}
       className="confirm-dialog-details-plain"
       details={<div className="ollama-service-proxy">
+        {report && <>
+          {runtime?.model && <strong>{runtime.model}</strong>}
+          <p>{report.summary}</p>
+          {report.differences.map(message => <p key={message}>{message}</p>)}
+        </>}
         <div className="llama-service-idle-controls">
           <label className="settings-engine-field" htmlFor={idleInputId}>模型休眠后退出等待（秒）</label>
           <input id={idleInputId} className="llama-service-idle-input" type="number" min={0} max={86400} step={1} value={idleSeconds}

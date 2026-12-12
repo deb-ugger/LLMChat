@@ -15,6 +15,8 @@ struct ManagedService { port: u16, child: ManagedProcess, config: ServiceConfig 
 pub struct ServiceStatus {
     running: bool,
     managed: bool,
+    build_info: Option<String>,
+    launches: Vec<ModelLaunch>,
     config: Option<ServiceConfig>,
     runtime: Option<WorkerStatus>,
     game_image_reviewer_ready: bool,
@@ -26,6 +28,7 @@ pub struct ServiceStatus {
 struct WorkerStatus {
     model: Option<String>,
     state: String,
+    build_info: Option<String>,
     slots: Option<u64>,
     context_per_slot: Option<u64>,
     generation_defaults: Option<serde_json::Map<String, Value>>,
@@ -37,6 +40,7 @@ impl WorkerStatus {
         Self {
             model: model.map(str::to_owned),
             state: state.to_owned(),
+            build_info: props["build_info"].as_str().map(str::to_owned),
             slots: positive(&props["total_slots"]),
             context_per_slot: positive(&props["default_generation_settings"]["n_ctx"]),
             generation_defaults: props["default_generation_settings"]["params"].as_object().map(|params| {
@@ -89,11 +93,38 @@ fn probe(port: u16) -> Result<Option<Value>, String> {
     Ok(props)
 }
 
+fn argument<'a>(args: &'a Value, flag: &str) -> Option<&'a str> {
+    args.as_array()?.windows(2).find(|pair| pair[0] == flag)?[1].as_str()
+}
+
+// Only return numeric launch settings. Router arguments also contain local paths and secrets.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelLaunch {
+    model: String,
+    slots: Option<u32>,
+    context_per_slot: Option<u32>,
+    mtp_draft_tokens: Option<u32>,
+}
+
+fn model_launch(entry: &Value) -> Option<ModelLaunch> {
+    let args = &entry["status"]["args"];
+    let number = |flag| argument(args, flag)?.parse::<u32>().ok().filter(|&n| n > 0);
+    let slots = number("--parallel");
+    let context_per_slot = number("--ctx-size").zip(slots)
+        .filter(|(ctx, slots)| ctx % slots == 0).map(|(ctx, slots)| ctx / slots);
+    let mtp_draft_tokens = match argument(args, "--spec-type") {
+        Some("draft-mtp") => number("--spec-draft-n-max"),
+        Some("none") => Some(0),
+        _ => None,
+    };
+    if slots.is_none() && context_per_slot.is_none() && mtp_draft_tokens.is_none() { return None; }
+    Some(ModelLaunch { model: entry["id"].as_str()?.to_owned(), slots, context_per_slot, mtp_draft_tokens })
+}
+
 fn router_worker_port(args: &Value, router_port: u16) -> Option<u16> {
-    let args = args.as_array()?;
-    let argument = |flag| args.windows(2).find(|pair| pair[0] == flag)?.get(1)?.as_str();
-    if argument("--host")? != "127.0.0.1" { return None; }
-    let port: u16 = argument("--port")?.parse().ok()?;
+    if argument(args, "--host")? != "127.0.0.1" { return None; }
+    let port: u16 = argument(args, "--port")?.parse().ok()?;
     (port != router_port && address(port).is_ok()).then_some(port)
 }
 
@@ -241,7 +272,10 @@ pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus
         let game_image_reviewer_ready = models.as_ref().is_some_and(llama_catalog::game_reviewer_has_current_budget);
         let game_image_layout_ready = models.as_ref().is_some_and(llama_catalog::game_layout_model_available);
         let runtime = props.as_ref().and_then(|props| read_worker_status(port, props, models.as_ref(), managed));
-        Ok(ServiceStatus { running, managed, config, runtime, game_image_reviewer_ready, game_image_layout_ready })
+        let build_info = props.as_ref().and_then(|value| value["build_info"].as_str()).map(str::to_owned);
+        let launches = models.as_ref().and_then(|value| value["data"].as_array())
+            .into_iter().flatten().filter_map(model_launch).collect();
+        Ok(ServiceStatus { running, managed, build_info, launches, config, runtime, game_image_reviewer_ready, game_image_layout_ready })
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -350,16 +384,31 @@ mod tests {
     #[test]
     fn llama_worker_context_comes_from_props() {
         let status = WorkerStatus::new(Some("test-model"), "loaded", &json!({
-            "context_length": 131072, "total_slots": 2, "default_generation_settings": {
+            "build_info": "b13077-9b2d800", "context_length": 131072, "total_slots": 2, "default_generation_settings": {
                 "n_ctx": 2048, "params": { "temperature": 0.8, "cache_prompt": false, "prompt": "private input" }
             }
         }));
         assert_eq!(status.slots, Some(2));
+        assert_eq!(status.build_info.as_deref(), Some("b13077-9b2d800"));
         assert_eq!(status.context_per_slot, Some(2048));
         assert_eq!(status.generation_defaults, json!({ "temperature": 0.8, "cache_prompt": false }).as_object().cloned());
         let status = WorkerStatus::new(None, "unloaded", &json!({"default_generation_settings": {"n_ctx": 0}}));
         assert_eq!(status.context_per_slot, None);
         assert!(status.generation_defaults.is_none());
+    }
+
+    #[test]
+    fn llama_worker_launch_is_distinct_from_live_settings() {
+        let entry = json!({"id":"ista", "status":{"value":"unloaded","args":[
+            "--parallel","2","--ctx-size","16384","--spec-type","draft-mtp","--spec-draft-n-max","2",
+            "--api-key","private"
+        ]}});
+        assert_eq!(serde_json::to_value(model_launch(&entry)).unwrap(),
+            json!({"model":"ista", "slots":2, "contextPerSlot":8192, "mtpDraftTokens":2}));
+        assert!(model_launch(&json!({"id":"missing"})).is_none());
+        assert!(model_launch(&json!({"id":"other","status":{"args":[
+            "--parallel","0","--ctx-size","4096","--spec-type","draft-simple","--spec-draft-n-max","4"
+        ]}})).is_none());
     }
 
     #[test]
