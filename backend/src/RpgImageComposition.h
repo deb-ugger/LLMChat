@@ -3,6 +3,8 @@
 #include <string>
 
 #ifdef _WIN32
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -47,7 +49,8 @@ public:
     PngCodec(const PngCodec&) = delete;
     PngCodec& operator=(const PngCodec&) = delete;
 
-    Pixels read(const std::string& png) const {
+private:
+    ComPtr<IWICBitmapFrameDecode> decode(const std::string& png) const {
         if (png.empty() || png.size() > (std::numeric_limits<DWORD>::max)())
             throw std::runtime_error("合成图层的 PNG 数据大小无效");
         ComPtr<IWICStream> stream;
@@ -60,19 +63,49 @@ public:
         check(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand), "合成图层不是有效 PNG");
         ComPtr<IWICBitmapFrameDecode> frame;
         check(decoder->GetFrame(0, &frame), "无法读取合成图层");
+        return frame;
+    }
+
+    Pixels pixels(IWICBitmapSource* source) const {
         Pixels result;
-        check(frame->GetSize(&result.width, &result.height), "无法读取合成图层尺寸");
+        check(source->GetSize(&result.width, &result.height), "无法读取合成图层尺寸");
         const auto size = static_cast<unsigned long long>(result.width) * result.height;
         if (!size || size > (std::numeric_limits<UINT>::max)() / 4)
             throw std::runtime_error("合成图层尺寸超出可处理范围");
         result.bytes.resize(static_cast<size_t>(size) * 4);
         ComPtr<IWICFormatConverter> converter;
         check(factory_->CreateFormatConverter(&converter), "无法创建 PNG 像素转换器");
-        check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+        check(converter->Initialize(source, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
               nullptr, 0, WICBitmapPaletteTypeCustom), "无法读取合成图层的颜色和透明度");
         check(converter->CopyPixels(nullptr, result.width * 4, static_cast<UINT>(result.bytes.size()),
               result.bytes.data()), "无法读取合成图层的像素");
         return result;
+    }
+
+public:
+    Pixels read(const std::string& png) const {
+        return pixels(decode(png).Get());
+    }
+
+    std::string thumbnail(std::string png) const {
+        const auto frame = decode(png);
+        UINT width = 0, height = 0;
+        check(frame->GetSize(&width, &height), "无法读取预览图尺寸");
+        constexpr UINT limit = 256;
+        const auto longest = (std::max)(width, height);
+        if (longest <= limit) return png;
+        const auto scaled = [longest](UINT side) {
+            return (std::max)(1u, static_cast<UINT>(std::lround(double(side) * limit / longest)));
+        };
+        // Scale premultiplied pixels so invisible colours cannot bleed into edges.
+        ComPtr<IWICBitmapSource> premultiplied;
+        check(WICConvertBitmapSource(GUID_WICPixelFormat32bppPBGRA, frame.Get(), &premultiplied), "无法读取预览图透明度");
+        ComPtr<IWICBitmapScaler> scaler;
+        check(factory_->CreateBitmapScaler(&scaler), "无法创建缩略图缩放器");
+        check(scaler->Initialize(premultiplied.Get(), scaled(width), scaled(height), WICBitmapInterpolationModeFant),
+              "无法缩放预览图");
+        auto preview = pixels(scaler.Get());
+        return write(preview);
     }
 
     std::string write(Pixels& image) const {

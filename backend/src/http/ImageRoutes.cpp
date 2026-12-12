@@ -381,7 +381,20 @@ void registerGameImageProjectRoutes(httplib::Server& svr, RpgImageProject& gameI
             res.set_content(json{{"images",written},{"failures",failures}}.dump(-1,' ',false,json::error_handler_t::replace),"application/json");
         }catch(const std::exception& error){res.status=400;res.set_content(errorJson(error.what()).dump(-1,' ',false,json::error_handler_t::replace),"application/json");}
     }));
-    svr.Get("/api/game-images/preview",withCors([&gameImages](const httplib::Request& req,httplib::Response& res){try{res.set_content(gameImages.preview(utf8path::pathFromUtf8(req.get_param_value("gamePath")),req.get_param_value("id"),req.get_param_value("translated")=="1"),"image/png");}catch(const std::exception& e){res.status=400;res.set_content(errorJson(e.what()).dump(),"application/json");}}));
+    svr.Get("/api/game-images/preview", withCors([&gameImages](const httplib::Request& req, httplib::Response& res) {
+        try {
+            auto png = gameImages.preview(utf8path::pathFromUtf8(req.get_param_value("gamePath")),
+                                          req.get_param_value("id"), req.get_param_value("translated") == "1");
+#ifdef _WIN32
+            if (req.get_param_value("thumbnail") == "1")
+                png = rpgimagecompose::PngCodec().thumbnail(std::move(png));
+#endif
+            res.set_content(std::move(png), "image/png");
+        } catch (const std::exception& e) {
+            res.status = 400;
+            res.set_content(errorJson(e.what()).dump(), "application/json");
+        }
+    }));
     svr.Get("/api/game-images/mosaic",withCors([&gameImages](const httplib::Request& req,httplib::Response& res){
         try{res.set_content(gameImages.previewMosaic(utf8path::pathFromUtf8(req.get_param_value("gamePath")),req.get_param_value("id")),"image/png");}
         catch(const std::exception& e){res.status=400;res.set_content(errorJson(e.what()).dump(),"application/json");}
