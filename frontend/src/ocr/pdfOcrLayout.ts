@@ -10,10 +10,9 @@ export type PdfOcrTile = {
 };
 
 /** Keep OCR resolution; bound each raster allocation instead of shrinking large pages. */
-export function planPdfOcrTiles(width: number, height: number): PdfOcrTile[] {
-  const maxSide = 3200;
+export function planPdfOcrTiles(width: number, height: number, maxSide = 3200): PdfOcrTile[] {
   const maxPixels = 6_000_000;
-  const overlap = 192;
+  const overlap = Math.min(192, Math.floor(maxSide / 12));
   const tileWidth = Math.min(width, maxSide);
   const tileHeight = Math.min(height, maxSide, Math.floor(maxPixels / tileWidth));
   const coreWidth = width <= tileWidth ? width : tileWidth - overlap * 2;
