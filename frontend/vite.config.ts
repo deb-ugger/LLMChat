@@ -135,6 +135,7 @@ export default defineConfig(async () => ({
       "onnxruntime-web-use-extern-wasm",
     ],
     alias: [
+      {find:/^@tauri-apps\/plugin-dialog$/, replacement:path.join(frontendRoot,"src/appFileDialog.ts")},
       // Match the GPU runtime to the locally shipped PaddleOCR 1.29 JSEP assets.
       {find:/^onnxruntime-web\/webgpu$/,replacement:path.resolve(import.meta.dirname,"node_modules/@paddleocr/paddleocr-js/node_modules/onnxruntime-web/dist/ort.webgpu.bundle.min.mjs")},
       {

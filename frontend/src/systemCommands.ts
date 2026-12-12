@@ -73,7 +73,7 @@ export function useSystemCommands(settings: Settings, save: (patch: Partial<Sett
   current: { page: string; ready: boolean; output: boolean }, open: (page: string) => boolean) {
   useAppCommands("app", {
     status: () => ({...current, theme:getTheme()}),
-    capabilities: () => ({ pages:appPages, modules:[...new Set([...appPages,"presets","models","downloads","storage","training",...Object.keys(appCapabilities())])],
+    capabilities: () => ({ pages:appPages, modules:[...new Set([...appPages,"presets","models","downloads","storage","training","game-text","game-images","project","mosaic",...Object.keys(appCapabilities())])],
       registered:appCapabilities(), protocols:["formal-app","formal","queue"], maxBytes:8388608 }),
     open: ({page}) => {
       if (!open(requiredString(page,"page"))) throw Error("无此页面");

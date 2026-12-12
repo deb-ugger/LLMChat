@@ -1,3 +1,6 @@
+import { attachAppForms } from "./appForms";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
 import { isGameBenchmarkWindow } from "./gameBenchmarkWindow";
 import { currentGameAuxWindow } from "./gameAuxWindows";
 import { jasnaHistoryWindowId } from "./jasnaHistoryWindow";
@@ -27,6 +30,7 @@ document.addEventListener("contextmenu", (e) => {
 
 installRuntimeLogging();
 initTheme();
+if (isTauri()) attachAppForms(getCurrentWindow().label);
 const auxiliary = currentGameAuxWindow();
 const jasnaWindow=!!jasnaHistoryWindowId || isJasnaSchemeWindow;
 initAppDownloads(!auxiliary && !isGameBenchmarkWindow && !jasnaWindow);
