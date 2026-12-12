@@ -188,18 +188,24 @@ export class SpeechQueue {
         this.patch(item.id, { message: `解码 ${window.start.toFixed(1)} 秒处的音频` });
         const pcm = await speechNative.decode(item.folder, window.start); check();
         const length = pcm.length / 16000;
-        this.patch(item.id, { message: processing?.mode === "online" ? "正在在线识别音频" : "正在识别音频" });
-        let output = processing?.mode === "online" ? await online!.recognize(pcm) : await run.client.transcribe(pcm, item.options.model, item.options.language,
+        // Local inference transfers the PCM buffer. Check for exact digital
+        // silence before transfer, without classifying quiet speech as silence.
+        let audibleSamples = pcm.length;
+        while (audibleSamples && pcm[audibleSamples - 1] === 0) audibleSamples--;
+        this.patch(item.id, { message: audibleSamples === 0 ? "跳过静音片段" :
+          processing?.mode === "online" ? "正在在线识别音频" : "正在识别音频" });
+        let output: SpeechResult = audibleSamples === 0 ? { text: "", cues: [] } :
+          processing?.mode === "online" ? await online!.recognize(pcm) : await run.client.transcribe(pcm, item.options.model, item.options.language,
           progress => { if (!run.reason) this.patch(item.id, { message: progress.message }); },
           () => {}, false);
         check();
-        if (processing?.proofread) {
+        if (processing?.proofread && output.cues.length) {
           this.patch(item.id, { message: "正在进行大模型校对" });
           output = await online!.proofread(output); check();
         }
         const converted = await convertChinese(output, item.options.chineseScript, item.options.language); check();
         const final = window.start + length >= window.rangeEnd - 0.1;
-        const chunk = planSpeechCommit(converted, window.start, Math.min(length, window.end - window.start), final);
+        const chunk = planSpeechCommit(converted, window.start, Math.min(length, window.end - window.start), final, audibleSamples / 16000);
         // Checkpoints span skipped gaps; cue timestamps stay on the original timeline.
         chunk.from = item.offset;
         if (final) chunk.to = window.lastRange ? item.source.duration : window.rangeEnd;

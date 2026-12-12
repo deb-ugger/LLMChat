@@ -1,3 +1,4 @@
+import { downloadModelFile } from "./download";
 import { useEffect, useSyncExternalStore } from "react";
 import { addDownload, updateDownload } from "../appDownloads";
 import { SPEECH_MODELS, type SpeechModel, type SpeechFormat, type ChineseScript } from "./transcription";
@@ -106,30 +107,19 @@ export async function downloadSpeechModel(model: SpeechModel) {
       const detail = `文件 ${index + 1} / ${SPEECH_MODEL_FILES.length} · ${file}`;
       updateDownload(id, { detail, progress: undefined });
       update({ download: { model, file, completedFiles: index, loadedBytes: 0, totalBytes: 0, bytesPerSecond: 0 } });
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) throw new Error(`下载 ${file} 失败（HTTP ${response.status}）`);
-      if (!response.body) throw new Error(`下载 ${file} 未返回文件内容`);
-      const total = Number(response.headers.get("content-length") || 0);
-      let loaded = 0, lastUpdate = performance.now(), lastLoaded = 0;
-      const publishProgress = () => {
+      let lastUpdate = performance.now(), lastLoaded = 0;
+      await downloadModelFile(cache, url, controller.signal, (loaded, total) => {
         const now = performance.now();
-        update({ download: { model, file, completedFiles: index, loadedBytes: loaded, totalBytes: total,
-          bytesPerSecond: (loaded - lastLoaded) * 1000 / Math.max(1, now - lastUpdate) } });
+        if (loaded !== total && now - lastUpdate < 150 && lastLoaded) return;
+        const bytesPerSecond = now > lastUpdate ? (loaded - lastLoaded) * 1000 / (now - lastUpdate) : 0;
+        update({ download: { model, file, completedFiles: index, loadedBytes: loaded, totalBytes: total, bytesPerSecond } });
         updateDownload(id, {
-          detail: total ? `${detail} · ${Math.min(100, Math.round(loaded / total * 100))}%` : detail,
+          detail: total ? detail + " · " + Math.min(100, Math.round(loaded / total * 100)) + "%" : detail,
           progress: total ? { value: loaded, max: total } : undefined,
         });
-        lastUpdate = now; lastLoaded = loaded;
-      };
-      const progressStream = new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, output) {
-          loaded += chunk.byteLength; output.enqueue(chunk);
-          if (performance.now() - lastUpdate < 150) return;
-          publishProgress();
-        },
-        flush: publishProgress,
+        lastUpdate = now;
+        lastLoaded = loaded;
       });
-      await cache.put(url, new Response(response.body.pipeThrough(progressStream), { headers: response.headers }));
     }
     controller.signal.throwIfAborted();
     update({ rows: await readSpeechModelStatus(cache) });
@@ -139,7 +129,7 @@ export async function downloadSpeechModel(model: SpeechModel) {
       ? { status: "cancelled", detail: undefined }
       : { status: "failed", detail: undefined, error: error instanceof Error ? error.message : String(error) });
     await refreshSpeechModels();
-    update({ error: error instanceof Error && error.name === "AbortError" ? "已停止下载，完整文件已保留，可继续下载。" : error instanceof Error ? error.message : String(error) });
+    update({ error: error instanceof Error && error.name === "AbortError" ? "已停止下载，可继续下载。" : error instanceof Error ? error.message : String(error) });
     throw error;
   } finally { downloadController = null; update({ download: null }); }
 }

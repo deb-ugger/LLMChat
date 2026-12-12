@@ -56,12 +56,15 @@ export function estimateSpeechProgress(duration: number, offset: number, started
 }
 
 /** Commit complete sentences and replay the unfinished tail in the next window. */
-export function planSpeechCommit(result: SpeechResult, offset: number, duration: number, final: boolean) {
+export function planSpeechCommit(result: SpeechResult, offset: number, duration: number, final: boolean, audibleEnd = duration) {
   if (result.text && !result.cues.length) throw new Error("模型没有返回有效时间戳，无法保存字幕断点");
   const bounded = final ? result.cues : result.cues.filter(cue => cue.end <= 25 && cue.end >= 0);
   const useBoundary = bounded.length > 0 && bounded.at(-1)!.end >= 5;
   const selected = useBoundary ? bounded : result.cues;
-  const length = final || !selected.length || !useBoundary ? duration : selected.at(-1)!.end;
+  const completeEnd = selected.at(-1)?.end ?? 0;
+  // Advance through a silent tail only if no partial cue will be replayed.
+  const silentTail = selected.length === result.cues.length && audibleEnd <= completeEnd;
+  const length = final || !useBoundary || silentTail ? duration : completeEnd;
   const cues = selected.map(cue => ({ ...cue, start: offset + cue.start, end: Math.min(offset + length, offset + cue.end) }));
   return { from: offset, to: offset + length, cues, text: cues.map(cue => cue.text).join("\n") };
 }
