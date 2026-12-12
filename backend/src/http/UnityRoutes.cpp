@@ -54,7 +54,6 @@ void registerUnityRuntimeRoutes(httplib::Server& svr, const ConfigStore& config_
     // AutoTranslator CustomTranslate: GET Url?text=… → plain UTF-8 translation
     svr.Get("/api/unity/llm-translate", withCors([&config_,&usage_,&runtimeLlm](const httplib::Request& req, httplib::Response& res) {
         static std::atomic<int> inFlight{0};
-        constexpr int kMaxInFlight = 4;
 
         const std::string text = req.get_param_value("text");
         if (text.empty())
@@ -65,7 +64,7 @@ void registerUnityRuntimeRoutes(httplib::Server& svr, const ConfigStore& config_
         }
 
         const int cur = inFlight.fetch_add(1);
-        if (cur >= kMaxInFlight)
+        if (cur >= RuntimeLlmBatcher::maxInFlight)
         {
             inFlight.fetch_sub(1);
             res.status = 429;
