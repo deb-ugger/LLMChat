@@ -195,7 +195,7 @@ class PackageGenerator {
     const Engine engine_;
 
     Json catalog(RpgImageProject& project) const {
-        if (project.restored_.contains(game_)) return project.catalogs_.at(game_);
+        if (project.cache_.game == game_ && !project.cache_.catalog.is_null()) return project.cache_.catalog;
         const auto file = projectDir_ / "project.json";
         auto projectJson = parse(openSource(game_, file), game_ / file);
         const auto rows = stateRows(game_, stage_, projectDir_, control_);

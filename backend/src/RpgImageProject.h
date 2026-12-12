@@ -29,27 +29,63 @@ class RpgImageProject {
     std::recursive_mutex mutex_;
     std::atomic<uint64_t> readEpoch_{0};
     void checkRead(uint64_t epoch)const{if(readEpoch_.load()!=epoch)throw std::runtime_error("图片工程读取已中止");}
-    std::map<Path,Json> catalogs_;
-    std::map<Path,std::unique_ptr<GameImageStateStore>> stores_;
-    std::set<Path> restored_;
-    std::map<Path,std::map<std::string,size_t>> indexes_;
-    struct ImageKey { std::string revision; std::string value; };
-    std::map<Path,ImageKey> imageKeys_;
-    GameImageStateStore& store(const Path& game){auto& value=stores_[game];if(!value)value=std::make_unique<GameImageStateStore>(folder(game));return *value;}
+    // Project operations run under mutex_. Only the current project needs a
+    // resident catalog and SQLite connection; edits are committed before publish.
+    struct ProjectCache {
+        Path game;
+        Json catalog;
+        std::unique_ptr<GameImageStateStore> store;
+        std::unordered_map<std::string,size_t> index;
+    } cache_;
+    struct ImageKey { Path file; std::string revision; std::string value; } imageKey_;
+
+    void selectProject(const Path& game) {
+        if (cache_.game == game) return;
+        cache_ = {};
+        cache_.game = game;
+    }
+    GameImageStateStore& store(const Path& game) {
+        selectProject(game);
+        if (!cache_.store) cache_.store = std::make_unique<GameImageStateStore>(folder(game));
+        return *cache_.store;
+    }
     const Json& catalog(const Path& game,std::optional<uint64_t> epoch={},const std::function<void(size_t,size_t,const std::string&)>& progress={}){
         const auto token=epoch.value_or(readEpoch_.load());checkRead(token);
-        if(!catalogs_.contains(game)){if(progress)progress(0,0,"正在读取图片索引");catalogs_[game]=Json::parse(gamefiles::read(folder(game)/"project.json"));}
-        if(!restored_.contains(game)){
+        selectProject(game);
+        if (cache_.catalog.is_null()) {
+            if (progress) progress(0,0,"正在读取图片索引");
+            auto project = Json::parse(gamefiles::read(folder(game)/"project.json"));
             auto values=store(game).load([&]{checkRead(token);},[&](size_t count,const std::string& detail){if(progress)progress(count,0,detail);});
-            auto& images=catalogs_.at(game).at("images");size_t count=0;
+            auto& images=project.at("images");size_t count=0;
             for(auto& image:images){checkRead(token);auto saved=values.find(image.at("id").get<std::string>());if(saved!=values.end()&&saved->second.at("sourceHash")==image.at("sourceHash"))image=std::move(saved->second);else if(!image.value("ocrCompleted",false)&&!image.value("completed",false))image["selected"]=false;if(progress&&++count%512==0)progress(count,images.size(),"正在恢复图片索引");}
-            restored_.insert(game);
+            checkRead(token);
+            cache_.catalog = std::move(project);
         }
-        checkRead(token);return catalogs_.at(game);
+        return cache_.catalog;
     }
-    size_t imageIndex(const Path& game,const std::string& imageId){const auto& project=catalog(game);if(!indexes_.contains(game)){size_t index=0;for(auto& entry:project.at("images"))indexes_[game][entry.at("id").get<std::string>()]=index++;}auto found=indexes_[game].find(imageId);if(found==indexes_[game].end())throw std::runtime_error("未找到图片，请重新扫描");return found->second;}
-    Json imageRow(const Path& game,const std::string& imageId){const auto index=imageIndex(game,imageId);return catalogs_.at(game).at("images").at(index);}
-    void publish(const Path& game,const Json& rows){store(game).save(rows);for(const auto& image:rows){const auto index=imageIndex(game,image.at("id").get<std::string>());catalogs_.at(game).at("images").at(index)=image;}}
+    size_t imageIndex(const Path& game, const std::string& imageId) {
+        const auto& images = catalog(game).at("images");
+        if (cache_.index.empty()) {
+            std::unordered_map<std::string,size_t> index;
+            index.reserve(images.size());
+            for (size_t i = 0; i < images.size(); ++i) index[images[i].at("id").get<std::string>()] = i;
+            cache_.index = std::move(index);
+        }
+        const auto found = cache_.index.find(imageId);
+        if (found == cache_.index.end()) throw std::runtime_error("未找到图片，请重新扫描");
+        return found->second;
+    }
+    Json imageRow(const Path& game, const std::string& imageId) {
+        const auto index = imageIndex(game, imageId);
+        return cache_.catalog.at("images").at(index);
+    }
+    void publish(const Path& game, const Json& rows) {
+        store(game).save(rows);
+        for (const auto& image : rows) {
+            const auto index = imageIndex(game, image.at("id").get<std::string>());
+            cache_.catalog.at("images").at(index) = image;
+        }
+    }
     static Path folder(const Path& game){return game/"LLMChat-JSON"/"images";}
     static Path data(const Path& game){if(std::filesystem::is_regular_file(game/"www/data/System.json"))return "www/data";if(std::filesystem::is_regular_file(game/"data/System.json"))return "data";if(std::filesystem::is_regular_file(game/"Data/BasicData/Game.dat")||std::filesystem::is_regular_file(game/"Data/BasicData.wolf")||std::filesystem::is_regular_file(game/"Data.wolf"))return "Data";if(unreal::identified(game))return {};throw std::runtime_error("请选择支持图片翻译的游戏目录");}
     static std::string stamp(const Path& file){return std::to_string(std::filesystem::file_size(file))+"-"+std::to_string(std::filesystem::last_write_time(file).time_since_epoch().count());}
@@ -67,18 +103,16 @@ class RpgImageProject {
     }
     const std::string& imageKey(const Path& systemFile) {
         auto revision = stamp(systemFile);
-        auto& cached = imageKeys_[systemFile];
-        if (cached.revision != revision) {
+        if (imageKey_.file != systemFile || imageKey_.revision != revision) {
             auto key = Json::parse(gamefiles::read(systemFile)).value("encryptionKey", "");
-            cached = {std::move(revision), std::move(key)};
+            imageKey_ = {systemFile, std::move(revision), std::move(key)};
         }
-        return cached.value;
+        return imageKey_.value;
     }
     static std::string id(const std::string& name){std::ostringstream out;out<<std::hex<<nameHash(name);return out.str();}
     static std::string codec(std::string bytes,const std::string& key,bool encrypt){const std::string header("RPGMV\0\0\0\0\3\1\0\0\0\0\0",16);if(key.size()!=32)throw std::runtime_error("System.json 缺少有效图片密钥");if(!encrypt){if(bytes.size()<32||bytes.substr(0,16)!=header)throw std::runtime_error("不是标准 MV/MZ 加密图片");bytes.erase(0,16);}if(bytes.size()<16)throw std::runtime_error("图片文件过短");for(size_t i=0;i<16;++i){auto hex=key.substr(i*2,2);if(hex.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos)throw std::runtime_error("图片密钥无效");bytes[i]^=static_cast<char>(std::stoi(hex,nullptr,16));}return encrypt?header+bytes:bytes;}
     static std::pair<uint32_t,uint32_t> dimensions(const std::string& bytes){if(bytes.size()<24||bytes.substr(0,8)!=std::string("\x89PNG\r\n\x1a\n",8))throw std::runtime_error("图片不是有效 PNG");auto n=[&](int at){uint32_t v=0;for(int i=0;i<4;++i)v=(v<<8)|static_cast<unsigned char>(bytes[at+i]);return v;};auto width=n(16),height=n(20);if(!width||!height)throw std::runtime_error("PNG 尺寸无效");return {width,height};}
     static void saveJson(const Path& path,const Json& value){std::string error;if(!atomicfile::writeText(path,value.dump(),&error))throw std::runtime_error(error);}
-    static Json row(const Json& project,const std::string& imageId){for(auto& image:project.at("images"))if(image.at("id").get<std::string>()==imageId)return image;throw std::runtime_error("未找到图片，请重新扫描");}
     static Path originalCache(const Path& game,const Json& image){return folder(game)/"original"/(image.at("id").get<std::string>()+"-"+image.at("sourceHash").get<std::string>()+".png");}
     static void validId(const std::string& imageId){if(imageId.empty()||imageId.find_first_not_of("0123456789abcdef")!=std::string::npos)throw std::runtime_error("图片编号无效");}
     static Path installedImage(const Path& game,const std::string& imageId,bool mosaic){
@@ -220,7 +254,13 @@ public:
         return current;
     }
     Json info(const Path& game){data(game);return {{"exists",std::filesystem::is_regular_file(folder(game)/"project.json")},{"folder",utf8path::pathUtf8(folder(game))}};}
-    Json stopReading(const Path& game){readEpoch_.fetch_add(1);std::lock_guard lock(mutex_);data(game);catalogs_.erase(game);stores_.erase(game);restored_.erase(game);indexes_.erase(game);return {{"cleared",true}};}
+    Json stopReading(const Path& game) {
+        readEpoch_.fetch_add(1);
+        std::lock_guard lock(mutex_);
+        data(game);
+        if (cache_.game == game) cache_ = {};
+        return {{"cleared",true}};
+    }
     Json load(const Path& game,const std::function<void(size_t,size_t,const std::string&)>& progress={}){const auto epoch=readEpoch_.load();std::lock_guard lock(mutex_);checkRead(epoch);data(game);const auto path=folder(game)/"project.json";if(!std::filesystem::is_regular_file(path))return nullptr;auto result=catalog(game,epoch,progress);checkRead(epoch);if(progress)progress(result.at("images").size(),result.at("images").size(),"图片工程读取完成");return result;}
     Json scan(const Path& game,const std::function<void(size_t,size_t,const std::string&)>& progress={}){std::lock_guard lock(mutex_);using Clock = std::chrono::steady_clock; const auto started=Clock::now(); const auto scanEpoch=readEpoch_.load();checkRead(scanEpoch);if(progress)progress(0,0,"读取图片工程");auto db=data(game);auto previous=load(game); const auto loaded=Clock::now();
         struct Source { Path file; Path archive; std::string revision; std::string fileStamp; };
@@ -266,7 +306,7 @@ public:
         }
         if(!previous.is_null()) {
             for(auto& image:previous["images"]) { image["regions"]=Json::array(); image["ocrCompleted"]=false; image["completed"]=false; image["selected"]=false; image["selectionManual"]=false; image["error"]=""; image.erase("screening"); image["renderedFile"]=""; image["renderedHash"]=""; image.erase("renderedKind"); image.erase("renderedInput"); }
-            store(game).save(previous["images"]); saveJson(folder(game)/"project.json",previous); catalogs_[game]=previous;
+            store(game).save(previous["images"]); saveJson(folder(game)/"project.json",previous); cache_.catalog=previous;
             for(const auto& image:previous["images"]) { const auto imageId=image.at("id").get<std::string>(); validId(imageId); std::filesystem::remove(folder(game)/"rendered"/(imageId+".png")); }
         }
         std::unordered_map<std::string,size_t> byFile;
@@ -309,7 +349,12 @@ public:
         auto ms=[](auto start,auto end){return std::chrono::duration_cast<std::chrono::milliseconds>(end-start).count();};
         Json timing={{"parsed",images.size()-reused},{"reused",reused},{"loadMs",ms(started,loaded)},
                      {"listMs",ms(loaded,listed)},{"parseMs",ms(listed,finished)}};
-        Json project={{"imageScanTiming",timing},{"version",1},{"scanRevision",5},{"root",utf8path::pathUtf8(game)},{"folder",utf8path::pathUtf8(folder(game))},{"entries",Json::array()},{"images",std::move(images)},{"fonts",Json::array()},{"warnings",Json::array()},{"hashes",Json::object()}};saveJson(folder(game)/"project.json",project);catalogs_[game]=project;restored_.insert(game);indexes_.erase(game);return project;
+        Json project={{"imageScanTiming",timing},{"version",1},{"scanRevision",5},{"root",utf8path::pathUtf8(game)},{"folder",utf8path::pathUtf8(folder(game))},{"entries",Json::array()},{"images",std::move(images)},{"fonts",Json::array()},{"warnings",Json::array()},{"hashes",Json::object()}};
+        saveJson(folder(game)/"project.json",project);
+        selectProject(game);
+        cache_.catalog = project;
+        cache_.index.clear();
+        return project;
     }
     std::string preview(const Path& game,const std::string& imageId,bool translated){std::lock_guard lock(mutex_);validId(imageId);auto image=imageRow(game,imageId);if(translated){if(image.value("renderedFile","").empty())throw std::runtime_error("尚未生成译图");return gamefiles::read(folder(game)/"rendered"/(imageId+".png"));}const auto cache=originalCache(game,image);if(std::filesystem::is_regular_file(cache))return gamefiles::read(cache);auto file=originalSource(game,image);if(sourceStamp(file,image)!=image.at("sourceHash").get<std::string>())throw std::runtime_error("原图片已改变，请重新扫描");auto bytes=gamefiles::read(file);if(image.value("encrypted",false)){bytes=codec(std::move(bytes),imageKey(game/data(game)/"System.json"),false);}dimensions(bytes);return bytes;}
     Json saveImage(const Path& game,const Json& edit){return saveMany(game,Json::array({edit})).at(0);}
