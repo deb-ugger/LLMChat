@@ -172,6 +172,9 @@ function formatClock(d = new Date()) {
   );
 }
 
+import { useAppCommands } from "../appCommands";
+import { requiredString } from "../systemCommands";
+
 export function UnityTranslateView({
   active = true,
   settings,
@@ -677,13 +680,13 @@ export function UnityTranslateView({
     }
   }, []);
 
-  const runDetect = useCallback(async (path: string) => {
+  const runDetect = useCallback(async (path: string, direct?: boolean) => {
     const trimmed = path.trim();
     if (!trimmed) {
       reportError("请先选择或拖入游戏目录 / 主程序");
       return;
     }
-    const openDirectly = openDroppedGameDirectly(trimmed);
+    const openDirectly = direct ?? openDroppedGameDirectly(trimmed);
     stopDetection();
     const ac = new AbortController();
     detectAbortRef.current = ac;
@@ -1332,6 +1335,34 @@ export function UnityTranslateView({
 
   const showDetail = viewMode === "detail" && !!selected;
   const awaitingPath = !showDetail && !pathInput.trim();
+  const openFromApi = (path: unknown, direct: boolean) => {
+    if (busy || scanning || offlineBusy || embeddingGame || showDetail) throw Error("请先结束当前任务并关闭已打开的工程");
+    const target = requiredString(path,"path");
+    interactionRef.current++;
+    resetPath(target);
+    void runDetect(target, direct);
+    return { accepted:true };
+  };
+  useAppCommands("game", {
+    describe:()=>({detect:"path，列出目录中的游戏", open:"path，检测后打开唯一匹配工程", close:"Unity 返回列表，其他引擎用 project.close",
+      workflow:"scripts/formal-workflow.ps1", runtime:"mode 使用 offline 或 runtime"}),
+    status:()=>({ mode, busy:busyAction, scanning, offlineBusy, error, project:embeddingGame?.path ?? (showDetail ? selected?.gameDir : null),
+      engine:embeddingGame?.engine ?? (showDetail ? "Unity" : null), games:[...games,...otherGames] }),
+    recent:()=>recentGames,
+    detect:({path})=>openFromApi(path,false),
+    open:({path})=>openFromApi(path,true),
+    stop:()=>{ if (!scanning) throw Error("没有正在检测的目录");stopDetection(); },
+    close:async()=>{
+      if (busy || offlineBusy || scanning || embeddingGame || configDirty) throw Error("请先完成任务、保存配置，或使用 project.close");
+      await backToList();
+    },
+    mode:async args=>{
+      if (!showDetail || busy || offlineBusy || configDirty || args.mode !== "offline" && args.mode !== "runtime") throw Error("当前无法切换 Unity 工作模式");
+      await changeMode(args.mode);
+    },
+    "self-check":()=>api.unitySelfCheck(requiredString(selected?.gameDir,"gameDir")),
+    endpoints:()=>api.unityEndpoints(),
+  });
 
   const installBtnLabel = actionLabel(
     "install-plugin",

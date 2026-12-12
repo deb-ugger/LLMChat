@@ -1,3 +1,4 @@
+import { useAppCommands } from "../appCommands";
 import { formalTaskState, formalViews, useFormalProject, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
 import { saveMosaicSettings } from "../gameMosaic";
 import { hasMosaicDrafts, mosaicAdoptionChangedEvent, saveMosaicDrafts, useHasMosaicDrafts, type MosaicAdoptionChange } from "./game-mosaic/mosaicDrafts";
@@ -1126,6 +1127,29 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     progress: deploymentRunning ? { state: "active", percent: null, detail: phaseStatus, label: phaseLabel } : null,
   };
   const workspaceViews = [{id:"1",label:"扫描资源"},{id:"2.1",label:"文本翻译"},...(imageProject?[{id:"2.2",label:"图片翻译"}]:[]),...(selfMosaic?[{id:"2.3",label:"图片去码"}]:[]),{id:"3",label:"生成与应用"}];
+  useAppCommands("project", {
+    describe:()=>({close:"返回游戏列表，保留编辑检查", retry:"重试失败文本", save:"保存文本和图片编辑", plan:"读取当前流程依赖"}),
+    status:()=>({ path:game.path, engine:game.engine, busy, part, text:textInfo, images:{ count:imageWorkflow.count,valid:imageWorkflow.valid,
+      state:imageWorkflow.state, complete:imageWorkflow.complete }, workflow, deployment }),
+    plan:()=>({plan, validation}),
+    save:async()=>{
+      if (busy) throw Error("工程忙碌中");
+      if (textInfo.dirty && !await textHandle.current?.prepare()) throw Error("文本保存失败");
+      if (imageWorkflow.loaded) await imageHandle.current?.saveChanges();
+      return { saved:true };
+    },
+    retry:()=>{
+      if (busy || !textHandle.current?.canRetryFailures) throw Error("没有可重试的失败文本");
+      textHandle.current.retryFailures?.();
+      return {accepted:true};
+    },
+    close:()=>{
+      if (busy) throw Error("工程忙碌中");
+      const leave = () => void textHandle.current?.leave().then(ok=>{if(ok)onBack();});
+      if(imageLeaveGuard.current) imageLeaveGuard.current(leave); else leave();
+      return {accepted:true};
+    },
+  });
   useFormalProject(active ? game.path + ":text" : undefined);
   useFormalWorkflowTargets(game.path, () => {
     const canScan = !testing && !busy && !restoringTextWorkflow && !restoringImageWorkflow && (needsLooseLocres || canUseTextResources);

@@ -474,11 +474,22 @@ export function GameFlowSequence({ configurationCommit, qualitySummary, steps, r
         resume: state === "paused" || state === "failed" ? run : undefined,
         pause: state === "running" && !step.stopDisabled ? step.stop : undefined };
     });
+    const groups = gameFlowStages(steps, imageFlow).flatMap(({ id, title, members }) => {
+      if (members.length < 2 || id === "image-output") return [];
+      const lead = stageTarget(members, activity?.state === "pending" || activity?.state === "done" ? undefined : activity?.step);
+      const target = formals.find(row => row.id === group + "." + lead.id)!;
+      const action = lead.state === "current" && lead.run && (imageFlow || lead.id === "screen") ? members[0].runGroup : undefined;
+      const run = action && !savingConfiguration && !lead.runDisabled && target.state !== "running"
+        ? () => runConfigured(action, members.map(member => member.id)) : target.start ?? target.resume;
+      const resume = target.state === "paused" || target.state === "failed";
+      return [{...target, id:group + (id === "image-read" ? ".recognition" : ".translation"),
+        label:title, start:resume ? undefined : run, resume:resume ? run : undefined}];
+    });
     const current = formals.find(target => target.state === "running") ??
       formals.find(target => target.state === "paused" || target.state === "failed");
     const workflowState = current?.state ?? (formals.every(target => target.state === "done") ? "done" : "ready");
     const run = onRun && !savingConfiguration && workflowState !== "running" ? () => runConfigured(onRun) : undefined;
-    return [...formals, { ...current, id: group + ".workflow", label: imageFlow ? "图片翻译流程" : "文本翻译流程",
+    return [...formals, ...groups, { ...current, id: group + ".workflow", label: imageFlow ? "图片翻译流程" : "文本翻译流程",
       state: workflowState, performanceScope, start: workflowState === "paused" || workflowState === "failed" ? undefined : run,
       resume: workflowState === "paused" || workflowState === "failed" ? run : undefined }];
   });

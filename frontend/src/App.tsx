@@ -1,3 +1,5 @@
+import { useSystemCommands } from "./systemCommands";
+import { registerAppRouter, useAppCommands } from "./appCommands";
 import { WindowControls } from "./components/WindowControls";
 import { FeatureIcon } from "./components/FeatureIcon";
 import { SystemPerfBar } from "./components/SystemPerfBar";
@@ -260,6 +262,29 @@ export default function App() {
     helpReturnPage.current = page;
     setPage("help");
   };
+
+  const openModule = (id: string) => {
+    if (!backendReady) return false;
+    startupInteracted.current = true;
+    if (id === "output") { setOutputExpanded(true); return true; }
+    if (id === "benchmark") { if (!openProjectBenchmark()) openGameTextBenchmark(); return true; }
+    if (id === "help") { if (page !== "help") toggleHelp(); return true; }
+    const destination = ["game", "project", "presets"].includes(id) ? "unity" : id;
+    if (!isModulePage(destination)) return false;
+    if (destination === "settings" || destination === "chat") setSettingsInitialTab(undefined);
+    setPage(destination);
+    return true;
+  };
+  useLayoutEffect(() => registerAppRouter(id => ["chat","literature","image","redraw","speech","text","game","project","presets"].includes(id) && openModule(id)));
+  useSystemCommands(settings, saveSettingsPatch, {
+    page:page === "unity" ? "game" : page, ready:backendReady, output:outputExpanded,
+  }, openModule);
+  useAppCommands("help", { status:()=>pageLabels, open:()=>openModule("help"), back:()=>{if(page==="help")toggleHelp();} });
+  useAppCommands("benchmark", {
+    status:()=>{const snapshot=benchmarkRunner.snapshot();return { running:snapshot.running, formalBusy:snapshot.formalBusy,
+      jobs:snapshot.jobs.map(job=>({id:job.id,label:job.label,step:job.step,status:job.status})) };},
+    open:()=>openModule("benchmark"), describe:()=>({ queue:"scripts/test-queue.ps1", workflow:"scripts/formal-workflow.ps1" }),
+  });
 
   if (!backendReady) {
     if (backendError) {
