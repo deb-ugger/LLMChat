@@ -5,47 +5,8 @@ import json
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageChops, ImageStat
-from region_classifier import flatten
-
-
-def fingerprint(image):
-    # The same alpha background as the classifier. Compare both gradient directions.
-    rgb = flatten(image).resize((32, 32), Image.Resampling.LANCZOS)
-    pixels = rgb.convert("L").resize((9, 9), Image.Resampling.BOX).load()
-    bits = 0
-    for y in range(8):
-        for x in range(8):
-            bits = (bits << 1) | (pixels[x, y] > pixels[x + 1, y])
-            bits = (bits << 1) | (pixels[x, y] > pixels[x, y + 1])
-    return bits, rgb
-
-
-def compare(samples, distance, max_error):
-    # With at most d bit differences, one of d+1 disjoint bands must match.
-    boundaries = [i * 128 // (distance + 1) for i in range(distance + 2)]
-    index = defaultdict(list)
-    known = {}
-    for sample, group, (bits, thumbnail) in samples:
-        keys = [(start, (bits >> start) & ((1 << (end - start)) - 1))
-                for start, end in zip(boundaries, boundaries[1:])]
-        candidates = set()
-        for key in keys:
-            candidates.update(index[key])
-            index[key].append(sample)
-        for other in sorted(candidates):
-            previous, previous_bits, previous_image = known[other]
-            if group == previous:
-                continue
-            hamming = (bits ^ previous_bits).bit_count()
-            if hamming > distance:
-                continue
-            channels = ImageStat.Stat(ImageChops.difference(thumbnail, previous_image)).mean
-            error = sum(channels) / len(channels)
-            if error <= max_error:
-                yield dict(left=other, leftSplit=previous, right=sample, rightSplit=group,
-                           hamming=hamming, meanAbsoluteError=round(error, 3))
-        known[sample] = group, bits, thumbnail
+from PIL import Image, ImageChops
+from region_classifier import fingerprint, compare
 
 
 def matching_fraction(left, right):

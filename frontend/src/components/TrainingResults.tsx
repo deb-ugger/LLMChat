@@ -90,6 +90,7 @@ export function TrainingResults({ datasetId, finishedRun, comfy, onRetrain, onRu
   }, [result, onRunChange]);
 
   const metrics = result && trainingMetrics(rows, result.report);
+  const split = result?.report.split_diagnostics;
   const visible = rows.filter(row => (!low || row.confidence < .9) && (!filter.errors || row.expected !== row.prediction) &&
     (!filter.expected || row.expected === filter.expected) && (!filter.prediction || row.prediction === filter.prediction));
   const enabled = !!result && model?.source?.runId === result.meta.runId &&
@@ -143,6 +144,13 @@ export function TrainingResults({ datasetId, finishedRun, comfy, onRetrain, onRu
         去重后 {result.report.unique_samples} 框 · 合并重复框 {result.report.duplicate_regions ?? 0} 个 ·
         训练 {result.report.training_samples}／校准 {result.report.calibration_samples}／测试 {result.report.validation_samples}。
         温度 {result.report.temperature?.toFixed(3)} · 划分 {result.report.split_id.slice(0, 12)}
+      </p>}
+      {split && split.similar_images > 0 && <p className="hint">
+        {split.images} 张测试图中，{split.similar_images} 张与训练或校准图片近似。
+        {split.remaining_regions > 0
+          ? <>其余 {split.remaining_regions} 框的准确率为 {percent(split.correct / split.remaining_regions)}。</>
+          : "所有测试图均有近似样本。"}
+        下方指标仍按完整测试集计算。
       </p>}
       <div className="training-result-metrics">{[[result.report.split_id ? "测试准确率" : "验证准确率", metrics.accuracy], ["宏平均 F1", metrics.macroF1],
         ["0.90 阈值覆盖率", metrics.coverage], ["接受后准确率", metrics.acceptedAccuracy]].map(([name, value]) =>

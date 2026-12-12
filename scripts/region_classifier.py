@@ -1,11 +1,12 @@
 """Shared preprocessing, scene partitions and inference for region classifiers."""
+from collections import defaultdict
 import hashlib
 import json
 import random
 import re
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps, ImageStat
 
 FORMAT = "mosaic-target-evidence-v2"
 LEGACY_FORMAT = "mosaic-target-evidence-v1"
@@ -95,6 +96,61 @@ def flatten(image):
     return Image.alpha_composite(Image.new("RGBA", rgba.size, (128, 128, 128, 255)), rgba).convert("RGB")
 
 
+def fingerprint(image):
+    # The same alpha background as the classifier. Compare both gradient directions.
+    rgb = (image if image.mode == "RGB" else flatten(image)).resize((32, 32), Image.Resampling.LANCZOS)
+    pixels = rgb.convert("L").resize((9, 9), Image.Resampling.BOX).load()
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = (bits << 1) | (pixels[x, y] > pixels[x + 1, y])
+            bits = (bits << 1) | (pixels[x, y] > pixels[x, y + 1])
+    return bits, rgb
+
+
+def compare(samples, distance, max_error, *, test_only=False):
+    # With at most d bit differences, one of d+1 disjoint bands must match.
+    boundaries = [i * 128 // (distance + 1) for i in range(distance + 2)]
+    index = defaultdict(list)
+    known = {}
+    for sample, group, (bits, thumbnail) in samples:
+        keys = [(start, (bits >> start) & ((1 << (end - start)) - 1))
+                for start, end in zip(boundaries, boundaries[1:])]
+        candidates = set()
+        for key in keys:
+            if not test_only or group == "test":
+                candidates.update(index[key])
+            if not test_only or group != "test":
+                index[key].append(sample)
+        for other in sorted(candidates):
+            previous, previous_bits, previous_image = known[other]
+            if group == previous:
+                continue
+            hamming = (bits ^ previous_bits).bit_count()
+            if hamming > distance:
+                continue
+            channels = ImageStat.Stat(ImageChops.difference(thumbnail, previous_image)).mean
+            error = sum(channels) / len(channels)
+            if error <= max_error:
+                yield dict(left=other, leftSplit=previous, right=sample, rightSplit=group,
+                           hamming=hamming, meanAbsoluteError=round(error, 3))
+        known[sample] = group, bits, thumbnail
+
+
+def similar_test_images(signatures, owners):
+    # Only current examples count. A frozen plan can contain removed samples.
+    samples = ((key, owners[key], value) for is_test in (False, True)
+               for key, value in signatures.items() if (owners[key] == "test") == is_test)
+    return {pair["right"] for pair in compare(samples, 8, 8, test_only=True)}
+
+
+def split_diagnostics(test, predictions, similar):
+    separate = [row["part"] == prediction for row, prediction in zip(test, predictions, strict=True)
+                if row["sample"] not in similar]
+    return {"images": len({row["sample"] for row in test}), "similar_images": len(similar),
+            "remaining_regions": len(separate), "correct": sum(separate)}
+
+
 def context_crop(image, box, legacy=False):
     x0, y0, x1, y1 = box
     margin = max(40 if legacy else 12, round(max(x1 - x0, y1 - y0) * (.55 if legacy else .2)))
@@ -105,7 +161,8 @@ def input_tensor(image, box, mode):
     import torch
     from torchvision.models import MobileNet_V3_Small_Weights
     from torchvision.transforms import functional as transforms
-    image = flatten(image)
+    if image.mode != "RGB":
+        image = flatten(image)
     if len(box) != 4 or not (0 <= box[0] < box[2] <= image.width and 0 <= box[1] < box[3] <= image.height):
         raise ValueError("分类目标框超出原图范围")
     if mode == "legacy":

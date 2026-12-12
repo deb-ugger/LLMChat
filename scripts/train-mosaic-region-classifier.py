@@ -13,7 +13,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
-from region_classifier import scene_family, scene_groups
+from region_classifier import (scene_family, scene_groups, fingerprint, flatten,
+                               similar_test_images, split_diagnostics)
 
 
 PARTS = ("male_external", "female_external", "other")
@@ -267,6 +268,10 @@ def train_classifier(args, samples, records):
     variants = list(VARIANTS) if args.strategy == "compare" else [args.strategy]
     results = []
     frozen_features = {}
+    signatures = {}
+    by_sample = defaultdict(list)
+    for row in examples:
+        by_sample[row["sample"]].append(row)
     total_steps = len(variants) * 170
     print(f"去重后 {len(examples)} 框 · 训练 {len(fit)} · 校准 {len(calibration)} · 测试 {len(test)}", flush=True)
 
@@ -279,16 +284,29 @@ def train_classifier(args, samples, records):
         destination.mkdir(exist_ok=True)
 
         def tensors(rows):
-            values = []
-            for row in rows:
-                with Image.open(lookup[row["sample"], tuple(row["box"])]) as image:
-                    values.append(input_tensor(image, row["box"], mode))
+            # Read each source once while keeping the original tensor/label order.
+            indices = defaultdict(list)
+            for i, row in enumerate(rows):
+                indices[lookup[row["sample"], tuple(row["box"])]].append(i)
+            values = [None] * len(rows)
+            for path, positions in indices.items():
+                with Image.open(path) as source:
+                    image = flatten(source)
+                for i in positions:
+                    row = rows[i]
+                    if variant_index == 0 and row["sample"] not in signatures:
+                        signatures[row["sample"]] = fingerprint(image)
+                    values[i] = input_tensor(image, row["box"], mode)
+                del image
             return torch.stack(values), torch.tensor([labels.index(row["part"]) for row in rows])
 
         print("PROGRESS " + json.dumps({"phase": "features", "current": variant_index, "total": len(variants)}), flush=True)
         fit_inputs, fit_y = tensors(fit)
         cal_inputs, cal_y = tensors(calibration)
         test_inputs, test_y = tensors(test)
+        if variant_index == 0:
+            similar = similar_test_images(signatures, plan["samples"])
+            signatures.clear()
 
         def features(inputs):
             with torch.inference_mode():
@@ -356,6 +374,7 @@ def train_classifier(args, samples, records):
             "train_scenes": len({r["scene"] for r in fit}), "calibration_scenes": len({r["scene"] for r in calibration}),
             "validation_scenes": len({r["scene"] for r in test}),
             "validation": "fixed held-out scenes; independent calibration scenes",
+            "split_diagnostics": split_diagnostics(test, [labels[i] for i in predictions.tolist()], similar),
             "agreement": calibrated["accuracy"], "macro_f1": calibrated["macro_f1"],
             "seconds": time.monotonic()-started, "temperature": temperature,
             "calibration_nll": cal_metrics["nll"],
@@ -366,11 +385,13 @@ def train_classifier(args, samples, records):
         }
         validation = []
         for row, index, score, raw_score in zip(test, predictions.tolist(), scores.tolist(), raw_scores.tolist()):
-            peers = [other for other in examples if other["sample"] == row["sample"] and other is not row]
+            peers = (other for other in by_sample[row["sample"]] if other is not row)
             x0, y0, x1, y1 = row["box"]
             overlaps = sum(max(0, min(x1, p["box"][2])-max(x0, p["box"][0])) *
                            max(0, min(y1, p["box"][3])-max(y0, p["box"][1])) > 0 for p in peers)
             reasons = []
+            if row["sample"] in similar:
+                reasons.append("与训练或校准图片近似")
             if labels[index] != row["part"]:
                 reasons.append("分类错误")
             if score < .9:

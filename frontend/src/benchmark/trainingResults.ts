@@ -6,6 +6,7 @@ export type TrainingComparison = { variant: string; strategy: string; agreement:
   seconds: number; calibration_nll: number; temperature: number; validation_samples: number;
   at_runtime_threshold: { accepted: number; matched: number; threshold: number } };
 export type TrainingReport = { agreement: number; training_samples: number; validation_samples: number;
+  split_diagnostics?: { images: number; similar_images: number; remaining_regions: number; correct: number };
   calibration_samples?: number; unique_samples?: number; duplicate_regions?: number; split_id?: string;
   variant?: string; strategy?: string; seconds?: number; temperature?: number;
   raw_at_runtime_threshold?: { accepted: number; matched: number; threshold: number };

@@ -5,6 +5,7 @@ import runpy
 from unittest.mock import patch
 
 from PIL import Image
+from region_classifier import similar_test_images, split_diagnostics
 
 module = runpy.run_path(str(Path(__file__).with_name("audit-region-splits.py")))
 fingerprint, compare = module["fingerprint"], module["compare"]
@@ -40,4 +41,17 @@ with patch.object(Image, "open", side_effect=[original.copy(), Image.new("RGB", 
 assert report["checked"] == {"fit": 1, "calibration": 1, "test": 1}
 assert report["candidateCount"] == 3 and len(report["candidates"]) == 1
 assert report["missing"] == ["D"] and report["splitId"] == "fixed"
-print("PASS resize, JPEG, same-split exclusion, color collisions and exact Hamming threshold")
+owners = {name: owner for name, owner, _ in samples}
+owners["removed"] = "test"
+signatures = {name: value for name, _, value in reversed(samples)}
+signatures["cal-copy"] = signatures["E"]
+owners["cal-copy"] = "test"
+signatures["unique"] = fingerprint(Image.new("RGB", (64, 64), "green"))
+owners["unique"] = "test"
+similar = similar_test_images(signatures, owners)
+assert similar == {"C", "cal-copy"}
+test = [{"sample": key, "part": "x"} for key in ("C", "C", "cal-copy", "unique", "unique")]
+assert split_diagnostics(test, "xxxxz", similar) == {
+    "images": 3, "similar_images": 2, "remaining_regions": 2, "correct": 1}
+assert split_diagnostics(test[:3], "xxx", similar)["remaining_regions"] == 0
+print("PASS resize, JPEG, split isolation, Hamming boundary, removed samples and per-region diagnostics")
