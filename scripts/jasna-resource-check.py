@@ -137,8 +137,8 @@ class ResourceContracts(unittest.TestCase):
             self.assertIs(first,second);self.assertEqual(second['status'],'cancelled');self.assertEqual(monitor.count,1);emit.assert_called_once()
 
     def test_packaged_payload_includes_readable_module(self):
-        source=(ROOT/'frontend/src-tauri/src/style_redraw.rs').read_text(encoding='utf-8')
-        self.assertIn('"resourceMonitorSource"',source);self.assertIn('include_str!("jasna_resources.py")',source)
+        source=(ROOT/'frontend/src-tauri/src/worker_bundle.rs').read_text(encoding='utf-8')
+        self.assertIn('"resourceMonitorSource"',source);self.assertIn('frontend/src-tauri/src/jasna_resources.py',source)
         compile((ROOT/'frontend/src-tauri/src/jasna_resources.py').read_text(encoding='utf-8'),'<resource-module>','exec')
 
 

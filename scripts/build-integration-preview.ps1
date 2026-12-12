@@ -61,6 +61,7 @@ function Publish-IntegrationPreview([string]$PreviewRoot, [string]$AppDirectory,
     }
     $null = New-Item -ItemType Directory -Path $AppDirectory -Force
     Initialize-IntegrationPreviewData $AppDirectory $Port
+    $null = & (Join-Path $PSScriptRoot 'prepare-workers.ps1') -Destination $AppDirectory
     Copy-BuildFile $ShellProgram (Join-Path $AppDirectory 'llmchat.exe')
     $backend = Join-Path $projectRoot 'frontend/src-tauri/binaries/llmchat-backend-x86_64-pc-windows-msvc.exe'
     Copy-BuildFile $backend (Join-Path $AppDirectory 'llmchat-backend.exe')

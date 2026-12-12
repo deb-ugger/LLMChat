@@ -46,7 +46,7 @@ function Invoke-DesktopCompiler([string]$Cli, [string]$HookConfig, [string]$Targ
             $ErrorActionPreference = 'Continue'
             $global:LASTEXITCODE = -1
             if ($Tests) {
-                & cargo test --manifest-path src-tauri/Cargo.toml --release --locked --offline --features tauri/custom-protocol --lib --timings --message-format=json-render-diagnostics -- @Filters --test-threads=1 2>&1 | Write-CompilerOutput
+                & cargo test --manifest-path src-tauri/Cargo.toml --release --locked --offline --features tauri/custom-protocol --workspace --lib --timings --message-format=json-render-diagnostics -- @Filters --test-threads=1 2>&1 | Write-CompilerOutput
             } else {
                 & node $Cli build --no-bundle --config $HookConfig -- --timings --message-format=json-render-diagnostics 2>&1 | Write-CompilerOutput
             }
@@ -81,9 +81,12 @@ function Write-CompilerOutput {
                 if ($record.profile.test -and $record.executable -and
                     [IO.Path]::GetFileName($record.executable) -match '^llmchat_lib-([a-f0-9]{16})\.exe$') {
                     $script:CargoLibraries['test'] = $Matches[1]
+                } elseif ($record.profile.test -and $record.executable -and
+                    [IO.Path]::GetFileName($record.executable) -match '^(llmchat_(?:native_ocr|file_core|speech_core|model_runtime))-([a-f0-9]{16})\.exe$') {
+                    $script:CargoLibraries[$Matches[1]] = $Matches[2]
                 }
                 foreach ($file in $record.filenames) {
-                    if ([IO.Path]::GetFileName($file) -match '^(libllmchat_(?:lib|native_ocr))-(\w{16})\.rlib$') {
+                    if ([IO.Path]::GetFileName($file) -match '^(libllmchat_(?:lib|native_ocr|file_core|speech_core|model_runtime))-(\w{16})\.rlib$') {
                         $script:CargoLibraries[$Matches[1]] = $Matches[2]
                     }
                 }

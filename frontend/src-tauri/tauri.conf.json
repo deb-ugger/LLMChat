@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.llmchat.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-workers.ps1 -Profile debug && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-unity-tools.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-wolf-tools.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build-frontend.ps1",
+    "beforeBuildCommand": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-workers.ps1 -Profile release && powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-unity-tools.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-wolf-tools.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build-frontend.ps1",
     "frontendDist": "../dist"
   },
   "app": {

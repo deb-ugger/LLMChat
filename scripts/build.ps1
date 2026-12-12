@@ -73,19 +73,20 @@ function Get-PortableDesktopCacheArguments([string]$TargetRoot) {
         'tools/dsh-runtime/package.json', 'tools/dsh-runtime/package-lock.json',
         'scripts/build.ps1', 'scripts/build-incremental.ps1', 'scripts/build-frontend.ps1',
         'scripts/build-rust.ps1', 'scripts/build-artifacts.ps1', 'frontend/src-tauri/native-ocr',
+        'frontend/src-tauri/file-core', 'frontend/src-tauri/speech-core', 'frontend/src-tauri/model-runtime',
         'scripts/make-portable.ps1', 'scripts/portable-build.cmd', 'scripts/convert-unity-wtp.py',
         'scripts/convert-mosaic-detector.py', 'scripts/training-requirements.txt',
         'scripts/mosaic-region-training.ps1', 'scripts/train-mosaic-region-classifier.py',
         'scripts/region_classifier.py', 'scripts/training-results.py',
-        # Embedded by style_redraw.rs; diagnostics and test logs are not build inputs.
-        'scripts/jasna-auto-detect.py', 'scripts/jasna-detect-eval.py',
-        'scripts/jasna-query-refine.py', 'scripts/jasna-trt-parity.py',
         'config.ini.example', 'build.cmd', '.cargo',
         'frontend/src', 'frontend/public', 'frontend/build', 'frontend/dist', 'frontend/.cargo',
         'frontend/node_modules/.package-lock.json',
-        'frontend/src-tauri/src', 'frontend/src-tauri/capabilities', 'frontend/src-tauri/permissions',
+        'frontend/src-tauri/capabilities', 'frontend/src-tauri/permissions',
         'frontend/src-tauri/icons', 'frontend/src-tauri/resources', 'frontend/src-tauri/.cargo'
     ) | ForEach-Object { Join-Path $projectRoot $_ }
+    # Worker sources ship independently on both full and incremental updates.
+    $inputs += @(Get-BuildFiles @((Join-Path $desktop 'src')) |
+        Where-Object Extension -notin @('.py','.pyc') | Select-Object -ExpandProperty FullName)
     $inputs += @(Get-FrontendPresetInputs $projectRoot)
     $inputs += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'scripts') -File -Filter 'prepare-*.ps1' |
         Select-Object -ExpandProperty FullName)

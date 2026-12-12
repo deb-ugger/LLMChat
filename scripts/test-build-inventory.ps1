@@ -21,8 +21,12 @@ foreach ($source in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'frontend
         if ($path -notin $watched) { throw "Desktop cache misses embedded input: $path" }
     }
 }
-foreach ($required in @('frontend/src-tauri/native-ocr/Cargo.toml','frontend/src-tauri/native-ocr/src/lib.rs','scripts/build-rust.ps1','scripts/build-artifacts.ps1')) {
+foreach ($required in @('frontend/src-tauri/native-ocr/Cargo.toml','frontend/src-tauri/model-runtime/src/lib.rs',
+        'frontend/src-tauri/file-core/src/lib.rs','frontend/src-tauri/speech-core/src/lib.rs','frontend/src-tauri/native-ocr/src/lib.rs','scripts/build-rust.ps1','scripts/build-artifacts.ps1')) {
     if ([IO.Path]::GetFullPath((Join-Path $projectRoot $required)) -notin $watched) { throw "Unwatched build dependency $required" }
+}
+foreach ($worker in @('frontend/src-tauri/src/style_redraw.py','frontend/src-tauri/src/scheme_test.py','frontend/src-tauri/src/redraw_geometry.py','scripts/jasna-auto-detect.py')) {
+    if ((Join-Path $projectRoot $worker) -in $watched) { throw "Worker forces desktop rebuild: $worker" }
 }
 if ((Join-Path $PSScriptRoot 'test-build-inventory.ps1') -in $watched) { throw 'Test-only edits invalidate the desktop build.' }
 if ((Join-Path $projectRoot 'tools/dsh-runtime/package-lock.json') -notin $watched) { throw 'Missing DSH runtime lockfile.' }

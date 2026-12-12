@@ -25,6 +25,13 @@ function Stop-PortableProcesses {
     Stop-ProjectProcesses -ExecutablePaths $paths -CloseTimeoutSeconds 60
 }
 
+function Publish-PortableWorkers {
+    $prepare = Join-Path $PSScriptRoot 'prepare-workers.ps1'
+    if ([IO.File]::Exists($exe)) { & $prepare -Profile release }
+    $changed = & $prepare -Destination $out
+    if ($changed) { $script:BuildCopiedFiles.Add($changed) }
+}
+
 function Publish-PortableBackend([string]$Source) {
     Copy-BuildFile $Source (Join-Path $out 'llmchat-backend-x86_64-pc-windows-msvc.exe')
     Copy-BuildFile $Source (Join-Path $out 'llmchat-backend.exe')
@@ -84,6 +91,7 @@ if ($BackendOnly) {
     if (!(Test-Path -LiteralPath (Join-Path $out 'llmchat.exe') -PathType Leaf)) { throw 'A full portable desktop build is required before updating just the backend.' }
     if (!(Test-Path -LiteralPath $sidecarNamed -PathType Leaf)) { throw "Missing freshly built backend: $sidecarNamed" }
     Stop-PortableProcesses
+    Publish-PortableWorkers
     Publish-PortableBackend $sidecarNamed
     Write-PortableUpdateManifest
     return
@@ -119,6 +127,7 @@ if (!(Test-PortablePath $root $published) -or !(Test-PortablePath $root (Join-Pa
     throw 'Portable resources and their build records must not be linked directories.'
 }
 Stop-PortableProcesses
+Publish-PortableWorkers
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 if ($Distribution) { Remove-PortableTrainingRuntime }

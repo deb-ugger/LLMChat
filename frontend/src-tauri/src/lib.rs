@@ -12,6 +12,7 @@ mod jasna_pixels;
 mod benchmark_queue_ipc;
 mod benchmark_text_archive;
 mod style_redraw;
+mod worker_bundle;
 mod speech;
 mod unity_offline;
 mod ollama;

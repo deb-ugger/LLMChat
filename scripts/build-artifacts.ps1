@@ -56,7 +56,7 @@ function Remove-BuildArtifacts([string]$Root, [string]$TargetRoot, [hashtable]$L
         $deps = Join-Path $owned 'release/deps'
         if ($ReleaseBuilt -and $Libraries.Count -and (Test-ArtifactDirectory $Root $deps)) {
             foreach ($file in ([IO.DirectoryInfo]$deps).EnumerateFiles('*llmchat*')) {
-                if ($file.Name -match '^(libllmchat_(?:lib|native_ocr))-([a-f0-9]{16})\.(?:rlib|rmeta)$' -and
+                if ($file.Name -match '^(libllmchat_(?:lib|native_ocr|file_core|speech_core|model_runtime))-([a-f0-9]{16})\.(?:rlib|rmeta)$' -and
                     $Libraries.ContainsKey($Matches[1]) -and $Libraries[$Matches[1]] -ne $Matches[2]) {
                     Remove-GeneratedItem $file
                 }
@@ -95,9 +95,11 @@ function Remove-BuildArtifacts([string]$Root, [string]$TargetRoot, [hashtable]$L
         }
         # Only a fresh Cargo test-artifact record identifies the executable to keep.
         if ($TestBuilt -and $Libraries['test'] -and (Test-ArtifactDirectory $Root $deps)) {
-            foreach ($file in ([IO.DirectoryInfo]$deps).EnumerateFiles('llmchat_lib-*')) {
-                if ($file.Name -match '^llmchat_lib-([a-f0-9]{16})\.(?:exe|pdb|exp|lib)$' -and
-                    $Matches[1] -ne $Libraries['test']) { Remove-GeneratedItem $file }
+            foreach ($file in ([IO.DirectoryInfo]$deps).EnumerateFiles('llmchat_*-*')) {
+                if ($file.Name -match '^(llmchat_(?:lib|native_ocr|file_core|speech_core|model_runtime))-([a-f0-9]{16})\.(?:exe|pdb|exp|lib)$') {
+                    $key = if ($Matches[1] -eq 'llmchat_lib') { 'test' } else { $Matches[1] }
+                    if ($Libraries[$key] -and $Matches[2] -ne $Libraries[$key]) { Remove-GeneratedItem $file }
+                }
             }
         }
         # Release incremental compilation was retired after MSVC link failures.
@@ -106,7 +108,7 @@ function Remove-BuildArtifacts([string]$Root, [string]$TargetRoot, [hashtable]$L
             (Test-ArtifactDirectory $Root $incremental) -and
             ([IO.File]::ReadAllText((Join-Path $Root 'frontend/src-tauri/Cargo.toml')) -match '(?m)^incremental\s*=\s*false\s*$')) {
             foreach ($folder in ([IO.DirectoryInfo]$incremental).EnumerateDirectories()) {
-                if ($folder.Name -match '^(?:llmchat(?:_lib|_native_ocr)?|build_script_build)-[a-z0-9]{13}$') {
+                if ($folder.Name -match '^(?:llmchat(?:_lib|_native_ocr|_file_core|_speech_core|_model_runtime)?|build_script_build)-[a-z0-9]{13}$') {
                     Remove-GeneratedItem $folder
                 }
             }

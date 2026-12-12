@@ -111,21 +111,10 @@ try {
         foreach ($variant in $variants) {
             $copy = Join-Path $work "$variant/frontend/src-tauri"
             $null = [IO.Directory]::CreateDirectory($copy)
-            foreach ($item in @('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src','native-ocr','capabilities','permissions','icons','binaries','resources')) {
+            foreach ($item in @('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src','native-ocr','file-core','speech-core','model-runtime','capabilities','permissions','icons','binaries','resources')) {
                 Copy-Input (Join-Path $desktop $item) $copy
             }
             $frontend = Split-Path -Parent $copy
-            # style_redraw.rs embeds files outside src-tauri before the pipeline checkout is populated.
-            if ($wasmSelected -or 'cargo-cache' -in $selected) {
-                $checkout = Split-Path -Parent $frontend
-                foreach ($relative in @('frontend/src/jasnaCliOptions.json', 'scripts/region_classifier.py',
-                    'scripts/jasna-auto-detect.py', 'scripts/jasna-detect-eval.py',
-                    'scripts/jasna-query-refine.py', 'scripts/jasna-trt-parity.py')) {
-                    $destination = Split-Path -Parent (Join-Path $checkout $relative)
-                    $null = [IO.Directory]::CreateDirectory($destination)
-                    Copy-Input (Join-Path $root $relative) $destination
-                }
-            }
             if (Test-Path -LiteralPath $dist -PathType Container) {
                 Copy-Input $dist $frontend
             } elseif ($wasmSelected -or 'cargo-cache' -in $selected) {

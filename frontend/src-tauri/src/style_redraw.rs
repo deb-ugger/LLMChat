@@ -21,9 +21,12 @@ static MODEL_RUN_ID: AtomicU64 = AtomicU64::new(0);
 static MANAGED_COMFY: Mutex<Option<ManagedProcess>> = Mutex::new(None);
 const COMFY_URL: &str = "http://127.0.0.1:8188";
 const HISTORY_LIMIT: usize = 30;
-const REDRAW_WORKER: &str = include_str!("style_redraw.py");
-const REGION_CLASSIFIER: &str = include_str!("../../../scripts/region_classifier.py");
-const REDRAW_BOOTSTRAP: &str = "import sys; source = sys.stdin.buffer.read(int(sys.stdin.buffer.readline())); exec(compile(source, '<style-redraw>', 'exec'))";
+const REDRAW_BOOTSTRAP: &str = r#"import sys
+def read_source():
+    return sys.stdin.buffer.read(int(sys.stdin.buffer.readline()))
+__llmchat_geometry__ = read_source()
+__llmchat_source__ = read_source()
+exec(compile(__llmchat_source__, '<style-redraw>', 'exec'))"#;
 
 fn valid_mosaic_prompt_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().enumerate().all(|(index, byte)| {
@@ -140,16 +143,7 @@ pub async fn run_style_redraw(directory: String, image: String, steps: u32,
         MODEL_CANCELS.lock().map_err(|e| e.to_string())?.insert(marker.clone());
     }
     let result = run_worker(directory, json!({ "image": image, "steps": steps, "regions": regions, "mode": mode,
-        "profile": profile, "cancelPath": marker.as_deref(),
-        "resourceMonitorSource": if profile["engine"] == "jasna" { Some(include_str!("jasna_resources.py")) } else { None },
-        "jasnaDetectionSources": if profile["engine"] == "jasna" && matches!(profile["detectionMode"].as_str(), Some("detect" | "repair" | "mask-detect" | "mask-repair")) { Some(json!({
-            "scripts/jasna-auto-detect.py": include_str!("../../../scripts/jasna-auto-detect.py"),
-            "scripts/jasna-detect-eval.py": include_str!("../../../scripts/jasna-detect-eval.py"),
-            "scripts/jasna-query-refine.py": include_str!("../../../scripts/jasna-query-refine.py"),
-            "scripts/jasna-trt-parity.py": include_str!("../../../scripts/jasna-trt-parity.py"),
-            "frontend/src-tauri/src/scheme_test.py": include_str!("scheme_test.py")
-        })) } else { None },
-        "jasnaSchema": if profile["engine"] == "jasna" { Some(include_str!("../../src/jasnaCliOptions.json")) } else { None } }), progress).await;
+        "profile": profile, "cancelPath": marker.as_deref() }), progress).await;
     if let Some(marker) = marker {
         if model { if let Ok(mut active) = MODEL_CANCELS.lock() { active.remove(&marker); } }
         let _ = fs::remove_file(marker);
@@ -312,9 +306,10 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
                 payload["gpuScheduling"] = json!({"endpoint": endpoint, "name": name});
             }
         }
-        let worker = if experiment { include_str!("scheme_test.py") } else { REDRAW_WORKER };
+        let bundle = crate::worker_bundle::WorkerBundle::load()?;
+        let worker = bundle.prepare(experiment, &mut payload)?;
+        let geometry = if experiment { "" } else { bundle.geometry()? };
         payload["directory"] = json!(root);
-        if payload["mode"] == "mosaic-target-predict" { payload["regionClassifier"] = json!(REGION_CLASSIFIER); }
         let mut command = Command::new(&python);
         if experiment { command.current_dir(&root); }
         command.args(["-X", "utf8", "-u", "-c", REDRAW_BOOTSTRAP])
@@ -329,8 +324,10 @@ async fn run_worker(directory: String, mut payload: Value, progress: Channel<Str
         let mut input = child.take_stdin().unwrap();
         let output = child.take_stdout().unwrap();
         let (result, status) = child.communicate(|| {
-            writeln!(input, "{}", worker.len()).map_err(|e| e.to_string())?;
-            input.write_all(worker.as_bytes()).map_err(|e| e.to_string())?;
+            for source in [geometry, worker] {
+                writeln!(input, "{}", source.len()).map_err(|e| e.to_string())?;
+                input.write_all(source.as_bytes()).map_err(|e| e.to_string())?;
+            }
             serde_json::to_writer(&mut input, &payload).map_err(|e| e.to_string())?;
             input.flush().map_err(|e| e.to_string())?;
             drop(input);
