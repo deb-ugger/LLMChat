@@ -21,7 +21,8 @@ import {
   loadRecentEpub,
   saveEpubSession,
   saveEpubSessionMeta,
-  touchRecentEpubAsCurrent,
+  displayEpubPosition,
+  type EpubPosition,
   type EpubSessionMeta,
 } from "../epubSession";
 import { loadRecentPdf } from "../pdfSession";
@@ -101,18 +102,18 @@ export function EpubPane({
   const [locationHref, setLocationHref] = useState("");
   const [recentList, setRecentList] = useState<LitRecentItem[]>([]);
   const [recentOpen, setRecentOpen] = useState(false);
-  const [cfi, setCfi] = useState("");
 
   const viewerRef = useRef<HTMLDivElement>(null);
   const bookRef = useRef<Book | null>(null);
   const renditionRef = useRef<Rendition | null>(null);
   const openMenuRef = useRef<HTMLDivElement>(null);
-  const cfiRef = useRef("");
+  const positionRef = useRef<EpubPosition>({ cfi: "" });
+  const openSequence = useRef(0);
   const fileMetaRef = useRef<FileMeta | null>(null);
   const outlineOpenRef = useRef(false);
   const suppressPersistRef = useRef(false);
   const metaSaveTimer = useRef<number | null>(null);
-  const pendingCfiRef = useRef<string | null>(null);
+  const settleTimer = useRef<number | null>(null);
   const lastEmittedTextRef = useRef("");
   const recentCloseTimer = useRef<number | null>(null);
 
@@ -121,7 +122,6 @@ export function EpubPane({
 
   fileMetaRef.current = fileMeta;
   outlineOpenRef.current = outlineOpen;
-  cfiRef.current = cfi;
 
   const engineBadge = translationEngineLabel(translateProvider, model);
 
@@ -134,7 +134,7 @@ export function EpubPane({
     if (!meta || suppressPersistRef.current) return;
     const payload: EpubSessionMeta = {
       ...meta,
-      cfi: cfiRef.current || "",
+      ...positionRef.current,
       outlineOpen: outlineOpenRef.current,
     };
     if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
@@ -150,7 +150,7 @@ export function EpubPane({
 
   useEffect(() => {
     persistMeta();
-  }, [persistMeta, cfi, outlineOpen, fileMeta]);
+  }, [persistMeta, outlineOpen, fileMeta]);
 
   useEffect(() => {
     const flush = () => persistMeta({ immediate: true });
@@ -168,18 +168,22 @@ export function EpubPane({
   }, [persistMeta]);
 
   const destroyBook = useCallback(() => {
+    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+    if (metaSaveTimer.current !== null) window.clearTimeout(metaSaveTimer.current);
+    const rendition = renditionRef.current;
+    renditionRef.current = null;
     try {
-      renditionRef.current?.destroy();
+      rendition?.destroy();
     } catch {
       /* ignore */
     }
-    renditionRef.current = null;
     try {
       bookRef.current?.destroy();
     } catch {
       /* ignore */
     }
     bookRef.current = null;
+    lastEmittedTextRef.current = "";
     setHasBook(false);
     setOutline([]);
     setLocationHref("");
@@ -208,35 +212,38 @@ export function EpubPane({
     }
   }, []);
 
-  const refreshRendition = useCallback((preferCfi?: string) => {
+  const refreshRendition = useCallback(() => {
     const host = viewerRef.current;
     const rendition = renditionRef.current;
     if (!host || !rendition) return;
     if (host.clientWidth < 16 || host.clientHeight < 16) return;
-    const target = (preferCfi || cfiRef.current || "").trim() || undefined;
+    const position = positionRef.current;
     try {
       rendition.resize();
     } catch {
       /* ignore */
     }
-    void rendition
-      .display(target)
-      .catch(() => rendition.display())
-      .catch(() => {
-        /* ignore */
-      });
+    void displayEpubPosition(position, target => rendition.display(target),
+      () => renditionRef.current === rendition && positionRef.current === position).catch(() => {});
   }, []);
 
   const mountBook = useCallback(
     async (
       doc: LocalDocFile,
-      opts?: { restoreCfi?: string; outlineOpen?: boolean },
+      request: number,
+      restore?: EpubSessionMeta | null,
     ) => {
+      const current = () => request === openSequence.current;
+      if (!current()) return;
+      persistMeta({ immediate: true });
       destroyBook();
+      suppressPersistRef.current = true;
+      setFileMeta(null);
       setLoading(true);
       setError(null);
 
-      const host = await waitForViewerHost(() => viewerRef.current);
+      const host = await waitForViewerHost(() => viewerRef.current, { isCancelled: () => !current() });
+      if (!current()) return;
       // Drop leftover iframe/container from a previous blank render.
       host.replaceChildren();
 
@@ -246,12 +253,15 @@ export function EpubPane({
       try {
         await book.opened;
       } catch (e) {
+        if (!current()) return;
         destroyBook();
+        setLoading(false);
         throw e instanceof Error
           ? e
           : new Error("无法打开该 EPUB（可能已损坏或受 DRM 保护）");
       }
 
+      if (!current()) return;
       const nav = book.navigation;
       const baseOutline = Array.isArray(nav?.toc)
         ? navItemsToOutline(nav.toc)
@@ -282,17 +292,20 @@ export function EpubPane({
         /* themes optional */
       }
 
+      const initial = { cfi: restore?.cfi || "", href: restore?.href };
+      positionRef.current = initial;
       rendition.on("relocated", (location) => {
+        if (renditionRef.current !== rendition) return;
         const next = location?.start?.cfi || "";
         const href = location?.start?.href || "";
+        if (!next && !href) return;
         if (href) setLocationHref(href);
-        if (!next) return;
-        setCfi(next);
-        cfiRef.current = next;
-        if (!suppressPersistRef.current) persistMeta();
+        positionRef.current = { cfi: next, href: href || (next === positionRef.current.cfi ? positionRef.current.href : undefined) };
+        persistMeta();
       });
 
       rendition.on("selected", (_cfiRange, contents) => {
+        if (renditionRef.current !== rendition) return;
         try {
           const text =
             contents?.window?.getSelection()?.toString()?.trim() || "";
@@ -300,7 +313,7 @@ export function EpubPane({
           lastEmittedTextRef.current = text;
           onTextSelected(text);
           window.setTimeout(() => {
-            if (lastEmittedTextRef.current === text) {
+            if (renditionRef.current === rendition && lastEmittedTextRef.current === text) {
               lastEmittedTextRef.current = "";
             }
           }, 800);
@@ -309,44 +322,43 @@ export function EpubPane({
         }
       });
 
-      const target = opts?.restoreCfi?.trim() || undefined;
-      pendingCfiRef.current = target || null;
-      try {
-        await rendition.display(target);
-      } catch {
-        await rendition.display();
-      }
-      pendingCfiRef.current = null;
+      const displayed = await displayEpubPosition(initial, target => rendition.display(target), current).catch(error => {
+        if (current()) destroyBook();
+        throw error;
+      });
+      if (!displayed || !current()) return;
+      if (positionRef.current === initial) positionRef.current = displayed;
 
       // epub.js can clear views if resize races the first display — paint again.
-      refreshRendition(target);
+      refreshRendition();
 
-      suppressPersistRef.current = true;
-      setFileMeta({
+      const meta = {
         filePath: doc.filePath,
         fileName: doc.fileName,
         fileSize: doc.fileSize,
         lastModified: doc.lastModified,
-      });
-      if (typeof opts?.outlineOpen === "boolean") {
-        setOutlineOpen(opts.outlineOpen);
-      }
+      };
+      setFileMeta(meta);
+      const showOutline = restore?.outlineOpen ?? outlineOpenRef.current;
+      setOutlineOpen(showOutline);
       setHasBook(true);
       setLoading(false);
       // Allow persist after short settle
-      window.setTimeout(() => {
+      settleTimer.current = window.setTimeout(() => {
+        if (renditionRef.current !== rendition) return;
         suppressPersistRef.current = false;
-        refreshRendition(target);
+        persistMeta();
+        refreshRendition();
       }, 400);
+      return { ...meta, ...positionRef.current, outlineOpen: showOutline };
     },
     [destroyBook, onTextSelected, persistMeta, refreshRendition],
   );
 
   const applyOpenedDoc = useCallback(
-    async (
-      doc: LocalDocFile,
-      _opts?: { restoreFromSession?: boolean },
-    ) => {
+    async (doc: LocalDocFile, request: number) => {
+      const [session, recent] = await Promise.all([loadEpubSession(), loadRecentEpub(doc.filePath)]);
+      if (request !== openSequence.current) return;
       if (
         openedDocPathRef.current !== null &&
         openedDocPathRef.current !== doc.filePath
@@ -355,50 +367,26 @@ export function EpubPane({
       }
       openedDocPathRef.current = doc.filePath;
 
-      const session = await loadEpubSession();
-      const recent = await loadRecentEpub(doc.filePath);
-      const restore =
-        recent ||
-        (session?.filePath === doc.filePath ? session : null);
-
-      if (restore) {
-        await mountBook(doc, {
-          restoreCfi: restore.cfi,
-          outlineOpen: !!restore.outlineOpen,
-        });
-        await saveEpubSession({
-          filePath: doc.filePath,
-          fileName: doc.fileName,
-          fileSize: doc.fileSize,
-          lastModified: doc.lastModified,
-          cfi: restore.cfi || "",
-          outlineOpen: !!restore.outlineOpen,
-        });
-        void refreshRecent();
-        return;
-      }
-
-      await mountBook(doc, { restoreCfi: "", outlineOpen });
-      await saveEpubSession({
-        filePath: doc.filePath,
-        fileName: doc.fileName,
-        fileSize: doc.fileSize,
-        lastModified: doc.lastModified,
-        cfi: "",
-        outlineOpen,
-      });
-      void refreshRecent();
+      const restore = recent || (session?.filePath === doc.filePath ? session : null);
+      const opened = await mountBook(doc, request, restore);
+      if (!opened || request !== openSequence.current) return;
+      await saveEpubSession(opened);
+      if (request === openSequence.current) void refreshRecent();
     },
-    [mountBook, onDocumentChange, outlineOpen, refreshRecent],
+    [mountBook, onDocumentChange, refreshRecent],
   );
 
   const openFilePicker = useCallback(async () => {
+    let request = openSequence.current;
     try {
       const doc = await pickAndLoadDocument(["pdf", "epub"]);
-      if (!doc) return;
+      if (!doc || request !== openSequence.current) return;
+      request = ++openSequence.current;
+      setRestoring(false);
       const kind = detectDocKind(doc.filePath);
       if (kind === "pdf") {
         const entry = await loadRecentPdf(doc.filePath);
+        if (request !== openSequence.current) return;
         onOpenOtherKind?.(
           "pdf",
           doc,
@@ -408,8 +396,10 @@ export function EpubPane({
         );
         return;
       }
-      await applyOpenedDoc(doc);
+      await applyOpenedDoc(doc, request);
     } catch (e) {
+      if (request !== openSequence.current) return;
+      setLoading(false);
       setError(
         e instanceof Error
           ? e.message
@@ -420,52 +410,42 @@ export function EpubPane({
 
   const openRecent = useCallback(
     async (item: LitRecentItem) => {
+      const request = ++openSequence.current;
+      setRestoring(false);
+      setRecentOpen(false);
       if (item.kind === "pdf") {
         try {
           const [doc, entry] = await Promise.all([
             loadLocalDoc(item.filePath),
             loadRecentPdf(item.filePath),
           ]);
+          if (request !== openSequence.current) return;
           const page =
             entry?.pageNumber ||
             (item.pageNumber != null && item.pageNumber > 0
               ? item.pageNumber
               : undefined);
           onOpenOtherKind?.("pdf", doc, page);
-          setRecentOpen(false);
         } catch {
+          if (request !== openSequence.current) return;
           setError(
             "找不到该 PDF（文件可能已移动或变更）。请重新选择文件；阅读进度仍会保留。",
           );
-          setRecentOpen(false);
         }
         return;
       }
-      const entry = await loadRecentEpub(item.filePath);
-      if (!entry?.filePath) return;
       try {
-        const doc = await loadLocalDoc(entry.filePath);
-        await applyOpenedDoc(doc, { restoreFromSession: true });
-        await touchRecentEpubAsCurrent(
-          {
-            ...entry,
-            filePath: doc.filePath,
-            fileName: doc.fileName,
-            fileSize: doc.fileSize,
-            lastModified: doc.lastModified,
-          },
-          { cfi: entry.cfi || "" },
-          { outlineOpen },
-        );
-        void refreshRecent();
+        const doc = await loadLocalDoc(item.filePath);
+        if (request === openSequence.current) await applyOpenedDoc(doc, request);
       } catch {
+        if (request !== openSequence.current) return;
+        setLoading(false);
         setError(
           "找不到该 EPUB（文件可能已移动或变更）。请重新选择文件；阅读进度仍会保留。",
         );
-        setRecentOpen(false);
       }
     },
-    [applyOpenedDoc, onOpenOtherKind, outlineOpen, refreshRecent],
+    [applyOpenedDoc, onOpenOtherKind],
   );
 
   const removeRecent = useCallback(
@@ -488,42 +468,42 @@ export function EpubPane({
       return;
     }
     sessionRestoreStartedRef.current = true;
-    let cancelled = false;
+    const request = ++openSequence.current;
+    let finished = false;
     (async () => {
       const session = await loadEpubSession();
-      if (cancelled) return;
+      if (request !== openSequence.current) return;
       if (!session?.filePath) {
+        finished = true;
         setRestoring(false);
         void refreshRecent();
         return;
       }
       try {
         const doc = await loadLocalDoc(session.filePath);
-        if (cancelled) return;
-        await waitForViewerHost(() => viewerRef.current, {
-          isCancelled: () => cancelled,
-        });
-        if (cancelled) return;
-        await mountBook(doc, {
-          restoreCfi: session.cfi,
-          outlineOpen: !!session.outlineOpen,
-        });
-      } catch (e) {
-        if (!cancelled) {
-          if (e instanceof Error && e.message === "cancelled") return;
+        if (request !== openSequence.current) return;
+        openedDocPathRef.current = doc.filePath;
+        await mountBook(doc, request, session);
+      } catch {
+        if (request === openSequence.current) {
+          setLoading(false);
           setError(
             "找不到上次打开的 EPUB（文件可能已移动或变更）。请重新选择文件；阅读进度仍会保留。",
           );
         }
       } finally {
-        if (!cancelled) {
+        if (request === openSequence.current) {
+          finished = true;
           setRestoring(false);
           void refreshRecent();
         }
       }
     })();
     return () => {
-      cancelled = true;
+      if (!finished && request === openSequence.current) {
+        openSequence.current++;
+        sessionRestoreStartedRef.current = false;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once when first visible
   }, [visible, seedDoc]);
@@ -531,26 +511,24 @@ export function EpubPane({
   // Seed from LiteratureView / PdfPane handoff
   useEffect(() => {
     if (!seedDoc || !visible) return;
-    let cancelled = false;
+    const request = ++openSequence.current;
+    setRestoring(false);
     (async () => {
       try {
-        await waitForViewerHost(() => viewerRef.current, {
-          isCancelled: () => cancelled,
-        });
-        if (cancelled) return;
-        await applyOpenedDoc(seedDoc);
+        await applyOpenedDoc(seedDoc, request);
       } catch (e) {
-        if (!cancelled) {
+        if (request === openSequence.current) {
+          setLoading(false);
           setError(
             e instanceof Error ? e.message : "打开 EPUB 失败",
           );
         }
       } finally {
-        if (!cancelled) onSeedConsumed?.();
+        if (request === openSequence.current) onSeedConsumed?.();
       }
     })();
     return () => {
-      cancelled = true;
+      if (request === openSequence.current) openSequence.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedDoc, visible]);
@@ -558,10 +536,12 @@ export function EpubPane({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      openSequence.current++;
+      persistMeta({ immediate: true });
       destroyBook();
-      if (metaSaveTimer.current) window.clearTimeout(metaSaveTimer.current);
+      if (recentCloseTimer.current) window.clearTimeout(recentCloseTimer.current);
     };
-  }, [destroyBook]);
+  }, [destroyBook, persistMeta]);
 
   // Resize observer — skip 0×0; re-display after resize (epub.js may clear views).
   useEffect(() => {
@@ -614,8 +594,9 @@ export function EpubPane({
       const href = (node.href || "").trim();
       if (!href) return;
       const target = resolveDisplayTarget(href);
-      void renditionRef.current?.display(target).catch(() => {
-        void renditionRef.current?.display(href);
+      const rendition = renditionRef.current;
+      void rendition?.display(target).catch(() => {
+        if (renditionRef.current === rendition && target !== href) void rendition.display(href).catch(() => {});
       });
     },
     [resolveDisplayTarget],
