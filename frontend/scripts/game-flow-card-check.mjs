@@ -132,6 +132,9 @@ const meterBundle = await build({
   bundle: true, write: false, format: "esm", platform: "node",
   define: { "import.meta.env.VITE_API_BASE": '""' },
   plugins: [{ name: "isolated-live-rate", setup(builder) {
+    builder.onLoad({ filter: /gameModelPerformance\.ts$/ }, async args => ({
+      contents: await readFile(args.path, "utf8") + "\nexport const activeOrigins = () => gates.size;", loader: "ts",
+    }));
     const replacements = {
       "@tauri-apps/api/core": 'export const isTauri=()=>false;export const invoke=async()=>{};',
       "./gameBenchmarkWindow": 'export const isGameBenchmarkWindow=false;',
@@ -147,6 +150,24 @@ globalThis.localStorage = { getItem: key => history.get(key) ?? null, setItem: (
   removeItem: key => history.delete(key), key: i => [...history.keys()][i], get length() { return history.size; } };
 globalThis.window = new EventTarget();
 const tracker = await import("data:text/javascript;base64," + Buffer.from(meterBundle.outputFiles[0].text).toString("base64"));
+const cancelled = AbortSignal.abort();
+for (let id = 0; id < 100; id++) {
+  await assert.rejects(tracker.acquireLocalModel("cancelled-" + id, first, 1, cancelled), { name: "AbortError" });
+}
+assert.equal(tracker.activeOrigins(), 0);
+const releaseFirst = await tracker.acquireLocalModel("server", first, 1);
+const waiting = new AbortController();
+const cancelledWait = tracker.acquireLocalModel("server", first, 1, waiting.signal);
+waiting.abort();
+await assert.rejects(cancelledWait, { name: "AbortError" });
+const nextLease = tracker.acquireLocalModel("server", second, 1);
+releaseFirst();
+const releaseSecond = await nextLease;
+releaseFirst();
+assert.equal(tracker.activeOrigins(), 1, "old releases cannot remove the next active request");
+releaseSecond();
+assert.equal(tracker.activeOrigins(), 0);
+console.log("PASS pre-cancelled model origins, queued cancellation, handoff and final release");
 const scope = "live-rate-fixture", step = "translate";
 const request = { performanceScope: scope, performanceStep: step, llmConcurrency: 2 };
 tracker.beginGameStep(scope, step, {});

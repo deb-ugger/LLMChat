@@ -538,21 +538,39 @@ export function recordGameRequest(execution: Partial<Execution>, model: string, 
 }
 export function gameDuration(ms: number) { return [3600000, 60000, 1000].map((unit, index) => String(index ? Math.floor(ms / unit) % 60 : Math.floor(ms / unit)).padStart(2, "0")).join(":"); }
 
-type Waiter = { model: string; limit: number; signal?: AbortSignal | null; resolve: (release: () => void) => void; reject: (reason: unknown) => void; abort: () => void };
+type Waiter = { model: string; limit: number; signal?: AbortSignal | null; resolve: (release: () => void) => void; abort: () => void };
 const gates = new Map<string, { active: Waiter[]; pending: Waiter[] }>();
 export function acquireLocalModel(origin: string, model: string, limit: number, signal?: AbortSignal | null): Promise<() => void> {
-  const gate = gates.get(origin) || { active: [], pending: [] }; gates.set(origin, gate);
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const gate = gates.get(origin) ?? { active: [], pending: [] };
+  gates.set(origin, gate);
   const drain = () => {
     while (gate.pending.length) {
       const next = gate.pending[0];
       if (gate.active.length && (gate.active[0].model !== next.model || gate.active.length >= Math.min(next.limit, ...gate.active.map(item => item.limit)))) break;
-      gate.pending.shift(); next.signal?.removeEventListener("abort", next.abort); gate.active.push(next);
-      next.resolve(() => { gate.active.splice(gate.active.indexOf(next), 1); drain(); if (!gate.active.length && !gate.pending.length) gates.delete(origin); });
+      gate.pending.shift();
+      next.signal?.removeEventListener("abort", next.abort);
+      gate.active.push(next);
+      next.resolve(() => {
+        const index = gate.active.indexOf(next);
+        if (index < 0) return;
+        gate.active.splice(index, 1);
+        drain();
+      });
     }
+    if (!gate.active.length) gates.delete(origin);
   };
   return new Promise((resolve, reject) => {
-    const waiter: Waiter = { model, limit: Math.max(1, Math.min(4, limit)), signal, resolve, reject, abort: () => { const index = gate.pending.indexOf(waiter); if (index >= 0) gate.pending.splice(index, 1); reject(signal?.reason); drain(); } };
-    if (signal?.aborted) { reject(signal.reason); return; }
-    gate.pending.push(waiter); signal?.addEventListener("abort", waiter.abort, { once: true }); drain();
+    const waiter: Waiter = {
+      model, limit: Math.max(1, Math.min(4, limit)), signal, resolve,
+      abort() {
+        gate.pending.splice(gate.pending.indexOf(waiter), 1);
+        reject(signal?.reason);
+        drain();
+      },
+    };
+    gate.pending.push(waiter);
+    signal?.addEventListener("abort", waiter.abort, { once: true });
+    drain();
   });
 }
