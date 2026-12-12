@@ -3,6 +3,7 @@ param([switch]$BackendOnly, [switch]$Distribution)
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "build-incremental.ps1")
+. (Join-Path $PSScriptRoot "prepare-portable-resources.ps1")
 $root = Split-Path -Parent $PSScriptRoot
 # Prefer CARGO_TARGET_DIR when set (Cursor sandbox may redirect builds).
 $targetRoot = if ($env:CARGO_TARGET_DIR -and (Test-Path $env:CARGO_TARGET_DIR)) {
@@ -113,6 +114,10 @@ if (!(Test-Path -LiteralPath (Join-Path $training 'requirements.txt') -PathType 
 & node (Join-Path $root 'frontend/build/bundledAssets.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Unable to prepare the bundled Noto CJK font.' }
 $dshLockHash = & (Join-Path $PSScriptRoot 'prepare-dsh.ps1')
+$published = Join-Path $script:BuildCacheRoot 'portable-published'
+if (!(Test-PortablePath $root $published) -or !(Test-PortablePath $root (Join-Path $out 'resources'))) {
+    throw 'Portable resources and their build records must not be linked directories.'
+}
 Stop-PortableProcesses
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -144,15 +149,6 @@ foreach ($name in $preserveHint) {
 $webAssetsOutput = Join-Path $out 'resources\web-assets'
 New-Item -ItemType Directory -Force -Path $webAssetsOutput | Out-Null
 Copy-BuildTree $webAssets $webAssetsOutput
-# Remove only obsolete bundled detector files from older portable versions.
-$oldDetectorDirectory = Join-Path $webAssetsOutput 'lada'
-foreach ($name in @('lada-v4-fast.onnx','lada-v4-accurate.onnx','fast.json','accurate.json','manifest.json','LICENSE.txt')) {
-    $oldFile = Join-Path $oldDetectorDirectory $name
-    if (Test-Path -LiteralPath $oldFile -PathType Leaf) { Remove-Item -LiteralPath $oldFile }
-}
-if ((Test-Path -LiteralPath $oldDetectorDirectory -PathType Container) -and !(Get-ChildItem -LiteralPath $oldDetectorDirectory -Force)) {
-    Remove-Item -LiteralPath $oldDetectorDirectory
-}
 Copy-BuildFile $exe $out
 
 $speechTools = Join-Path $root 'frontend\src-tauri\resources\ffmpeg'
@@ -184,10 +180,6 @@ Copy-BuildTree $symbolTools (Join-Path $unityToolsOutput 'font-symbols')
 $fontsOutput = Join-Path $out 'fonts'
 New-Item -ItemType Directory -Force -Path $fontsOutput | Out-Null
 foreach ($name in @('NotoSansCJKsc-Regular.otf','OFL.txt','SOURCE.txt')) { Copy-BuildFile (Join-Path $root ('assets\fonts\' + $name)) $fontsOutput }
-foreach ($name in @('NotoSansCJKsc-Regular.otf', 'FONT-OFL.txt', 'FONT-SOURCE.txt')) {
-    $oldFont = Join-Path $unityToolsOutput $name
-    if (Test-Path -LiteralPath $oldFont) { Remove-Item -LiteralPath $oldFont }
-}
 
 if (Test-Path -LiteralPath $sidecarNamed -PathType Leaf) {
     Publish-PortableBackend $sidecarNamed
@@ -197,18 +189,7 @@ if (Test-Path -LiteralPath $sidecarNamed -PathType Leaf) {
 
 if (!(Test-Path (Join-Path $training 'torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth'))) { throw '请先运行 scripts/prepare-training.ps1' }
 Copy-BuildTree $training (Join-Path $out 'resources/training')
-$dshRuntime = Join-Path $root 'tools/dsh-runtime'
-$dshDestination = Join-Path $out "resources/dsh-runtime/$dshLockHash"
-$dshMarker = Join-Path $dshDestination 'node_modules/.llmchat-lock'
-$missingRuntime = Get-DshRuntimeFiles $dshDestination | Where-Object { ![IO.File]::Exists($_) } | Select-Object -First 1
-if ($missingRuntime -or [IO.File]::ReadAllText($dshMarker).Trim() -ne $dshLockHash) {
-    $sourceModules = Join-Path $dshRuntime 'node_modules'
-    $targetModules = Join-Path $dshDestination 'node_modules'
-    & robocopy.exe $sourceModules $targetModules /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XJ /XF '.llmchat-lock'
-    if ($LASTEXITCODE -ge 8) { throw "Unable to copy DeepSeek Harness (robocopy $LASTEXITCODE)." }
-    Copy-BuildFile (Join-Path $sourceModules '.llmchat-lock') $dshMarker
-}
-Set-Content -LiteralPath (Join-Path $out 'resources/dsh-runtime/current.txt') -Value $dshLockHash -Encoding ascii
+Publish-PortableDsh $out (Join-Path $root 'tools/dsh-runtime') $published $dshLockHash
 Copy-BuildFile (Join-Path $root 'assets/licenses/oar-ocr-LICENSE.txt') (Join-Path $out 'resources/licenses/oar-ocr-LICENSE.txt')
 
 # Also sync font/tool caches dirs (created on first fix-font download)
@@ -231,6 +212,7 @@ if (-not (Test-Path $configDst)) {
     Copy-Item (Join-Path $root "config.ini.example") $configDst
 }
 
+Update-PortableResources $out (Join-Path $root 'frontend/src-tauri/resources') $published $script:BuildCopiedFiles
 Write-Output "Portable folder ready: $out"
 Get-ChildItem $out | Format-Table Name, Length
 
