@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(llmchat-backend
     src/main.cpp
     src/Config.cpp
+    src/StoragePaths.cpp
+    src/DashboardData.cpp
     src/http/SystemRoutes.cpp
     src/http/SystemPerformanceRoutes.cpp
     src/SystemPerformance.cpp
@@ -17,6 +19,12 @@ add_executable(llmchat-backend
     src/LlmClient.cpp
     src/http/LlmRoutes.cpp
     src/TranslateClient.cpp
+    src/translate/ProviderTransport.cpp
+    src/translate/WebProviders.cpp
+    src/translate/SignedProviders.cpp
+    src/translate/Youdao.cpp
+    src/translate/LlmTranslation.cpp
+    src/translate/Bing.cpp
     src/UnityAutoTranslator.cpp
     src/unity_runtime/UnityGameDetection.cpp
     src/unity_runtime/UnityRuntimeDownload.cpp
@@ -53,7 +61,7 @@ if(WIN32)
         WIN32_LEAN_AND_MEAN
     )
     target_compile_options(llmchat-backend PRIVATE /utf-8)
-    target_link_libraries(llmchat-backend PRIVATE winhttp ws2_32 pathcch pdh ole32 oleaut32 wbemuuid)
+    target_link_libraries(llmchat-backend PRIVATE winhttp ws2_32 advapi32 pathcch pdh ole32 oleaut32 wbemuuid)
 endif()
 
 install(TARGETS llmchat-backend RUNTIME DESTINATION bin)
