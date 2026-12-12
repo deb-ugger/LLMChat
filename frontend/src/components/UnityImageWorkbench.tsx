@@ -22,7 +22,8 @@ import { ImageArchiveError, sortGameImages, validateGameImageArchive, type GameI
 import { downloadGameImages, type GameImageDownloadRange } from "../gameImageDownloads";
 import { GameImageDownloadMenu } from "./GameImageDownloadMenu";
 import { Fragment, createContext, useContext, useId, useDeferredValue, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { editImageRegion, registerGameImageCommands } from "../gameImageCommands";
 import { readUnitySourceImage, acquireUnityImagePreview, peekUnityImagePreview, unityImagePreviewKey, type ImagePreviewReader } from "../unityImagePreview";
 import { api, type OcrMode } from "../api";
 import { showAppNotice } from "./AppNotice";
@@ -771,9 +772,7 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
     changeImages(items.filter(item => queued ? canQueueRedraw(item) && !gameImageRedrawSelected(item) : gameImageUsesRedrawOnly(item))
       .map(item => setImageRedrawQueued(item, queued)));
   };
-  const edit = (index: number, patch: Partial<UnityImageRegion>) => image && onChange({ ...image,
-    selected: image.selected || !!patch.manualSelected && !canSelectUnityImage(image),
-    completed: image.renderedKind==="imported"?image.completed:false, error: "", regions: image.regions.map((region, i) => i === index ? { ...region, ...patch, error: "" } : region) });
+  const edit = (index: number, patch: Partial<UnityImageRegion>) => image && onChange(editImageRegion(image, index, patch));
   const renderRegions = effectiveRegions.filter(region => region.selected);
   const currentImageForTranslation = !!image && gameImageSelectedForTranslation(image);
   const renderHint=image && gameImageUsesRedrawOnly(image)?"当前图片属于 AI 风格重绘分组":!image?.selected?"请先勾选当前图片":
@@ -811,7 +810,11 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
   const droppedImportDone=useRef<(()=>void)|null>(null);
   const cancelPending=()=>{setPendingFilter(null);droppedImportDone.current?.();droppedImportDone.current=null;};
   const [archiveBusy,setArchiveBusy]=useState("");
-  const saveCurrent=async()=>{if(await onSave())setViewRevision(value=>value+1);};
+  const saveCurrent = async () => {
+    if (!await onSave()) return false;
+    setViewRevision(value => value + 1);
+    return true;
+  };
   const discardCurrent=async()=>{if(!dirty){onArchiveMessage("当前没有未保存的图片修改");return;}if(!await confirm("取消当前尚未保存的图片勾选、区域和译文修改？已保存内容保留。",{title:"取消当前修改",kind:"warning",okLabel:"取消当前修改",cancelLabel:"返回"}))return;if(await onDiscard())setViewRevision(value=>value+1);};
   const downloadable = useMemo(() => {
     const all = images.filter(image => !!image.sourceFile);
@@ -856,6 +859,20 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
   };
 
   const canSaveImageEdits = !disabled && !archiveBusy && !!project && dirty && !saving;
+  const commandIndex = useMemo(() => active && project ? new Map(images.map(row => [row.id, row])) : null, [active, project?.folder, images]);
+  useLayoutEffect(() => {
+    if (!active || !project || !commandIndex) return;
+    return registerGameImageCommands({
+      project, images, index: commandIndex, statuses: statusByImage, failures: failuresByImage,
+      busy: disabled || saving || !!archiveBusy || testing || resolvingFilter || !!pendingFilter,
+      dirty, confidence: confidenceThreshold, reuseRecognition, automaticRedraw: !!automaticRedraw, mode: detailMode,
+      checked: imageWorkChecked, selectable: imageWorkSelectable, setChecked: setImageWorkChecked, setRedraw: setImageRedrawQueued,
+      change: rows => flushSync(() => changeImages(rows)),
+      save: saveCurrent,
+      recognize: onRecognize, translate: onTranslate, render: onRender,
+      replace: (row, path) => onImport(row, path),
+    });
+  });
   return <section data-game-drop-zone="images" {...fileDrop.handlers} ref={workbench} onClick={() => setPreviewMenu(null)} className="unity-offline-workbench unity-image-workbench" aria-label="图片翻译结果">{confirmation.dialog}
     {focusedDetail ? null : <ImageListToolbar className="unity-offline-toolbar unity-image-toolbar">
       <button className="unity-btn" onClick={toggleGallery} data-tooltip={gallery ? "返回文字区域并更新筛选结果" : "批量查看原图并调整勾选状态"} aria-label={gallery ? "返回文字区域并更新筛选结果" : "批量查看原图并调整勾选状态"}>{gallery ? "返回文字区域" : returnToGallery ? "返回缩略图位置" : "原图批量阅览"}</button>
