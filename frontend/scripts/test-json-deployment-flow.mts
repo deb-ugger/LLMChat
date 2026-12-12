@@ -20,6 +20,15 @@ function production(text: string, names: string) {
   return new Function(code + "\nreturn load;")();
 }
 
+const patchSource = source("../src/gamePatchWorkflow.ts");
+const { canGenerateTextPatch } = production(patchSource + "\nreturn { canGenerateTextPatch };", "")({});
+const draft = { sourcePath: "fixture", ready: false, changed: 2 };
+assert.equal(canGenerateTextPatch(draft, { textSkipped: false, imagesSkipped: true }), false);
+assert.equal(canGenerateTextPatch({ ...draft, ready: true }, { textSkipped: false, imagesSkipped: false }), true);
+assert.equal(canGenerateTextPatch(draft, { textSkipped: true, imagesSkipped: false }), true);
+const planner = section(source("../src/components/UnityDeploymentPanel.tsx"), "export const deploymentPhases", "type CanvasNode =");
+const { runDeploymentSteps, DeploymentBranchError, deploymentSequence } = await import(
+  "data:text/javascript;base64," + Buffer.from(stripTypeScriptTypes(planner)).toString("base64"));
 const view = source("../src/components/JsonEmbeddingView.tsx");
 const targets = source("../src/benchmark/formalWorkflowTargets.ts");
 const makeView = production([
@@ -36,6 +45,7 @@ const makeView = production([
   "followAutomatic", "setPart", "setTextStep", "loadPatch", "textHandle", "imageHandle",
   "textActionRunning", "requestBackendStop", "measureDeploymentStage", "runTextAction", "setArtifacts",
   "hasMosaicDrafts", "busy", "validation", "confirmInstalledPatch", "canUseTextResources", "imageProject",
+  "runDeploymentSteps", "DeploymentBranchError", "restoringTextWorkflow", "restoringImageWorkflow",
   "plan", "latestWorkflow", "scanPath", "deploymentSequence", "workflowRef", "imageExport", "launchAfterApply",
   "setFile", "useFormalWorkflowTargets", "testing", "canvas", "applied", "formalTaskState", "formalViews",
   "workspaceViews", "deploymentMetricScope", "run", "canGenerate", "canWritePatch", "canApplyText",
@@ -78,7 +88,7 @@ const calls: string[] = [];
 const backendStatus = { gamePath: game.path, action: "inspect", completed: 1, total: 3 };
 const textHandle = { current: {
   leave: async () => true,
-  prepare: async () => "fixture-translations.json",
+  prepare: async (forApplication?: boolean) => { assert.equal(forApplication, true); return "fixture-translations.json"; },
   stop: noop,
   async automatic(signal: AbortSignal) {
     calls.push("translate");
@@ -94,7 +104,7 @@ const textHandle = { current: {
 function mount() {
   const state: unknown[] = [];
   const deploymentAbort = { current: null as AbortController | null };
-  const plan = { disabled: ["scan", "image", "mosaic"] };
+  const plan = { disabled: ["scan", "image", "mosaic"], edges: [{ from: "scan", to: "text" }, { from: "text", to: "apply" }] };
   return () => {
     let next = 0;
     let readTargets: () => unknown[];
@@ -126,7 +136,8 @@ function mount() {
       },
       setArtifacts: noop, hasMosaicDrafts: () => false, validation: { issues: [] }, confirmInstalledPatch: async () => true,
       canUseTextResources: true, imageProject: false, latestWorkflow: { current: { text: { changed: 1 } } },
-      deploymentSequence: () => ["text", "apply"], workflowRef: { current: { textSkipped: false } },
+      runDeploymentSteps, DeploymentBranchError, deploymentSequence, restoringTextWorkflow: false, restoringImageWorkflow: false,
+      workflowRef: { current: { textSkipped: false } },
       imageExport: false, launchAfterApply: false, setFile(value: string) {
         assert.equal(value, "fixture-translations.json");
         manualGenerations++;

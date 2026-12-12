@@ -24,7 +24,7 @@ import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
 import { gameTextScanDecision, gameTextRequest } from "../gameTextProject";
 import { beginGameStep, finishFormalGameStep, finishGameStep, gameDuration, reportGameStepItems, stepPerformance } from "../gameModelPerformance";
 import { deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
-import { gamePatchCanGenerate, type GamePatchWorkflow } from "../gamePatchWorkflow";
+import { canGenerateTextPatch, type GamePatchWorkflow } from "../gamePatchWorkflow";
 import { GameWorkDirectory } from "./GameWorkDirectory";
 import { gameDropTarget } from "../hooks/useGameFileDrop";
 import { GameTextWorkspace, type GameTextHandle, type GameTextInfo } from "./GameTextWorkspace";
@@ -743,7 +743,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
     if(await updateWorkflow(images?{imagesSkipped:true}:{textSkipped:true}))appendLog(images?"已跳过剩余图片，已有译图保留":"已跳过剩余文本，已有有效译文保留","success");
   };
   const skipImages=()=>{const change=()=>void skipPart(true);if(imageLeaveGuard.current)imageLeaveGuard.current(change);else change();};
-  const canGenerate=canUseTextResources&&gamePatchCanGenerate(textInfo,imageWorkflow,imageProject,workflow);
+  const canGenerate = canUseTextResources && canGenerateTextPatch(textInfo, workflow);
   const generateTextPatch = () => void runDeployment("manual", async (step, signal) => {
     setFile(await generateText(step, signal));
   }, "generateText");
@@ -880,7 +880,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const phaseStatus = deployment?.state === "running" ? `正在${phaseLabel}`
     : deployment?.state === "stopped" ? `已中止 · ${phaseLabel} · 已完成产物保留`
       : deployment?.state === "error" ? `失败 · ${phaseLabel} · ${deployment.detail}` : "";
-  const canApplyText = !!artifacts.text?.path && !artifacts.text.applied;
+  const canApplyText = !!artifacts.text?.path && !artifacts.text.applied && canGenerate;
   const exportLocked = otherWorkflowBusy || mosaicBusy || testing;
   const exportPackage = useGameImageExportPackage({
     gamePath: game.path, active: active && imageExport && part === "text" && textStep === 3,
@@ -1119,7 +1119,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
   const canvas: DeploymentModel = {
     root: game.path, supportedPhases, plan, run, metrics: deploymentMetrics(game.path), stoppedStep: deployment?.state === "stopped" ? activeCanvasStep ?? null : null,
     completed, canStop: deploymentRunning, textCount: textInfo.changed, busyLabel: deploymentRunning ? phaseLabel : null,
-    locked: busy || !(canUseTextResources || imageProject), patchReady: canGenerate, patch: null, staged: !!stagedProducts || !!exportState.path && !exportState.used, applied,
+    locked: busy || !(canUseTextResources || imageProject), patchReady: canGenerate && (!imageProject || imageWorkflow.complete || workflow.imagesSkipped), patch: null, staged: !!stagedProducts || !!exportState.path && !exportState.used, applied,
     installed: patch.installed, fontPath, fontName: "", extraCharacters: "", fontPlan: null, entries: [],
     images: { total: imageWorkflow.count ?? 0, ready: imageWorkflow.valid },
     mosaic: { enabled: selfMosaic, count: mosaicHandle.current?.selectedIds().length ?? 0 },
