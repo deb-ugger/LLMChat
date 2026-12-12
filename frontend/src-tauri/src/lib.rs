@@ -1,20 +1,12 @@
 mod build_close;
 mod build_speed_test;
-mod train_dataset;
-mod training_dataset_files;
-mod training_python;
-mod training_diagnostics;
-mod training_storage;
-mod training_environment;
-mod training_results;
+mod training;
 mod clipboard;
-mod game_image_zip;
-mod game_image_encode;
+use llmchat_file_core::{game_image_zip, game_image_encode, write_atomic_export, read_file_range, FileReadRange};
 mod native_ocr;
 mod download_files;
 mod local_file_actions;
-mod local_gpu;
-mod managed_process;
+use llmchat_model_runtime::{llama_catalog, local_gpu, managed_process};
 mod dsh;
 mod jasna_pixels;
 mod benchmark_queue_ipc;
@@ -23,7 +15,6 @@ mod style_redraw;
 mod speech;
 mod unity_offline;
 mod ollama;
-mod llama_catalog;
 mod llama_cpp;
 mod local_model_idle;
 use std::sync::{Mutex, OnceLock};
@@ -838,64 +829,6 @@ fn file_write_payload_handles_raw_and_json() {
     std::fs::remove_dir(&directory).unwrap();
 }
 
-fn write_atomic_export(
-    target: &std::path::Path,
-    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    use std::fs::{self, OpenOptions};
-    use std::io;
-    use std::path::Path;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
-    let parent = target.parent().filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-
-    let (temporary, mut file) = loop {
-        let sequence = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
-        let temporary = parent.join(format!(".llmchat-export-{}-{sequence}.tmp", std::process::id()));
-        match OpenOptions::new().write(true).create_new(true).open(&temporary) {
-            Ok(file) => break (temporary, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    };
-
-    let written = write(&mut file).and_then(|()| file.sync_all());
-    drop(file);
-    // std::fs::rename also replaces an existing file on Windows.
-    if let Err(error) = written.and_then(|()| fs::rename(&temporary, target)) {
-        if let Err(cleanup) = fs::remove_file(&temporary) {
-            return Err(io::Error::new(error.kind(), format!(
-                "{error}；无法清理临时文件 {}：{cleanup}", temporary.display()
-            )));
-        }
-        return Err(error);
-    }
-    Ok(())
-}
-
-#[derive(serde::Deserialize)]
-struct FileReadRange {
-    offset: u64,
-    length: usize,
-}
-
-fn read_file_range(path: &str, range: FileReadRange) -> std::io::Result<Vec<u8>> {
-    use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
-
-    const MAX_CHUNK: usize = 16 * 1024 * 1024;
-    if range.length == 0 || range.length > MAX_CHUNK {
-        return Err(Error::new(ErrorKind::InvalidInput, "文件读取分块大小无效"));
-    }
-    let mut file = std::fs::File::open(path)?;
-    file.seek(SeekFrom::Start(range.offset))?;
-    let mut bytes = vec![0; range.length];
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
 /// Read raw bytes from a path chosen via the open dialog.
 #[tauri::command]
 async fn read_file_bytes(path: String, range: Option<FileReadRange>) -> Result<tauri::ipc::Response, String> {
@@ -1115,24 +1048,24 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             dsh::dsh_layout_workbench,
             dsh::dsh_session_command,
             build_speed_test::run_build_speed_test,
-            train_dataset::start_training,
-            train_dataset::cancel_training,
-            train_dataset::probe_training_env,
-            train_dataset::training_dataset_directory,
-            training_dataset_files::write_training_dataset_file,
-            training_dataset_files::remove_training_dataset_image,
-            training_dataset_files::remove_training_dataset,
-            training_dataset_files::link_training_dataset_images,
-            training_storage::training_storage_info,
-            training_storage::clear_training_pip_cache,
-            training_storage::remove_legacy_training_environment,
-            training_environment::ensure_training_venv,
-            training_environment::cancel_training_environment,
-            training_results::list_training_runs,
-            training_results::read_training_result,
-            training_results::training_model_status,
-            training_results::enable_training_model,
-            training_results::correct_training_label,
+            training::runs::start_training,
+            training::runs::cancel_training,
+            training::runs::probe_training_env,
+            training::dataset::training_dataset_directory,
+            training::dataset::write_training_dataset_file,
+            training::dataset::remove_training_dataset_image,
+            training::dataset::remove_training_dataset,
+            training::dataset::link_training_dataset_images,
+            training::storage::training_storage_info,
+            training::storage::clear_training_pip_cache,
+            training::storage::remove_legacy_training_environment,
+            training::environment::ensure_training_venv,
+            training::environment::cancel_training_environment,
+            training::results::list_training_runs,
+            training::results::read_training_result,
+            training::results::training_model_status,
+            training::results::enable_training_model,
+            training::results::correct_training_label,
             ollama::ollama_service_status,
             ollama::ollama_runtime_status,
             ollama::ollama_model_vision,
