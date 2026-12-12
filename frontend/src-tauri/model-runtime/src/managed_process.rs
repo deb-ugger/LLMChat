@@ -124,7 +124,11 @@ impl ManagedProcess {
     fn finish(mut self, terminate: bool) -> Result<ExitStatus, String> {
         if terminate {
             #[cfg(windows)]
-            win::terminate(&self.job)?;
+            {
+                win::terminate(&self.job)?;
+                // The router can exit before its workers release their model files and ports.
+                win::wait_empty(&self.job, self.child.id())?;
+            }
             #[cfg(not(windows))]
             if self.child.try_wait().map_err(|e| e.to_string())?.is_none() {
                 self.child.kill().map_err(|e| e.to_string())?;
@@ -173,6 +177,7 @@ mod win {
         fn CreateJobObjectW(attributes: Raw, name: *const u16) -> Raw;
         fn AssignProcessToJobObject(job: Raw, process: Raw) -> i32;
         fn TerminateJobObject(job: Raw, code: u32) -> i32;
+        fn QueryInformationJobObject(job: Raw, class: i32, value: Raw, length: u32, returned: *mut u32) -> i32;
         fn CloseHandle(handle: Raw) -> i32;
         fn SetInformationJobObject(job: Raw, class: i32, value: Raw, length: u32) -> i32;
         fn WaitForSingleObject(handle: Raw, milliseconds: u32) -> u32;
@@ -204,6 +209,36 @@ mod win {
     pub fn terminate(job: &Handle) -> Result<(),String> {
         if unsafe { TerminateJobObject(job.raw(),1) } == 0 {Err(std::io::Error::last_os_error().to_string())} else {Ok(())}
     }
+    pub fn wait_empty(job: &Handle, pid: u32) -> Result<(), String> {
+        use std::time::{Duration, Instant};
+        const BASIC_ACCOUNTING: i32 = 1; // JobObjectBasicAccountingInformation
+        #[repr(C)]
+        #[derive(Default)]
+        struct Accounting {
+            times: [i64; 4],
+            page_faults: u32,
+            total: u32,
+            active: u32,
+            terminated: u32,
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut info = Accounting::default();
+            let ok = unsafe {
+                QueryInformationJobObject(job.raw(), BASIC_ACCOUNTING, &mut info as *mut _ as Raw,
+                    std::mem::size_of::<Accounting>() as u32, std::ptr::null_mut())
+            };
+            if ok == 0 {
+                return Err(format!("无法确认进程树 {pid} 的退出状态：{}", std::io::Error::last_os_error()));
+            }
+            if info.active == 0 { return Ok(()); }
+            if Instant::now() >= deadline {
+                return Err(format!("进程树 {pid} 关闭超时，仍有 {} 个活动进程", info.active));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     pub fn watch_service(child: &std::process::Child, job: &Arc<Handle>) -> Result<(), String> {
         let process = child.as_handle().try_clone_to_owned().map_err(|error| error.to_string())?;
         // A strong job handle here would defeat KILL_ON_JOB_CLOSE on early return.
