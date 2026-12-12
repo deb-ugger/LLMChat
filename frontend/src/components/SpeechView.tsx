@@ -1,4 +1,6 @@
 import { StatusBadge, type StatusTone } from "./StatusBadge";
+import { useAppCommands } from "../appCommands";
+import { speechCommands } from "../taskCommands";
 import { confirmAction } from "./ConfirmDialog";
 import { SearchableSelect } from "./SearchableSelect";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -81,6 +83,7 @@ export function SpeechView({ active }: { active: boolean }) {
   const [environmentNoticeDismissed, setEnvironmentNoticeDismissed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [toolsReady, setToolsReady] = useState(false);
+  useAppCommands("speech", speechCommands(speechQueue, speechNative.preview, { toolsReady, error }));
   const [playback, setPlayback] = useState<SpeechPlayback | null>(null);
   const initialized = useRef(false);
   const restored = useRef(new Set<string>());

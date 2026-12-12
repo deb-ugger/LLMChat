@@ -1,4 +1,7 @@
 import { ContextMenu } from "./ContextMenu";
+import { useAppCommands } from "../appCommands";
+import { textCommands } from "../taskCommands";
+import { join } from "@tauri-apps/api/path";
 import { ConfirmDialog, confirmAction } from "./ConfirmDialog";
 import { EmptyState } from "./EmptyState";
 import { getFixedMenuPoint } from "../viewportLayout";
@@ -19,7 +22,7 @@ import { createTextBatchClient, createTextRunRequests, usesPlainTextTranslation,
 import { loadLlmRuntime } from "../llmRuntime";
 import { logRuntimeError } from "../runtimeLog";
 import { trackDownload } from "../appDownloads";
-import { downloadBrowserFile, saveOutputFile } from "../outputFiles";
+import { downloadBrowserFile, getOutputDirectory, saveOutputFile, writeDownloadedFile } from "../outputFiles";
 import { LangCombobox } from "./LangCombobox";
 import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -291,6 +294,12 @@ const STATUS_COLORS = {
 
 const ENTRY_PAGE_SIZE = 100;
 const EMPTY_ENTRIES: TransEntry[] = [];
+
+function translationTarget(entry: TransEntry, onlyUntranslated: boolean, review?: boolean, selected?: Set<string>) {
+  return (!selected || selected.has(entry.id)) && entry.status !== "skipped" &&
+    (review ? !!entry.dst.trim() : (entry.status === "pending" || entry.status === "error") &&
+      !shouldSkipEntry(entry, { onlyUntranslated, skipEmpty: true }));
+}
 
 const ElapsedTime = memo(function ElapsedTime({
   elapsedMs, baseMs, startedAt,
@@ -998,6 +1007,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
   const buildFromSourceFile = async (
     file: File,
     side: "new" | "open" = "open",
+    languages?: { sourceLang?: string; targetLang?: string },
   ) => {
     if (side === "new") {
       if (isProjectFileName(file.name)) {
@@ -1014,8 +1024,8 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
 
     const text = file.name.toLowerCase().endsWith(".epub") ? "" : await file.text();
     const lower = file.name.toLowerCase();
-    const sourceLang = settings.textTranslateSource || "ja";
-    const targetLang = settings.textTranslateTarget || "zh-CN";
+    const sourceLang = languages?.sourceLang || settings.textTranslateSource || "ja";
+    const targetLang = languages?.targetLang || settings.textTranslateTarget || "zh-CN";
     const model = textLlm.model || "";
     const projectName = defaultProjectName();
     const name = isProjectFileName(file.name)
@@ -1244,7 +1254,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
 
   const executeTranslation = useCallback(async (
     projectOverride?: TextProject,
-    opts?: { forceRetime?: boolean; selectedIds?: Set<string>; review?: boolean },
+    opts?: { forceRetime?: boolean; selectedIds?: Set<string>; review?: boolean; appCommand?: boolean },
   ) => {
     let active = projectOverride ?? projectRef.current;
     if (!active) return;
@@ -1400,10 +1410,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
       : postFromSettings;
     const prompt = promptDraftRef.current.trim() || DEFAULT_TEXT_PROMPT;
 
-    const needsWork = (e: TransEntry) =>
-      (!opts?.selectedIds || opts.selectedIds.has(e.id)) && e.status !== "skipped" &&
-      (opts?.review ? !!e.dst.trim() : !shouldSkipEntry(e, { onlyUntranslated, skipEmpty: true }) &&
-      (e.status === "pending" || e.status === "error"));
+    const needsWork = (e: TransEntry) => translationTarget(e, onlyUntranslated, opts?.review, opts?.selectedIds);
 
     const workEntries = active.entries.filter(needsWork);
     if (!workEntries.length) {
@@ -1725,7 +1732,7 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
         throw new Error(`工程保存失败：${toFriendlyError(cause)}`);
       }
       if (gen !== genRef.current) return;
-      if (failCount === 0 && !opts?.selectedIds) {
+      if (failCount === 0 && !opts?.selectedIds && !opts?.appCommand) {
         try {
           const path = await exportResult(finalProject);
           if (gen !== genRef.current) return;
@@ -1813,6 +1820,57 @@ export function TextTranslateView({ settings, active = true, onLanguageChange }:
     try { await running; }
     finally { if (activeRunRef.current === running) activeRunRef.current = null; }
   };
+
+  const commandPending = useRef(false);
+  async function projectCommand<T>(work: () => Promise<T>) {
+    commandPending.current = true;
+    setProjectSaving(true);
+    try { return await work(); }
+    finally { commandPending.current = false; setProjectSaving(false); }
+  }
+  useAppCommands("text", textCommands({
+    project: () => phaseRef.current === "workbench" ? projectRef.current : null,
+    status: () => ({ phase, busy: busyRef.current || commandPending.current, stopping: !!stoppingRef.current,
+      statusLine, error, dirty: projectDirty, sessionDone, sessionTotal,
+      project: phase === "workbench" && project ? { name: project.name, folder: projectFolder, folderPath: projectFolderPath,
+        sourceLang: project.sourceLang, targetLang: project.targetLang, format: project.format, model: textLlm.model || project.model, stats } : null }),
+    list: api.listTextProjects,
+    busy: () => !!(busyRef.current || activeRunRef.current || commandPending.current || projectSaving || closingPhase),
+    dirty: phase === "workbench" && projectDirty,
+    load: input => projectCommand(async () => {
+      if ("path" in input) {
+        const name = input.path.replace(/^.*[/\\]/, "");
+        if (!isSupportedSourceFileName(name)) throw new Error(unsupportedSourceMessage(name));
+        await buildFromSourceFile(new File([await readFileBytes(input.path)], name), "new", input);
+        return { folder: projectRef.current?.folder, entries: projectRef.current?.entries.length };
+      }
+      if ("projectPath" in input && !isProjectFileName(input.projectPath)) throw new Error(unsupportedProjectMessage(input.projectPath));
+      const data = await loadRecoverableTextProject("folder" in input ? input : { path: input.projectPath });
+      openWorkbench(data.project, data);
+      return { folder: data.folder, folderPath: data.folderPath, entries: data.project.entries.length };
+    }),
+    run: (review, selectedIds) => {
+      const targets = entries.some(row => translationTarget(row, onlyUntranslated, review, selectedIds));
+      if (!targets) throw new Error(review ? "没有可审校的译文" : "没有待翻译条目");
+      void runTranslate(undefined, { review, selectedIds, appCommand: true }).catch(cause => setError(toFriendlyError(cause)));
+    },
+    pause: () => {
+      if (!activeRunRef.current || stoppingRef.current) throw new Error("当前没有可暂停的翻译任务");
+      void stop();
+    },
+    save: () => projectCommand(async () => {
+      const saved = await persistFullSnapshot({ requireSave: true });
+      return { folder: saved?.folder };
+    }),
+    export: p => projectCommand(async () => {
+      const payload = await buildExportPayload(p);
+      const file = payload.fileName.replace(/[\\/:*?"<>|]/g, "_").replace(/\.[^.]+$/, suffix => "-" + crypto.randomUUID() + suffix);
+      const path = await join(await getOutputDirectory("text"), file);
+      await writeDownloadedFile(path, typeof payload.content === "string" ? new TextEncoder().encode(payload.content) : payload.content, "文本译文");
+      setStatusLine(`${payload.kind} 已导出：${path}`);
+      return { path };
+    }),
+  }));
 
   const onDragEnter = (side: "new" | "open") => (e: DragEvent) => {
     e.preventDefault();

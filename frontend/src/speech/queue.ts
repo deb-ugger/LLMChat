@@ -59,7 +59,8 @@ export class SpeechQueue {
     this.patch(id, { options: { ...item.options, ranges: ranges?.map(range => ({ ...range })) } });
   }
 
-  add(paths: string[]): Promise<void> {
+  async add(paths: string[]): Promise<string[]> {
+    const ids: string[] = [];
     const run = async () => {
       this.publish({ importing: true, error: "" });
       const errors: string[] = [];
@@ -71,12 +72,14 @@ export class SpeechQueue {
             options: jobOptions(pref),
             status: "ready", showOutput: true, message: "等待开始", elapsedMs: 0, revision: 0 };
           this.publish({ items: [...this.state.items, item] });
+          ids.push(item.id);
         } catch (error) { errors.push(`${path.split(/[\\/]/).at(-1)}：${message(error)}`); }
       }
       this.publish({ importing: false, error: errors.join("\n") });
     };
     this.imports = this.imports.then(run, run);
-    return this.imports;
+    await this.imports;
+    return ids;
   }
   async restore(root: string) {
     if (!root) return;

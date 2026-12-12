@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-dsh-agent"
 description = "Allow the main window to start and display the local DSH workbench."
-commands.allow = ["dsh_prepare_workbench", "dsh_layout_workbench"]
+commands.allow = ["dsh_prepare_workbench", "dsh_layout_workbench", "dsh_session_command"]

@@ -1,4 +1,5 @@
 use crate::managed_process::ManagedProcess;
+mod session_api;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -95,6 +96,7 @@ struct Workbench {
     process: ManagedProcess,
     url: Option<Url>,
     models: Vec<LocalModel>,
+    peer: session_api::Peer,
 }
 
 #[derive(Default)]
@@ -251,7 +253,7 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
                 }
             }
         });
-        *workbench = Some(Workbench { process: child, url: None, models });
+        *workbench = Some(Workbench { process: child, url: None, models, peer: Default::default() });
         (pid, rx)
     };
     let url = receiver.recv_timeout(Duration::from_secs(35));
@@ -267,6 +269,12 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             }.into())
         }
     }
+}
+
+#[tauri::command]
+pub async fn dsh_session_command(app: AppHandle, webview: tauri::Webview, request: Value, rpc_id: String) -> Result<Value, String> {
+    if webview.label() != "main" { return Err("仅主窗口可调用本地会话接口".into()); }
+    session_api::command(app, request, rpc_id).await
 }
 
 #[tauri::command]

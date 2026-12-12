@@ -1,4 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { registerAppCommands } from "../appCommands";
+import { chatCommands } from "../taskCommands";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatModelConnection } from "../api";
 import type { ChatModelOption } from "../chatModels";
@@ -78,6 +80,12 @@ export function DshWorkbench({ active, visible, models, selectedModel, resolveMo
   useEffect(() => onThemeChange(() => setPalette(workbenchPalette())), []);
   const signature = active ? JSON.stringify(localModels(models, selectedModel, resolveModel)) : "";
   const ready = active && readyFor === signature;
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const ids = (JSON.parse(signature) as LocalModel[]).map(item => item.model);
+    return registerAppCommands("chat", chatCommands(
+      request => invoke("dsh_session_command", { request, rpcId: crypto.randomUUID() }), ids));
+  }, [ready, signature]);
 
   useEffect(() => {
     if (!active || !isTauri()) return;
