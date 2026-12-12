@@ -1190,10 +1190,10 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
         start: canScan ? () => start("extract") : undefined, pause: scanning ? stopScan : undefined }];
   });
   const workflowSteps=<GameWorkflowSteps idPrefix="embed-step" panelId="embed-step-panel"
-    edges={deploymentPage ? validation.effectiveEdges.map(({ from, to }) => ({ from: stageIds[from], to: stageIds[to] })) : undefined}
+    edges={validation.effectiveEdges.map(({ from, to }) => ({ from: stageIds[from], to: stageIds[to] }))}
     skipped={plan.disabled.map(id => stageIds[id])}
-    enabled={deploymentPage ? validation.enabledSteps.map(id => stageIds[id]) : undefined}
-    disconnected={deploymentPage ? validation.disconnected.map(id => stageIds[id]) : undefined} steps={workspaceViews.map(item=>{
+    enabled={validation.enabledSteps.map(id => stageIds[id])}
+    disconnected={validation.disconnected.map(id => stageIds[id])} steps={workspaceViews.map(item=>{
     const selected=item.id===activeWorkflowId;
     const operationStep=(pending ? pendingAction : status.action)==="extract"?"1":"3";
     const imageStep=imageWorkflow.stage==="restore"?"3":"2.2";

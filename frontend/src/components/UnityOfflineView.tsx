@@ -2108,8 +2108,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     },
   };
   const deploymentPage = activeStep === 3;
-  const trackEdges = deploymentPage ? deploymentValidation.effectiveEdges.map(({ from, to }) => ({ from: deploymentStageId[from], to: deploymentStageId[to] })) : undefined;
-  const trackEnabled = deploymentPage ? deploymentValidation.enabledSteps.map(id => deploymentStageId[id]) : undefined;
+  const trackEdges = deploymentValidation.effectiveEdges.map(({ from, to }) => ({ from: deploymentStageId[from], to: deploymentStageId[to] }));
+  const trackEnabled = deploymentValidation.enabledSteps.map(id => deploymentStageId[id]);
   const trackSkipped = deploymentPlan.disabled.map(id => deploymentStageId[id]);
   const trackSteps: WorkflowTrack["steps"] = UNITY_STAGE_TABS.map(tab=>{
         const { step, id, label } = tab;
@@ -2500,7 +2500,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     <StepCards panelRef={panelRef} workflowRef={workflowRef} panelStyle={deploymentPage ? undefined : panelStyle} generationState={generation?.state}
       activeStep={activeStep} imagePart={imagePart} mosaicPage={mosaicPage}
       track={{ steps: trackSteps, edges: trackEdges, enabled: trackEnabled, skipped: trackSkipped,
-        disconnected: deploymentPage ? deploymentValidation.disconnected.map(id => deploymentStageId[id]) : undefined }}
+        disconnected: deploymentValidation.disconnected.map(id => deploymentStageId[id]) }}
       toolbar={toolbarTarget ? { target: toolbarTarget,
         saveTitle: importPreview ? "请先应用或取消导入预览"
           : saving ? "正在保存工程修改" : dirty || mosaicDirty ? "保存工程修改" : "没有未保存的修改",
