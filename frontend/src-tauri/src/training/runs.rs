@@ -1,6 +1,7 @@
-pub(super) use crate::managed_process::win;
+use crate::managed_process::{ManagedProcess, StopHandle};
+use super::{access::exclusive, dataset::{snapshot, work}, diagnostics, environment, python, storage::{self, managed, resource, save_run, write_check}};
 use serde::{Deserialize, Serialize};
-use std::{fs, io::{BufRead, BufReader}, path::{Path, PathBuf}, process::{Command, Stdio},
+use std::{fs, io::{BufRead, BufReader}, path::Path, process::{Command, Stdio},
     sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}};
 use tauri::{ipc::Channel, Manager};
 
@@ -17,75 +18,23 @@ pub struct TrainingEvent {
 #[serde(rename_all = "camelCase")]
 pub struct EnvReport {
     ready: bool, messages: Vec<String>, checks: Vec<EnvCheck>, status: String,
-    python: Option<crate::training_python::TrainingPython>,
-    base_python: Option<crate::training_python::TrainingPython>,
+    python: Option<python::TrainingPython>,
+    base_python: Option<python::TrainingPython>,
     system_environment: bool, estimated_bytes: u64,
-    diagnostic: Option<crate::training_diagnostics::TrainingFailure>,
-    storage: Option<crate::training_storage::Storage>,
+    diagnostic: Option<diagnostics::TrainingFailure>,
+    storage: Option<storage::Storage>,
 }
 #[derive(Serialize, Deserialize)]
 struct EnvCheck { name: String, ok: bool, detail: String }
-struct Active { id: String, job: Arc<win::Handle>, cancelled: Arc<AtomicBool> }
+struct Active { id: String, process: StopHandle, cancelled: Arc<AtomicBool> }
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 fn error(value: impl std::fmt::Display) -> String { value.to_string() }
-pub(super) fn resource(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let path = app.path().resource_dir().map_err(error)?.join("resources/training");
-    for file in ["mosaic-region-training.ps1", "train-mosaic-region-classifier.py", "region_classifier.py", "torch/hub/checkpoints/mobilenet_v3_small-047dcff4.pth"] {
-        if !path.join(file).is_file() { return Err(format!("训练资源缺失：{file}，请重新安装完整程序")); }
-    }
-    path.canonicalize().map_err(error)
-}
-pub(super) fn managed(root: &Path, child: &Path) -> Result<PathBuf, String> {
-    let root = root.canonicalize().map_err(error)?;
-    let path = child.canonicalize().map_err(error)?;
-    if !path.starts_with(&root) { return Err("数据集或产物路径超出受管目录".into()); }
-    Ok(path)
-}
-pub(super) fn dataset_directory(software: &Path, local: &Path, id: &str) -> Result<PathBuf, String> {
-    if id.len() != 36 || id.chars().enumerate().any(|(i,c)| if [8,13,18,23].contains(&i) { c != '-' } else { !c.is_ascii_hexdigit() }) {
-        return Err("数据集工作副本标识无效".into());
-    }
-    let current = software.join("training-datasets");
-    let legacy = local.join("training-datasets");
-    let root = if !current.join(id).exists() && legacy.join(id).exists() { &legacy } else { &current };
-    let owner = if root == &legacy { local } else { software };
-    if root.exists() { managed(owner, root)?; }
-    let path = root.join(id);
-    if path.exists() { managed(root, &path)?; }
-    Ok(path)
-}
-
-#[tauri::command]
-pub fn training_dataset_directory(app: tauri::AppHandle, dataset_work_id: String) -> Result<PathBuf,String> {
-    dataset_directory(&crate::training_storage::software_directory()?, &app.path().app_local_data_dir().map_err(error)?, &dataset_work_id)
-}
-
-pub(super) fn work(app: &tauri::AppHandle, id: &str) -> Result<PathBuf, String> {
-    let path = training_dataset_directory(app.clone(), id.to_owned())?;
-    let path = managed(path.parent().ok_or("数据集目录无效")?, &path)?;
-    for name in ["manifest.json", "review.csv"] { managed(&path, &path.join(name))?; }
-    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(path.join("manifest.json")).map_err(error)?).map_err(error)?;
-    let annotation = manifest["annotationsFile"].as_str().ok_or("数据集缺少标注文件")?;
-    if Path::new(annotation).components().count() != 1 { return Err("标注文件路径无效".into()); }
-    managed(&path, &path.join(annotation))?;
-    let images = path.join("images");
-    managed(&path, &images)?;
-    for entry in fs::read_dir(&images).map_err(error)? { managed(&path, &entry.map_err(error)?.path())?; }
-    Ok(path)
-}
-fn write_check(directory: &Path) -> Result<(), String> {
-    let check = directory.join(format!(".write-check-{}-{}", std::process::id(), SEQUENCE.fetch_add(1, Ordering::Relaxed)));
-    fs::create_dir_all(directory)
-        .and_then(|_| fs::write(&check, b"check"))
-        .and_then(|_| fs::remove_file(&check))
-        .map_err(error)
-}
 
 pub(super) fn probe(comfy: &str, resources: &Path, output: &Path, configured: Option<&str>, environment_dir: Option<&str>) -> EnvReport {
     let local = output.parent().unwrap_or(output);
-    let environment = crate::training_environment::resolve(local, configured, environment_dir);
+    let environment = environment::resolve(local, configured, environment_dir);
     let available = environment.python.as_ref().or(environment.base.as_ref());
     let mut checks = vec![EnvCheck {
         name: "训练 Python".into(), ok: available.is_some(),
@@ -123,9 +72,9 @@ pub(super) fn probe(comfy: &str, resources: &Path, output: &Path, configured: Op
 #[tauri::command]
 pub async fn probe_training_env(app: tauri::AppHandle, comfy_dir: String, python_path: Option<String>, environment_dir: Option<String>) -> Result<EnvReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _diagnostics=crate::training_diagnostics::scope(environment_dir.as_deref());
-        let resources = app.path().resource_dir().map_err(error)?.join("resources/training");
-        let output = app.path().app_local_data_dir().map_err(error)?.join("training-runs");
+        let _diagnostics=diagnostics::scope(environment_dir.as_deref());
+        let resources = storage::resource_directory(&app)?;
+        let output = storage::run_directory(&app)?;
         Ok(probe(&comfy_dir, &resources, &output, python_path.as_deref(), environment_dir.as_deref()))
     }).await.map_err(error)?
 }
@@ -134,19 +83,19 @@ pub fn cancel_training(run_id: String) -> Result<(), String> {
     let active = ACTIVE.lock().map_err(error)?;
     let run = active.as_ref().filter(|run| run.id == run_id).ok_or("该训练任务已结束")?;
     run.cancelled.store(true, Ordering::SeqCst);
-    win::terminate(&run.job)
+    run.process.stop()
 }
 #[tauri::command]
 pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, options: TrainingOptions, events: Channel<TrainingEvent>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _diagnostics=crate::training_diagnostics::scope(options.environment_dir.as_deref());
-        let exclusive = win::exclusive()?;
+        let _diagnostics=diagnostics::scope(options.environment_dir.as_deref());
+        let exclusive = exclusive()?;
         if options.limit > 100_000 { return Err("样本上限须为 0–100000".into()); }
         let strategy = options.strategy.as_deref().unwrap_or("compare");
         if !["A", "B", "C", "compare"].contains(&strategy) { return Err("训练方案无效".into()); }
         let resources = resource(&app)?;
         let dataset = work(&app, &dataset_work_id)?;
-        let output_root = app.path().app_local_data_dir().map_err(error)?.join("training-runs");
+        let output_root = storage::run_directory(&app)?;
         let env = probe(&options.comfy_dir, &resources, &output_root, options.python_path.as_deref(), options.environment_dir.as_deref());
         if !env.ready { return Err(env.messages.join("\n")); }
         managed(&app.path().app_local_data_dir().map_err(error)?, &output_root)?;
@@ -154,13 +103,11 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
         let output = output_root.join(format!("run-{id}"));
         fs::create_dir(&output).map_err(error)?;
         let output = managed(&output_root, &output)?;
-        let snapshot = crate::training_results::snapshot(&dataset, &output)?;
+        let snapshot = snapshot(&dataset, &output)?;
         let mut metadata = serde_json::json!({"runId": id, "datasetWorkId": dataset_work_id,
             "createdAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(error)?.as_millis() as u64,
             "state": "running", "limit": options.limit, "strategy": strategy});
-        crate::training_results::write_metadata(&output.join("run.json"), &metadata)?;
-        crate::managed_process::check_start_allowed()?;
-        let job = Arc::new(win::job()?);
+        save_run(&output, &metadata)?;
         let cancelled = Arc::new(AtomicBool::new(false));
         let python = env.python.ok_or("训练环境尚未就绪，请先准备环境")?;
         let mut command = Command::new(&python.path);
@@ -169,14 +116,17 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
             .arg("--limit").arg(options.limit.to_string()).arg("--strategy").arg(strategy)
             .arg("--split-plan").arg(dataset.join("classifier-split.json"))
             .env("TORCH_HOME", resources.join("torch")).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        win::suspended(&mut command);
-        let mut child = command.spawn().map_err(error)?;
-        if let Err(e) = win::assign(&job, &child) { let _ = child.kill(); let _ = child.wait(); return Err(e); }
-        {
-            let mut active = ACTIVE.lock().map_err(error)?;
-            *active = Some(Active { id: id.clone(), job: job.clone(), cancelled: cancelled.clone() });
-        }
-        if let Err(e) = win::resume(&child) { let _ = win::terminate(&job); let _ = child.wait(); *ACTIVE.lock().map_err(error)? = None; return Err(e); }
+        let mut child = match ManagedProcess::start(&mut command) {
+            Ok(child) => child,
+            Err(error) => {
+                metadata["state"] = serde_json::json!("failed");
+                save_run(&output, &metadata)?;
+                return Err(error);
+            }
+        };
+        *ACTIVE.lock().map_err(error)? = Some(Active {
+            id: id.clone(), process: child.stop_handle(), cancelled: cancelled.clone(),
+        });
         let run_id = id.clone();
         std::thread::spawn(move || {
             let _exclusive = exclusive;
@@ -184,7 +134,7 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
                 let _ = events.send(TrainingEvent { run_id: id.clone(), state: state.into(), phase: phase.into(), current, total, message, output_dir: output.to_string_lossy().into() });
             };
             emit("running", "prepare", 0, 160, "正在启动训练".into());
-            let stderr = child.stderr.take().unwrap();
+            let stderr = child.take_stderr().unwrap();
             let log_events = events.clone(); let log_id=id.clone(); let log_output=output.clone();
             let errors = std::thread::spawn(move || {
                 let mut last = String::new();
@@ -196,8 +146,8 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
                 }
                 last
             });
-            let stdout = child.stdout.take().unwrap();
-            let status = crate::managed_process::communicate_in_job(&mut child, &job, || {
+            let stdout = child.take_stdout().unwrap();
+            let status = child.communicate(|| {
                 for line in BufReader::new(stdout).lines() {
                     let line = line.map_err(error)?;
                     if let Some(raw) = line.strip_prefix("PROGRESS ") {
@@ -216,10 +166,9 @@ pub async fn start_training(app: tauri::AppHandle, dataset_work_id: String, opti
                 else if status.as_ref().is_ok_and(|status| status.success()) { ("complete", "训练完成，产物已保存".into()) }
                 else { ("failed", format!("训练失败：{message} {}", status.map(|s|s.to_string()).unwrap_or_else(error))) };
             if let Ok(mut active) = ACTIVE.lock() { *active = None; }
-            drop(job);
-            drop(_exclusive);
             metadata["state"] = serde_json::json!(state);
-            let saved = crate::training_results::write_metadata(&output.join("run.json"), &metadata);
+            let saved = save_run(&output, &metadata);
+            drop(_exclusive);
             if let Err(e) = saved { emit("failed", "finished", 0, 0, e); }
             else { emit(state, "finished", 0, 0, message); }
         });

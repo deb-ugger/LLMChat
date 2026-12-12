@@ -5,6 +5,10 @@ description = "LLMChat Tauri frontend"
 authors = ["you"]
 edition = "2021"
 
+[workspace]
+members = ["file-core", "speech-core", "model-runtime", "native-ocr"]
+resolver = "2"
+
 [lib]
 name = "llmchat_lib"
 crate-type = ["rlib"]
@@ -23,6 +27,10 @@ reqwest = { version = "0.13", default-features = false }
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg"] }
 llmchat-native-ocr = { path = "native-ocr" }
+llmchat-file-core = { path = "file-core" }
+llmchat-speech-core = { path = "speech-core" }
+llmchat-model-runtime = { path = "model-runtime" }
+sha2 = "=0.10.9"
 clipboard-win = "5"
 
 [target.'cfg(windows)'.dependencies]

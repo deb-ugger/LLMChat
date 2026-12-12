@@ -2,9 +2,10 @@ use std::{fs, io::{BufRead, BufReader, Read}, path::{Path, PathBuf}, process::{C
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
 use serde::Serialize;
 use tauri::{ipc::Channel, Manager};
-use crate::train_dataset::{managed, win};
-use crate::training_python::{self, TrainingPython};
-use crate::training_diagnostics::{record, TrainingFailure};
+use crate::managed_process::{ManagedProcess, StopHandle};
+use super::{access::exclusive, storage::{self, managed, write_metadata}};
+use super::python::{self, TrainingPython};
+use super::diagnostics::{self, record, TrainingFailure};
 
 pub struct Environment {
     pub status: &'static str,
@@ -12,22 +13,22 @@ pub struct Environment {
     pub base: Option<TrainingPython>,
     pub system: bool,
     pub detail: String,
-    pub diagnostic: Option<crate::training_diagnostics::TrainingFailure>,
-    pub storage: Option<crate::training_storage::Storage>,
+    pub diagnostic: Option<TrainingFailure>,
+    pub storage: Option<storage::Storage>,
 }
 
 pub fn resolve(local: &Path, configured: Option<&str>, environment_dir: Option<&str>) -> Environment {
     let explicit = configured.filter(|path| !path.trim().is_empty());
     let base = if explicit.is_some() {
-        match training_python::discover(explicit) {
+        match python::discover(explicit) {
             Ok(value) => Some(value),
             Err(failure) => return Environment { status: "blocked", python: None, base: None, system: false,
                 detail: failure.message.clone(), diagnostic: Some(failure), storage: None },
         }
     } else { None };
-    let storage = crate::training_storage::software_directory()
-        .and_then(|software| crate::training_storage::select(&software, environment_dir, local));
-    if let Some(value) = base.as_ref().filter(|value|training_python::matches(value)) {
+    let storage = storage::software_directory()
+        .and_then(|software| storage::select(&software, environment_dir, local));
+    if let Some(value) = base.as_ref().filter(|value|python::matches(value)) {
         let conda = Path::new(&value.path).parent().is_some_and(|prefix|prefix.join("conda-meta").is_dir());
         return Environment { status: "ready", python: Some(value.clone()), base, system: !conda,
             diagnostic: None, storage: storage.ok(), detail: if conda { "正在使用 Conda 独立训练环境" } else { "正在使用系统环境，未隔离" }.into() };
@@ -38,19 +39,19 @@ pub fn resolve(local: &Path, configured: Option<&str>, environment_dir: Option<&
             detail: message, diagnostic: None, storage: None },
     };
     if storage.directory.join("ready.json").is_file() {
-        if let Ok(python) = training_python::inspect(&storage.directory.join("Scripts/python.exe")) {
-            if training_python::matches(&python) {
+        if let Ok(python) = python::inspect(&storage.directory.join("Scripts/python.exe")) {
+            if python::matches(&python) {
                 return Environment { status: "ready", python: Some(python), base, system: false,
                     diagnostic: None, storage: Some(storage), detail: "正在使用独立训练环境".into() };
             }
         }
     }
-    let base = match base.map(Ok).unwrap_or_else(||training_python::discover(None)) {
+    let base = match base.map(Ok).unwrap_or_else(||python::discover(None)) {
         Ok(value) => value,
         Err(failure) => return Environment { status: "blocked", python: None, base: None, system: false,
             detail: failure.message.clone(), diagnostic: Some(failure), storage: Some(storage) },
     };
-    let space = crate::training_storage::check_space(&storage);
+    let space = storage::check_space(&storage);
     Environment { status: if space.is_ok() { "needs_install" } else { "blocked" }, python: None, base: Some(base), system: false,
         diagnostic: None, storage: Some(storage),
         detail: space.err().unwrap_or_else(||"需要联网下载 CPU 训练依赖；旧环境可在新目录重建，原目录保留".into()) }
@@ -59,7 +60,7 @@ pub fn resolve(local: &Path, configured: Option<&str>, environment_dir: Option<&
 #[derive(Clone, Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct InstallEvent { state: String, message: String, diagnostic: Option<TrainingFailure> }
-struct Installation { job: Arc<win::Handle>, cancelled: Arc<AtomicBool> }
+struct Installation { process: Option<StopHandle>, cancelled: Arc<AtomicBool> }
 static INSTALLING: Mutex<Option<Installation>> = Mutex::new(None);
 
 #[derive(Clone, Copy)]
@@ -76,32 +77,27 @@ impl Stage {
 
 fn execute(command: &mut Command, events: &Channel<InstallEvent>, cancelled: &AtomicBool, stage: Stage, temporary: &Path) -> Result<(), TrainingFailure> {
     fs::create_dir_all(temporary).map_err(|cause|record(stage.failure(),cause.to_string()))?;
-    crate::managed_process::check_start_allowed()?;
-    let job = Arc::new(win::job().map_err(|cause|record(stage.failure(),cause))?);
-    win::suspended(command);
     command.env("TEMP",temporary).env("TMP",temporary)
         .env("PIP_CACHE_DIR",temporary.parent().ok_or("临时目录缺少训练环境父目录")?.join(".pip-cache"))
         .env("PIP_DISABLE_PIP_VERSION_CHECK","1").env("PYTHONDONTWRITEBYTECODE","1");
-    let mut child = command.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8")
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|cause|record(stage.failure(),cause.to_string()))?;
-    if let Err(error) = win::assign(&job, &child) { let _=child.kill();let _=child.wait();return Err(record(stage.failure(),error)); }
-    {
+    command.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8")
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = {
         let mut active = INSTALLING.lock().map_err(|e|e.to_string())?;
-        if cancelled.load(Ordering::SeqCst) {
-            let _=win::terminate(&job);let _=child.wait();return Err("准备已中断".into());
-        }
-        if let Some(active) = active.as_mut() { active.job=job.clone(); }
-    }
-    if let Err(error) = win::resume(&child) {let _=win::terminate(&job);let _=child.wait();return Err(record(stage.failure(),error));}
-    let mut stderr = child.stderr.take().unwrap();
+        if cancelled.load(Ordering::SeqCst) { return Err("准备已中断".into()); }
+        let process = ManagedProcess::start(command).map_err(|cause| record(stage.failure(), cause))?;
+        if let Some(active) = active.as_mut() { active.process = Some(process.stop_handle()); }
+        process
+    };
+    let mut stderr = child.take_stderr().unwrap();
     let errors = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stderr.read_to_end(&mut bytes);
         String::from_utf8_lossy(&bytes).into_owned()
     });
-    let stream = child.stdout.take().unwrap();
+    let stream = child.take_stdout().unwrap();
     let mut stdout = String::new();
-    let (read, status) = crate::managed_process::communicate_in_job(&mut child, &job, || {
+    let (read, status) = child.communicate(|| {
         for line in BufReader::new(stream).lines() {
             let line = line.map_err(|error| error.to_string())?;
             stdout.push_str(&line);
@@ -190,20 +186,19 @@ for package, version in [('torch','2.6.0+cpu'),('torchvision','0.21.0+cpu')]:
 
 #[tauri::command]
 pub async fn ensure_training_venv(app: tauri::AppHandle, python_path: Option<String>, environment_dir: Option<String>, events: Channel<InstallEvent>) -> Result<(), String> {
-    let _diagnostics=crate::training_diagnostics::scope(environment_dir.as_deref());
-    let exclusive=win::exclusive()?;
+    let _diagnostics=diagnostics::scope(environment_dir.as_deref());
+    let exclusive=exclusive()?;
     let local=app.path().app_local_data_dir().map_err(|e|e.to_string())?;
-    let base=training_python::discover(python_path.as_deref())?;
-    let storage=crate::training_storage::select(&crate::training_storage::software_directory()?,environment_dir.as_deref(),&local)?;
-    crate::training_storage::check_space(&storage)?;
-    let resources=app.path().resource_dir().map_err(|e|e.to_string())?.join("resources/training");
+    let base=python::discover(python_path.as_deref())?;
+    let storage=storage::select(&storage::software_directory()?,environment_dir.as_deref(),&local)?;
+    storage::check_space(&storage)?;
+    let resources=storage::resource_directory(&app)?;
     let requirements=resources.join("requirements.txt");
     if !requirements.is_file(){return Err("训练依赖清单缺失，请安装完整程序".into());}
     let cancelled=Arc::new(AtomicBool::new(false));
-    let job=Arc::new(win::job()?);
-    *INSTALLING.lock().map_err(|e|e.to_string())?=Some(Installation{job,cancelled:cancelled.clone()});
+    *INSTALLING.lock().map_err(|e|e.to_string())?=Some(Installation{process:None,cancelled:cancelled.clone()});
     std::thread::spawn(move||{
-        let _diagnostics=crate::training_diagnostics::scope(Some(&storage.directory.to_string_lossy()));
+        let _diagnostics=diagnostics::scope(Some(&storage.directory.to_string_lossy()));
         let prepared=std::cell::Cell::new(false);
         let result=(||{
             let root=rebuild(&storage.directory).map_err(|raw|record("无法准备训练目录，请确认目录权限与剩余空间后重试",raw))?;
@@ -234,9 +229,9 @@ pub async fn ensure_training_venv(app: tauri::AppHandle, python_path: Option<Str
                 .arg(cache.join(format!("torchvision-0.21.0+cpu-{tag}-{tag}-win_amd64.whl")))
                 .env("PIP_CONFIG_FILE", "NUL").env_remove("PIP_INDEX_URL").env_remove("PIP_EXTRA_INDEX_URL")
                 .env_remove("PIP_FIND_LINKS").env_remove("PIP_NO_INDEX"),&events,&cancelled,Stage::Pip,&storage.temp_directory)?;
-            let checked=training_python::inspect(&python)?;
-            if !training_python::matches(&checked){return Err("安装后的依赖版本或导入检查未通过，请重新准备".into());}
-            crate::training_results::write_metadata(&root.join("ready.json"),&serde_json::to_value(checked).map_err(|e|e.to_string())?)?;
+            let checked=python::inspect(&python)?;
+            if !python::matches(&checked){return Err("安装后的依赖版本或导入检查未通过，请重新准备".into());}
+            write_metadata(&root.join("ready.json"),&serde_json::to_value(checked).map_err(|e|e.to_string())?)?;
             Ok::<(),TrainingFailure>(())
         })();
         // The process tree has exited before removing its temporary files.
@@ -269,5 +264,5 @@ pub fn cancel_training_environment() -> Result<(),String>{
     let active=INSTALLING.lock().map_err(|e|e.to_string())?;
     let active=active.as_ref().ok_or("没有正在准备的训练环境")?;
     active.cancelled.store(true,Ordering::SeqCst);
-    win::terminate(&active.job)
+    active.process.as_ref().map_or(Ok(()), StopHandle::stop)
 }

@@ -24,7 +24,7 @@ pub fn scope(environment_dir:Option<&str>)->DiagnosticScope{
 
 pub fn record(message: impl Into<String>, raw_output: impl Into<String>) -> TrainingFailure {
     let raw_output = raw_output.into();
-    let directory = DIRECTORY.with(|directory|directory.borrow().clone()).or_else(||crate::training_storage::software_directory().ok().map(|path|path.join("training-logs")));
+    let directory = DIRECTORY.with(|directory|directory.borrow().clone()).or_else(||super::storage::software_directory().ok().map(|path|path.join("training-logs")));
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let name = format!("{}-{stamp}-{}.log", std::process::id(), SEQUENCE.fetch_add(1, Ordering::Relaxed));
     let path = directory.map(|directory|directory.join(name));

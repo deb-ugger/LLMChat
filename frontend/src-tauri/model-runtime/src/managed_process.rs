@@ -20,7 +20,24 @@ pub struct ManagedProcess {
     job: std::sync::Arc<win::Handle>,
 }
 
+/// Cancellation must not keep a finished process or its descendants alive.
+#[cfg(windows)]
+pub struct StopHandle(std::sync::Weak<win::Handle>);
+
+#[cfg(windows)]
+impl StopHandle {
+    pub fn stop(&self) -> Result<(), String> {
+        if let Some(job) = self.0.upgrade() { win::terminate(&job)?; }
+        Ok(())
+    }
+}
+
 impl ManagedProcess {
+    #[cfg(windows)]
+    pub fn stop_handle(&self) -> StopHandle {
+        StopHandle(std::sync::Arc::downgrade(&self.job))
+    }
+
     pub fn start(command: &mut Command) -> Result<Self, String> {
         check_start_allowed()?;
         #[cfg(windows)]
@@ -142,8 +159,10 @@ mod tests {
             .env("LLMCHAT_TEST_PIPE_ROLE", "descendant").stdout(Stdio::null());
         let service = ManagedProcess::start_service(&mut command).unwrap();
         println!("early drop service={}", service.id());
+        let cancellation = service.stop_handle();
         let ManagedProcess { mut child, job } = service;
         drop(job);
+        assert!(cancellation.0.upgrade().is_none());
         let deadline = Instant::now() + Duration::from_secs(3);
         while child.try_wait().unwrap().is_none() {
             if Instant::now() >= deadline {
@@ -248,7 +267,7 @@ mod tests {
 }
 
 #[cfg(windows)]
-pub(crate) fn communicate_in_job<T>(
+fn communicate_in_job<T>(
     child: &mut Child, job: &win::Handle, exchange: impl FnOnce() -> Result<T, String>,
 ) -> Result<(Result<T, String>, ExitStatus), String> {
     std::thread::scope(|scope| {
@@ -266,7 +285,7 @@ pub(crate) fn communicate_in_job<T>(
 }
 
 #[cfg(windows)]
-pub(crate) mod win {
+mod win {
     use std::process::Command;
     use std::{ffi::c_void, os::windows::{io::{AsHandle, AsRawHandle}, process::CommandExt}, sync::Arc};
     type Raw = *mut c_void;
@@ -277,30 +296,13 @@ pub(crate) mod win {
         fn TerminateJobObject(job: Raw, code: u32) -> i32;
         fn CloseHandle(handle: Raw) -> i32;
         fn SetInformationJobObject(job: Raw, class: i32, value: Raw, length: u32) -> i32;
-        fn CreateSemaphoreW(attributes: Raw, initial: i32, maximum: i32, name: *const u16) -> Raw;
         fn WaitForSingleObject(handle: Raw, milliseconds: u32) -> u32;
-        fn ReleaseSemaphore(handle: Raw, count: i32, previous: *mut i32) -> i32;
     }
     #[link(name="ntdll")]
     unsafe extern "system" { fn NtResumeProcess(process: Raw) -> i32; }
     pub struct Handle(usize);
     impl Handle { fn raw(&self) -> Raw { self.0 as Raw } }
     impl Drop for Handle { fn drop(&mut self) { unsafe { CloseHandle(self.raw()); } } }
-    pub struct Exclusive(Handle);
-    impl Drop for Exclusive {
-        fn drop(&mut self) { unsafe { ReleaseSemaphore(self.0.raw(),1,std::ptr::null_mut()); } }
-    }
-    pub fn exclusive() -> Result<Exclusive,String> {
-        let name="Local\\LLMChatTrainingEnvironment_v1\0".encode_utf16().collect::<Vec<_>>();
-        let raw=unsafe {CreateSemaphoreW(std::ptr::null_mut(),1,1,name.as_ptr())};
-        if raw.is_null(){return Err(std::io::Error::last_os_error().to_string());}
-        let handle=Handle(raw as usize);
-        match unsafe {WaitForSingleObject(handle.raw(),0)} {
-            0=>Ok(Exclusive(handle)),
-            0x102=>Err("已有训练任务正在运行".into()),
-            _=>Err(std::io::Error::last_os_error().to_string()),
-        }
-    }
     pub fn job() -> Result<Handle,String> {
         let handle=unsafe { CreateJobObjectW(std::ptr::null_mut(),std::ptr::null()) };
         if handle.is_null() {return Err(std::io::Error::last_os_error().to_string());}

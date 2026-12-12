@@ -2428,16 +2428,36 @@ dependencies = [
  "arboard",
  "clipboard-win",
  "image",
+ "llmchat-file-core",
+ "llmchat-model-runtime",
  "llmchat-native-ocr",
+ "llmchat-speech-core",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-shell",
  "windows",
+]
+
+[[package]]
+name = "llmchat-file-core"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+]
+
+[[package]]
+name = "llmchat-model-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2449,6 +2469,15 @@ dependencies = [
  "serde",
  "serde_yaml_ng",
  "tar",
+]
+
+[[package]]
+name = "llmchat-speech-core"
+version = "0.1.0"
+dependencies = [
+ "llmchat-model-runtime",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

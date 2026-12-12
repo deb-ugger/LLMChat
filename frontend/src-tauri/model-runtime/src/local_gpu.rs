@@ -17,6 +17,16 @@ use std::{
 
 pub const ENDPOINT_ENV: &str = "LLMCHAT_LOCAL_GPU";
 const POLL: Duration = Duration::from_millis(50);
+static WATCHED_LLAMA: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+pub fn watch_llama_port(port: u16) {
+    WATCHED_LLAMA.store(port, Ordering::Release);
+}
+
+fn watches_llama(port: u16) -> bool {
+    port != 0 && WATCHED_LLAMA.load(Ordering::Acquire) == port
+}
+
 static BROKER: OnceLock<Arc<Broker>> = OnceLock::new();
 
 struct Device {
@@ -94,10 +104,13 @@ impl Drop for Ticket {
     }
 }
 
+/// Registered by the service adapter so GPU scheduling does not own its protocol.
+pub type ReleaseModels = fn(u16, Instant, &dyn Fn() -> bool) -> Result<(), String>;
+
 enum RuntimeDevice {
     Llama,
-    Ollama { log: PathBuf, offset: u64 },
-    ConfirmedOllama { release_pending: bool },
+    Ollama { log: PathBuf, offset: u64, release: ReleaseModels },
+    ConfirmedOllama { release_pending: bool, release: ReleaseModels },
 }
 
 struct Service {
@@ -147,7 +160,7 @@ impl Broker {
             Work::Comfy
         } else if let Some((port, model)) = request.strip_prefix("llm ").and_then(|data| data.split_once(' ')) {
             let (Ok(port), Ok(model)) = (port.parse::<u16>(), model.parse::<u64>()) else { return Ok(()) };
-            if !self.uses_device(port) && !crate::local_model_idle::watches_llama(port) {
+            if !self.uses_device(port) && !watches_llama(port) {
                 return stream.write_all(b"-");
             }
             Work::Llm { port, model }
@@ -166,7 +179,7 @@ impl Broker {
         }
         match work {
             Work::Llm { port, .. } => {
-                if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending }, .. }) =
+                if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending, .. }, .. }) =
                     self.services.lock().unwrap().get_mut(&port)
                 {
                     *release_pending = true;
@@ -187,23 +200,23 @@ impl Broker {
         // A Comfy ticket is exclusive and already holds the device here. New
         // inference requests cannot reload an Ollama model before the handoff.
         let pending: Vec<_> = self.services.lock().unwrap().iter().filter_map(|(&port, service)| {
-            (matches!(service.device, RuntimeDevice::ConfirmedOllama { release_pending: true }) && service.process.running())
-                .then(|| (port, Arc::clone(&service.process)))
+            let RuntimeDevice::ConfirmedOllama { release_pending: true, release } = &service.device else { return None };
+            service.process.running().then(|| (port, Arc::clone(&service.process), *release))
         }).collect();
         if pending.is_empty() { return Ok(()); }
         stream.write_all(b"~")?;
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut failed = false;
-        for (port, process) in pending {
+        for (port, process, release) in pending {
             // A restart can reuse the port while a different service is unloading.
             let owned = || self.services.lock().unwrap().get(&port).is_some_and(|service| {
                 Arc::ptr_eq(&service.process, &process) && process.running()
             });
-            if crate::ollama::release_gpu_models(port, deadline, owned).is_err() {
+            if release(port, deadline, &owned).is_err() {
                 failed = true;
                 continue;
             }
-            if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending }, .. }) =
+            if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending, .. }, .. }) =
                 self.services.lock().unwrap().get_mut(&port).filter(|service| Arc::ptr_eq(&service.process, &process))
             {
                 *release_pending = false;
@@ -222,14 +235,14 @@ impl Broker {
         }
         match &service.device {
             RuntimeDevice::Llama | RuntimeDevice::ConfirmedOllama { .. } => true,
-            RuntimeDevice::Ollama { log, offset } => {
+            RuntimeDevice::Ollama { log, offset, release } => {
                 let mut output = String::new();
                 let read = File::open(log).and_then(|mut file| {
                     file.seek(SeekFrom::Start(*offset))?;
                     file.take(256 * 1024).read_to_string(&mut output)
                 });
                 let matches = read.is_ok() && ollama_device_matches(&output, &self.device);
-                if matches { service.device = RuntimeDevice::ConfirmedOllama { release_pending: false }; }
+                if matches { service.device = RuntimeDevice::ConfirmedOllama { release_pending: false, release: *release }; }
                 matches
             }
         }
@@ -248,7 +261,7 @@ fn broker() -> Option<&'static Broker> {
     BROKER.get().map(Arc::as_ref)
 }
 
-pub(crate) fn with_llama_idle_maintenance(work: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+pub fn with_llama_idle_maintenance(work: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
     let Some(broker) = broker() else { return work(); };
     let ticket = broker.gate.enqueue(&broker.device.uuid, Work::Maintenance);
     if !ticket.try_enter() { return Ok(false); }
@@ -260,8 +273,8 @@ pub fn comfy_config() -> Option<(&'static str, &'static str)> {
     Some((&broker.endpoint, &broker.device.name))
 }
 
-pub fn track_ollama(port: u16, pid: u32, log: PathBuf, offset: u64) {
-    track(port, pid, RuntimeDevice::Ollama { log, offset });
+pub fn track_ollama(port: u16, pid: u32, log: PathBuf, offset: u64, release: ReleaseModels) {
+    track(port, pid, RuntimeDevice::Ollama { log, offset, release });
 }
 
 pub fn track_llama(port: u16, pid: u32) {
@@ -507,7 +520,7 @@ mod tests {
         let port = broker.endpoint.split_once(':').unwrap().0.parse::<u16>().unwrap();
         broker.services.lock().unwrap().insert(model_port, Service {
             process: Arc::new(Process::open(std::process::id()).unwrap()),
-            device: RuntimeDevice::ConfirmedOllama { release_pending: false },
+            device: RuntimeDevice::ConfirmedOllama { release_pending: false, release: crate::ollama_transport::release_gpu_models },
         });
         let connect = |request: &str| {
             let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();

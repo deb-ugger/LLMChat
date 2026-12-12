@@ -1,67 +1,15 @@
-use std::{fs, io::Write, path::{Path, PathBuf}, process::Command};
+use std::{fs, path::{Path, PathBuf}, process::Command};
 use serde_json::{json, Value};
 use tauri::Manager;
-use crate::train_dataset::{work, resource, managed, win};
-
-pub fn write_metadata(path: &Path, value: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(|error| error.to_string())?;
-    crate::write_atomic_export(path, |file| file.write_all(&bytes))
-        .map_err(|error| error.to_string())
-}
-
-fn run_path(app: &tauri::AppHandle, id: &str) -> Result<PathBuf,String> {
-    if id.is_empty() || !id.chars().all(|c|c.is_ascii_digit() || c=='-') { return Err("运行标识无效".into()); }
-    let local=app.path().app_local_data_dir().map_err(|e|e.to_string())?;
-    let root=local.join("training-runs");managed(&local,&root)?;
-    managed(&root,&root.join(format!("run-{id}")))
-}
-
-fn metadata(path: &Path) -> Result<Value,String> {
-    serde_json::from_slice(&fs::read(path.join("run.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
-}
-
-pub fn snapshot(dataset: &Path, output: &Path) -> Result<PathBuf,String> {
-    let target=output.join("snapshot");fs::create_dir(&target).map_err(|e|e.to_string())?;
-    let manifest:Value=serde_json::from_slice(&fs::read(dataset.join("manifest.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    let annotation=manifest["annotationsFile"].as_str().ok_or("缺少标注文件")?;
-    for name in ["manifest.json","review.csv",annotation] {
-        let source=managed(dataset,&dataset.join(name))?;
-        fs::copy(source,target.join(name)).map_err(|e|e.to_string())?;
-    }
-    let annotation_path = target.join(annotation);
-    let mut labels: Value = serde_json::from_slice(&fs::read(&annotation_path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    let mut changed = false;
-    if let Some(samples) = labels["samples"].as_object_mut() {
-        for sample in samples.values_mut() {
-            if let Some(boxes) = sample.get_mut("mosaic").and_then(|mosaic|mosaic.get_mut("boxes")).and_then(Value::as_array_mut) {
-                for item in boxes {
-                    if let Some(coordinates) = item.get("box").filter(|value|value.is_array()).cloned() { *item=coordinates;changed=true; }
-                }
-            }
-        }
-    }
-    if changed { write_metadata(&annotation_path,&labels)?; }
-    fs::create_dir(target.join("images")).map_err(|e|e.to_string())?;
-    let mut copied = std::collections::HashSet::new();
-    for image in manifest["images"].as_array().ok_or("图片索引无效")? {
-        let hash=image["sha256"].as_str().ok_or("图片哈希无效")?;
-        if hash.len()!=64 || !hash.chars().all(|c|c.is_ascii_hexdigit()) {return Err("图片哈希无效".into());}
-        if !copied.insert(hash) { continue; }
-        let name=format!("images/{hash}.png");
-        fs::copy(managed(dataset,&dataset.join(&name))?,target.join(name)).map_err(|e|e.to_string())?;
-    }
-    Ok(target)
-}
+use super::{access::exclusive, dataset::work, environment, storage::{managed, metadata, resource, run_directory, run_path}};
 
 #[tauri::command]
 pub fn list_training_runs(app: tauri::AppHandle, dataset_work_id: String) -> Result<Vec<Value>, String> {
     work(&app, &dataset_work_id)?;
-    let local = app.path().app_local_data_dir().map_err(|error| error.to_string())?;
-    let root = local.join("training-runs");
+    let root = run_directory(&app)?;
     if !root.exists() {
         return Ok(vec![]);
     }
-    managed(&local, &root)?;
     let mut runs = vec![];
     for entry in fs::read_dir(&root).map_err(|e|e.to_string())? {
         let path=entry.map_err(|e|e.to_string())?.path();managed(&root,&path)?;
@@ -98,7 +46,7 @@ pub fn read_training_result(app:tauri::AppHandle,run_id:String,variant:Option<St
 
 fn helper(app:&tauri::AppHandle,python_path:Option<&str>,environment_dir:Option<&str>,action:&str,args:&[(&str,String)])->Result<Value,String>{
     let local=app.path().app_local_data_dir().map_err(|e|e.to_string())?;
-    let environment=crate::training_environment::resolve(&local,python_path,environment_dir);
+    let environment=environment::resolve(&local,python_path,environment_dir);
     let python=environment.python.or(environment.base).ok_or(environment.detail)?;
     let mut command = Command::new(python.path);
     command.args(["-X","utf8"]).arg(resource(app)?.join("training-results.py")).arg(action);
@@ -121,7 +69,7 @@ pub async fn enable_training_model(
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if comfy_dir.trim().is_empty() {return Err("请先配置 ComfyUI 模型目录".into());}
-        let _exclusive = win::exclusive()?;
+        let _exclusive = exclusive()?;
         let path = run_path(&app, &run_id)?;
         if metadata(&path)?["state"] != "complete" {
             return Err("仅已完成训练可启用".into());
@@ -145,7 +93,7 @@ pub async fn correct_training_label(
     label: String, python_path: Option<String>, environment_dir: Option<String>,
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _exclusive = win::exclusive()?;
+        let _exclusive = exclusive()?;
         let run = run_path(&app, &run_id)?;
         let meta = metadata(&run)?;
         let id = meta["datasetWorkId"].as_str().ok_or("缺少工作版本关联")?;

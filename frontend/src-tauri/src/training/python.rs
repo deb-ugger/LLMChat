@@ -1,4 +1,4 @@
-use crate::training_diagnostics::{record, TrainingFailure};
+use super::diagnostics::{record, TrainingFailure};
 use serde::{Deserialize, Serialize};
 use crate::managed_process::ManagedProcess;
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, process::{Command, Output}, time::Duration};
