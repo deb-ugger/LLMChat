@@ -52,14 +52,21 @@ let state: State = {
 const listeners = new Set<() => void>();
 const update = (patch: Partial<State>) => { state = { ...state, ...patch }; for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-let downloadController: AbortController | null = null;
+type ModelTransfer = { model: SpeechModel; controller: AbortController; done: Promise<void>; users: number };
+let activeTransfer: ModelTransfer | undefined;
+
+async function fileHeaders(cache: Cache, url: string) {
+  const response = await cache.match(url);
+  if (response?.body) void response.body.cancel().catch(() => {});
+  return response?.ok ? response.headers : undefined;
+}
 
 export async function readSpeechModelStatus(cache: Cache): Promise<SpeechModelStatus[]> {
   return Promise.all(SPEECH_MODELS.map(async ({ id }) => {
-    const responses = await Promise.all(SPEECH_MODEL_FILES.map(file => cache.match(modelUrl(id) + file)));
-    const present = responses.filter(response => response?.ok);
+    const files = await Promise.all(SPEECH_MODEL_FILES.map(file => fileHeaders(cache, modelUrl(id) + file)));
+    const present = files.filter(headers => headers !== undefined);
     return { model: id, files: present.length, installed: present.length === SPEECH_MODEL_FILES.length,
-      bytes: present.reduce((sum, response) => sum + Number(response!.headers.get("content-length") || 0), 0) };
+      bytes: present.reduce((sum, headers) => sum + Number(headers.get("content-length") || 0), 0) };
   }));
 }
 
@@ -85,12 +92,43 @@ export function setSpeechPreferences(patch: Partial<SpeechPreferences>) {
   localStorage.setItem("llmchat-speech-preferences", JSON.stringify(preferences));
   update({ preferences });
 }
-export function cancelSpeechModelDownload() { downloadController?.abort(); }
+export function cancelSpeechModelDownload() { activeTransfer?.controller.abort(); }
 
-export async function downloadSpeechModel(model: SpeechModel) {
-  if (state.download) throw new Error("已有语音模型正在下载");
-  const controller = new AbortController();
-  downloadController = controller;
+function waitForTransfer(done: Promise<void>, signal?: AbortSignal) {
+  if (!signal) return done;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    done.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+export async function downloadSpeechModel(model: SpeechModel, signal?: AbortSignal) {
+  // Different models share the download slot. Same-model jobs share the bytes,
+  // but pausing a job only detaches that caller, including while queued.
+  while (activeTransfer && (activeTransfer.model !== model || activeTransfer.controller.signal.aborted)) {
+    await waitForTransfer(activeTransfer.done.catch(() => {}), signal);
+  }
+  signal?.throwIfAborted();
+  if (!activeTransfer) {
+    const controller = new AbortController();
+    const done = Promise.resolve().then(() => installModel(model, controller)).finally(() => {
+      activeTransfer = undefined;
+      update({ download: null });
+    });
+    activeTransfer = { model, controller, done, users: 0 };
+  }
+  const transfer = activeTransfer;
+  transfer.users++;
+  try {
+    await waitForTransfer(transfer.done, signal);
+  } finally {
+    if (--transfer.users === 0 && activeTransfer === transfer) transfer.controller.abort();
+  }
+}
+
+async function installModel(model: SpeechModel, controller: AbortController) {
   update({ download: { model, file: "检查模型文件", completedFiles: 0, loadedBytes: 0, totalBytes: 0, bytesPerSecond: 0 }, error: "" });
   let downloadId: string | undefined;
   try {
@@ -98,7 +136,7 @@ export async function downloadSpeechModel(model: SpeechModel) {
     for (let index = 0; index < SPEECH_MODEL_FILES.length; index++) {
       if (controller.signal.aborted) throw new DOMException("已取消下载", "AbortError");
       const file = SPEECH_MODEL_FILES[index], url = modelUrl(model) + file;
-      if ((await cache.match(url))?.ok) continue;
+      if (await fileHeaders(cache, url)) continue;
       controller.signal.throwIfAborted();
       downloadId ??= addDownload({
         name: SPEECH_MODELS.find(item => item.id === model)?.label || model, source: "语音识别模型", status: "running",
@@ -131,7 +169,7 @@ export async function downloadSpeechModel(model: SpeechModel) {
     await refreshSpeechModels();
     update({ error: error instanceof Error && error.name === "AbortError" ? "已停止下载，可继续下载。" : error instanceof Error ? error.message : String(error) });
     throw error;
-  } finally { downloadController = null; update({ download: null }); }
+  }
 }
 
 export async function uninstallSpeechModel(model: SpeechModel) {

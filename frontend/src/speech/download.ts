@@ -26,11 +26,13 @@ export async function downloadModelFile(cache: Cache, url: string, signal: Abort
 
 async function transfer(cache: Cache, url: string, signal: AbortSignal, progress: Progress,
   network: <T>(read: () => Promise<T>) => Promise<T>) {
-  const parts: string[] = [];
   let offset = 0, total = 0, tag = "";
   const discard = async () => {
-    await Promise.all(parts.map(key => cache.delete(key)));
-    parts.length = 0;
+    if (url.endsWith(".onnx")) {
+      // A missing block or a changed revision may have left a detached suffix.
+      const keys = await cache.keys(url, { ignoreSearch: true });
+      await Promise.all(keys.filter(key => key.url.startsWith(url + "?llmchat-block=")).map(key => cache.delete(key)));
+    }
     offset = 0;
   };
   while (true) {
@@ -38,13 +40,13 @@ async function transfer(cache: Cache, url: string, signal: AbortSignal, progress
     const key = partUrl(url, offset);
     const part = await cache.match(key);
     if (!part) break;
+    if (part.body) void part.body.cancel().catch(() => {});
     const version = part.headers.get("etag");
     const size = Number(part.headers.get("x-total"));
     if (!version || !Number.isSafeInteger(size) || size <= offset + blockSize ||
         (offset > 0 && (tag !== version || total !== size))) break;
     tag = version;
     total = size;
-    parts.push(key);
     offset += blockSize;
   }
   const fetchFile = (start: number) => network(() => fetch(url, {
@@ -115,7 +117,6 @@ async function transfer(cache: Cache, url: string, signal: AbortSignal, progress
               const key = partUrl(url, blockEnd - blockSize);
               try {
                 await cache.put(key, new Response(buffer, { headers: { etag: tag, "x-total": String(total) } }));
-                parts.push(key);
               } catch (error) {
                 if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
                 await discard();

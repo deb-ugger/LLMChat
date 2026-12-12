@@ -2,7 +2,7 @@ import { writeOutput } from "../appOutput";
 import { useSyncExternalStore } from "react";
 import { SpeechClient } from "./client";
 import { speechNative, type SpeechJob, type SpeechJobOptions } from "./native";
-import { getSpeechPreferences, downloadSpeechModel, cancelSpeechModelDownload, setSpeechModelInUse, refreshSpeechModels } from "./models";
+import { getSpeechPreferences, downloadSpeechModel, setSpeechModelInUse, refreshSpeechModels } from "./models";
 import { planSpeechCommit, nextSpeechWindow, validateSpeechRanges, type SpeechRange, type SpeechResult } from "./transcription";
 import { createSpeechOnline } from "./online";
 
@@ -33,7 +33,6 @@ export class SpeechQueue {
   private listeners = new Set<() => void>();
   private running = new Map<string, Running>();
   private staging = new Map<string, Promise<void>>();
-  private preparation = Promise.resolve();
   private imports = Promise.resolve();
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.state;
@@ -175,12 +174,9 @@ export class SpeechQueue {
       const online = processing?.mode === "online" || processing?.proofread ? await createSpeechOnline(item.options, run.controller.signal) : null;
       check();
       if (processing?.mode !== "online") {
-        const ready = this.preparation.then(async () => {
-          check(); this.patch(item.id, { message: "准备识别模型" });
-          await downloadSpeechModel(item.options.model);
-        });
-        this.preparation = ready.catch(() => {});
-        await ready; check();
+        this.patch(item.id, { message: "准备识别模型" });
+        await downloadSpeechModel(item.options.model, run.controller.signal);
+        check();
       }
       this.patch(item.id, { processingStartedAt: performance.now(), startedOffset: item.offset });
       while (item.offset < item.source.duration - 0.01) {
@@ -235,7 +231,6 @@ export class SpeechQueue {
       if (run) { run.reason = "pause"; run.controller.abort(); run.client.release(); }
       this.patch(key, { status: run ? "pausing" : "paused", message: run ? "正在暂停，等待本段写入结束" : "已暂停，已写入的片段保留" });
     }
-    if (![...this.running.values()].some(run => !run.reason)) cancelSpeechModelDownload();
   }
   async reset(id: string): Promise<string | undefined> {
     const item = this.state.items.find(job => job.id === id);
@@ -258,7 +253,6 @@ export class SpeechQueue {
     this.patch(id, { status: "cancelling", message: "正在取消并清理生成文件" });
     if (run) {
       run.reason = "cancel"; run.controller.abort(); run.client.release();
-      if (![...this.running.values()].some(active => !active.reason)) cancelSpeechModelDownload();
       await run.settled;
     }
     await this.staging.get(id);
