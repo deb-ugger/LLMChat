@@ -10,6 +10,11 @@ $env:DOTNET_CLI_FORCE_UTF8_ENCODING = 'true'
 # Shared by the build entry points; cache files contain metadata only.
 $script:BuildCacheRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'backend\build\incremental'
 $script:BuildCopiedFiles = [Collections.Generic.List[string]]::new()
+function Get-FrontendPresetInputs([string]$ProjectRoot) {
+    # Imported outside frontend/src by llamaRuntimeStatus.ts.
+    Join-Path $ProjectRoot 'docs/presets/game-default-qwen4-20261208.json'
+    Join-Path $ProjectRoot 'docs/presets/game-japanese-r18-qwen4-20261208.json'
+}
 function Get-BuildFiles([string[]]$Paths) {
     foreach ($path in $Paths) {
         if (!(Test-Path -LiteralPath $path)) { continue }

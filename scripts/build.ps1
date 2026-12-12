@@ -78,6 +78,7 @@ function Get-PortableDesktopCacheArguments([string]$TargetRoot) {
         'frontend/src-tauri/src', 'frontend/src-tauri/capabilities', 'frontend/src-tauri/permissions',
         'frontend/src-tauri/icons', 'frontend/src-tauri/resources', 'frontend/src-tauri/.cargo'
     ) | ForEach-Object { Join-Path $projectRoot $_ }
+    $inputs += @(Get-FrontendPresetInputs $projectRoot)
     $inputs += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'scripts') -File -Filter 'prepare-*.ps1' |
         Select-Object -ExpandProperty FullName)
     # Scheme environments, their Python packages and generated results are read at runtime.
