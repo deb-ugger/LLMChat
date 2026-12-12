@@ -18,7 +18,7 @@ type MouseEvent as ReactMouseEvent
 import { createPortal } from "react-dom";
 import { api,type OcrMode } from "../api";
 import { copyText } from "../clipboard";
-import { recognizeImageWithModel } from "../ocr/modelImageOcr";
+import { imageOcrBounds, isJunkText, recognizeImageWithModel } from "../ocr/modelImageOcr";
 import type { ChatModelOption } from "../chatModels";
 import { toFriendlyError } from "../friendlyError";
 import { highlightSearchNodes } from "../highlightText";
@@ -98,24 +98,6 @@ type BBoxLine = {
   lineH: number;
 };
 
-function looksLikeCode(text: string): boolean {
-  return /[{};()<>[\]=]|::|->|#include|\b(auto|void|int|return|if|else|for|while|class|struct)\b/.test(
-    text,
-  );
-}
-
-function isJunkText(text: string): boolean {
-  const t = text.trim();
-  if (!t) return true;
-  // Screenshot viewers can paint this transient hint over the image itself.
-  // It is UI chrome rather than source content and may also obscure real text.
-  if (/^双击查看图片[。.!！]?$/u.test(t)) return true;
-  if (looksLikeCode(t)) return false;
-  if (t.length === 1 && !/[A-Za-z0-9\u4e00-\u9fff]/.test(t)) return true;
-  const letters = t.replace(/[^A-Za-z0-9\u4e00-\u9fff]/g, "");
-  return letters.length === 0 && t.length < 4;
-}
-
 function clampRatio(n: number) {
   return Math.min(0.75, Math.max(0.25, n));
 }
@@ -175,6 +157,14 @@ function filesFromDataTransfer(data: DataTransfer | null | undefined): File[] {
   return out;
 }
 
+async function encodeAndReleaseCanvas(canvas: HTMLCanvasElement) {
+  try {
+    return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
 async function rgbaToPngFile(
   rgba: Uint8Array,
   width: number,
@@ -188,12 +178,11 @@ async function rgbaToPngFile(
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  const copy = new Uint8ClampedArray(rgba.byteLength);
-  copy.set(rgba);
-  ctx.putImageData(new ImageData(copy, width, height), 0, 0);
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
-  );
+  const pixels = rgba.buffer instanceof ArrayBuffer
+    ? new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, width * height * 4)
+    : new Uint8ClampedArray(rgba.subarray(0, width * height * 4));
+  ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+  const blob = await encodeAndReleaseCanvas(canvas);
   if (!blob) return null;
   return new File([blob], "clipboard.png", { type: "image/png" });
 }
@@ -582,20 +571,13 @@ async function cropMangaRegion(
     canvas.width,
     canvas.height,
   );
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
-  );
+  const blob = await encodeAndReleaseCanvas(canvas);
   if (!blob) throw new Error("无法生成漫画 OCR 裁剪图片");
   return blob;
 }
 
 function isLiteralOcrToken(text: string): boolean {
   return /^(?:\d+|T(?:\d+)?|[A-Z])$/.test(text.trim());
-}
-
-function clamp01(n: number): number {
-  if (!Number.isFinite(n)) return 0;
-  return Math.min(1, Math.max(0, n));
 }
 
 function newPageId() {
@@ -688,6 +670,7 @@ export function ImageOcrView({
   const pagesRef = useRef<OcrPage[]>([]);
   const queueRef = useRef<{ pageId: string; file: File }[]>([]);
   const drainingRef = useRef(false);
+  const scrollTimerRef = useRef<number | null>(null);
   const autoTranslateRef = useRef(autoTranslate);
   const normalizedOcrMode = normalizeOcrMode(ocrMode);
 
@@ -745,6 +728,7 @@ export function ImageOcrView({
       sessionGenRef.current += 1;
       translationTasksRef.current.cancelAll();
       recognitionTasksRef.current.cancelAll();
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
       queueRef.current = [];
       drainingRef.current = false;
       for (const p of pagesRef.current) {
@@ -1086,16 +1070,18 @@ export function ImageOcrView({
   const runOcrForPage = useCallback(
     async (pageId: string, file: File) => {
       if (!pagesRef.current.some((p) => p.id === pageId)) return;
+      const scope = recognitionTasksRef.current;
+      const controller = scope.start(pageId);
+      const current = () => scope.isCurrent(pageId, controller) && !controller.signal.aborted;
       const startedAt = performance.now();
       let accountedUntil = startedAt;
       const accountTime = () => {
-        if (!pagesRef.current.some((p) => p.id === pageId)) return;
+        if (!current()) return;
         const now = performance.now();
         const elapsed = now - accountedUntil;
         setTotalElapsedMs((total) => total + elapsed);
         accountedUntil = now;
       };
-      const controller = recognitionTasksRef.current.start(pageId);
       const preparing = useVision ? "正在准备视觉模型…" : "正在加载本地 PaddleOCR 识别模型…";
       patchPage(pageId, {
         elapsedMs: 0,
@@ -1109,7 +1095,7 @@ export function ImageOcrView({
       let taskPaddle: LocalPaddleOcr | null = null;
       let taskManga: LocalMangaOcr | null = null;
       const reportStage = (text: string) => {
-        if (!pagesRef.current.some((p) => p.id === pageId)) return;
+        if (!current()) return;
         accountTime();
         patchPage(pageId, { elapsedMs: performance.now() - startedAt, statusText: text });
         setStatus(text);
@@ -1118,15 +1104,17 @@ export function ImageOcrView({
         if (useVision && !selectedVision) throw new Error("视觉大模型不可用。请到设置选择模型，或切换为本地 OCR。");
         const page = pagesRef.current.find((p) => p.id === pageId);
         if (!page) return;
-        const { w: iw, h: ih } = await loadImageSize(page.imageUrl);
-        if (!pagesRef.current.some((p) => p.id === pageId)) return;
+        let iw: number, ih: number;
 
         let lineBoxes: Pick<BBoxLine, "text" | "x0" | "y0" | "x1" | "y1">[];
         let recognitionEngine = `PaddleOCR ${OCR_MODE_LABELS[normalizedOcrMode]}`;
         if (selectedVision) {
           recognitionEngine = selectedVision.label;
-          lineBoxes = await recognizeImageWithModel({ model, apiUrl, apiKey }, selectedVision.id, file, controller.signal, reportStage);
+          const result = await recognizeImageWithModel({ model, apiUrl, apiKey }, selectedVision.id, file, controller.signal, reportStage);
+          ({ width: iw, height: ih, lines: lineBoxes } = result);
         } else try {
+          ({ w: iw, h: ih } = await loadImageSize(page.imageUrl));
+          if (!current()) return;
           const cachedModeStatus = ocrModelStatus?.modes.find(
             (mode) => mode.id === normalizedOcrMode,
           );
@@ -1152,6 +1140,7 @@ export function ImageOcrView({
               // The model loader will report the actual backend error below.
             }
           }
+          if (!current()) return;
           const modeLabel = OCR_MODE_LABELS[normalizedOcrMode];
           const loadingText =
             normalizedOcrMode === "fast"
@@ -1173,7 +1162,7 @@ export function ImageOcrView({
             240_000,
             "PaddleOCR 识别超时，请重新识别",
           );
-          if (!pagesRef.current.some((p) => p.id === pageId)) return;
+          if (!current()) return;
           const rawLines = result.lines
             .map((line: PaddleOcrLine): BBoxLine | null => {
               const text = line.text.trim().replace(/\s+/g, " ");
@@ -1200,12 +1189,13 @@ export function ImageOcrView({
             const bitmap = await createImageBitmap(file);
             try {
               for (let index = 0; index < regions.length; index += 1) {
-                if (!pagesRef.current.some((p) => p.id === pageId) || mangaOcrRef.current !== manga)
+                if (!current() || mangaOcrRef.current !== manga)
                   throw new Error("识别已取消");
                 const progressText = `正在识别漫画气泡 ${index + 1}/${regions.length}…`;
                 if (index === 0) reportStage("正在准备本地 Manga OCR 模型");
                 else reportStage(progressText);
                 const crop = await cropMangaRegion(bitmap, regions[index], iw, ih);
+                if (!current()) return;
                 const text = await withTimeout(
                   manga.recognize(crop, () => reportStage(progressText)),
                   300_000,
@@ -1235,33 +1225,15 @@ export function ImageOcrView({
           );
         }
 
+        if (!current()) return;
         patchPage(pageId, { recognitionMs: performance.now() - startedAt });
-        if (!pagesRef.current.some((p) => p.id === pageId)) return;
 
-        const paras = lineBoxes.filter(
-          (p) => !isJunkText(p.text) && p.text.trim().length >= 1,
-        );
+        const paras = lineBoxes.filter(p => !isJunkText(p.text));
 
-        let list: OcrBlock[] = paras.map((ln, i) => {
-          const x = clamp01(ln.x0 / iw);
-          const y = clamp01(ln.y0 / ih);
-          const w = clamp01((ln.x1 - ln.x0) / iw);
-          const h = clamp01((ln.y1 - ln.y0) / ih);
-          return {
-            id: `${pageId}-b${i}`,
-            pageId,
-            text: ln.text,
-            translation: "",
-            status: "idle" as const,
-            x,
-            y,
-            w: Math.max(w, 0.02),
-            h: Math.max(h, 0.012),
-            vertical: ln.y1 - ln.y0 > (ln.x1 - ln.x0) * 1.2,
-          };
-        });
-
-        list = list.filter((b) => b.x < 0.98 && b.y < 0.98 && b.w > 0 && b.h > 0);
+        let list: OcrBlock[] = paras.map((ln, i) => ({
+          id: `${pageId}-b${i}`, pageId, text: ln.text, translation: "", status: "idle" as const,
+          ...imageOcrBounds(ln, iw, ih),
+        })).filter(b => b.w > 0 && b.h > 0);
         setTotalSegments((total) => total + list.length);
 
         patchPage(pageId, {
@@ -1277,12 +1249,12 @@ export function ImageOcrView({
           });
           setStatus(`正在翻译 0/${list.length}…`);
           list = await translateBlocks(pageId, list, (done, total) => {
-            if (!pagesRef.current.some((p) => p.id === pageId)) return;
+            if (!current()) return;
             const msg = `正在翻译 ${done}/${total}…`;
             patchPage(pageId, { statusText: msg });
             setStatus(msg);
           });
-          if (!pagesRef.current.some((p) => p.id === pageId)) return;
+          if (!current()) return;
           const doneMsg = summarizeTranslateStatus(list);
           patchPage(pageId, {
             blocks: list,
@@ -1294,7 +1266,11 @@ export function ImageOcrView({
           patchPage(pageId, { busy: false });
         }
       } catch (e) {
-        if (isAbortError(e) || !pagesRef.current.some((p) => p.id === pageId)) return;
+        if (!current()) return;
+        if (isAbortError(e)) {
+          patchPage(pageId, { busy: false, statusText: null });
+          return;
+        }
         const msg = toFriendlyError(e, "识别失败，请重试");
         if (!/识别已取消/.test(msg)) {
           patchPage(pageId, {
@@ -1308,9 +1284,11 @@ export function ImageOcrView({
         }
         setStatus(null);
       } finally {
-        recognitionTasksRef.current.finish(pageId, controller);
-        accountTime();
-        patchPage(pageId, { elapsedMs: performance.now() - startedAt });
+        if (current()) {
+          accountTime();
+          patchPage(pageId, { elapsedMs: performance.now() - startedAt });
+        }
+        scope.finish(pageId, controller);
       }
     },
     [normalizedOcrMode, ocrModelStatus, refreshOcrModels, patchPage, translateBlocks, useVision, selectedVision, model, apiUrl, apiKey],
@@ -1416,7 +1394,9 @@ export function ImageOcrView({
         setSelectedBlockId(null);
         setSelectedField(null);
       }
-      window.setTimeout(() => {
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = window.setTimeout(() => {
+        scrollTimerRef.current = null;
         const el = canvasWrapRef.current?.querySelector(
           `[data-page-id="${last?.id}"]`,
         ) as HTMLElement | null;
@@ -1429,17 +1409,63 @@ export function ImageOcrView({
 
 
 
-  const downloadTranslatedImage = async () => {try {
-    const page=pages.find(p=>p.id===selectedPageId)||pages[0];if(!page)return;
-    const image=new Image();image.src=page.imageUrl;await image.decode();const canvas=document.createElement("canvas");canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;const context=canvas.getContext("2d")!;context.drawImage(image,0,0);
-    for(const block of page.blocks){if(!block.translation.trim())continue;const x=block.x*canvas.width,y=block.y*canvas.height,w=block.w*canvas.width,h=block.h*canvas.height;const sample=context.getImageData(Math.max(0,Math.min(canvas.width-1,Math.floor(x))),Math.max(0,Math.min(canvas.height-1,Math.floor(y))),1,1).data;context.fillStyle=`rgb(${sample[0]},${sample[1]},${sample[2]})`;context.fillRect(x,y,w,h);let size=Math.max(8,Math.min(32,h*.65)),lines:string[]=[];
-      const wrap=()=>{lines=[];let line="";for(const char of block.translation){if(char==="\n"){lines.push(line);line="";continue;}if(line&&context.measureText(line+char).width>w){lines.push(line);line=char;}else line+=char;}lines.push(line);};
-      do{context.font=`${size}px sans-serif`;wrap();if(lines.length*size*1.2<=h)break;size--;}while(size>=6);
-      context.save();context.beginPath();context.rect(x,y,w,h);context.clip();context.textBaseline="top";context.fillStyle=sample[0]*.299+sample[1]*.587+sample[2]*.114>128?"#111":"#fff";lines.forEach((line,i)=>context.fillText(line,x,y+i*size*1.2,w));context.restore();
+  const downloadTranslatedImage = async () => {
+    const page = pages.find(p => p.id === selectedPageId) || pages[0];
+    if (!page) return;
+    const current = () => pagesRef.current.some(p => p.id === page.id);
+    const canvas = document.createElement("canvas");
+    try {
+      const image = new Image();
+      image.src = page.imageUrl;
+      await image.decode();
+      if (!current()) return;
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("无法创建原尺寸译图画布");
+      context.drawImage(image, 0, 0);
+      for (const block of page.blocks) {
+        if (!block.translation.trim()) continue;
+        const x = block.x * canvas.width, y = block.y * canvas.height;
+        const w = block.w * canvas.width, h = block.h * canvas.height;
+        const [r, g, b] = context.getImageData(Math.floor(x), Math.floor(y), 1, 1).data;
+        context.fillStyle = `rgb(${r},${g},${b})`;
+        context.fillRect(x, y, w, h);
+        let size = Math.max(8, Math.min(32, h * .65));
+        let lines: string[];
+        for (;;) {
+          context.font = `${size}px sans-serif`;
+          lines = [];
+          let line = "";
+          for (const char of block.translation) {
+            if (char === "\n" || (line && context.measureText(line + char).width > w)) {
+              lines.push(line);
+              line = "";
+            }
+            if (char !== "\n") line += char;
+          }
+          lines.push(line);
+          if (lines.length * size * 1.2 <= h || size <= 6) break;
+          size = Math.max(6, size - 1);
+        }
+        context.save();
+        context.beginPath();
+        context.rect(x, y, w, h);
+        context.clip();
+        context.textBaseline = "top";
+        context.fillStyle = r * .299 + g * .587 + b * .114 > 128 ? "#111" : "#fff";
+        lines.forEach((line, i) => context.fillText(line, x, y + i * size * 1.2, w));
+        context.restore();
+      }
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("无法生成译图");
+      if (current()) downloadBrowserFile(blob, page.file.name.replace(/\.[^.]+$/, ".png"), "图片文字识别");
+    } catch (error) {
+      if (current()) setError(String(error));
+    } finally {
+      canvas.width = canvas.height = 0;
     }
-    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));if(!blob)throw new Error("无法生成译图");
-    downloadBrowserFile(blob, page.file.name.replace(/\.[^.]+$/, ".png"), "图片文字识别");
-  }catch(error){setError(String(error));}};
+  };
   const handledIncomingIdRef = useRef<number | null>(null);
   useEffect(() => {
     if (!incomingImage) return;
@@ -1601,13 +1627,10 @@ export function ImageOcrView({
     translationTasksRef.current.cancel(pageId);
     recognitionTasksRef.current.cancel(pageId);
     queueRef.current = queueRef.current.filter((j) => j.pageId !== pageId);
-    setPages((prev) => {
-      const target = prev.find((p) => p.id === pageId);
-      if (target) URL.revokeObjectURL(target.imageUrl);
-      const next = prev.filter((p) => p.id !== pageId);
-      pagesRef.current = next;
-      return next;
-    });
+    const target = pagesRef.current.find(p => p.id === pageId);
+    if (target) URL.revokeObjectURL(target.imageUrl);
+    pagesRef.current = pagesRef.current.filter(p => p.id !== pageId);
+    setPages(prev => prev.filter(p => p.id !== pageId));
     setSelectedPageId((cur) => (cur === pageId ? null : cur));
     setSelectedBlockId((cur) => {
       if (!cur) return cur;
@@ -1698,6 +1721,7 @@ export function ImageOcrView({
     sessionGenRef.current += 1;
     translationTasksRef.current.cancelAll();
     recognitionTasksRef.current.cancelAll();
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
     pasteLockRef.current = 0;
     queueRef.current = [];
     drainingRef.current = false;

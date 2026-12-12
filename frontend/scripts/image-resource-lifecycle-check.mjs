@@ -94,3 +94,35 @@ for (let index = 0; index < 40; index++) {
   assert.equal(workers.size, 0);
 }
 console.log("PASS cancellation during grid work and failed detector, text and segmentation messages release all workers");
+
+const { acquireUnityImagePreview, peekUnityImagePreview, unityImagePreviewKey } = loadModule("unityImagePreview", {}, {
+  URL: { createObjectURL: blob => "blob:" + blob.type, revokeObjectURL() {} },
+});
+const project = { folder: "gameA" };
+const asset = { id: "item", sourceFile: "img.png", sourceHash: "first", width: 800, height: 400 };
+const reads = [];
+const reader = async (image, translated, thumbnail, signal) => {
+  assert.equal(translated, false);
+  signal.throwIfAborted();
+  reads.push([image.sourceHash, thumbnail]);
+  return new Blob(["fixture"], { type: thumbnail ? "image/thumb" : "image/full" });
+};
+for (const [folder, sourceHash, thumbnail] of [
+  ["gameA", "first", true], ["gameA", "first", false], ["gameA", "first", true],
+  ["gameB", "first", true], ["gameB", "replacement", true],
+]) {
+  const handle = acquireUnityImagePreview({ folder }, { ...asset, sourceHash }, false, thumbnail, reader);
+  try {
+    const preview = await handle.ready;
+    assert.equal(preview.url, thumbnail ? "blob:image/thumb" : "blob:image/full");
+  } finally { handle.release(); }
+}
+assert.deepEqual(reads, [["first", true], ["first", false], ["first", true], ["replacement", true]]);
+const stale = { ...asset, sourceHash: "obsolete" };
+let finishRead;
+const pending = acquireUnityImagePreview(project, stale, false, true, () => new Promise(resolve => { finishRead = resolve; }));
+pending.release();
+finishRead(new Blob(["stale"]));
+await assert.rejects(pending.ready, { name: "AbortError" });
+assert.equal(peekUnityImagePreview(unityImagePreviewKey(project, stale, false, true)), undefined);
+console.log("PASS thumbnail and original isolation, project and source changes, late preview cancellation");

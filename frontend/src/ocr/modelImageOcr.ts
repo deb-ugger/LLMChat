@@ -12,6 +12,23 @@ const ocrPrompt = '逐行抄录图片中实际可见的文字，保留语言、�
 
 type Candidate = { line: GameOcrLine; tile: PdfOcrTile; clipped: boolean; owned: boolean };
 
+// Retain only parsed text for an explicit retry of the same failed file. A
+// successful recognition must not change the meaning of "重新识别".
+const interrupted = new WeakMap<Blob, { profile: string; completed: number; result: Candidate[] }>();
+
+export function isJunkText(text: string) {
+  const t = text.trim();
+  if (!t || /^双击查看图片[。.!！]?$/u.test(t)) return true;
+  // Keep short labels in every script, as well as standalone code tokens.
+  return t.length < 4 && !/[\p{L}\p{N}{};()<>[\]=]|::|->/u.test(t);
+}
+
+export function imageOcrBounds(line: Pick<GameOcrLine, "x0" | "y0" | "x1" | "y1">, width: number, height: number) {
+  const x = Math.max(0, line.x0 / width), y = Math.max(0, line.y0 / height);
+  const w = Math.min(1, line.x1 / width) - x, h = Math.min(1, line.y1 / height) - y;
+  return { x, y, w, h, vertical: h * height > w * width * 1.2 };
+}
+
 // A long line may span more than one tile. Only join when the two cut ends
 // actually agree on the characters drawn in their shared area.
 function joinCutLine(previous: Candidate, tile: PdfOcrTile, line: GameOcrLine) {
@@ -56,8 +73,12 @@ function addTileLines(result: Candidate[], tile: PdfOcrTile, lines: GameOcrLine[
         joined = joinCutLine(previous, tile, line);
         if (joined) return true;
       }
-      const smaller = Math.min((other.x1 - other.x0) * (other.y1 - other.y0), (line.x1 - line.x0) * (line.y1 - line.y0));
-      if (w * h < .65 * smaller) return false;
+      const previousArea = (other.x1 - other.x0) * (other.y1 - other.y0);
+      const area = (line.x1 - line.x0) * (line.y1 - line.y0);
+      if (w * h < .65 * Math.min(previousArea, area)) return false;
+      // Almost identical boxes can disagree by one glyph. Keep one reading
+      // instead of translating the same pixels twice.
+      if (w * h >= .8 * (area + previousArea - w * h)) return true;
       const a = line.text.normalize("NFKC").replace(/\s/g, "");
       const b = other.text.normalize("NFKC").replace(/\s/g, "");
       return a === b || (clipped && b.includes(a)) || (previous.clipped && a.includes(b));
@@ -75,34 +96,50 @@ function addTileLines(result: Candidate[], tile: PdfOcrTile, lines: GameOcrLine[
 export async function recognizeImageWithModel(settings: ChatModelConnection, model: string, input: Blob, signal: AbortSignal, report: (text: string) => void) {
   const profile = loadLocalModelProfiles()[model];
   const special = isLocalHunyuanOcr(model, profile);
+  const connection = resolveFeatureLlm(settings, model);
+  const profileKey = JSON.stringify([connection.apiUrl, model, special]);
+  const saved = interrupted.get(input);
+  interrupted.delete(input);
+  const resume = saved?.profile === profileKey ? saved : undefined;
+  const result = resume?.result ?? [];
+  let completed = resume?.completed ?? 0;
   try {
     signal.throwIfAborted();
+    const canvas = document.createElement("canvas");
     const bitmap = await createImageBitmap(input);
     try {
       const tiles = planPdfOcrTiles(bitmap.width, bitmap.height, 1600);
-      const canvas = document.createElement("canvas");
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("无法读取图片");
-      const result: Candidate[] = [];
       signal.throwIfAborted();
-      await prepareLocalModelService(resolveFeatureLlm(settings, model), text => { if (text) report(text); }, signal);
-      for (const [index, tile] of tiles.entries()) {
+      await prepareLocalModelService(connection, text => { if (text && !signal.aborted) report(text); }, signal);
+      signal.throwIfAborted();
+      if (completed) report(`已复用 ${completed} 个识别完成的分块`);
+      for (; completed < tiles.length; completed++) {
         signal.throwIfAborted();
-        report(tiles.length === 1 ? "正在使用大模型识字与定位…" : `正在识字与定位 · 分块 ${index + 1} / ${tiles.length}`);
+        const tile = tiles[completed];
+        report(tiles.length === 1 ? "正在使用大模型识字与定位…" : `正在识字与定位 · 分块 ${completed + 1} / ${tiles.length}`);
         const { x, y, width, height } = tile;
         canvas.width = width;
         canvas.height = height;
         ctx.drawImage(bitmap, x, y, width, height, 0, 0, width, height);
+        const image = canvas.toDataURL("image/png");
+        canvas.width = canvas.height = 0;
         const value = await requestGameModelJson(settings, model, special ? hunyuanOcrPrompt : ocrPrompt, signal,
-          canvas.toDataURL("image/png"), "game-images", (text, level) => { if (level === "info") report(text); }, { role: "recognize" });
+          image, "game-images", (text, level) => { if (level === "info" && !signal.aborted) report(text); }, { role: "recognize" });
         signal.throwIfAborted();
         const lines = special ? parseHunyuanOcrRegions(value, width, height) : parseGameImageRegions(value, width, height);
-        if (tiles.length === 1) return lines;
+        if (tiles.length === 1) return { width, height, lines };
         addTileLines(result, tile, lines, bitmap);
       }
-      return gameOcrReadingOrder(result.map(item => item.line));
-    } finally { bitmap.close(); }
+      return { width: bitmap.width, height: bitmap.height, lines: gameOcrReadingOrder(result.map(item => item.line)) };
+    } finally {
+      canvas.width = canvas.height = 0;
+      bitmap.close();
+    }
   } catch (error) {
+    signal.throwIfAborted();
+    if (completed) interrupted.set(input, { profile: profileKey, completed, result });
     const detail = localModelConnectionError(error, modelProviderLabel(model, profile));
     if (detail) throw new Error(detail, { cause: error });
     throw error;
