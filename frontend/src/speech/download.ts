@@ -82,55 +82,62 @@ async function transfer(cache: Cache, url: string, signal: AbortSignal, progress
   let loaded = offset, replay = 0, used = 0;
   let buffer = checkpoint ? new Uint8Array(blockSize) : undefined;
   if (offset) progress(loaded, total, true);
+  async function pull(controller: ReadableStreamDefaultController<Uint8Array>) {
+    signal.throwIfAborted();
+    if (replay < offset) {
+      const key = partUrl(url, replay);
+      const part = await cache.match(key);
+      const bytes = await part?.arrayBuffer();
+      if (bytes?.byteLength !== blockSize || part?.headers.get("etag") !== tag) {
+        await discard();
+        throw new Error("模型下载分块已失效，请重新下载");
+      }
+      replay += blockSize;
+      controller.enqueue(new Uint8Array(bytes));
+      return;
+    }
+    const { done, value } = await network(() => reader.read());
+    signal.throwIfAborted();
+    if (done) {
+      if (!loaded || (binary && total && loaded !== total)) throw new Error(`模型文件不完整：${file}`);
+      progress(loaded, loaded);
+      controller.close();
+      return;
+    }
+    if (buffer) {
+      for (let start = 0; start < value.length;) {
+        const count = Math.min(blockSize - used, value.length - start);
+        buffer.set(value.subarray(start, start + count), used);
+        start += count;
+        used += count;
+        if (used === blockSize) {
+          const blockEnd = loaded + start;
+          if (blockEnd < total) {
+            const key = partUrl(url, blockEnd - blockSize);
+            try {
+              await cache.put(key, new Response(buffer, { headers: { etag: tag, "x-total": String(total) } }));
+            } catch (error) {
+              if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+              await discard();
+              buffer = undefined;
+              break;
+            }
+          }
+          used = 0;
+        }
+      }
+    }
+    loaded += value.length;
+    progress(loaded, total);
+    controller.enqueue(value);
+  }
+  // Chromium replaces a rejected stream with a generic Cache.put NetworkError.
+  // Keep the actual read failure, including a stalled or truncated download.
+  let readFailure: unknown;
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      signal.throwIfAborted();
-      if (replay < offset) {
-        const key = partUrl(url, replay);
-        const part = await cache.match(key);
-        const bytes = await part?.arrayBuffer();
-        if (bytes?.byteLength !== blockSize || part?.headers.get("etag") !== tag) {
-          await discard();
-          throw new Error("模型下载分块已失效，请重新下载");
-        }
-        replay += blockSize;
-        controller.enqueue(new Uint8Array(bytes));
-        return;
-      }
-      const { done, value } = await network(() => reader.read());
-      signal.throwIfAborted();
-      if (done) {
-        if (!loaded || (binary && total && loaded !== total)) throw new Error(`模型文件不完整：${file}`);
-        progress(loaded, loaded);
-        controller.close();
-        return;
-      }
-      if (buffer) {
-        for (let start = 0; start < value.length;) {
-          const count = Math.min(blockSize - used, value.length - start);
-          buffer.set(value.subarray(start, start + count), used);
-          start += count;
-          used += count;
-          if (used === blockSize) {
-            const blockEnd = loaded + start;
-            if (blockEnd < total) {
-              const key = partUrl(url, blockEnd - blockSize);
-              try {
-                await cache.put(key, new Response(buffer, { headers: { etag: tag, "x-total": String(total) } }));
-              } catch (error) {
-                if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
-                await discard();
-                buffer = undefined;
-                break;
-              }
-            }
-            used = 0;
-          }
-        }
-      }
-      loaded += value.length;
-      progress(loaded, total);
-      controller.enqueue(value);
+      try { await pull(controller); }
+      catch (error) { readFailure = error; throw error; }
     },
     cancel(reason) { return reader.cancel(reason); },
   });
@@ -140,6 +147,8 @@ async function transfer(cache: Cache, url: string, signal: AbortSignal, progress
     if (total) headers.set("content-length", String(total));
     await cache.put(url, new Response(stream, { headers }));
     await discard();
+  } catch (error) {
+    throw readFailure ?? error;
   } finally {
     await reader.cancel().catch(() => {});
   }

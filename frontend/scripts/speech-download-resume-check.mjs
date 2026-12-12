@@ -12,7 +12,9 @@ const cache = {
   async keys() { return Array.from(data.keys(), url => new Request(url)); },
   async delete(key) { return data.delete(key.url); },
   async put(key, response) {
-    const bytes = await response.arrayBuffer();
+    const bytes = await response.arrayBuffer().catch(() => {
+      throw new DOMException("Cache.put encountered a network error", "NetworkError");
+    });
     data.set(key, new Response(bytes, { headers: response.headers }));
   },
 };
