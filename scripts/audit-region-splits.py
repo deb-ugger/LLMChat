@@ -48,7 +48,18 @@ def compare(samples, distance, max_error):
         known[sample] = group, bits, thumbnail
 
 
-def audit(dataset, split, distance, max_error, limit):
+def matching_fraction(left, right):
+    with Image.open(left) as first, Image.open(right) as second:
+        if first.size != second.size:
+            return None
+        diff = ImageChops.difference(first.convert("RGBA"), second.convert("RGBA"))
+        changed = diff.getchannel(0)
+        for channel in (1, 2, 3):
+            changed = ImageChops.lighter(changed, diff.getchannel(channel))
+        return changed.histogram()[0] / (first.width * first.height)
+
+
+def audit(dataset, split, distance, max_error, limit, pixels=False):
     plan = json.loads(split.read_text(encoding="utf-8-sig"))
     owners = plan["samples"]
     if plan.get("version") != 1 or not isinstance(owners, dict) or not owners or not set(owners.values()) <= {"fit", "calibration", "test"}:
@@ -65,14 +76,33 @@ def audit(dataset, split, distance, max_error, limit):
             yield sample, owners[sample], value
 
     pairs, count = [], 0
+    affected = defaultdict(set)
+    by_split = Counter()
+    exact = similar = different_size = 0
     for pair in compare(samples(), distance, max_error):
         count += 1
+        left, right = pair["left"], pair["right"]
+        affected[owners[left]].add(left)
+        affected[owners[right]].add(right)
+        by_split["/".join(sorted((owners[left], owners[right])))] += 1
+        if pixels:
+            fraction = matching_fraction(files[left], files[right])
+            pair["matchingPixelFraction"] = fraction
+            if fraction is None:
+                different_size += 1
+            else:
+                exact += fraction == 1
+                similar += fraction >= .95
         if len(pairs) < limit:
             pairs.append(pair)
     if len(checked) < 2:
         raise ValueError("至少需要两个分区存在可读样本")
-    return dict(splitId=plan.get("id"), checked=checked, missing=missing, maxHamming=distance,
-                maxMeanAbsoluteError=max_error, candidateCount=count, candidates=pairs)
+    report = dict(splitId=plan.get("id"), checked=checked, missing=missing, maxHamming=distance,
+                  maxMeanAbsoluteError=max_error, candidateCount=count, candidates=pairs,
+                  affected={name: len(affected[name]) for name in checked}, pairsBySplit=by_split)
+    if pixels:
+        report["pixelComparison"] = dict(identical=exact, atLeast95Percent=similar, differentSize=different_size)
+    return report
 
 
 if __name__ == "__main__":
@@ -82,12 +112,13 @@ if __name__ == "__main__":
     parser.add_argument("--distance", type=int, default=8, help="128 位差异哈希最大汉明距离，默认 8")
     parser.add_argument("--max-error", type=float, default=8, help="缩略图 RGB 平均绝对误差上限，默认 8")
     parser.add_argument("--limit", type=int, default=200, help="最多列出多少对候选，仍统计全部命中")
+    parser.add_argument("--pixels", action="store_true", help="对所有同尺寸候选逐像素核对 RGBA，统计完全一致及至少 95% 一致的图片对")
     args = parser.parse_args()
     if not 0 <= args.distance <= 127 or not 0 <= args.max_error <= 255 or args.limit < 1:
         parser.error("汉明距离须为 0 至 127，误差须为 0 至 255，明细上限须为正整数")
     try:
         result = audit(args.dataset, args.split_plan or args.dataset / "classifier-split.json",
-                       args.distance, args.max_error, args.limit)
+                       args.distance, args.max_error, args.limit, args.pixels)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(f"无法检查固定划分：{exc}")
     sys.stdout.buffer.write((json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

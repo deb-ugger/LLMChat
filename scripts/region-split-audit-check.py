@@ -30,7 +30,13 @@ plan = '{"version":1,"id":"fixed","samples":{"A":"fit","B":"calibration","C":"te
 files = [Path(name + ".png") for name in ("A", "B", "C", "outside")]
 with patch.object(Path, "read_text", return_value=plan), patch.object(Path, "iterdir", return_value=files), \
         patch.object(Path, "is_file", return_value=True), patch.object(Image, "open", side_effect=lambda _: original.copy()):
-    report = module["audit"](Path("sample"), Path("split.json"), 8, 8, 1)
+    report = module["audit"](Path("sample"), Path("split.json"), 8, 8, 1, pixels=True)
+assert report["pixelComparison"] == {"identical": 3, "atLeast95Percent": 3, "differentSize": 0}
+assert report["affected"] == {"fit": 1, "calibration": 1, "test": 1}
+with patch.object(Image, "open", side_effect=[original.copy(), original.resize((32, 32))]):
+    assert module["matching_fraction"]("a", "b") is None
+with patch.object(Image, "open", side_effect=[original.copy(), Image.new("RGB", original.size, "black")]):
+    assert module["matching_fraction"]("a", "b") < .01
 assert report["checked"] == {"fit": 1, "calibration": 1, "test": 1}
 assert report["candidateCount"] == 3 and len(report["candidates"]) == 1
 assert report["missing"] == ["D"] and report["splitId"] == "fixed"
