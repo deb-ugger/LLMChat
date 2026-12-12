@@ -317,7 +317,12 @@ export function loadDeploymentPlan(root: string, supported: readonly DeploymentP
   const order: DeploymentStep[] = ["scan", ...new Set<DeploymentPhase>([
     ...(Array.isArray(saved?.order) ? saved.order.filter((item: unknown) => isStep(item) && isPhase(item) && supported.includes(item)) : []), ...supported,
   ]), "apply"];
+  const linked = Array.isArray(saved?.edges) || Array.isArray(saved?.order);
   const positions = Object.fromEntries(order.map((step, index) => {
+    if (!linked) {
+      if (!isPhase(step)) return [step, step === "scan" ? nodePositions[0] : nodePositions[4]];
+      return [step, { x: (fitWidth - cardWidth) / 2, y: (boardHeight - cardHeight) / 2 + (index - (order.length - 1) / 2) * 96 }];
+    }
     const position = saved?.positions?.[step];
     return [step, Number.isFinite(position?.x) && Number.isFinite(position?.y) ? { x: position.x, y: position.y } : nodePositions[index]];
   })) as FlowGraph["positions"];
@@ -326,8 +331,10 @@ export function loadDeploymentPlan(root: string, supported: readonly DeploymentP
     for (const edge of saved.edges) {
       if (isStep(edge?.from) && isStep(edge?.to) && order.includes(edge.from) && order.includes(edge.to) && !connectionIssue(edges, edge)) edges.push({ from: edge.from, to: edge.to });
     }
-  } else {
+  } else if (linked) {
     for (const [index, to] of order.slice(1).entries()) edges.push({ from: order[index], to });
+  } else {
+    for (const phase of supported) edges.push({ from: "scan", to: phase }, { from: phase, to: "apply" });
   }
   const disabled = steps.filter(step => !order.includes(step) || Array.isArray(saved?.disabled) && saved.disabled.includes(step));
   return { positions, edges, disabled };
@@ -368,6 +375,40 @@ export function deploymentLayers(plan: DeploymentPlan): DeploymentStep[][] {
 export function deploymentSequence(plan: DeploymentPlan): DeploymentStep[] {
   const disabled = new Set(plan.disabled);
   return deploymentLayers(plan).flat().filter(step => !disabled.has(step));
+}
+
+export class DeploymentBranchError extends Error {
+  readonly phase: DeploymentPhase;
+  constructor(errors: Map<DeploymentPhase, string>) {
+    super([...errors].map(([id, reason]) => deploymentStepLabels[id] + " · " + reason).join("\n"));
+    this.phase = [...errors.keys()][0];
+  }
+}
+
+// Execute one branch at a time. Independent branches can still save work after
+// a failure, but never apply a partially successful automatic deployment.
+export async function runDeploymentSteps(plan: DeploymentPlan, sequence: DeploymentStep[], signal: AbortSignal,
+  execute: (step: DeploymentStep) => Promise<void | false>) {
+  const failed = new Map<DeploymentPhase, string>();
+  const blocked = new Set<DeploymentStep>();
+  const edges = validateDeploymentPlan(plan).effectiveEdges;
+  for (const step of sequence) {
+    signal.throwIfAborted();
+    if (step === "apply" && failed.size) break;
+    if (edges.some(edge => edge.to === step && blocked.has(edge.from))) {
+      blocked.add(step);
+      continue;
+    }
+    try {
+      if (await execute(step) === false) return;
+    } catch (error) {
+      if (signal.aborted || !isPhase(step) || error instanceof DOMException && error.name === "AbortError") throw error;
+      blocked.add(step);
+      failed.set(step, error instanceof Error ? error.message : String(error));
+    }
+  }
+  signal.throwIfAborted();
+  if (failed.size) throw new DeploymentBranchError(failed);
 }
 
 type CanvasNode = { id: DeploymentStep; detail: string; state: DeploymentStageState };

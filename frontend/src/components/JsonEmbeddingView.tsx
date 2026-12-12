@@ -30,7 +30,7 @@ import { gameDropTarget } from "../hooks/useGameFileDrop";
 import { GameTextWorkspace, type GameTextHandle, type GameTextInfo } from "./GameTextWorkspace";
 import { UnityGameWorkspace } from "./UnityGameWorkspace";
 import { GameWorkflowSteps } from "./GameWorkflowSteps";
-import { DeploymentCanvas, DeploymentThroughput, ImageExportPackageSection, LegacyImagePatchSection, deploymentSequence, loadDeploymentPlan, saveDeploymentPlan, validateDeploymentPlan,
+import { DeploymentCanvas, DeploymentThroughput, ImageExportPackageSection, LegacyImagePatchSection, deploymentSequence, runDeploymentSteps, DeploymentBranchError, loadDeploymentPlan, saveDeploymentPlan, validateDeploymentPlan,
   type DeploymentStep as CanvasStep, type DeploymentPhase as CanvasPhase, type DeploymentModel } from "./UnityDeploymentPanel";
 import { GameImageWorkbench, type GameImageInfo, type GameImageHandle } from "./GameImageWorkbench";
 import { createPortal } from "react-dom";
@@ -465,7 +465,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       return;
     }
     if (action === "runtime") {
-      const currentFile = await textHandle.current?.prepare();
+      const currentFile = await textHandle.current?.prepare(true);
       if (!currentFile) return;
       jsonPath = currentFile;
     }
@@ -568,6 +568,9 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       if (mode === "automatic") appendLog("一键生成并应用完成", "success");
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
+      if (cause instanceof DeploymentBranchError) {
+        phase = cause.phase === "text" ? "translate" : cause.phase === "image" ? "translateImages" : "generateMosaic";
+      }
       report(signal.aborted ? "stopped" : "error", signal.aborted ? undefined : detail);
       appendLog(signal.aborted ? "部署已中止，已完成产物保留" : detail, signal.aborted ? "warning" : "error");
       if (mode === "automatic" && followAutomatic.current) { setPart("text"); setTextStep(3); }
@@ -579,7 +582,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
 
   const generateText = async (step: DeploymentStep, signal: AbortSignal) => {
     const translated = await step("inspect", async () => {
-      const path = await textHandle.current?.prepare();
+      const path = await textHandle.current?.prepare(true);
       if (!path) throw new Error("译文未能保存");
       const inspected = await runTextAction("inspect", signal, path);
       if (!inspected.matched) throw new Error("没有可写回的译文或对话修正");
@@ -650,15 +653,14 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
       let imageIds: string[] = [];
       let mosaicDraft: ImageArtifact | undefined;
       let mosaicIds: string[] = [];
-      for (const phase of deploymentSequence(plan)) {
-        signal.throwIfAborted();
+      await runDeploymentSteps(plan, deploymentSequence(plan), signal, async phase => {
         if (phase === "text" && !workflowRef.current.textSkipped) {
           if (followAutomatic.current) { setPart("text"); setTextStep(2); }
-          if (!await step("translate", () => textHandle.current!.automatic(signal)))
+          if (!await step("translate", () => textHandle.current!.automatic(signal, stopDeployment)))
             throw new Error("文本翻译未完成，请检查失败条目");
         } else if (phase === "image" && !workflowRef.current.imagesSkipped) {
           if (followAutomatic.current) { setPart("images"); setTextStep(2); }
-          if (!await step("translateImages", () => imageHandle.current!.automatic(signal)))
+          if (!await step("translateImages", () => imageHandle.current!.automatic(signal, stopDeployment)))
             throw new Error("图片翻译未完成，请检查失败图片");
           imageIds = imageHandle.current!.outputIds();
           if (!imageExport) recordImageArtifact("images", imageIds);
@@ -695,7 +697,7 @@ export function JsonEmbeddingView({ onBack, initialGame: game, onGameDrop, setti
           signal.throwIfAborted();
           if (launchAfterApply) await launchGame();
         }
-      }
+      });
     });
   };
   useEffect(() => () => {
