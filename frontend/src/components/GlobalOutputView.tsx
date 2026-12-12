@@ -54,6 +54,8 @@ export function GlobalOutputView({ onClose }: { onClose: () => void }) {
   const [vimCursor, setVimCursor] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  const [historyState, setHistoryState] = useState<"recent" | "loading" | "full">("recent");
+  const canLoadHistory = !!logPath && historyState !== "full";
   const search = useRef<HTMLInputElement>(null);
   const logEditor = useRef<OutputVimLogHandle>(null);
   const searchKeyword = searchOpen ? query.trim() : "";
@@ -77,6 +79,22 @@ export function GlobalOutputView({ onClose }: { onClose: () => void }) {
   const moveMatch = (offset: number) => {
     if (matches.length) setMatchIndex((currentIndex + offset + matches.length) % matches.length);
   };
+  const showHistory = async (before?: string) => {
+    if (!canLoadHistory || historyState === "loading") return;
+    setHistoryState("loading");
+    setHistoryError("");
+    try {
+      const all = await loadAppOutputHistory();
+      setHistoryState("full");
+      if (before) {
+        const index = all.findIndex(row => row.id === before);
+        if (index > 0) setVimCursor(all[index - 1].id);
+      }
+    } catch (error) {
+      setHistoryError("无法读取完整运行记录：" + String(error));
+      setHistoryState("recent");
+    }
+  };
   const openSearch = () => {
     if (searchOpen) search.current?.select(); else setSearchOpen(true);
   };
@@ -89,13 +107,8 @@ export function GlobalOutputView({ onClose }: { onClose: () => void }) {
     logEditor.current?.focus();
   };
   useEffect(() => {
-    if (!logPath) return;
-    let active = true;
-    void loadAppOutputHistory().catch(error => {
-      if (active) setHistoryError(`无法读取完整运行记录：${error instanceof Error ? error.message : String(error)}`);
-    });
-    return () => { active = false; };
-  }, [logPath]);
+    if (searchOpen && logPath) void showHistory();
+  }, [searchOpen, logPath]);
   const onDrawerKey = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
@@ -134,21 +147,24 @@ export function GlobalOutputView({ onClose }: { onClose: () => void }) {
       <h1>输出</h1>
       {logPath && <code data-tooltip={logPath}>{logPath}</code>}
       <div className="global-output-tools">
-        {lastPage > 0 && <div className="global-output-pages" role="group" aria-label="运行记录翻页">
-          <button type="button" disabled={!!activeId || displayPage === lastPage} onClick={() => selectPage(displayPage + 1)}>更早记录</button>
-          <span>{start + 1}–{end} / {rows.length}</span>
+        {(lastPage > 0 || canLoadHistory && rows.length > 0) && <div className="global-output-pages" role="group" aria-label="运行记录翻页">
+          <button type="button" disabled={!!activeId || historyState === "loading" || (displayPage === lastPage && !canLoadHistory)}
+            onClick={() => displayPage < lastPage ? selectPage(displayPage + 1) : void showHistory(rows[start]?.id)}>
+            {historyState === "loading" ? "正在加载…" : "更早记录"}
+          </button>
+          <span>{canLoadHistory ? "最近 " + rows.length + " 条" : (start + 1) + "–" + end + " / " + rows.length}</span>
           <button type="button" disabled={!!activeId || displayPage === 0} onClick={() => selectPage(displayPage - 1)}>更新记录</button>
         </div>}
         <button type="button" className="global-output-icon" aria-label="查找日志" aria-expanded={searchOpen}
-          data-tooltip="查找当前列表（Ctrl+F）" onClick={openSearch}><OutputIcon name="search" /></button>
+          data-tooltip="查找全部日志（Ctrl+F）" onClick={openSearch}><OutputIcon name="search" /></button>
         <button type="button" className="global-output-icon" aria-label="下载日志" disabled={exporting} data-tooltip="下载全局日志（含轮转备份）" onClick={() => void download()}><OutputIcon name="download" /></button>
       </div>
     </header>
     {searchOpen && <div className="global-output-search" role="search">
-      <input ref={search} type="search" aria-label="搜索当前日志列表" placeholder="查找时间或日志内容" value={query}
+      <input ref={search} type="search" aria-label="搜索全部日志" placeholder="查找时间或日志内容" value={query}
         onChange={event => { setQuery(event.target.value); setMatchIndex(0); }}
         onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1); } }} />
-      <small role="status">{searchKeyword && (matches.length ? `${currentIndex + 1} / ${matches.length}` : "无匹配")}</small>
+      <small role="status">{historyState === "loading" ? "正在读取历史…" : searchKeyword && (matches.length ? `${currentIndex + 1} / ${matches.length}` : "无匹配")}</small>
       <button type="button" className="global-output-icon" aria-label="上一处匹配" data-tooltip="上一处匹配（Shift+Enter）" disabled={!matches.length} onClick={() => moveMatch(-1)}><OutputIcon name="previous" /></button>
       <button type="button" className="global-output-icon" aria-label="下一处匹配" data-tooltip="下一处匹配（Enter）" disabled={!matches.length} onClick={() => moveMatch(1)}><OutputIcon name="next" /></button>
       <button type="button" className="global-output-icon" aria-label="关闭搜索" data-tooltip="关闭搜索（Esc）" onClick={closeSearch}><OutputIcon name="close" /></button>

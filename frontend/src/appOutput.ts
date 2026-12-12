@@ -22,6 +22,8 @@ const noUnread: UnreadOutput = { error: 0, warning: 0 };
 export const outputCountsForBadge = (level: OutputLevel): level is BadgeLevel => level === "error" || level === "warning";
 let notices: UnreadOutput | undefined;
 let viewing = false;
+let historyVisible = false;
+let viewGeneration = 0;
 let snapshot = { rows, warning, logPath, unread: noUnread };
 const listeners = new Set<() => void>();
 function storedUnreadNotices(): UnreadOutput {
@@ -52,6 +54,8 @@ export function viewAppOutput() {
   void flush();
   return () => {
     viewing = false;
+    historyVisible = false;
+    viewGeneration++;
     if (rows.length > limit) { rows = rows.slice(-limit); publish(); }
   };
 }
@@ -160,7 +164,7 @@ function append(row: OutputRow) {
     setUnreadNotices({ ...unread, [row.level]: unread[row.level] + 1 });
   }
   rows = rows.concat(row);
-  if (!viewing && rows.length > limit) rows = rows.slice(-limit);
+  if ((!viewing || (!historyVisible && logPath && !warning)) && rows.length > limit) rows = rows.slice(-limit);
   if (isTauri()) {
     pending.push(row);
     if ((!ready || warning) && pending.length > limit) pending = pending.slice(-limit);
@@ -191,7 +195,10 @@ export async function exportAppOutput() {
 }
 
 export async function loadAppOutputHistory() {
-  if (!isTauri()) return;
+  const generation = viewGeneration;
+  await initializeAppOutput();
+  if (!isTauri() || generation !== viewGeneration || !viewing) return [];
+  await flush();
   const [full, legacy] = await Promise.all([
     api.readOutputLog(2000, false, true),
     api.readOutputLog(2000, true).catch(error => {
@@ -199,12 +206,14 @@ export async function loadAppOutputHistory() {
       return { text: "" };
     }),
   ]);
-  if (!viewing) return;
+  if (!viewing || generation !== viewGeneration) return [];
   const { records, incomplete } = readRecords(full.text || "");
   if (incomplete) historyWarning = "部分输出历史不完整，已加载可读取的记录。";
   const merged = new Map([...readLegacyRecords(legacy.text || ""), ...records, ...rows].map(row => [row.id, row]));
+  historyVisible = true;
   rows = [...merged.values()];
   publish();
+  return rows;
 }
 
 export function initializeAppOutput() {

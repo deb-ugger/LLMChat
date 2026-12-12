@@ -806,7 +806,11 @@ export function StatsView({ active = true }: { active?: boolean }) {
         const signature = JSON.stringify([total, nextSummary]);
         if (forceFull || lastReportFailure.current || reportedSummaries.current.get(reportKey) !== signature) {
           writeOutput(["统计", "用量报告"], `已刷新 · ${total} 条记录`, "success", false, reportKey);
-          reportedSummaries.current.set(reportKey, signature);
+          const recent = reportedSummaries.current;
+          recent.delete(reportKey);
+          recent.set(reportKey, signature);
+          // Keep duplicate-log suppression bounded when browsing custom ranges.
+          if (recent.size > 16) recent.delete(recent.keys().next().value!);
         }
       }
       lastReportFailure.current = "";
