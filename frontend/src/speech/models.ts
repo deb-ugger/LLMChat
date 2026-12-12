@@ -108,10 +108,10 @@ export async function downloadSpeechModel(model: SpeechModel) {
       updateDownload(id, { detail, progress: undefined });
       update({ download: { model, file, completedFiles: index, loadedBytes: 0, totalBytes: 0, bytesPerSecond: 0 } });
       let lastUpdate = performance.now(), lastLoaded = 0;
-      await downloadModelFile(cache, url, controller.signal, (loaded, total) => {
+      await downloadModelFile(cache, url, controller.signal, (loaded, total, resumed) => {
         const now = performance.now();
         if (loaded !== total && now - lastUpdate < 150 && lastLoaded) return;
-        const bytesPerSecond = now > lastUpdate ? (loaded - lastLoaded) * 1000 / (now - lastUpdate) : 0;
+        const bytesPerSecond = !resumed && now > lastUpdate ? (loaded - lastLoaded) * 1000 / (now - lastUpdate) : 0;
         update({ download: { model, file, completedFiles: index, loadedBytes: loaded, totalBytes: total, bytesPerSecond } });
         updateDownload(id, {
           detail: total ? detail + " · " + Math.min(100, Math.round(loaded / total * 100)) + "%" : detail,

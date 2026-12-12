@@ -1,10 +1,31 @@
-// Save complete blocks separately. Only the final, verified response is visible
+// Save complete blocks separately. Only the complete response is visible
 // to the inference worker under the original URL.
 const blockSize = 8 * 1024 * 1024;
 const partUrl = (url: string, offset: number) => url + "?llmchat-block=" + offset;
 
-export async function downloadModelFile(cache: Cache, url: string, signal: AbortSignal,
-  progress: (loaded: number, total: number) => void) {
+type Progress = (loaded: number, total: number, resumed?: boolean) => void;
+
+export async function downloadModelFile(cache: Cache, url: string, signal: AbortSignal, progress: Progress) {
+  const timeout = new AbortController();
+  const combined = AbortSignal.any([signal, timeout.signal]);
+  // Only count time spent awaiting the network. Large local cache writes
+  // and replay of already downloaded bytes must not consume this deadline.
+  async function network<T>(read: () => Promise<T>) {
+    const timer = setTimeout(() => timeout.abort(), 60000);
+    try {
+      return await read();
+    } catch (error) {
+      if (timeout.signal.aborted && !signal.aborted) throw new Error("模型下载 60 秒未收到数据，可继续下载");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  await transfer(cache, url, combined, progress, network);
+}
+
+async function transfer(cache: Cache, url: string, signal: AbortSignal, progress: Progress,
+  network: <T>(read: () => Promise<T>) => Promise<T>) {
   const parts: string[] = [];
   let offset = 0, total = 0, tag = "";
   const discard = async () => {
@@ -26,9 +47,9 @@ export async function downloadModelFile(cache: Cache, url: string, signal: Abort
     parts.push(key);
     offset += blockSize;
   }
-  const fetchFile = (start: number) => fetch(url, {
+  const fetchFile = (start: number) => network(() => fetch(url, {
     signal, headers: start ? { Range: "bytes=" + start + "-" } : {},
-  });
+  }));
   let response = await fetchFile(offset);
   if (offset) {
     // A changed revision or ignored Range must never mix old and new weights.
@@ -58,7 +79,7 @@ export async function downloadModelFile(cache: Cache, url: string, signal: Abort
   const reader = response.body.getReader();
   let loaded = offset, replay = 0, used = 0;
   let buffer = checkpoint ? new Uint8Array(blockSize) : undefined;
-  if (offset) progress(loaded, total);
+  if (offset) progress(loaded, total, true);
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       signal.throwIfAborted();
@@ -74,7 +95,7 @@ export async function downloadModelFile(cache: Cache, url: string, signal: Abort
         controller.enqueue(new Uint8Array(bytes));
         return;
       }
-      const { done, value } = await reader.read();
+      const { done, value } = await network(() => reader.read());
       signal.throwIfAborted();
       if (done) {
         if (!loaded || (binary && total && loaded !== total)) throw new Error(`模型文件不完整：${file}`);

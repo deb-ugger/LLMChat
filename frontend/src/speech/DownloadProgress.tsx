@@ -3,7 +3,7 @@ import { SPEECH_MODEL_FILES, type SpeechDownload } from "./models";
 export function DownloadProgress({ download }: { download: SpeechDownload | null }) {
   if (!download) return null;
   const percent = download.totalBytes ? Math.min(100, download.loadedBytes / download.totalBytes * 100) : undefined;
-  const speed = download.bytesPerSecond >= 1048576
+  const speed = !download.loadedBytes ? "正在连接" : !download.bytesPerSecond ? "正在准备文件" : download.bytesPerSecond >= 1048576
     ? `${(download.bytesPerSecond / 1048576).toFixed(1)} MiB/s`
     : `${(download.bytesPerSecond / 1024).toFixed(1)} KiB/s`;
   return <div className="speech-progress speech-download-progress" role="status">

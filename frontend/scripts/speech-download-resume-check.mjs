@@ -31,7 +31,11 @@ try {
       etag: headers.etag, "content-range": "bytes " + size + "-" + size + "/" + (size + 1),
     } });
   };
-  await download();
+  const resumed = [];
+  await downloadModelFile(cache, source, signal, (loaded, total, cached) => {
+    if (cached) resumed.push([loaded, total]);
+  });
+  assert.deepEqual(resumed, [[size, size + 1]]);
   const complete = new Uint8Array(await data.get(source).arrayBuffer());
   assert.deepEqual([complete.length, complete[0], complete[size]], [size + 1, 7, 9]);
   assert.equal(data.size, 1);
@@ -43,6 +47,17 @@ try {
   await download();
   assert.equal(await data.get(source).text(), "new");
   assert.equal(data.size, 1);
+  data.clear();
+  const originalTimer = globalThis.setTimeout;
+  try {
+    globalThis.setTimeout = (fn, ms) => originalTimer(fn, ms === 60000 ? 1 : ms);
+    globalThis.fetch = async (_, options) => new Promise((_, reject) =>
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true }));
+    await assert.rejects(download(), /60 秒未收到数据/);
+    assert.equal(data.size, 0);
+  } finally {
+    globalThis.setTimeout = originalTimer;
+  }
 } finally {
   globalThis.fetch = originalFetch;
 }
