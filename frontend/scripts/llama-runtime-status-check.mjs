@@ -40,4 +40,15 @@ assert.equal(measuredLlamaContext(status, ista), undefined);
 assert.deepEqual(llamaRuntimeDetails(status, common, {}).differences, []);
 const unrelated = { ...status, buildInfo: "b12345", launches: [{ model: "other", ...common, mtpDraftTokens: 1 }] };
 assert.deepEqual(llamaRuntimeDetails(unrelated, common, {}).differences, []);
+const fresh = { ...status, buildInfo: "b12977-1579b0254", launches: [
+  { model: ista, slots: null, contextPerSlot: null, mtpDraftTokens: null },
+] };
+report = llamaRuntimeDetails(fresh, common, {});
+assert.equal(report.differences.length, 1);
+assert.match(report.differences[0], /b12977.*b13077/);
+assert.doesNotMatch(report.summary, /MTP|每槽/);
+const splitVersions = { ...fresh, runtime: { model: "other", state: "loaded", buildInfo: "b13077-9b2d800", ...common } };
+report = llamaRuntimeDetails(splitVersions, common, {});
+assert.equal(report.differences.length, 2);
+assert.match(report.differences[1], /路由版本.*b12977.*模型进程版本.*b13077/);
 console.log("llama.cpp runtime settings and context checks passed");

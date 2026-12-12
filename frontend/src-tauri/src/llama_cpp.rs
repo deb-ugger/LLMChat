@@ -8,7 +8,30 @@ use tauri::{AppHandle, Manager};
 #[derive(Default)]
 pub struct LlamaCppService(Mutex<Option<ManagedService>>);
 
-struct ManagedService { port: u16, child: ManagedProcess, config: ServiceConfig }
+struct ManagedService { port: u16, child: ManagedProcess, config: ServiceConfig, _preset: ServicePreset }
+
+// The router may reread its preset during its lifetime. Keep it with the
+// owning process and clean it up on failed starts, restarts and shutdown.
+struct ServicePreset(PathBuf);
+
+impl ServicePreset {
+    fn create(path: PathBuf, contents: &str) -> Result<Self, String> {
+        let mut file = fs::File::create_new(&path).map_err(|e| e.to_string())?;
+        let preset = Self(path);
+        file.write_all(contents.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(preset)
+    }
+}
+
+impl Drop for ServicePreset {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_file(&self.0) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                let _ = crate::runtime_log("llama-cpp", &format!("无法清理启动配置 {}：{error}", self.0.display()));
+            }
+        }
+    }
+}
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,7 +141,10 @@ fn model_launch(entry: &Value) -> Option<ModelLaunch> {
         Some("none") => Some(0),
         _ => None,
     };
-    if slots.is_none() && context_per_slot.is_none() && mtp_draft_tokens.is_none() { return None; }
+    // Fresh routers expose the registered model id before the first load.
+    // Keep the id for version checks, without inferring any launch parameters.
+    if slots.is_none() && context_per_slot.is_none() && mtp_draft_tokens.is_none()
+        && entry["status"]["value"] != "unloaded" { return None; }
     Some(ModelLaunch { model: entry["id"].as_str()?.to_owned(), slots, context_per_slot, mtp_draft_tokens })
 }
 
@@ -238,7 +264,10 @@ fn stop_service(port: u16, owned: &mut Option<ManagedService>) -> Result<(), Str
         let mut service = owned.take().unwrap();
         let running = service.child.try_wait().map_err(|e| e.to_string())?.is_none();
         service.child.stop()?;
-        if running { return Ok(()); }
+        if !running && probe(port)?.is_some() {
+            return Err("原托管服务已退出，端口已由其他服务接管。请重新检查服务状态。".into());
+        }
+        return Ok(());
     }
     if probe(port)?.is_none() { return Ok(()); }
     #[cfg(windows)]
@@ -256,16 +285,15 @@ pub async fn llama_cpp_catalog(directory: String) -> Result<LlamaCatalog, String
 #[tauri::command]
 pub async fn llama_cpp_status(app: AppHandle, port: u16) -> Result<ServiceStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // Read the router and its worker under the same lifecycle lock as start/stop.
+        let state = app.state::<LlamaCppService>();
+        let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+        if let Some(service) = guard.as_mut() {
+            if service.child.try_wait().map_err(|e| e.to_string())?.is_some() { *guard = None; }
+        }
         let props = probe(port)?;
         let running = props.is_some();
-        let state = app.state::<LlamaCppService>();
-        let config = {
-            let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-            match guard.as_mut().filter(|service| running && service.port == port) {
-                Some(service) => service.child.try_wait().map_err(|e| e.to_string())?.is_none().then_some(service.config),
-                None => None,
-            }
-        };
+        let config = guard.as_ref().filter(|service| running && service.port == port).map(|service| service.config);
         let managed = config.is_some();
         let models = props.as_ref().filter(|props| props["role"] == "router")
             .and_then(|_| service_json(port, "/models").ok().flatten());
@@ -307,14 +335,13 @@ pub async fn llama_cpp_start(
         let log_root = app.path().app_log_dir().map_err(|e| e.to_string())?;
         fs::create_dir_all(&log_root).map_err(|e| e.to_string())?;
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-        let ini = log_root.join(format!("llama-models-{port}-{stamp}.ini"));
-        fs::write(&ini, preset).map_err(|e| e.to_string())?;
+        let ini = ServicePreset::create(log_root.join(format!("llama-models-{port}-{stamp}.ini")), &preset)?;
         let log = log_root.join(format!("llama-service-{port}.log"));
         let output = fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
         let mut command = Command::new(exe);
         command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--cors-origins", "localhost",
             "--no-cors-credentials", "--models-max", "1", "--sleep-idle-seconds", "30",
-            "--models-preset"]).arg(&ini);
+            "--models-preset"]).arg(&ini.0);
         command.stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);
         command.stdin(Stdio::null());
         if restart {
@@ -332,7 +359,6 @@ pub async fn llama_cpp_start(
         loop {
             if let Err(error) = managed_process::check_start_allowed() {
                 let _ = child.stop();
-                let _ = fs::remove_file(&ini);
                 return Err(error);
             }
             if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
@@ -342,12 +368,11 @@ pub async fn llama_cpp_start(
                 if shared_gpu {
                     crate::local_gpu::track_llama(port, child.id());
                 }
-                *guard = Some(ManagedService { port, child, config });
+                *guard = Some(ManagedService { port, child, config, _preset: ini });
                 return Ok(());
             }
             if Instant::now() >= deadline {
                 let _ = child.stop();
-                let _ = fs::remove_file(&ini);
                 return Err(format!("llama.cpp 启动后未就绪。日志：{}", log.display()));
             }
             std::thread::sleep(Duration::from_millis(200));
@@ -382,6 +407,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn llama_worker_preset_is_removed_only_by_its_owner() {
+        let path = std::env::temp_dir().join(format!("llmchat-preset-{}.ini", std::process::id()));
+        let preset = ServicePreset::create(path.clone(), "version = 1").unwrap();
+        assert!(ServicePreset::create(path.clone(), "other").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "version = 1");
+        drop(preset);
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn llama_worker_context_comes_from_props() {
         let status = WorkerStatus::new(Some("test-model"), "loaded", &json!({
             "build_info": "b13077-9b2d800", "context_length": 131072, "total_slots": 2, "default_generation_settings": {
@@ -406,6 +441,8 @@ mod tests {
         assert_eq!(serde_json::to_value(model_launch(&entry)).unwrap(),
             json!({"model":"ista", "slots":2, "contextPerSlot":8192, "mtpDraftTokens":2}));
         assert!(model_launch(&json!({"id":"missing"})).is_none());
+        let unloaded = model_launch(&json!({"id":"ista","status":{"value":"unloaded"}})).unwrap();
+        assert!(unloaded.slots.is_none() && unloaded.context_per_slot.is_none() && unloaded.mtp_draft_tokens.is_none());
         assert!(model_launch(&json!({"id":"other","status":{"args":[
             "--parallel","0","--ctx-size","4096","--spec-type","draft-simple","--spec-draft-n-max","4"
         ]}})).is_none());

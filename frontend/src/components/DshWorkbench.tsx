@@ -22,12 +22,14 @@ function workbenchPalette() {
     [token, styles.getPropertyValue("--" + token).trim()])) };
 }
 
-function prepare(models: LocalModel[]) {
+function prepare(models: LocalModel[], current: () => boolean) {
   const operation = preparation.catch(() => {}).then(async () => {
+    if (!current()) return;
     // All llamaCpp startups use the configured loopback port. Never load a worker to inspect it.
     const service = models.find(item => item.startup?.kind === "llamaCpp")?.startup;
     if (service?.kind === "llamaCpp") {
       const status = await invoke<LlamaServiceStatus>("llama_cpp_status", { port: service.port }).catch(() => undefined);
+      if (!current()) return;
       for (const model of models) {
         if (model.startup?.kind !== "llamaCpp" || model.startup.port !== service.port) continue;
         model.contextWindow = measuredLlamaContext(status, model.model) ?? model.contextWindow;
@@ -82,7 +84,7 @@ export function DshWorkbench({ active, visible, models, selectedModel, resolveMo
     let current = true;
     setError("");
     const local = JSON.parse(signature) as LocalModel[];
-    void prepare(local).then(
+    void prepare(local, () => current).then(
       () => { if (current) setReadyFor(signature); },
       error => { if (current) setError(String(error)); },
     );

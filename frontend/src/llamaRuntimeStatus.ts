@@ -25,7 +25,8 @@ export function llamaRuntimeDetails(status: LlamaServiceStatus, common: { slots:
     overrides: Record<string, LlamaCppModelOverride | undefined>) {
   const worker = status.runtime;
   const build = worker?.buildInfo || status.buildInfo;
-  const launch = status.launches.find(row => row.model === worker?.model);
+  const launches = new Map(status.launches.map(row => [row.model, row]));
+  const launch = worker?.model ? launches.get(worker.model) : undefined;
   const summary = [
     build?.split("-")[0],
     worker?.slots ? worker.slots + " 槽" : launch?.slots ? "启动 " + launch.slots + " 槽" : status.config && "通用 " + status.config.slots + " 槽",
@@ -35,15 +36,19 @@ export function llamaRuntimeDetails(status: LlamaServiceStatus, common: { slots:
   ].filter(Boolean).join(" · ");
 
   const differences: string[] = [];
-  const models = new Set(status.launches.map(row => row.model));
+  if (worker?.buildInfo && status.buildInfo && worker.buildInfo !== status.buildInfo) {
+    differences.push("路由版本 " + status.buildInfo + "，模型进程版本 " + worker.buildInfo + "。");
+  }
+  const models = new Set(launches.keys());
   if (worker?.model) models.add(worker.model);
   const referenceBuilds = new Set<string>();
   for (const model of models) {
-    const record = status.launches.find(row => row.model === model);
+    const record = launches.get(model);
     const live = worker?.model === model ? worker : undefined;
     const slots = live?.slots ?? record?.slots;
     const context = live?.contextPerSlot ?? record?.contextPerSlot;
     const expected = { ...common, ...overrides[model] };
+    const fromWorker = live?.slots || live?.contextPerSlot;
     const differencesForModel: string[] = [];
     if (slots && slots !== expected.slots) differencesForModel.push(slots + " 槽，已保存 " + expected.slots + " 槽");
     if (context && expected.contextPerSlot && context !== expected.contextPerSlot) {
@@ -51,16 +56,19 @@ export function llamaRuntimeDetails(status: LlamaServiceStatus, common: { slots:
     }
     const preset = [standard, alternate].find(item => item.model === model);
     if (preset) {
-      if (build && build.split("-")[0] !== preset.runtimeBuild) referenceBuilds.add(preset.runtimeBuild);
+      const modelBuild = live?.buildInfo || status.buildInfo;
+      if (modelBuild && modelBuild.split("-")[0] !== preset.runtimeBuild) {
+        referenceBuilds.add("当前版本 " + modelBuild + "，游戏配置单验证版本为 " + preset.runtimeBuild + "。");
+      }
       if (record?.mtpDraftTokens != null && record.mtpDraftTokens !== preset.mtpDraftTokens) {
         differencesForModel.push("MTP 启动上限 " + record.mtpDraftTokens + "，配置单为 " + preset.mtpDraftTokens);
       }
     }
     if (differencesForModel.length) {
-      const source = live?.slots || live?.contextPerSlot ? "模型报告" : "启动记录";
+      const source = fromWorker ? "模型报告" : "启动记录";
       differences.push(model + "（" + source + "）" + differencesForModel.join("。"));
     }
   }
-  for (const version of referenceBuilds) differences.unshift("当前版本 " + build + "，游戏配置单验证版本为 " + version + "。");
+  differences.unshift(...referenceBuilds);
   return { build, summary, differences };
 }

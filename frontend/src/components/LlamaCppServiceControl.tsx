@@ -26,7 +26,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
   const idleInputId = useId();
   const port = () => Number(new URL(localLlamaCppUrl(apiUrl)).port || 80);
   useEffect(() => {
-    if (!active || !isTauri()) return;
+    if (!active || busy || !isTauri()) return;
     let live = true, polling = false;
     setStatus(undefined);
     setProblem("");
@@ -48,7 +48,7 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [active, apiUrl]);
+  }, [active, apiUrl, busy]);
 
   async function change(action: "start" | "stop" | "restart") {
     const stop = action === "stop";
@@ -60,9 +60,6 @@ export function LlamaCppServiceControl({ apiUrl, directory, contextSize, slots, 
         if (!directory.trim()) throw new Error("请先选择模型目录并保存设置");
         await startLlamaCppService({ ...args, directory, contextSize, slots, restart: action === "restart" });
       }
-      setStatus({ running: !stop, managed: !stop, config: stop ? null : { slots, contextPerSlot: contextSize },
-        runtime: null, buildInfo: null, launches: [] });
-      setProblem("");
       setShowActions(false);
       notify(stop ? "llama.cpp 服务已关闭" : action === "restart" ? "llama.cpp 服务已重启" : "llama.cpp 服务已开启");
     } catch (error) {
