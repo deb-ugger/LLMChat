@@ -11,6 +11,7 @@ import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfiguratio
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { gameReviewSampleRates } from "../gameTextSemantics";
 import { GAME_OCR_MODE_OPTIONS } from "../ocr/modes";
+import { gameFlowGroups } from "../gameFlowStages";
 import { gameImageRedrawLabels, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { GameOcrBudgetSelect } from "./GameTranslationTabs";
 import { classicEngines, getEngineInfo } from "../translateEngines";
@@ -237,7 +238,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
     <div className="game-test-scroll" key={part}>
     <fieldset className="game-test-editor" disabled={working}><div className="game-test-groups">
       {(part === "text" || !images) && <>
-        <Group title="翻译正文">
+        <Group title={gameFlowGroups.text.translate.title}>
           {imageOptions && !imageTranslation && <small className="hint">语言与翻译方式同时用于图片文字。</small>}
           <div className="game-test-options">
             <Languages value={textOptions} change={updateText} />
@@ -263,7 +264,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             {roleFields("text", "dialogue", "对白模型", "跟随常规模型")}
           </>}
         </Group>
-        {supportsTextReview && textOptions.kind !== "engine" && <Group title="质量复核">
+        {supportsTextReview && textOptions.kind !== "engine" && <Group title={gameFlowGroups.text.review.title}>
           <Flag label="风险语义复核" value={textOptions.semanticReview !== false} change={semanticReview => updateText({ semanticReview })} />
           {textOptions.semanticReview !== false && <Select label="无风险译文抽检" value={String(textOptions.reviewSamplePercent ?? 0)}
             choices={gameReviewSampleRates.map(rate => ({value:String(rate),label:rate ? rate + "%" : "关闭"}))}
@@ -272,7 +273,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
         </Group>}
       </>}
       {part === "images" && imageOptions && <>
-        <Group title="识别图片文字">
+        <Group title={gameFlowGroups.images.read.title}>
         {imageOptions.strategy && <>
           {toggleModel("images", "screen", "筛选方式", "本地筛选")}
           {images.roles.screen?.model === undefined && <Select label="本地筛选策略" value={imageOptions.strategy} choices={[{ value: "staged", label: "分级快速筛选" }, { value: "full", label: "完整范围筛选" }]} change={strategy => updateImages({ strategy })} />}
@@ -295,7 +296,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             {imageOptions.confidence !== undefined && <label>翻译置信度阈值<input type="number" min={0} max={100} value={imageOptions.confidence} onChange={event => updateImages({ confidence: Math.max(0, Math.min(100, Number(event.target.value))) })} /></label>}
           </div>
         </Group>
-        <Group title="翻译图片文字">
+        <Group title={gameFlowGroups.images.translate.title}>
           {imageTranslation && <><Languages value={imageTranslation} change={patch => updateImages({ translation: { ...imageTranslation, ...patch } })} />
             <Select label="翻译方式" value={imageTranslation.kind === "engine" ? "engine" : "llm"} choices={translationChoices} change={kind => updateImages({ translation: { ...imageTranslation, kind, provider: kind === "llm" ? "llm" : imageTranslation.provider === "llm" ? "bing" : imageTranslation.provider } })} />
             {imageTranslation.kind === "engine" && <Engines value={imageTranslation.engines} change={engines => updateImages({ translation: { ...imageTranslation, engines } })} />}</>}
@@ -304,7 +305,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
           {builtIn && !setup.llamaImages?.review && localProfiles[gameLlamaReviewer.model] && images.roles.review?.model === fallbackGameTestReviewModel(models) &&
             <small className="hint">llama.cpp 的内置复核档位未就绪，当前使用上方模型。</small>}
         </Group>
-        <Group title="生成译图">
+        <Group title={gameFlowGroups.images.output.title}>
           {toggleModel("images", "layout", "排版方式", "本地原位排版")}
           {imageOptions.redrawProfile && <Select label="AI 重绘工作流" value={imageOptions.redrawProfile}
           choices={Object.entries(gameImageRedrawLabels).map(([value, label]) => ({ value: value as GameImageRedrawProfileId, label }))}
@@ -315,7 +316,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
       </>}
       {part === "mosaic" && images && <>
         {mosaic && <>
-        <Group title="检测打码区域" fieldsClass="game-test-mosaic-fields">
+        <Group title={gameFlowGroups.mosaic.detect.title} fieldsClass="game-test-mosaic-fields">
           <Select label="筛选范围" value={mosaic.scope} choices={[{value:"scenes",label:"场景图片"},{value:"all",label:"全部图片"}]} change={scope=>updateMosaic({scope})}/>
           <Select label="筛选方式" value={mosaic.detector} choices={[{value:"grid",label:"方格规则"},{value:"anime",label:"高召回初筛（分类＋定位）"}]} change={detector=>updateMosaic({detector})}/>
           {mosaic.detector !== "grid" && <MosaicScreeningFields value={mosaic.screening} disabled={working}
@@ -326,7 +327,7 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
           <Select label="纹理与漏检复核模型" value={mosaic.refineGuardModel || "qwen3-vl:8b-instruct"} choices={[...new Set(["qwen3-vl:8b-instruct",...setup.models])].map(model=>({value:model,label:model.split("/").pop() || model}))} change={refineGuardModel=>updateMosaic({refineGuardModel})}/>
           <Count label="去码复筛并发" value={mosaic.refineConcurrency ?? 1} choices={mosaicRefineConcurrencyChoices} change={refineConcurrency=>updateMosaic({refineConcurrency})}/>
         </Group>
-        <Group title="重绘与确认" fieldsClass="game-test-mosaic-fields">
+        <Group title={gameFlowGroups.mosaic.redraw.title} fieldsClass="game-test-mosaic-fields">
           <Select label="去码模型" value={mosaic.model} choices={mosaicModelChoices} change={model=>updateMosaic({model,steps:mosaicDefaultSteps[model]})}/>
           {mosaic.model === "jasna" && <MosaicJasnaConfiguration key={configurationSession} value={mosaic.jasna} disabled={working} onChange={jasna=>updateMosaic({jasna})}/>}
           {mosaic.model!=="jasna" && mosaic.model!=="turbo" && mosaic.model!=="2511-lightning" && <label>步数<input type="number" min={1} max={100} value={mosaic.steps} disabled={mosaicUsesFixedSteps(mosaic.model)} onChange={e=>updateMosaic({steps:Math.max(1,Math.min(100,Number(e.target.value)))})}/></label>}

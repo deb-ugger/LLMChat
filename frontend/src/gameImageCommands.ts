@@ -1,4 +1,5 @@
 import { registerAppCommands, type AppArgs } from "./appCommands";
+import { gameFlowGroups, gameImagePhaseOrder } from "./gameFlowStages";
 import type { OcrMode } from "./api";
 import { currentFormalProject, readFormalWorkflowTargets } from "./benchmark/formalWorkflowTargets";
 import { gameImageListGroups, gameImageStages, type GameImageListStatus } from "./gameImageListStatus";
@@ -173,7 +174,7 @@ export function gameImageCommands(ports: Ports) {
     return { accepted: true, stage, id: image.id, batch: false };
   }
   return {
-    describe: () => ({ project: projectId, groups, stages: Object.keys(gameImageStages),
+    describe: () => ({ project: projectId, groups, stages: gameImagePhaseOrder, flowGroups: gameFlowGroups.images,
       page: { offset: 0, limit: 50, maxLimit: 200 }, edit: ["text", "translation", "selected", "box", "redrawWorkflow"],
       mutations: "传入 status.project 和图片 id。修改后执行 save。筛选、复筛、复核与 AI 重绘需要 batch=true。" }),
     status: (args: AppArgs) => {

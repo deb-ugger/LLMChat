@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { registerAppCommands, type AppArgs } from "./appCommands";
+import { gameFlowGroups } from "./gameFlowStages";
 import { gameEntrySceneLocations, gameEntrySceneTranslations, gameSceneKey, gameSceneReference,
   type GameSceneProject, type GameSceneTranslation } from "./gameTextScenes";
 import { currentGameSemanticReview, gameTextManuallyConfirmed, type GameSemanticEntry } from "./gameTextSemantics";
@@ -146,7 +147,7 @@ function mutate(action: string) {
 export function registerGameTextSource(read: Reader) {
   sources.add(read);
   unregister ??= registerAppCommands("game-text",{
-    describe:()=>({scope:"从 status 获取，只有一个工程时可省略。可传 target、source 核对目标语言与单条原文。",
+    describe:()=>({flowGroups:gameFlowGroups.text,scope:"从 status 获取，只有一个工程时可省略。可传 target、source 核对目标语言与单条原文。",
       list:"offset 从 0 起，limit 为 1–200，filter 可选 all、selected、failed、pending，query 搜索原文和译文",
       select:"ids 数组和 selected 布尔值",edit:"id 和 translation。多场景原文还需 sceneKey 或 allScenes=true",
       scenes:"按 id 返回场景和 sceneKey",confirm:"RPG/WOLF 按 id 人工确认，translation 可省略，场景规则同 edit",

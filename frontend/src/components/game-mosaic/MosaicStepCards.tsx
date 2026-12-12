@@ -1,4 +1,5 @@
 import { formalTaskState, useFormalWorkflowTargets } from "../../benchmark/formalWorkflowTargets";
+import { gameFlowGroups, gameMosaicPhaseOrder } from "../../gameFlowStages";
 import { MosaicJasnaConfiguration } from "./MosaicJasnaConfiguration";
 import { MosaicScreeningFields } from "./MosaicScreeningFields";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -96,7 +97,7 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
   const redrawStartHint = redraw.paused ? "按上一次重绘的图片及配置继续"
     : hasGroupAction ? "按图片组重绘已勾选图片，规则见下方「重绘规则」" : "重绘当前画风组内已勾选的图片";
   const stage = { screen, refine, redraw };
-  const order = ["screen", "refine", "redraw"] as const;
+  const order = gameMosaicPhaseOrder;
   useFormalWorkflowTargets(configurationKey, () => {
     const run = {
       screen: screen.targetCount ? () => screen.start() : undefined,
@@ -115,11 +116,11 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
         pause: state === "running" && !aborting ? () => onStop(id) : undefined,
         start: resumable ? undefined : activate, resume: resumable ? activate : undefined };
     });
-    const detection = targets.find(row => row.state === "running" && row.id !== "mosaic.redraw")
+    const detection = targets.find(row => row.state === "running" && row.id !== gameFlowGroups.mosaic.redraw.target)
       ?? targets[continueReview ? 1 : 0];
     const start = !actionsDisabled && !testing && detectionCount && detection.state !== "running" ? detect : undefined;
     const resume = detection.state === "failed" || detection.state === "paused";
-    return [...targets, { ...detection, id:"mosaic.detect", label:"检测打码区域", start:resume ? undefined : start, resume:resume ? start : undefined }];
+    return [...targets, { ...detection, id:gameFlowGroups.mosaic.detect.target, label:gameFlowGroups.mosaic.detect.title, start:resume ? undefined : start, resume:resume ? start : undefined }];
   });
   const activeStep = order.find(id => stage[id].status?.state === "running") ??
     order.find(id => benchmarkProgress?.state === "running" && benchmarkProgress.step === benchmarkSteps[id]);
@@ -313,13 +314,13 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
   </>;
   return <div className="game-mosaic-controls game-flow" data-output-handled hidden={!paneVisible} style={hiddenStyle}>
     <div className="game-flow-list"><ol>
-      {stepCard(detectionStep, "检测打码区域",
+      {stepCard(detectionStep, gameFlowGroups.mosaic.detect.title,
         <button type="button" className="unity-btn unity-btn-primary game-flow-start"
           disabled={testing || actionsDisabled || !detectionCount} title={testTitle}
           data-tooltip={continueReview ? "复筛剩余的已勾选图片" : reviewEnabled ? "初筛完成后，自动复筛仍勾选的图片" : "仅执行初筛"}
           onClick={detect}>{detectionAction} · {detectionCount}</button>,
         detectionStep === "screen" ? screenSettings : refineSettings, detectionTools)}
-      {stepCard("redraw", "重绘与确认", <>
+      {stepCard("redraw", gameFlowGroups.mosaic.redraw.title, <>
         <button type="button" className="unity-btn game-flow-start" disabled={!!redraw.batchReason} title={testTitle}
           data-tooltip={redraw.batchReason ?? redrawStartHint}
           onClick={redraw.start}>

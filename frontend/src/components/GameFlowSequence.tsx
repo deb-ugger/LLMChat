@@ -12,7 +12,7 @@ import { benchmarkBlockingReason, isBenchmarkRunning, resumeBenchmarkJob, useBen
 import { formalTaskState, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
 import { loadGameLlamaParameters, normalizeGameLlamaParameters, saveGameLlamaParameters, type GameLlamaParameters } from "../gameLlamaParameters";
 
-import { gameFlowStages, gameFlowStepNames, stageTarget } from "./gameFlowStages";
+import { gameFlowStages, gameFlowStepNames, stageAction, stageTarget } from "../gameFlowStages";
 
 export type GameFlowStep = {
   id: string;
@@ -459,6 +459,7 @@ export function GameFlowSequence({ configurationCommit, qualitySummary, steps, r
     return () => { window.removeEventListener("llmchat-game-performance", refresh); window.clearInterval(timer); };
   }, [performanceScope, activity?.state]);
   const [savingConfiguration, setSavingConfiguration] = useState(false);
+  const stages = gameFlowStages(steps, imageFlow);
   useFormalWorkflowTargets(formalScope ?? (configurationScope && scope.endsWith(":unity") ? configurationScope : undefined), () => {
     const group = imageFlow ? "images" : "text";
     const formals = steps.map(step => {
@@ -474,15 +475,15 @@ export function GameFlowSequence({ configurationCommit, qualitySummary, steps, r
         resume: state === "paused" || state === "failed" ? run : undefined,
         pause: state === "running" && !step.stopDisabled ? step.stop : undefined };
     });
-    const groups = gameFlowStages(steps, imageFlow).flatMap(({ id, title, members }) => {
-      if (members.length < 2 || id === "image-output") return [];
+    const groups = stages.flatMap(({ target: groupId, title, members }) => {
+      if (members.length < 2 || !groupId) return [];
       const lead = stageTarget(members, activity?.state === "pending" || activity?.state === "done" ? undefined : activity?.step);
       const target = formals.find(row => row.id === group + "." + lead.id)!;
-      const action = lead.state === "current" && lead.run && (imageFlow || lead.id === "screen") ? members[0].runGroup : undefined;
+      const action = stageAction(members, lead, imageFlow);
       const run = action && !savingConfiguration && !lead.runDisabled && target.state !== "running"
         ? () => runConfigured(action, members.map(member => member.id)) : target.start ?? target.resume;
       const resume = target.state === "paused" || target.state === "failed";
-      return [{...target, id:group + (id === "image-read" ? ".recognition" : ".translation"),
+      return [{...target, id:groupId,
         label:title, start:resume ? undefined : run, resume:resume ? run : undefined}];
     });
     const current = formals.find(target => target.state === "running") ??
@@ -637,7 +638,6 @@ export function GameFlowSequence({ configurationCommit, qualitySummary, steps, r
   const pausedStep = pausedBenchmark?.step === "imageTranslate" ? "translate" : pausedBenchmark?.step;
   const foreground = formalStep ?? (benchmarkRunning ? benchmarkStep : pausedStep) ??
     (activity?.state === "error" || activity?.state === "stopped" ? activity.step : undefined);
-  const stages = gameFlowStages(steps, imageFlow);
   const defaultStep = foreground ?? steps.find(step => step.state === "current")?.id;
   const expansionId = (step: GameFlowStep) => stages.find(group => group.members.includes(step))!.id;
   const [focused, setFocused] = useState<Record<string, string>>({});
@@ -649,12 +649,12 @@ export function GameFlowSequence({ configurationCommit, qualitySummary, steps, r
         {onRun && <button type="button" className="unity-btn unity-btn-primary" disabled={testing || savingConfiguration} title={testTitle} onClick={() => runConfigured(onRun)}>运行流程</button>}
         {actions}
       </div>}
-      <ol>{stages.map(({ id, title, members }) => {
+      <ol>{stages.map(({ id, title, members, target }) => {
         const lead = stageTarget(members, foreground);
         const expanded = expansion.isExpanded(id, members.some(member => member.id === defaultStep));
         const pinned = !!lead.stop || lead.id === formalStep || benchmarkRunning && benchmarkStep === lead.id;
         const step = (expanded && !pinned && members.find(member => member.id === focused[id])) || lead;
-        const output = id === "image-output";
+        const output = target === null;
         const grouped = members.length > 1;
         const showingBenchmark = benchmarkRunning && benchmarkStep === step.id;
         const matchesActivity = activity?.step === step.id;
@@ -688,8 +688,7 @@ export function GameFlowSequence({ configurationCommit, qualitySummary, steps, r
         const sampling = redraw && state === "running" && liveActivity?.progress?.sampling;
         const liveRates = !sampling && (configuredModels.length || modelRows.length)
           ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? null : undefined;
-        const runGroup = grouped && !output && lead.state === "current" && lead.run && (imageFlow || lead.id === "screen")
-          ? members[0].runGroup : undefined;
+        const runGroup = output ? undefined : stageAction(members, lead, imageFlow);
         const clear = step.clear && <button type="button" className="unity-btn game-flow-clear" disabled={!clearAllowed}
           aria-label={"清理" + step.title} onClick={step.clear}>清理</button>;
         const headerHint = grouped && !expanded && (activeStatus || lead.state === "current")

@@ -1,5 +1,6 @@
 import type { GameImageStage } from "./gameImageListStatus";
 import type { UnityImage } from "./unityOffline";
+import { gameFlowGroups, gameImagePhaseOrder } from "./gameFlowStages";
 
 export const imagePhaseNames = {
   filter: "筛选图片", refine: "复筛图片", recognize: "识字与定位", translate: "翻译图片文字",
@@ -8,9 +9,9 @@ export const imagePhaseNames = {
 export type ImageGroup = "filter" | "translate";
 
 export function imagePhases(group?: ImageGroup, resume?: GameImageStage) {
-  const phases: GameImageStage[] = group === "filter" ? ["filter", "refine", "recognize"] :
-    group === "translate" ? ["translate", "review"] : Object.keys(imagePhaseNames) as GameImageStage[];
-  return resume ? phases.slice(Math.max(0, phases.indexOf(resume))) : phases;
+  const phases: readonly GameImageStage[] = group === "filter" ? gameFlowGroups.images.read.ids :
+    group === "translate" ? gameFlowGroups.images.translate.ids : gameImagePhaseOrder;
+  return phases.slice(resume ? Math.max(0, phases.indexOf(resume)) : 0);
 }
 
 /** Ordinary steps depend on each other. Redraw reads originals and has its own queue. */

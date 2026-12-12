@@ -742,7 +742,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       }
     });
     if (cleared) {
-      const order = ["filter", "refine", "recognize", "translate", "review", "render", "redraw"];
+      const order = imagePhases();
       clearGamePerformance(promptState.scope + ":images", order.slice(phase === "cache" ? 0 : order.indexOf(phase)));
       setProgress(null);
     }

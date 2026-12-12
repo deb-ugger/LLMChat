@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import type { GameHelpSetup } from "../gameAuxWindows";
+import { gameFlowGroups } from "../gameFlowStages";
 
 /**
  * 帮助页数据。
@@ -35,12 +36,12 @@ export const helpModules: HelpModule[] = [
         input: "扫描出的原文条目、翻译引擎与语言",
         output: "译文条目（可人工修改），失败条目单独列出",
         pit: "有译文但写不进游戏，先查问题筛选里的占位符与换行；引擎超时看输出里的请求记录。",
-        note: "展开翻译正文，可单独筛选或翻译。质量复核只处理符合条件的译文，待确认项可逐条核对。" },
+        note: `展开${gameFlowGroups.text.translate.title}，可单独筛选或翻译。${gameFlowGroups.text.review.title}只处理符合条件的译文，待确认项可逐条核对。` },
       { title: "图片翻译", role: "识别图片里的文字并生成译图",
         input: "扫描出的图片资源、识别与翻译模型",
-        output: "识别图片文字、翻译图片文字和生成译图。展开后可以单独重跑各步。",
+        output: `${gameFlowGroups.images.read.title}、${gameFlowGroups.images.translate.title}和${gameFlowGroups.images.output.title}。展开后可以单独重跑各步。`,
         pit: "排版放不下时可以修改译文，或将图片加入 AI 重绘。AI 重绘从原图开始，无需先生成普通译图。" },
-      { title: "图片去码", role: "检测打码区域，重绘后逐张确认",
+      { title: "图片去码", role: `${gameFlowGroups.mosaic.detect.title}，逐张${gameFlowGroups.mosaic.redraw.title}`,
         input: "扫描出的图片资源；初筛与视觉复筛得到的候选框",
         output: "确认后的去码框与重绘结果，需手动采用才进补丁",
         pit: "筛出一堆框却没进补丁，是因为重绘后没有逐张「采用」；复筛很慢属正常，思考模型在逐图分析。" },

@@ -1,4 +1,5 @@
 import { registerAppCommands, type AppArgs } from "./appCommands";
+import { gameFlowGroups } from "./gameFlowStages";
 import { gameTestScopes, gameTestSource } from "./gameAuxWindows";
 import { builtinGameTestConfigurations, gameTestPartLabels, isBuiltinGameTestConfiguration, planGameTestApply,
   readGameTestConfigurations, saveGameTestConfiguration, type GameTestConfiguration, type GameTestConfigurationAccess,
@@ -97,7 +98,7 @@ export function registerPresetCommands(apply: Apply) {
       save:"name 必填。value 为完整配置，省略时捕获当前配置。传 id 覆盖本工程已有自定义配置，否则新建。",
       "check-apply":"传 id 预检可应用与受阻部分，不写入工程",
       apply:"传 id，默认应用整份。可指定 part 或 parts。存在受阻部分时须显式指定 allowPartial=true 才应用其余部分。",
-      parts:gameTestPartLabels,reviewSamplePercent:gameReviewSampleRates,
+      parts:gameTestPartLabels,flowGroups:gameFlowGroups,reviewSamplePercent:gameReviewSampleRates,
     }),
     list: async args => {
       parameters(args);

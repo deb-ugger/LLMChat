@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { fastImageRecognition, imagePhaseNames } from "../../gameImageFlow";
+import { fastImageRecognition, imagePhaseNames, imagePhases } from "../../gameImageFlow";
 import type { Settings, TranslateProvider } from "../../api";
 import type { OutputLevel } from "../../appOutput";
 import type { GameTestImageOptions } from "../../gameModelPreset";
@@ -86,7 +86,7 @@ export function useImageOrchestration() {
 }
 
 export const unityImagePhaseNames = imagePhaseNames;
-export const unityImagePhases = Object.keys(imagePhaseNames) as UnityImagePhase[];
+export const unityImagePhases = imagePhases();
 export type UnityImagePhase = keyof typeof unityImagePhaseNames;
 
 export function hasUnityImagePhase(p: UnityProject, phase: UnityImagePhase, run: Pick<ImageRun, "imageScreeningOptions" | "imageReviewModel">,

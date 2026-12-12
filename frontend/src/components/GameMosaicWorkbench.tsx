@@ -1,4 +1,5 @@
 import { registerAppCommands, type AppArgs } from "../appCommands";
+import { gameFlowGroups } from "../gameFlowStages";
 import { jasnaMaskOptions, loadJasnaConfig } from "../jasna";
 import { formatMosaicParameters, type BenchmarkParameter } from "../benchmark/benchmarkParameters";
 import { archiveFormalMosaicImages } from "../benchmark/formalRunHistory";
@@ -1534,8 +1535,8 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
       return image;
     };
     return registerAppCommands("mosaic", {
-      describe: () => ({list:"offset?, limit?", select:"path, ids, checked", save:"path, id", discard:"path, id",
-        masks:"path, id, boxes=[[x0,y0,x1,y1]]", adopt:"path, id, candidate, confirm=true", run:"formal-start mosaic.detect 或 mosaic.redraw"}),
+      describe: () => ({flowGroups:gameFlowGroups.mosaic,list:"offset?, limit?", select:"path, ids, checked", save:"path, id", discard:"path, id",
+        masks:"path, id, boxes=[[x0,y0,x1,y1]]", adopt:"path, id, candidate, confirm=true", run:`formal-start ${gameFlowGroups.mosaic.detect.target} 或 ${gameFlowGroups.mosaic.redraw.target}`}),
       status: () => ({path:gamePath, busy, error, total:usable.length, checked:selected.length, dirty:hasMosaicDrafts(gamePath)}),
       list: ({offset=0,limit=50}) => {
         if (typeof offset!=="number" || !Number.isSafeInteger(offset) || offset<0 ||
