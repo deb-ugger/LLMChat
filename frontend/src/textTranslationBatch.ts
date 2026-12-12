@@ -1,4 +1,33 @@
+import type { TransEntry } from "./textTranslate";
+
 export type BatchTextItem = { id: string; text: string; prompt: string; context: { source: string; translation: string }[] };
+
+/** Each run fixes the provider, model, languages, format, glossary and replacement rules. */
+export function createTextRunRequests(entries: readonly TransEntry[], request: (item: BatchTextItem) => Promise<string>) {
+  const seen = new Set<string>(), repeated = new Set<string>();
+  const eligible = (entry: TransEntry) => entry.status === "pending" && !entry.translateSeparately && !entry.dst && !entry.previousDst && !entry.error;
+  for (const entry of entries) {
+    if (!eligible(entry)) continue;
+    if (seen.has(entry.src)) repeated.add(entry.src);
+    else seen.add(entry.src);
+  }
+  type Ticket = { response: Promise<string>; discard?: () => void };
+  const shared = new Map<string, Ticket>();
+  return (item: BatchTextItem, entry: TransEntry | undefined, section: number): Ticket => {
+    if (!entry || !repeated.has(entry.src) || !eligible(entry)) return { response: request(item) };
+    // Distinct raw fragments can produce identical protected markers.
+    const key = JSON.stringify([section, entry.src, item.text, item.prompt, item.context]);
+    const previous = shared.get(key);
+    if (previous) return previous;
+    const response = request(item);
+    const discard = () => { if (shared.get(key)?.response === response) shared.delete(key); };
+    const ticket = { response, discard };
+    shared.set(key, ticket);
+    void response.catch(discard);
+    return ticket;
+  };
+}
+
 export class TextBatchFormatError extends Error {}
 export function decodeTextBatch(raw: string, expected: string[]) {
   let rows: unknown;

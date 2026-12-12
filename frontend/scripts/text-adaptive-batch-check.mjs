@@ -144,3 +144,44 @@ for (const model of ["Hy-MT2-7B", "Sakura-14B", "GalTransl", "hy-mt:latest"])
   assert.equal(current.usesPlainTextTranslation(model), true);
 assert.equal(current.usesPlainTextTranslation("qwen3.5:9b"), false);
 console.log("PASS output feedback, exact translations, partial failure, item cancellation, and specialized models");
+
+const fresh = { src: "源行 {name}", dst: "", status: "pending" };
+const other = { ...fresh, src: "源行 {other}" };
+const duplicates = [fresh, fresh, other, other];
+let requests = 0;
+const charge = async item => { requests++; return expected(item); };
+const reuse = current.createTextRunRequests(duplicates, charge);
+const first = reuse(input(0), fresh, 1);
+const same = reuse(input(1), fresh, 1);
+assert.equal(same.response, first.response);
+assert.equal(await same.response, expected(input(0)));
+assert.equal(await reuse(input(2), fresh, 1).response, expected(input(0)));
+assert.equal(requests, 1, "concurrent and completed matches incur one provider request");
+for (const request of [
+  reuse(input(3), fresh, 2),
+  reuse(input(3), other, 1),
+  reuse({ ...input(3), text: "不同保护符" }, fresh, 1),
+  reuse({ ...input(3), prompt: "另一条提示" }, fresh, 1),
+  reuse({ ...input(3), context: [{ source: "上一句", translation: "上文" }] }, fresh, 1),
+  ...[{ status: "error" }, { dst: "人工译文" }, { previousDst: "旧译" }, { translateSeparately: true }]
+    .map(change => reuse(input(3), { ...fresh, ...change }, 1)),
+  reuse(input(3), undefined, 1),
+  current.createTextRunRequests([], charge)(input(3), fresh, 1),
+  current.createTextRunRequests(duplicates, charge)(input(3), fresh, 1),
+]) assert.notEqual(request.response, first.response);
+assert.equal(requests, 13, "different sources, settings, contexts, groups, reviews and retries stay independent");
+first.discard();
+const replacement = reuse(input(4), fresh, 1);
+assert.notEqual(replacement.response, first.response);
+same.discard();
+assert.equal(await reuse(input(5), fresh, 1).response, expected(input(4)));
+assert.equal(requests, 14, "late invalidation cannot evict a replacement");
+let tries = 0;
+const retry = current.createTextRunRequests(duplicates, async () => {
+  if (++tries === 1) throw Error("请求失败");
+  return "新译文";
+});
+await assert.rejects(retry(input(0), fresh, 1).response, /请求失败/);
+assert.equal(await retry(input(1), fresh, 1).response, "新译文");
+assert.equal(tries, 2);
+console.log("PASS per-run reuse, billing, context and fragment isolation, validation discard and retries");
