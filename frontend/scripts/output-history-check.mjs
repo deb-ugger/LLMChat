@@ -10,7 +10,11 @@ function create(count) {
     id: String(id), text: "item" + id, time: new Date().toISOString(), level: "info",
   }));
   const api = {
-    readOutputLog: async (n, legacy, full) => ({ logPath: "log.jsonl", text: legacy ? "" : (full ? lines : lines.slice(-n)).join("\n") }),
+    readOutputLog: async () => ({ text: "" }),
+    readOutputRecords: async (n,full) => {
+      const records = (full ? lines : lines.slice(-n)).map(line=>JSON.parse(line));
+      return {logPath:"log.jsonl", records, incomplete:false, lineCount:records.length};
+    },
     appendOutputLog: async () => ({}),
   };
   return new Function("api", "isTauri", "localStorage", js + "\nreturn {api, viewAppOutput, initializeAppOutput, loadAppOutputHistory, exportAppOutput, snap:()=>snapshot, writeOutput};")(

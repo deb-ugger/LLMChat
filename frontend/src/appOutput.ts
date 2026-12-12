@@ -139,21 +139,11 @@ function visibleOutput(text: string) {
   }).join("\n");
 }
 
-function readRecords(text: string) {
-  const records: OutputRow[] = [];
-  let incomplete = false, lineCount = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    lineCount++;
-    try {
-      const row: OutputRow = JSON.parse(line);
-      if (row && typeof row.text === "string" && typeof row.id === "string") {
-        const visible = visibleOutput(row.text);
-        if (visible) records.push({ ...row, text: visible });
-      } else incomplete = true;
-    } catch { incomplete = true; }
-  }
-  return { records, incomplete, lineCount };
+function visibleRecords(rows: OutputRow[]) {
+  return rows.flatMap(row => {
+    const text = visibleOutput(row.text);
+    return text ? [text === row.text ? row : { ...row, text }] : [];
+  });
 }
 
 function readLegacyRecords(text: string) {
@@ -197,11 +187,11 @@ export async function exportAppOutput() {
     // A failed write leaves unsaved rows in the retry queue. Snapshot them
     // before the read, as a new write may move them into an in-flight batch.
     const unsaved = pending.slice();
-    const result = await api.readOutputLog(limit, false, true);
-    const history = readRecords(result.text || "");
+    const history = await api.readOutputRecords(limit, true);
+    const persisted = visibleRecords(history.records);
     records = unsaved.length
-      ? [...new Map([...history.records, ...unsaved].map(row => [row.id, row])).values()]
-      : history.records;
+      ? [...new Map([...persisted, ...unsaved].map(row => [row.id, row])).values()]
+      : persisted;
     if (history.incomplete) { historyWarning = "部分输出历史不完整，已导出可读取的记录。"; publish(); }
   }
   return records.map(row => `${formatOutputTime(row.time)} ${formatOutputMessage(row)}`)
@@ -216,7 +206,7 @@ export async function loadAppOutputHistory() {
   if (!viewing || generation !== viewGeneration) return [];
   let readWarning = "";
   const [full, legacy] = await Promise.all([
-    api.readOutputLog(2000, false, true),
+    api.readOutputRecords(2000, true),
     api.readOutputLog(2000, true).catch(error => {
       readWarning = `历史游戏日志读取失败：${String(error)}`;
       return { text: "" };
@@ -224,8 +214,8 @@ export async function loadAppOutputHistory() {
   ]);
   if (!viewing || generation !== viewGeneration) return [];
   historyWarning = readWarning;
-  const { records, incomplete } = readRecords(full.text || "");
-  if (incomplete) historyWarning = "部分输出历史不完整，已加载可读取的记录。";
+  const records = visibleRecords(full.records);
+  if (full.incomplete) historyWarning = "部分输出历史不完整，已加载可读取的记录。";
   const merged = new Map([...readLegacyRecords(legacy.text || ""), ...records, ...rows].map(row => [row.id, row]));
   historyVisible = true;
   rows = [...merged.values()];
@@ -237,8 +227,9 @@ export function initializeAppOutput() {
   if (!isTauri()) return Promise.resolve();
   initialization ??= (async () => {
     try {
-      const response = await api.readOutputLog(limit + 1);
-      const { records: history, incomplete, lineCount } = readRecords(response.text || "");
+      const response = await api.readOutputRecords(limit + 1);
+      const history = visibleRecords(response.records);
+      const { incomplete, lineCount } = response;
       if (incomplete) historyWarning = "部分输出历史不完整，已加载可读取的记录。";
       // Ask for one extra line so a short log never offers an empty older page.
       const remaining = limit + 1 - history.length - rows.length;

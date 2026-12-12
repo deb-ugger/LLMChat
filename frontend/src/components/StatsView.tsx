@@ -785,6 +785,7 @@ export function StatsView({ active = true }: { active?: boolean }) {
         return;
       }
       const report = await api.usageReport({
+        chartInterval: "hour",
         from: range.from,
         to: range.to,
         feature: feature || undefined,

@@ -1,4 +1,5 @@
 #include "SystemRoutes.h"
+#include "DashboardData.h"
 #include "HttpRouter.h"
 #include "ScopedUsageLog.h"
 #include "TextRoutes.h"
@@ -322,6 +323,7 @@ void registerSystemRoutes(httplib::Server& svr, UsageStore& usage_, PricingStore
         for (auto& row : pageRows) decorate(row);
 
         json summaryBody = UsageStore::summaryFromEvents(filteredChart, groupBy);
+        if (req.get_param_value("chartInterval") == "hour") filteredChart = dashboard::hourlyChart(filteredChart);
         const int pages = totalRows <= 0 ? 0 : (totalRows + pageSize - 1) / pageSize;
         res.set_content(
             json{
@@ -329,7 +331,7 @@ void registerSystemRoutes(httplib::Server& svr, UsageStore& usage_, PricingStore
                 {"groupBy", groupBy},
                 {"currency", currency},
                 {"summary", summaryBody.value("items", json::array())},
-                {"chart", filteredChart},
+                {"chart", std::move(filteredChart)},
                 {"events", pageRows},
                 {"pagination",
                  {{"page", page},
@@ -709,7 +711,7 @@ void registerOutputLogRoutes(httplib::Server& svr, const ConfigStore& config_)
             const bool global = req.path == "/api/output-log";
             const bool full = global && req.get_param_value("full") == "1";
             const fs::path logPath = dataDirectory(config_) / (global ? "app-output.jsonl" : "unity-output.log");
-            std::lock_guard lock(outputLogMutex);
+            std::unique_lock lock(outputLogMutex);
             std::error_code ec;
             const bool exists = fs::exists(logPath, ec);
             const auto archive = fs::path(logPath).concat(".bak");
@@ -727,11 +729,20 @@ void registerOutputLogRoutes(httplib::Server& svr, const ConfigStore& config_)
                     if (!older.empty()) text = older + "\n" + text;
                 }
             }
-            json result = {{"ok", true}, {"logPath", utf8path::pathUtf8(logPath)}, {"exists", exists}, {"text", text}};
+            json result = {{"ok", true}, {"logPath", utf8path::pathUtf8(logPath)}, {"exists", exists}};
             if (global && !full) {
                 result["issues"] = json::array();
                 for (const auto& row : readOutputIssues(logPath.parent_path())) result["issues"].push_back(row);
             }
+            lock.unlock();
+            if (global && req.get_param_value("format") == "records")
+            {
+                auto history = dashboard::outputRecords(text);
+                result["records"] = std::move(history.at("records"));
+                result["incomplete"] = history.at("incomplete");
+                result["lineCount"] = history.at("lineCount");
+            }
+            else result["text"] = std::move(text);
             res.set_content(result.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");
         }
         catch (const std::exception& ex)

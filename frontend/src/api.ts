@@ -849,9 +849,11 @@ export const api = {
     page?: number;
     pageSize?: number;
     detailsOnly?: boolean;
+    chartInterval?: "hour";
   }, init?: RequestInit) => {
     const q = new URLSearchParams();
     if (params.detailsOnly) q.set("detailsOnly", "1");
+    if (params.chartInterval) q.set("chartInterval", params.chartInterval);
     q.set("from", params.from);
     q.set("to", params.to);
     if (params.feature) q.set("feature", params.feature);
@@ -1136,6 +1138,9 @@ export const api = {
         body: JSON.stringify({ text }),
       },
     ),
+  readOutputRecords: (lines: number, full = false) =>
+    request<{ records: import("./appOutput").OutputRow[]; incomplete: boolean; lineCount: number; logPath: string }>(
+      `/api/output-log?format=records&lines=${lines}${full ? "&full=1" : ""}`),
   readOutputLog: (lines = 500, legacy = false, full = false) =>
     request<{
       ok: boolean;
