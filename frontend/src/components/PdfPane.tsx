@@ -69,8 +69,11 @@ type PDFDocumentProxy,
 import {
 buildStructuredPdfText,
 extractNativePdfLines,
+mergeMixedPdfLines,
 nativeTextLooksUsable,
 paddleLinesToPdfLines,
+PdfTextCache,
+planMixedPdfTiles,
 type PixelRect
 } from "../pdfOcr";
 import {
@@ -519,7 +522,7 @@ export function PdfPane({
   const openMenuRef = useRef<HTMLDivElement>(null);
   const imgCtxMenuRef = useRef<HTMLDivElement>(null);
   const pdfRef = useRef<PDFDocumentProxy | null>(null);
-  const searchTextCache = useRef(new WeakMap<PDFDocumentProxy, Map<number, string>>());
+  const searchTextCache = useRef(new WeakMap<PDFDocumentProxy, PdfTextCache<number, string>>());
   const searchRun = useRef(0);
   const searchCleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => { searchRun.current++; searchCleanup.current?.(); }, []);
@@ -530,7 +533,7 @@ export function PdfPane({
   const extractionRef = useRef<{
     controller: AbortController; renderTask: RenderTask | null;
   } | null>(null);
-  const pageTextCacheRef = useRef<Map<string, { text: string; status: string }>>(new Map());
+  const pageTextCacheRef = useRef(new PdfTextCache<string, { text: string; status: string }>());
   const pageWidthRef = useRef(0);
   const pendingScrollRef = useRef<{ top: number; left: number } | null>(null);
   /** Last user/session page; may update on scroll. */
@@ -1959,7 +1962,7 @@ export function PdfPane({
       searchCleanup.current?.();
       try {
         let cache = searchTextCache.current.get(pdf);
-        if (!cache) { cache = new Map(); searchTextCache.current.set(pdf, cache); }
+        if (!cache) { cache = new PdfTextCache(); searchTextCache.current.set(pdf, cache); }
         const hits: PdfSearchHit[] = [];
         const pageMatches = controller.pageMatches ?? [], lengths = controller.pageMatchesLength ?? [];
         for (let pageIndex = 0; pageIndex < pageMatches.length && hits.length < 200; pageIndex++) {
@@ -2009,8 +2012,11 @@ export function PdfPane({
     [goToPage],
   );
 
+  const extractionHint = `原生文字优先，无可用文字层时使用${OCR_MODE_LABELS[normalizeOcrMode(ocrMode)]}。Alt+点击补充图片中的文字，Shift+点击强制 OCR。`;
   const extractCurrentPage = useCallback(
-    async (forceOcr = false) => {
+    async (method: "smart" | "mixed" | "ocr") => {
+      const forceOcr = method === "ocr";
+      const mixed = method === "mixed";
       const pdf = pdfRef.current;
       if (!pdf || extractionRef.current) return;
       const currentPage = Math.max(1, Math.min(pdf.numPages, pageNumberRef.current));
@@ -2019,7 +2025,7 @@ export function PdfPane({
         contentHashRef.current ||
         fileMetaRef.current?.filePath ||
         `${file?.name || "pdf"}:${file?.size || 0}`;
-      const cacheKey = `${documentKey}:${currentPage}:${forceOcr ? `ocr-${mode}` : "smart"}`;
+      const cacheKey = `${documentKey}:${currentPage}:${method}:${mode}`;
       const cached = pageTextCacheRef.current.get(cacheKey);
       if (cached) {
         onTextSelected(cached.text);
@@ -2040,7 +2046,10 @@ export function PdfPane({
         const page = await pdf.getPage(currentPage);
         checkCurrent();
         const unitViewport = page.getViewport({ scale: 1 });
-        const imagePdfRects = await collectPageImageRects(page).catch(() => []);
+        const imagePdfRects = await collectPageImageRects(page).catch(error => {
+          if (mixed) throw error;
+          return [];
+        });
         checkCurrent();
         const toPixelRects = (scale: number): PixelRect[] => {
           const viewport = page.getViewport({ scale });
@@ -2058,7 +2067,7 @@ export function PdfPane({
 
         const nativeLines = forceOcr ? [] : await extractNativePdfLines(page);
         checkCurrent();
-        if (!forceOcr && nativeTextLooksUsable(nativeLines)) {
+        if (mixed ? !imagePdfRects.length : !forceOcr && nativeTextLooksUsable(nativeLines)) {
           const structured = buildStructuredPdfText(
             nativeLines,
             unitViewport.width,
@@ -2088,7 +2097,7 @@ export function PdfPane({
         const isScannedPage = imageRects.some(
           (rect) => ((rect.x1 - rect.x0) * (rect.y1 - rect.y0)) / pageArea >= 0.68,
         );
-        const excludedImageRects = isScannedPage ? [] : imageRects;
+        const excludedImageRects = mixed || isScannedPage ? [] : imageRects;
         await pageOcrReleaseRef.current;
         checkCurrent();
         let entry = pageOcrEngineRef.current;
@@ -2099,7 +2108,7 @@ export function PdfPane({
           pageOcrEngineRef.current = entry;
         }
         const lines: PaddleOcrLine[] = [];
-        const tiles = planPdfOcrTiles(pageWidth, pageHeight);
+        const tiles = mixed ? planMixedPdfTiles(imageRects, pageWidth, pageHeight) : planPdfOcrTiles(pageWidth, pageHeight);
         for (let index = 0; index < tiles.length; index += 1) {
           checkCurrent();
           const tile = tiles[index];
@@ -2142,14 +2151,15 @@ export function PdfPane({
             canvas.width = canvas.height = 0;
           }
         }
+        const scanned = paddleLinesToPdfLines(lines);
         const structured = buildStructuredPdfText(
-          paddleLinesToPdfLines(lines),
+          mixed ? mergeMixedPdfLines(nativeLines, scanned, renderScale) : scanned,
           pageWidth,
           pageHeight,
           excludedImageRects,
         );
         if (!structured.text) throw new Error("本页没有识别到可复制的正文");
-        const status = `第 ${currentPage} 页使用${OCR_MODE_LABELS[mode]} · ${structured.keptLines} 行${
+        const status = `第 ${currentPage} 页使用${mixed ? "原生文字层与" : ""}${OCR_MODE_LABELS[mode]} · ${structured.keptLines} 行${
           structured.listItems ? ` · ${structured.listItems} 个列表项` : ""
         }${structured.tableCount ? ` · ${structured.tableCount} 个表格/${structured.tableRows} 行` : ""
         }${structured.removedPageNumbers ? ` · 已排除 ${structured.removedPageNumbers} 个页码` : ""}${
@@ -2768,8 +2778,8 @@ export function PdfPane({
           type="button"
           className="pdf-tool-btn"
           disabled={!file || pageOcrBusy}
-          onClick={(event) => void extractCurrentPage(event.shiftKey)}
-          data-tooltip={`智能提取本页：原生文字优先，无可用文字层时使用${OCR_MODE_LABELS[normalizeOcrMode(ocrMode)]}。Shift+点击强制 OCR；复制结果不包含页码和图片。`} aria-label={`智能提取本页：原生文字优先，无可用文字层时使用${OCR_MODE_LABELS[normalizeOcrMode(ocrMode)]}。Shift+点击强制 OCR；复制结果不包含页码和图片。`}
+          onClick={(event) => void extractCurrentPage(event.shiftKey ? "ocr" : event.altKey ? "mixed" : "smart")}
+          data-tooltip={extractionHint} aria-label={`提取本页。${extractionHint}`}
         >
           {pageOcrBusy ? "提取中…" : "提取本页"}
         </button>

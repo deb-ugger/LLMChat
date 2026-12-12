@@ -1,5 +1,41 @@
 import type { PDFPageProxy } from "pdfjs-dist";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
+import { planPdfOcrTiles } from "./ocr/pdfOcrLayout";
+
+/** Separate LRU budgets for raw search offsets and formatted extraction results. */
+export class PdfTextCache<K, V extends string | { text: string; status: string }> {
+  private readonly entries = new Map<K, V>();
+  private chars = 0;
+  private length(value: V) {
+    return typeof value === "string" ? value.length : value.text.length + value.status.length;
+  }
+  get(key: K) {
+    const value = this.entries.get(key);
+    if (value !== undefined) {
+      this.entries.delete(key);
+      this.entries.set(key, value);
+    }
+    return value;
+  }
+  set(key: K, value: V) {
+    const previous = this.entries.get(key);
+    if (previous !== undefined) {
+      this.chars -= this.length(previous);
+      this.entries.delete(key);
+    }
+    const size = this.length(value);
+    const limit = 1024 * 1024;
+    if (size > limit) return;
+    for (const [oldKey, old] of this.entries) {
+      if (this.entries.size < 64 && this.chars + size <= limit) break;
+      this.entries.delete(oldKey);
+      this.chars -= this.length(old);
+    }
+    this.entries.set(key, value);
+    this.chars += size;
+  }
+  clear() { this.entries.clear(); this.chars = 0; }
+}
 
 export type PdfStructuredLine = {
   text: string;
@@ -63,6 +99,41 @@ function overlapRatio(line: PdfStructuredLine, rect: PixelRect): number {
   const intersection = (x1 - x0) * (y1 - y0);
   const area = Math.max(1, (line.x1 - line.x0) * (line.y1 - line.y0));
   return intersection / area;
+}
+
+/** Render only the image areas requested by mixed extraction, using page coordinates. */
+export function planMixedPdfTiles(rects: PixelRect[], width: number, height: number) {
+  const areas = rects.map(rect => ({
+    x0: Math.max(0, Math.floor(rect.x0)), y0: Math.max(0, Math.floor(rect.y0)),
+    x1: Math.min(width, Math.ceil(rect.x1)), y1: Math.min(height, Math.ceil(rect.y1)),
+  })).filter(r => r.x1 > r.x0 && r.y1 > r.y0);
+  return areas.flatMap((rect, index) => {
+    const { x0, y0, x1, y1 } = rect;
+    if (areas.some((r, i) => i !== index && x0 >= r.x0 && y0 >= r.y0 && x1 <= r.x1 && y1 <= r.y1 &&
+      (i < index || x0 > r.x0 || y0 > r.y0 || x1 < r.x1 || y1 < r.y1))) return [];
+    return planPdfOcrTiles(x1 - x0, y1 - y0).map(tile => ({
+      ...tile, x: tile.x + x0, y: tile.y + y0, coreX0: tile.coreX0 + x0, coreY0: tile.coreY0 + y0,
+      coreX1: tile.coreX1 + x0, coreY1: tile.coreY1 + y0,
+    }));
+  });
+}
+
+export function mergeMixedPdfLines(native: PdfStructuredLine[], scanned: PdfStructuredLine[], scale: number) {
+  const result = native.map(line => ({ ...line, x0: line.x0 * scale, y0: line.y0 * scale,
+    x1: line.x1 * scale, y1: line.y1 * scale }));
+  // PDF.js may return several spans for one OCR line. Count their shared coverage
+  // before deciding whether that line is already supplied by the native layer.
+  for (const line of scanned) {
+    let covered = 0;
+    for (const other of result) {
+      const ratio = overlapRatio(line, other);
+      if (!ratio) continue;
+      covered += ratio;
+      if (covered >= .5) break;
+    }
+    if (covered < .5) result.push(line);
+  }
+  return result;
 }
 
 function looksLikePageNumber(text: string, y0: number, y1: number, pageHeight: number): boolean {
