@@ -57,6 +57,7 @@ import { canRecheckGameTextReview, gameReviewSampleRates, gameTextManuallyConfir
 import { gameTextReviewPrompt, reviewGameText } from "../gameTextReview";
 import { gameSystemMessageContext, semanticGameParameter } from "../gameTextParameters";
 import { requestGameModelJson } from "../gameModelRequest";
+import { useGameTextCommands } from "../gameTextCommands";
 
 export type GameTextInfo = { loading?: boolean; configurationChanged: boolean; ready: boolean; count: number; selected: number; done: number; changed: number; sourcePath: string; dirty: boolean; running: boolean; state: string; translationPath: string; loadResult?: { path: string; error?: string }; messageCore?: boolean; positionRepairs?: number; target?: string };
 export type GameTextHandle = { benchmark?: () => BenchmarkInput; locate?: (id: string) => void; openFailure?: (id: string) => boolean; findText?: (source: string, translation: string) => string | undefined; retryFailures?: () => void; canRetryFailures?: boolean; prepare: (forApplication?: boolean) => Promise<string | false>; leave: () => Promise<boolean>; automatic: (signal: AbortSignal, onStop?: () => void) => Promise<boolean>; stop: () => void; captureTestConfiguration: () => GameTestConfiguration["text"]; applyTestConfiguration: (preset: GameTestConfiguration["text"]) => Promise<void>; detectedSource: string };
@@ -918,6 +919,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       if (value.audit.filePartiallyUsed) parts.push("文件部分应用 " + value.audit.filePartiallyUsed + " 条");
       parts.push("文件未使用 " + value.audit.fileUnused + " / " + value.audit.fileTotal + " 条", "工程缺译 " + value.audit.missingEntries.length + " 条");
       report(parts.join("，") + (value.changed ? "，请保存修改" : ""), value.issues.length ? "error" : value.audit.fileUnused || value.audit.partialEntries.length ? "warning" : "success");
+      return {changed:value.changed,errors:value.issues.length,partial:value.audit.partialEntries.length,unused:value.audit.fileUnused,preview:false};
     } finally { setSaving(false); setImportingFile(false); }
   };
   const downloadImportReport = async () => {
@@ -1029,6 +1031,21 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
     handle.current.canRetryFailures = !busy && screened;
     handle.current.retryFailures = () => { if (!busy && screened) void runAndReview(false, true); };
   }
+  useGameTextCommands({
+    scope: active && gamePath ? "embedded:" + gamePath : undefined,
+    ready: !!project?.sourcePath && openedGame.current === gamePath && !loading && loadResult?.path === sourcePath && !loadResult.error,
+    target: options.target, dirty, busy: busy || testing || !!detailRequest || glossaryOpen,
+    project: () => current.current, validate: gameTextProblem, problem: entry => failureReasons.get(entry.id) || entry.error,
+    select: (ids, selected) => { membership.current = null; editEntries(ids, { selected }); },
+    edit, editScene, save, import: importFile,
+    retry: async entry => {
+      if (!canRetryTextEntry(entry)) throw new Error("请先完成文本筛选");
+      if (options.kind !== "engine" && !models.includes(options.model)) throw new Error("常规文本模型未配置或不可用");
+      await runAndReview(false, true, entry.id);
+      const updated = current.current?.entries.find(row => row.id === entry.id);
+      if (!updated || !reviewable(updated)) throw new Error(updated?.error || "条目尚未通过译文校验");
+    },
+  });
   const textCleanupAvailable = !!stepPerformance(promptState.scope + ":text", "translate").taskId ||
     selected.some(entry => entry.layoutDraft || entry.rejectedTranslation || entry.error || (entry.translation && entry.translation !== entry.source));
   const clearScreen = async () => {

@@ -16,6 +16,7 @@ import { writeDownloadedFile } from "../outputFiles";
 import { loadGameStage, rememberGameStage, rememberRecentGameFailures } from "../unityLastGame";
 import { clearImageGroupHistory, resetImageGroupHistory } from "../gameImageGroupChanges";
 import { useGameTestConfigurationSource } from "../gameAuxWindows";
+import { useGameTextCommands } from "../gameTextCommands";
 import { GameBatchResults, type BatchRow } from "./GameBatchResults";
 import type { MosaicCandidateIndex } from "./GameMosaicWorkbench";
 import { mosaicStepLabels, type MosaicOutput } from "./game-mosaic/mosaicWorkbenchTypes";
@@ -1103,7 +1104,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     if (busy || restoring || !scanReady || applied || patch || !connectionReady) return;
     const p = latest.current, item = p?.entries.find(entry => entry.id === id);
     if (!p || !item || !item.error && item.translation && !unityTranslationError(item.source, item.translation)) return;
-    await operation(`重试条目 #${id}`, async () => {
+    return operation(`重试条目 #${id}`, async () => {
       await runTextRetry(p, id, {
         setController: controller => { abort.current = controller; },
         getCheckpoint: () => checkpointRef.current, projectCheckpoint, remember, getCurrent: () => latest.current,
@@ -1477,6 +1478,39 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     checkImportPreview(preview, mode);
     if (imported.remapped || imported.issues.length) logAction(`导入定位：重新匹配 ${imported.remapped} 条，跳过 ${imported.issues.length} 项冲突或未匹配内容`, imported.issues.length ? "warning" : "info");
   }, true, detail => setFileStatus(previous => ({ ...previous, action: "import", state: "error", detail: `导入失败：${detail}` })));
+  useGameTextCommands({
+    scope: active && game && root ? "unity:" + root : undefined,
+    ready: scanReady && !restoring && !!project && sameUnityGamePath(project.root, root),
+    busy: entriesLocked || testing || applyingTestConfiguration || mosaicBusy || !!imageEditorBusy,
+    dirty: hasTextDraft && !importPreview, target, preview: !!importPreview,
+    project: () => importPreviewRef.current || latest.current,
+    validate: unityTranslationError, problem: entryProblem,
+    select: (ids, selected) => { textSearchSnapshot.current = null; editTextEntries(ids, { selected }); },
+    edit: update,
+    save: async () => {
+      if (!textDraftOriginals.current.size) return true;
+      setSaving(true);
+      try { await save(undefined, "text", true); return true; }
+      finally { setSaving(false); }
+    },
+    retry: async entry => {
+      if (patch || applied) throw new Error("请先清理现有补丁再重试");
+      if (!connectionReady) throw new Error("请先配置翻译模型或引擎");
+      if (!scope.ids.has(entry.id)) throw new Error("条目不在当前原文语言范围内");
+      if (!await retryTranslationEntry(entry.id)) throw new Error(lastOperationError.current || "条目重试未完成");
+      const updated = latest.current?.entries.find(row => row.id === entry.id);
+      if (!updated || updated.error || !updated.translation || unityTranslationError(updated.source,updated.translation))
+        throw new Error(updated?.error || "条目尚未通过译文校验");
+    },
+    import: async (path, mode) => {
+      if (!await uploadTranslations(path,mode) || !importPreviewRef.current)
+        throw new Error(lastOperationError.current || "未生成导入预览");
+      const preview = importPreviewRef.current;
+      return {preview:true,total:preview.entries.length,unmatched:preview.issues?.length ?? 0,
+        errors:preview.entries.filter(entry => entry.error).length};
+    },
+    applyImport: () => applyImportPreview(importMode), cancelImport: cancelImportPreview,
+  });
   const textDropRoot=useRef<HTMLElement>(null);
   const textDrop=useGameFileDrop({active:active&&activeStep===2&&!imagePart&&!busy&&!restoring,root:textDropRoot,match:(_target,names)=>names.length<=1&&(!names[0]||/\.(json|csv)$/i.test(names[0]))?textDropRoot.current:null,label:()=>"松开以导入翻译文件",drop:async source=>{await uploadTranslations(source);},error:setActionError});
   const openTranslationFile = async (path: string) => {
