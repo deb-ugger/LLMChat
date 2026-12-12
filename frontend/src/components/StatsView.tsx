@@ -659,7 +659,7 @@ export function StatsView({ active = true }: { active?: boolean }) {
   const [pricingRules, setPricingRules] = useState<PricingRule[]>([]);
   const [selectedActor, setSelectedActor] = useState<ActorOption | null>(null);
   const [summary, setSummary] = useState<UsageSummaryItem[]>([]);
-  /** Minute-level database aggregates used only by the chart. */
+  /** Hourly chart data, priced at the original minute. */
   const [events, setEvents] = useState<UsageEvent[]>([]);
   const [detailEvents, setDetailEvents] = useState<UsageEvent[]>([]);
   const [requestedPage, setRequestedPage] = useState<{ reportKey: string; page: number }>();
