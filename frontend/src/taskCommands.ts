@@ -36,19 +36,41 @@ export function chatCommands(call: (request: AppArgs) => Promise<unknown>, model
     describe: () => ({
       status: "不传参数查看工作区及模型，传 sessionId 查看运行、队列和待确认状态",
       list: "offset 从 0 开始，limit 默认 50，最大 200",
-      create: "在当前工作区创建会话", rename: "sessionId、title",
+      workspace: "path，登记或读取已有本地目录及其会话",
+      create: "可传 workspaceId，在指定工作区创建会话", rename: "sessionId、title",
+      fork: "sessionId，可选 atSeq，默认从最近完成的轮次分叉",
+      archive: "sessionId，归档空闲会话", unarchive: "sessionId，恢复已归档会话",
+      pin: "sessionId，置顶", unpin: "sessionId，取消置顶",
+      questions: "sessionId，读取 timed 提问，阻塞式交互请查看 status.pendingInput",
+      answer: "sessionId、callId、answers，仅限 answerable 的普通待续问题，需明确逐项回答",
       "select-model": "sessionId、model，模型取自 status",
-      send: "sessionId、text，可传固定 messageId 防止重复入队",
+      send: "sessionId、text 或 attachments（本机绝对路径数组，单个不超过 50 MiB），可传固定 messageId 防止重复入队",
       cancel: "sessionId，停止当前回复", result: "sessionId、limit（默认 24，最大 100），向前翻页传 throughSeq 和 beforeSeq",
     }),
     status: (args: AppArgs) => args.sessionId === undefined ? { ready: true, models }
       : call({ action: "status", sessionId: session(args) }),
     list: ({ offset, limit }: AppArgs) => call({ action: "list", offset, limit }),
-    create: () => call({ action: "create" }),
+    workspace: (args: AppArgs) => call({ action: "workspace", path: localPath(args.path) }),
+    create: (args: AppArgs) => call({ action: "create", workspaceId: args.workspaceId === undefined ? undefined : required(args.workspaceId, "workspaceId") }),
+    fork: (args: AppArgs) => call({ action: "fork", sessionId: session(args), atSeq: args.atSeq }),
+    archive: (args: AppArgs) => call({ action: "archive", sessionId: session(args) }),
+    unarchive: (args: AppArgs) => call({ action: "unarchive", sessionId: session(args) }),
+    pin: (args: AppArgs) => call({ action: "pin", sessionId: session(args) }),
+    unpin: (args: AppArgs) => call({ action: "unpin", sessionId: session(args) }),
+    questions: (args: AppArgs) => call({ action: "questions", sessionId: session(args) }),
+    answer: (args: AppArgs) => {
+      if (!Array.isArray(args.answers) || !args.answers.length) throw new Error("请提供每个问题的明确回答");
+      return call({ action: "answer", sessionId: session(args), callId: required(args.callId, "callId"), answers: args.answers });
+    },
     rename: (args: AppArgs) => call({ action: "rename", sessionId: session(args), title: required(args.title, "title") }),
     "select-model": (args: AppArgs) => call({ action: "select-model", sessionId: session(args), model: required(args.model, "model") }),
-    send: (args: AppArgs) => call({ action: "send", sessionId: session(args), text: required(args.text, "text"),
-      messageId: args.messageId === undefined ? crypto.randomUUID() : required(args.messageId, "messageId") }),
+    send: (args: AppArgs) => {
+      if (args.attachments !== undefined && !Array.isArray(args.attachments)) throw new Error("attachments 需要本地路径数组");
+      const attachments = args.attachments?.map(localPath);
+      const text = attachments?.length && args.text === undefined ? "" : required(args.text, "text");
+      return call({ action: "send", sessionId: session(args), text, ...(attachments?.length ? { attachments } : {}),
+        messageId: args.messageId === undefined ? crypto.randomUUID() : required(args.messageId, "messageId") });
+    },
     cancel: (args: AppArgs) => call({ action: "cancel", sessionId: session(args) }),
     result: (args: AppArgs) => call({ action: "result", sessionId: session(args), beforeSeq: args.beforeSeq,
       throughSeq: args.throughSeq, limit: args.limit }),

@@ -18,9 +18,34 @@
 ```
 
 - 首次进入会启动内嵌 DSH。收到 `MODULE_NOT_READY` 时，等工作区就绪再用新的请求编号查询。无参数的 `status` 列出本地模型 ID。传入 `sessionId` 后，查看运行状态 `running`、排队数 `queued` 和待用户处理的 `pendingInput`。
-- `list` 每页默认 50 条，最多 200 条。`create` 返回 `sessionId`。`send` 只接受文本，按顺序排队，返回 `messageId`。调用方可在第一次发送时指定唯一的 `messageId`，重试同一条消息时保持不变。
-- `cancel` 接收 `sessionId`，请求取消正在生成的回复。DSH 的工具调用仍遵循原有审批设置，接口不代答审批和提问。
+- `list` 每页默认 50 条，最多 200 条，包含会话工作目录 `cwd`。`create` 返回 `sessionId`。`send` 支持正文和本机附件，按顺序排队，返回 `messageId`。调用方可在第一次发送时指定唯一的 `messageId`，重试同一条消息时保持不变。
+- `cancel` 接收 `sessionId`，请求取消正在生成的回复。DSH 的工具调用仍遵循原有审批设置。
 - `result` 返回已写入会话的用户和助手正文，按时间正序排列。消息预算默认 24，最大 100。系统注入内容、工具记录及推理过程不输出。若 `hasMore` 为真，带上返回的 `throughSeq` 和 `beforeSeq` 获取更早的记录。只含被过滤事件的页面可能返回空数组。
+
+### 工作区、附件和会话管理
+
+```powershell
+.\scripts\app-api.ps1 -Module chat -Action workspace -ArgumentsJson '{"path":"D:/projects/notes"}'
+.\scripts\app-api.ps1 -Module chat -Action create -ArgumentsJson '{"workspaceId":"<workspaceId>"}'
+.\scripts\app-api.ps1 -Module chat -Action send -ArgumentsJson '{"sessionId":"<sessionId>","text":"对比截图和说明","attachments":["D:/notes/screen.png","D:/notes/readme.txt"]}'
+.\scripts\app-api.ps1 -Module chat -Action fork -ArgumentsJson '{"sessionId":"<sessionId>"}'
+.\scripts\app-api.ps1 -Module chat -Action archive -ArgumentsJson '{"sessionId":"<sessionId>"}'
+```
+
+- `workspace` 为已有目录登记或读取 DSH 工作区，返回 `created`、`workspaceId`、`sessionIds` 等。将该 ID 传给 `create` 可指定新会话工作区。现有会话的工作目录不变。
+- 每个附件最多 50 MiB。PNG、JPEG、WebP 和 GIF 作为图片上传，请选择视觉模型。其他普通文件按附件上传，具体识别能力由 DSH 和当前模型决定。允许仅发附件。上传失败时不提交消息。`result` 返回附件摘要，不回传字节和上传凭据。
+- `fork` 返回分叉产生的新会话 ID。可传 `atSeq` 指定包含该事件的截点，默认到最近完成的轮次。`pin`、`unpin`、`archive`、`unarchive` 均使用 `sessionId`。归档遇到活动任务会被拒绝。当前 DSH 不提供永久删除会话的 RPC。
+
+### 待确认输入
+
+默认阻塞式提问和审批通过 DSH 原来的交互连接处理。`status` 返回 `requiresWorkbench` 和 `pendingInput`，其中 `question` 表示提问，`approval` 表示审批。API 不接管原连接，也不批准工具或计划。
+
+使用计时提问的会话可通过 `questions` 查询问题。只有 DSH 允许继续回答的普通提问才会标记为 `answerable: true`。取得用户的明确回答后，按 `callId` 提交全部问题的答案。选项传原标签，自定义回答传空 `selected` 和非空 `custom`。若返回 `accepted: false`，请重新查询状态。
+
+```powershell
+.\scripts\app-api.ps1 -Module chat -Action questions -ArgumentsJson '{"sessionId":"<sessionId>"}'
+.\scripts\app-api.ps1 -Module chat -Action answer -ArgumentsJson '{"sessionId":"<sessionId>","callId":"<callId>","answers":[{"id":"<questionId>","selected":["蓝色"]}]}'
+```
 
 ## 语音转文字 speech
 

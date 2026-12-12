@@ -55,6 +55,16 @@ assert.deepEqual(Object.keys(first).sort(), ["action","messageId","sessionId","t
 assert.equal((await call("chat","send",{sessionId:"a",text:" "})).ok, false);
 assert.equal((await call("chat","eval")).ok, false);
 assert.equal((await ok("chat","result",{sessionId:"a",beforeSeq:10})).beforeSeq,10);
+assert.equal((await ok("chat","workspace",{path:"D:/workspace"})).path, "D:/workspace");
+assert.equal((await ok("chat","create",{workspaceId:"w"})).workspaceId, "w");
+assert.equal((await ok("chat","fork",{sessionId:"a",atSeq:12})).atSeq,12);
+assert.deepEqual(await ok("chat","archive",{sessionId:"a",stopActivity:true}), {action:"archive",sessionId:"a"});
+assert.equal((await call("chat","answer",{sessionId:"a",callId:"q",answers:[]})).ok,false);
+assert.equal((await call("chat","send",{sessionId:"a",attachments:["https://example.org/image.png"]})).ok,false);
+const attachment = await ok("chat","send",{sessionId:"a",attachments:["D:/image.png","D:/notes.txt"]});
+assert.deepEqual(attachment.attachments,["D:/image.png","D:/notes.txt"]);
+assert.equal(attachment.text,"");
+assert.equal((await call("chat","delete",{sessionId:"a"})).ok,false);
 chat();
 
 const queue = new SpeechQueue();
