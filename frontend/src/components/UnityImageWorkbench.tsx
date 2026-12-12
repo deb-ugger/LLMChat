@@ -400,8 +400,9 @@ function ImageListGroupMenu({ menu, selected, disabled, canQueueRedraw, onView, 
   </>;
 }
 
-function ImageErrorGroup({ title, issues, names, flat, selected, onSelect, onMenu }: {
+function ImageErrorGroup({ title, issues, names, flat, selected, onSelect, onMenu, redrawAction }: {
   title: string; issues: readonly ImageIndexIssue[]; names: ReadonlyMap<string, string>; flat: boolean;
+  redrawAction: (id: string) => React.ReactNode;
   selected?: ImageIndexIssue; onSelect: (issue: ImageIndexIssue) => void; onMenu: (event: React.MouseEvent, id: string) => void;
 }) {
   const [open, setOpen] = useState(false), [page, setPage] = useState(0);
@@ -414,7 +415,7 @@ function ImageErrorGroup({ title, issues, names, flat, selected, onSelect, onMen
       rows={visible.map(({ issue, message }, index) => ({
         key: issue.id + ":" + index,
         name: names.get(issue.id) ?? issue.id,
-        cells: [title === "导入校验" ? "导入内容需核对" : batchFailureSummary(message)],
+        cells: [<>{title === "导入校验" ? "导入内容需核对" : batchFailureSummary(message)}{redrawAction(issue.id)}</>],
         action: "定位到图片",
         current: selected?.id === issue.id && selected.detail === issue.detail,
         onLocate: () => onSelect(issue),
@@ -521,7 +522,13 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
     ] as const;
     const ids = new Set(categories.flatMap(([, issues]) => issues?.map(issue => issue.id) || []));
     const names = new Map<string, string>();
-    if (ids.size) for (const image of images) if (ids.has(image.id)) names.set(image.id, image.name || image.file);
+    const redraw = new Map<string, UnityImage>();
+    if (ids.size) for (const image of images) {
+      if (!ids.has(image.id)) continue;
+      names.set(image.id, image.name || image.file);
+      if (statusByImage.get(image.id)?.group === "failed" && !gameImageUsesRedrawOnly(image) && image.sourceFile && unityImageParticipates(image))
+        redraw.set(image.id, image);
+    }
     const sections = categories.flatMap(([title, rows]) => {
       const found = rows?.filter(row => names.has(row.id)) ?? [];
       if (!found.length) return [];
@@ -536,7 +543,7 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
       }
       return [...groups].map(([name, items]) => ({ title: name, rows: items }));
     });
-    return { sections, names, count: sections.reduce((total, section) => total + section.rows.length, 0) };
+    return { sections, names, redraw, count: sections.reduce((total, section) => total + section.rows.length, 0) };
   }, [images, imageErrors, statusByImage, archiveIssues, project?.folder, patchIssues]);
   const searchCache=useRef(new WeakMap<UnityImage,string>());
   const searchIndex=useMemo(()=>images.map(image=>{let text=searchCache.current.get(image);if(text===undefined){text=(image.name+" "+image.file+" "+image.regions.map(region=>region.text+" "+region.translation).join(" ")).toLowerCase();searchCache.current.set(image,text);}return {image,text};}),[images]);
@@ -1048,6 +1055,12 @@ export function UnityImageWorkbench({ project, redrawingId, disabled, patchIssue
     {failurePanelTarget && errorIndex.count > 0 && createPortal(<div className="unity-step-batch">
       <GameFailurePanel key={project?.folder} count={errorIndex.count} initiallyExpanded>
         {errorIndex.sections.map(({ title, rows }) => <ImageErrorGroup key={title} title={title} issues={rows} names={errorIndex.names}
+          redrawAction={id => {
+            const failed = errorIndex.redraw.get(id);
+            if (!failed || title === "导入校验" || title === "补丁冲突") return null;
+            return <button type="button" className="game-failure-action" disabled={disabled || !!archiveBusy || testing}
+              aria-label={`将 ${failed.name} 加入 AI 重绘`} onClick={() => queueRedraw([failed], true)}>加入 AI 重绘</button>;
+          }}
           flat={errorIndex.sections.length === 1} selected={selectedFailure} onSelect={locateFailure} onMenu={(event, id) => openRowMenu(event, id, undefined, true)} />)}
       </GameFailurePanel>
     </div>, failurePanelTarget)}

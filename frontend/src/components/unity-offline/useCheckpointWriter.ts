@@ -24,6 +24,7 @@ export type RunCheckpoint = {
   imageOcrBudget?: GameOcrInputBudget; imageOcrBudgetSnapshot?: GameOcrInputBudget;
   imageScreeningOptions?: UnityImageScreeningOptions;
   imageChain?: boolean;
+  group?: "screen" | "filter" | "translate";
   partial?: boolean; textScreenModel?: string; joinLines?: boolean; wrapMode?:GameWrapMode; includeContext?: boolean; skipTargetLanguage?: boolean; onlySourceLanguage?: boolean; lineMode?: UnityLineMode; lineModel?: string; layoutOnly?: boolean;
   textMode?: "lines" | "paragraphs" | "smart"; codeAssemblies?: string[] | null; typeDirectory?: string; extraCharacters?: string;
   translationKind: GameTranslationKind; llmModel?: string; dialogueModel?: string; nameModel?: string; imageModel?: string; imageReviewModel?: string; engine: TranslateProvider; engines?: UnityEngineChoice[]; source: string; target: string; includeCode: boolean; fontPath: string;

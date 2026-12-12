@@ -1,15 +1,16 @@
 import { useRef, useState } from "react";
+import { fastImageRecognition, imagePhaseNames } from "../../gameImageFlow";
 import type { Settings, TranslateProvider } from "../../api";
 import type { OutputLevel } from "../../appOutput";
 import type { GameTestImageOptions } from "../../gameModelPreset";
 import type { prepareGameOllamaModels, translateGameWithOllama } from "../../gameOllama";
 import { gameImageTranslationProblem, rereadGameRedrawRows, type recognizeGameImage, type renderGameImage } from "../../gameImageModel";
 import type { GameOcrInputBudget } from "../../gameImageRecognitionInput";
-import { compactGameImageCaption, reviewGameImageTranslation } from "../../gameImageSemanticReview";
+import { compactGameImageCaption, needsImageSemanticReview, reviewGameImageTranslation } from "../../gameImageSemanticReview";
 import { createGameImageOcrReuse, defaultGameImageReview, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageVisionForAsset, prepareGameImageRedraw, type redrawGameImages, type GameImageRedrawProfileId } from "../../gameImagePlacement";
 import { translateNamedImageText, withVisibleGameImageNames, type ImageNameMemory, type collectGameImageNames } from "../../gameImageNames";
 import { gameImageRegionLanguageFilter, localGameImageScreeningLanes } from "../../gameImageScreening";
-import { defaultUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
+import { defaultUnityImageScreening, needsUnityImageScreening, unityImageRefinementPending, type screenUnityImages, type refineUnityImages,
   type refineUnityImagesLocally, type recognizeUnityReviewCrops, type UnityImageScreeningOptions } from "../../unityImageFiltering";
 import type { measureGameAsync, modelConcurrency } from "../../gameModelPerformance";
 import { gameLlamaInputKey } from "../../gameLlamaParameters";
@@ -18,7 +19,7 @@ import { gameImageRenderInputs, gameImageTranslationInputs, imageRenderFileExist
 import { gameImageRecognitionDone, gameImageSelectedForTranslation } from "../../gameImageSelection";
 import type { loadLocalModelProfiles, resolveFeatureLlm } from "../../modelPresets";
 import type { readUnitySourceImage } from "../../unityImagePreview";
-import { createUnityImageOcr, type processUnityImages } from "../../unityImages";
+import { createUnityImageOcr, isImageRenderIssue, selectedGameImageRegions, type processUnityImages } from "../../unityImages";
 import type { UnityProject, UnityImage, UnityProgress } from "../../unityOffline";
 import type { buildUnityTranslateOptions, GameTranslationKind } from "../../unityTranslation";
 import { createUnityEnginePool, type UnityEngineChoice } from "../../unityEnginePool";
@@ -77,14 +78,6 @@ type ImageBatchPorts<T extends ImageRun> = ImageRequestPorts & {
   persistImageStates: (project: UnityProject, images: UnityImage[], scope: string) => Promise<unknown>;
   persistRenderedState: (project: UnityProject, image: UnityImage) => Promise<unknown>;
 };
-type ImagePassPorts = {
-  hasRedrawTargets: () => boolean;
-  hasRenderTargets: () => boolean;
-  beginPhase: (phase: UnityImagePhase) => void;
-  commitConfiguration: (phase: UnityImagePhase) => boolean | Promise<boolean> | undefined;
-  executePhase: () => Promise<UnityProject>;
-  completePhase: (phase: UnityImagePhase) => void;
-};
 
 export function useImageOrchestration() {
   const [redrawingId, setRedrawingId] = useState<string>();
@@ -92,10 +85,22 @@ export function useImageOrchestration() {
   return { redrawingId, setRedrawingId, imageTask };
 }
 
-export const unityImagePhaseNames = { filter: "筛选图片", refine: "复筛图片", recognize: "识字与定位", translate: "翻译图片文字",
-  review: "复核与重译", render: "生成译图", redraw: "AI 风格重绘" } as const;
+export const unityImagePhaseNames = imagePhaseNames;
+export const unityImagePhases = Object.keys(imagePhaseNames) as UnityImagePhase[];
 export type UnityImagePhase = keyof typeof unityImagePhaseNames;
-export const unityImagePhases = Object.keys(unityImagePhaseNames) as UnityImagePhase[];
+
+export function hasUnityImagePhase(p: UnityProject, phase: UnityImagePhase, run: Pick<ImageRun, "imageScreeningOptions" | "imageReviewModel">,
+  picture: Pick<ImageRun, "source" | "target" | "translationKind">) {
+  const images = p.images || [];
+  const screening = run.imageScreeningOptions ?? defaultUnityImageScreening;
+  if (phase === "redraw") return images.some(gameImageRedrawSelected);
+  if (phase === "filter") return images.some(image => needsUnityImageScreening(image, picture.source, picture.target, screening));
+  if (phase === "refine") return images.some(image => unityImageRefinementPending(image, screening.refine));
+  if (phase === "review" && (!run.imageReviewModel || picture.translationKind === "engine")) return false;
+  return images.some(image => gameImageSelectedForTranslation(image) && (phase === "recognize"
+    ? !gameImageRecognitionDone(image) : phase === "render" ? gameImageRecognitionDone(image) && !image.noTranslationNeeded
+    : image.ocrCompleted && !isAdoptedImageRender(image)));
+}
 
 export function unityImageTranslationInputs(options: ImageTranslationOptions, names: ImageNameMemory) {
   return gameImageTranslationInputs(
@@ -152,9 +157,13 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
   run = { ...run, source: picture.source, target: picture.target, onlySourceLanguage: picture.onlySourceLanguage,
     skipTargetLanguage: picture.skipTargetLanguage, translationKind: picture.kind, engines: picture.engines };
   const phase = run.imageTask || imageTask();
+  controller.signal.throwIfAborted();
+  if (!hasUnityImagePhase(p, phase, run, run)) {
+    onProgress({ completed: 0, total: 0, detail: "图片已完成或没有选中的图片" });
+    return p;
+  }
   if (phase === "redraw") {
     const images = p.images || [];
-    if (!images.some(gameImageRedrawSelected)) return p;
     const scope = promptState.scope + ":images";
     const include = gameImageRegionLanguageFilter(run.source, run.target, run.onlySourceLanguage !== false, run.skipTargetLanguage !== false);
     const visionModel = run.imageVisionModel || defaultGameImageVision(gameModels);
@@ -268,23 +277,34 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
       if (current !== p) await saveTranslation({ ...current, images: working.slice() });
     }
   }
+  if (phase === "review") {
+    const include = gameImageRegionLanguageFilter(run.source, run.target, run.onlySourceLanguage !== false, run.skipTargetLanguage !== false);
+    const reviewPrompt = gameTaskPrompt("review", promptState.selection, { target: run.target });
+    const pending = p.images?.some(image => gameImageSelectedForTranslation(image) && image.ocrCompleted && !isAdoptedImageRender(image) &&
+      selectedGameImageRegions(image, run.imageConfidenceThreshold ?? imageConfidenceThreshold, include).some(region =>
+        !region.translation.trim() || region.translationTarget && region.translationTarget !== run.target ||
+        region.error && !isImageRenderIssue(region.error) || gameImageTranslationProblem(region.text, region.translation, run.target) ||
+        needsImageSemanticReview(region, run.imageReviewModel, run.target, reviewPrompt)));
+    if (!pending) {
+      onProgress({ completed: 0, total: 0, detail: "没有待复核的图片译文" });
+      return p;
+    }
+  }
   if(phase==="recognize"&&run.imageVisionModel!==undefined&&!run.imageVisionModel)throw new Error("请选择识字视觉模型");
   if(phase==="render"&&run.imageLayoutModel!==undefined&&!run.imageLayoutModel)throw new Error("请选择断行排版模型");
-  const hasWork = (p.images || []).some(image => gameImageSelectedForTranslation(image) &&
-    (phase === "recognize" ? !gameImageRecognitionDone(image) : phase === "render" ? gameImageRecognitionDone(image) :
-      image.ocrCompleted && !isAdoptedImageRender(image)));
-  if (!hasWork) { onProgress({ completed: 0, total: 0, detail: "图片已完成或没有选中的图片" }); return p; }
   const visionModel = phase === "recognize" ? run.imageVisionModel : undefined;
   const recognitionGroup = visionModel ? (image: UnityImage) => gameImageVisionForAsset(visionModel, image.name, gameModels) : undefined;
   const localMode = run.imageOcrMode || "fast";
-  const fastLocalOcr = !visionModel && localMode === "fast";
+  const fastLocalOcr = phase === "recognize" && !visionModel && localMode === "fast";
+  const pendingRecognition = phase === "recognize" ? (p.images || []).filter(image =>
+    gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image) && !(fastLocalOcr && fastImageRecognition(image))) : [];
   const configuredOcrLanes = Math.max(1, Math.min(8, run.imageConcurrency || imageConcurrency));
   const ocrCount = visionModel ? modelConcurrency(promptState.scope, "recognize", visionModel)
     : fastLocalOcr ? localGameImageScreeningLanes(configuredOcrLanes) : configuredOcrLanes;
   const options: ImageTranslationOptions = phase === "translate" || phase === "review" ? await translationOptions(run, true) :
     { provider: "llm", source: run.source, target: run.target, onlySourceLanguage: run.onlySourceLanguage, skipTargetLanguage: run.skipTargetLanguage }, deviceMessages=new Set<string>(),
-    ocr=Array.from({length:ocrCount},()=>createUnityImageOcr(localMode,"auto",(message)=>{if(!deviceMessages.has(message)){deviceMessages.add(message);setMessage(message);}}));
-  const activeLocalOcr = () => ocr[0].isGpu && !fastLocalOcr ? Math.min(2, ocrCount) : ocrCount;
+    ocr=Array.from({length: Math.min(ocrCount, pendingRecognition.length)},()=>createUnityImageOcr(localMode,"auto",(message)=>{if(!deviceMessages.has(message)){deviceMessages.add(message);setMessage(message);}}));
+  const activeLocalOcr = () => !fastLocalOcr && ocr[0]?.isGpu ? Math.min(2, ocr.length) : ocr.length;
   const primaryProvider = options.provider; if (!primaryProvider) throw new Error("未选择图片翻译引擎");
   const imageNames = collectGameImageNames(p.entries, root, options.target || run.target, settings.textGlossary);
   const ocrReuse = createGameImageOcrReuse(promptState.scope + ":images");
@@ -307,7 +327,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
         connection?.llmConcurrency && connection.llmConcurrency > 1 ? [{ connection, lanes: connection.llmConcurrency }] : []);
       await prepareGameOllamaModels(connections, controller.signal, imageLog);
     }
-    if(phase==="recognize"&&run.imageVisionModel===undefined){await ocr[0].prepare();await Promise.all(ocr.slice(1,activeLocalOcr()).map(engine=>engine.prepare()));}
+    if (ocr.length && run.imageVisionModel === undefined) {await ocr[0].prepare();await Promise.all(ocr.slice(1,activeLocalOcr()).map(engine=>engine.prepare()));}
     current = await processUnityImages(p, controller.signal, {
       trackReview: phase === "review",
       onActivity: (id, running) => reportImageActivity(phase, id, running),
@@ -327,8 +347,7 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
           controller.signal, promptState.selection, imageLog) : undefined,
       includeRegion: phase !== "recognize" ? gameImageRegionLanguageFilter(options.source || "auto", options.target || "zh-CN",
         !!options.onlySourceLanguage, !!options.skipTargetLanguage) : undefined,
-      cachedRecognition: phase === "recognize" && !visionModel && localMode === "fast" ?
-        image => image.screening?.recognition?.profile === "fast:1280:0.3:false" ? image.screening.recognition.lines : undefined : undefined,
+      cachedRecognition: fastLocalOcr ? fastImageRecognition : undefined,
       onTranslationFailures: phase === "translate" && options.imageReviewOptions ?
         (count, details) => imageLog(count + " 张图片有待复核的区域，已保存成功译文\n" + details, "warning") : undefined,
       read: image => measureGameAsync(promptState.scope + ":images", "processingMs", () => readUnitySourceImage(p, image, controller.signal)),
@@ -351,25 +370,4 @@ export async function runImageTranslation<T extends ImageRun>(p: UnityProject, c
     if (ocrReuse.hits) imageLog(`已复用 ${ocrReuse.hits} 张相同图片的正式识别结果`, "info");
     return current;
   } finally { pool?.dispose(); controller.signal.removeEventListener("abort", cancelOcr); await Promise.all(ocr.map(engine=>engine.dispose())); await saveTranslation(current); }
-}
-
-export async function runImagePasses(phases: readonly UnityImagePhase[], signal: AbortSignal, ports: ImagePassPorts) {
-  const outputFailures: string[] = [];
-  for (const phase of phases) {
-    signal.throwIfAborted();
-    if (phase === "redraw" && !ports.hasRedrawTargets()) continue;
-    if (phase === "render" && !ports.hasRenderTargets()) continue;
-    ports.beginPhase(phase);
-    try {
-      if (await ports.commitConfiguration(phase) === false) throw new Error("配置保存失败");
-      signal.throwIfAborted();
-      await ports.executePhase();
-      ports.completePhase(phase);
-    } catch (error) {
-      signal.throwIfAborted();
-      if (phase !== "render" && phase !== "redraw") throw error;
-      outputFailures.push(unityImagePhaseNames[phase] + "：" + (error instanceof Error ? error.message : String(error)));
-    }
-  }
-  if (outputFailures.length) throw new Error(outputFailures.join("\n"));
 }

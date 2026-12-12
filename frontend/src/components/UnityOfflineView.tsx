@@ -1246,7 +1246,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   useGameTestConfigurationSource(testConfigurations);
   const viewingProgress = !!generation && activeStep === Math.min(generation.step, 3) && (activeStep !== 2 || (!!checkpoint?.translationRuns || imagePart === !!checkpoint?.imageOnly));
   async function imageArtifactsReady(p: UnityProject, run: RunCheckpoint, signal: AbortSignal) {
-    const selected = (p.images || []).filter(image => image.selected);
+    const selected = (p.images || []).filter(gameImageSelectedForTranslation);
     if (!selected.length) return true;
     if (selected.some(image => image.regions.some(region => region.translationInput))) {
       const options = await translationOptions(run, true);
@@ -1642,14 +1642,19 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
   const imagesNeedRefine = (project?.images || []).some(image => unityImageRefinementPending(image, imageRefine));
   const imagesNeedRecognition = (project?.images || []).some(image => gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image));
   const includeImageRegion = gameImageRegionLanguageFilter(picture.source, picture.target, picture.onlySourceLanguage !== false, picture.skipTargetLanguage !== false);
+  const activeImageReviewer = picture.kind === "engine" ? "" : imageReviewModel;
+  const imageReviewPrompt = activeImageReviewer ? gameTaskPrompt("review", promptState.selection, { target: picture.target }) : undefined;
+  const pendingSemanticReview = (region: UnityImage["regions"][number]) =>
+    needsImageSemanticReview(region, activeImageReviewer, picture.target, imageReviewPrompt);
   const pendingImageRegions = (project?.images || []).flatMap(image => gameImageSelectedForTranslation(image) && image.ocrCompleted && !isAdoptedImageRender(image) ?
     selectedGameImageRegions(image, imageConfidenceThreshold, includeImageRegion).filter(region =>
       !region.translation || region.translationTarget && region.translationTarget !== picture.target ||
       region.error && !isImageRenderIssue(region.error) || !!gameImageTranslationProblem(region.text,region.translation,picture.target) ||
-      needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review")) : []);
+      pendingSemanticReview(region)) : []);
   const recognitionReady = !imagesNeedScreen && !imagesNeedRefine && !imagesNeedRecognition;
   const { textDone: imageTextDone, reviewReady: imageReviewReady } = gameImageTranslationReadiness(recognitionReady,
-    pendingImageRegions.some(region => !imageReviewModel || (!region.error || isImageRenderIssue(region.error)) && !needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review")), pendingImageRegions.length > 0, !!imageReviewModel);
+    pendingImageRegions.some(region => !activeImageReviewer || (!region.error || isImageRenderIssue(region.error)) &&
+      !pendingSemanticReview(region)), pendingImageRegions.length > 0, !!activeImageReviewer);
   const screenComplete = textScreened || textReady;
   const partHasWork = imagePart ? imagesNeedScreen || imagesNeedRefine || imageRedrawCount > 0 || (project?.images || []).some(image =>
     gameImageSelectedForTranslation(image) && (!gameImageRecognitionDone(image) || !unityImageWorkDone(image, target))) : selected.length > 0 && !textReady;
@@ -1982,10 +1987,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         const label = deploymentLabel[step];
         setDeploymentRun({ mode, steps: [step], completed: finished, total, stopping: false });
         setBusy(label);
-        const former = latest.current;
+        const baseline = latest.current;
         const part = step === "text" ? "text" : step === "image" ? "images" : undefined;
         const parts: UnityTranslationPart[] = part ? [part] : [];
-        const baseline = parts.length && former ? structuredClone(former) : former;
         const finishedParts = new Set<UnityTranslationPart>();
         const formerTask = checkpointRef.current;
         const formerPatch = formerTask?.patch ?? patch;
@@ -2000,16 +2004,16 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         try {
           report({ detail: label, completed: 0, total: null });
           if (step === "scan") {
-            const previous = former && { ...projectCheckpoint(former), previousProjectFolder: former.folder };
+            const previous = baseline && { ...projectCheckpoint(baseline), previousProjectFolder: baseline.folder };
             const scanned = await scan(report, signal, previous || undefined, batch);
             outputPath = scanned.folder;
             signal.throwIfAborted();
-            if (former) {
-              const reused = await unityRun<{ project: UnityProject }>("finish-rescan", { root, path: former.folder, task: projectCheckpoint(scanned) });
+            if (baseline) {
+              const reused = await unityRun<{ project: UnityProject }>("finish-rescan", { root, path: baseline.folder, task: projectCheckpoint(scanned) });
               publish(reused.project);
             }
             const checkpoint = projectCheckpoint(latest.current || scanned);
-            remember({ ...checkpoint, ...(!former && applyNewTextLanguage(scanned, checkpoint)) });
+            remember({ ...checkpoint, ...(!baseline && applyNewTextLanguage(scanned, checkpoint)) });
           } else {
             const current = latest.current;
             if (!current) throw new Error("请先扫描当前游戏资源");
@@ -2054,16 +2058,17 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           if (stopped) {
             await projectWrites.current;
             await taskWrites.current;
-            const undone = parts.filter(part => !finishedParts.has(part));
-            if (undone.length && baseline) {
-              const current = latest.current || baseline;
-              const restored = { ...current,
-                entries: undone.includes("text") ? baseline.entries : current.entries,
-                images: undone.includes("images") ? baseline.images : current.images };
-              const result = await unityRun<{ cacheErrors?: string[] }>("save", { project: restored, cleanImageCache: parts.includes("images") });
-              if (result.cacheErrors?.length) throw new Error("未完成译图清理失败：" + result.cacheErrors.join("；"));
-              publish(restored);
-              if (undone.includes("text")) setTextScreened(false);
+            // Text and image workers persist completed rows before they stop. Keep
+            // their latest checkpoint and never replace them with the pre-run snapshot.
+            if (part && checkpointRef.current) {
+              const saved = checkpointRef.current;
+              invalidatePatch();
+              setApplied(false);
+              remember({ ...saved, patch: null, patchFolder: "", finished: false,
+                progress: { ...saved.progress, state: "stopped", detail: "已中止，已完成结果保留" } });
+              setDeploymentStop({ root, step });
+              setMessage("已停止，已保存的结果和处理进度已保留。");
+              break;
             }
             const folder = outputPath || (error instanceof UnityPaused ? error.folder : "");
             if ((step === "scan" || step === "apply") && folder && folder !== formerPatch?.folder) {
@@ -2085,7 +2090,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           if (engineStep === 2) {
             invalidatePatch(); setApplied(false);
             const failed = checkpointRef.current;
-            if (parts.length && failed) remember({ ...failed, finished: true, progress: { ...failed.progress, state: "error", detail: String(error) } });
+            if (parts.length && failed) remember({ ...failed, finished: false, patch: null, patchFolder: "", progress: { ...failed.progress, state: "error", detail: String(error) } });
           }
           throw error;
         }
@@ -2260,6 +2265,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               summary: imageScreeningOptions.filterModel !== undefined ? "大模型筛选" : imageScreeningOptions.strategy === "full" ? "完整范围筛选" : "分级快速筛选",
               state: imagesNeedScreen ? "current" : "done",
               run: imagesNeedScreen ? () => startTranslationPart("images", "filter") : undefined,
+              runGroup: !recognitionReady && !project?.imagesSkipped ? () => void startWorkflow(2, 2, false, false, false, "images", "filter") : undefined,
               stop: partRunning && imageTask.current === "filter" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping,
               runDisabled: restoring || saving || !scanReady || !!busy,
@@ -2283,6 +2289,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
             { id: "translate", title: "翻译图片文字", groupedParameters: true, models: [{role:"image",id:translationKind === "engine" ? undefined : imageModel}], summary: picture.kind === "engine" ? "翻译引擎" : imageModel.split("/").pop(),
               state: !recognitionReady ? "waiting" : imageTextDone || imageReviewReady ? "done" : "current",
               run: recognitionReady && !imageTextDone && !imageReviewReady ? () => startTranslationPart("images", "translate") : undefined,
+              runGroup: recognitionReady && !imageTextDone && !project?.imagesSkipped ? () => imageReviewReady
+                ? startTranslationPart("images", "review") : void startWorkflow(2, 2, false, false, false, "images", "translate") : undefined,
               stop: partRunning && imageTask.current === "translate" ? () => stopPart("images") : undefined,
               stopDisabled: partStopping,
               runDisabled: partActionDisabled, clear: canClearImageStep && imageTranslationAttempted ? () => void restartStage(2, true, "translate") : undefined },
@@ -2309,7 +2317,9 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
               stopDisabled: partStopping, runDisabled: restoring || saving || !scanReady || !!busy },
           ] : [
             { id: "screen", title: "筛选文本", groupedParameters: true, models: [{role:"textScreen",id:textScreenModel}], summary: textScreenModel !== undefined ? "大模型判断是否需要翻译" : "按语言规则筛选", state: screenComplete ? "done" : "current", run: !screenComplete && selected.length ? () => void screenCurrentText() : undefined,
-              stop: textScreening ? () => abort.current?.abort() : undefined, runLabel: textScreenPaused ? "继续" : "开始",
+              runGroup: !textReady && selected.length && !project?.textSkipped ? () => void startWorkflow(2, 2, false, false, false, "text", "screen") : undefined,
+              stop: textScreening ? () => abort.current?.abort() : partRunning && runningFlowStep === "screen" ? () => stopPart("text") : undefined,
+              runLabel: textScreenPaused ? "继续" : "开始",
               stopDisabled: !!abort.current?.signal.aborted,
               runDisabled: restoring || saving || !scanReady || !!busy && !textScreening, clear: !busy && (textScreenStarted || screenComplete) ? () => void clearTextScreening() : undefined },
             { id: "translate", title: "翻译正文", groupedParameters: true,
@@ -2574,7 +2584,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
         listOptions: { target: picture.target,
           needsScreen: image => needsUnityImageScreening(image, picture.source, picture.target, imageScreeningOptions),
           needsRefine: image => unityImageRefinementPending(image, imageRefine),
-          needsReview: region => needsImageSemanticReview(region, imageReviewModel, picture.target, promptState.selection.review || "builtin:review"),
+          needsReview: pendingSemanticReview,
           applied: installed || applied ? undefined : {},
         },
         onRedrawFailure: async (image, reason) => {

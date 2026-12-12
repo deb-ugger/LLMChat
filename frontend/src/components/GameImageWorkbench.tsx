@@ -15,6 +15,7 @@ import { classifyGameImagePresence, gameImageTranslationProblem, mergeGameImageF
 import { normalizeGameOcrInputBudget, recognizeLocalGameImage } from "../gameImageRecognitionInput";
 import { useImageListActivity } from "../hooks/useImageListActivity";
 import { gameImageStages, type GameImageAppliedVersions, type GameImageStage } from "../gameImageListStatus";
+import { fastImageRecognition, imagePhases, runImagePasses, type ImageGroup } from "../gameImageFlow";
 import { compactGameImageCaption, needsImageSemanticReview, reviewGameImageTranslation } from "../gameImageSemanticReview";
 import { adoptGameImageImport, createGameImageOcrReuse, defaultGameImageReview, defaultGameImageTranslation, defaultGameImageVision, gameImageCleanBase, gameImageRedrawSelected, gameImageRedrawSummary, gameImageVisionForAsset, prepareGameImageRedraw, redrawGameImages, gameImageRedrawLabels, automaticRedrawHelp, redrawTranslationHelp, type GameImageRedrawProfileId } from "../gameImagePlacement";
 import { readRpgGameImageNames, translateNamedImageText, withVisibleGameImageNames, type ImageNameMemory } from "../gameImageNames";
@@ -67,7 +68,7 @@ const imageOperationLabels = {
 type ImageTestConfiguration = NonNullable<GameTestConfiguration["images"]>;
 export type GameImageHandle = {
   benchmark: () => BenchmarkImageSource;
-  automatic: (signal: AbortSignal) => Promise<boolean>;
+  automatic: (signal: AbortSignal, onStop?: () => void) => Promise<boolean>;
   stop: () => void;
   ensureIndex: (signal: AbortSignal) => Promise<number>;
   saveChanges: () => Promise<void>;
@@ -113,6 +114,10 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const edits=useRef(new Map<string,UnityImage>()),abort=useRef<AbortController|null>(null);
   const [step,setStep]=useState<"filter"|"refine"|"recognize"|"translate"|"restore">(()=>pendingPhase==="review"||pendingPhase==="render"||pendingPhase==="redraw"?"translate":pendingPhase||"filter");
   const configurationCommit = useRef<GameStepConfigurationCommit | null>(null);
+  const flowController = useRef<AbortController | null>(null);
+  const notifyStop = useRef<(() => void) | undefined>(undefined);
+  const operationError = useRef("");
+  const stopImageWork = () => { flowController.current?.abort(); abort.current?.abort(); };
   const [configurationRevision, setConfigurationRevision] = useState(0);
   const backend="auto" as const;
   const deviceMessages=useRef(new Set<string>());
@@ -236,7 +241,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     return response.blob();
   }, [gamePath]);
   useEffect(()=>{onBusy(!!busy&&(busy!=="读取图片工程"||active));return()=>onBusy(false);},[busy,active,onBusy]);
-  useEffect(()=>()=>{abort.current?.abort();},[gamePath]);
+  useEffect(() => () => stopImageWork(), [gamePath]);
   const persist=async(image:UnityImage)=>{const saved=await post<UnityImage>("save",{image:normalizeUnityImageSelection(image)});edits.current.delete(image.id);originals.current.delete(image.id);update(saved);};
   const save=async(silent=false)=>{if(!edits.current.size)return;const images=[...edits.current.values()];for(let offset=0;offset<images.length;offset+=64)await persistMany(images.slice(offset,offset+64));flushImages();setDirty(false);onResetSkipped();if(!silent){const message="图片与译文保存成功";showAppNotice(message);onMessage(message,"success");}};
   const write = async (image: UnityImage, blob: Blob, confirmation?: ReturnType<typeof renderedConfirmation>) => {
@@ -251,7 +256,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     return saved;
   };
   const execute=(label:string,operation:()=>Promise<void>,resume?:GameImageTask)=>{
-    const run=async()=>{if(operationActive.current||clearing||isBenchmarkRunning()&&!["读取图片工程","保存"].includes(label))return false;const epoch=++operationEpoch.current;operationActive.current=true;const timed=!!resume;if(resume?.kind==="scan"&&task.pendingTask()?.kind!=="scan")task.reset();if(timed)task.begin({...resume,options:{backend,strategy,mode,source,target,concurrency,provider,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}});let success=false;deviceMessages.current.clear();etaUpdate.current={time:0,value:undefined};operationStep.current=label==="应用译图"||label==="卸载译图"?"restore":label==="生成译图"?"render":label==="复核与重译"?"review":resume?(resume.kind==="scan"||resume.kind==="screen"?"filter":resume.kind):step==="restore"?"restore":"other";if(!["读取图片工程","应用译图","卸载译图","保存"].includes(label))onResetSkipped();onMessage(`开始${label}`);if(label!=="扫描图片"&&!["other","restore"].includes(operationStep.current))beginGameStep(promptState.scope + ":images", operationStep.current);setBusy(label);setProgress({detail:`${label}…`,state:"working"});try{await operation();if(epoch!==operationEpoch.current)return false;abort.current?.signal.throwIfAborted();success=true;if(label!=="复筛图片")onMessage(`${label}完成`,"success");setProgress(previous=>({...previous,detail:previous?.detail.endsWith("…")?`${label}完成`:previous?.detail||`${label}完成`,state:"done"}));}catch(error){if(epoch!==operationEpoch.current)return false;const stopped=!!abort.current?.signal.aborted;const text=stopped?"图片处理已中止，原有工程保留":error instanceof Error?error.message:String(error);setProgress(previous=>({...previous,detail:text,state:stopped?"stopped":"error"}));onMessage(text,stopped?"warning":"error");}finally{if(epoch===operationEpoch.current){if(operationStep.current in gameImageStages) clearImageActivity(operationStep.current as GameImageStage);flushImages();finishGameStep(promptState.scope + ":images",success);operationActive.current=false;if(timed)task.finish(success);abort.current=null;setBusy("");}}return success;};
+    const run=async()=>{if(operationActive.current||clearing||isBenchmarkRunning()&&!["读取图片工程","保存"].includes(label))return false;operationError.current = ""; const epoch=++operationEpoch.current;operationActive.current=true;const timed=!!resume;if(resume?.kind==="scan"&&task.pendingTask()?.kind!=="scan")task.reset();if(timed)task.begin({...resume,options:{backend,strategy,mode,source,target,concurrency,provider,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}});let success=false;deviceMessages.current.clear();etaUpdate.current={time:0,value:undefined};operationStep.current=label==="应用译图"||label==="卸载译图"?"restore":label==="生成译图"?"render":label==="复核与重译"?"review":resume?(resume.kind==="scan"||resume.kind==="screen"?"filter":resume.kind):step==="restore"?"restore":"other";if(!["读取图片工程","应用译图","卸载译图","保存"].includes(label))onResetSkipped();onMessage(`开始${label}`);if(label!=="扫描图片"&&!["other","restore"].includes(operationStep.current))beginGameStep(promptState.scope + ":images", operationStep.current);setBusy(label);setProgress({detail:`${label}…`,state:"working"});try{await operation();if(epoch!==operationEpoch.current)return false;abort.current?.signal.throwIfAborted();success=true;if(label!=="复筛图片")onMessage(`${label}完成`,"success");setProgress(previous=>({...previous,detail:previous?.detail.endsWith("…")?`${label}完成`:previous?.detail||`${label}完成`,state:"done"}));}catch(error){if(epoch!==operationEpoch.current)return false;const stopped=!!abort.current?.signal.aborted || flowController.current?.signal.aborted || error instanceof Error && error.name === "AbortError";if(stopped)flowController.current?.abort();const text=stopped?"图片处理已中止，原有工程保留":error instanceof Error?error.message:String(error);operationError.current=text;setProgress(previous=>({...previous,detail:text,state:stopped?"stopped":"error"}));onMessage(text,stopped?"warning":"error");}finally{if(epoch===operationEpoch.current){if(operationStep.current in gameImageStages) clearImageActivity(operationStep.current as GameImageStage);flushImages();finishGameStep(promptState.scope + ":images",success);operationActive.current=false;if(timed)task.finish(success);abort.current=null;setBusy("");}}return success;};
     const promise=run();operationWork.current=promise;
     const clear=()=>{if(operationWork.current===promise)operationWork.current=null;};void promise.then(clear,clear);
     return promise;
@@ -334,7 +339,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     let disposed=false,unlisten:(()=>void)|undefined;
     void registerAppCloseGuard(async()=>{
       try{
-        if(operationWork.current){const pending=operationWork.current,wasReading=reading.current;await showClosing("正在中止图片处理并保存已完成结果…");abort.current?.abort();if(wasReading)await post("stop-read");await pending;}
+        if(operationWork.current){const pending=operationWork.current,wasReading=reading.current;await showClosing("正在中止图片处理并保存已完成结果…");stopImageWork();if(wasReading)await post("stop-read");await pending;}
         if(closeState.current.dirty){
           clearClosing();
           if(!await confirm("图片勾选、区域或译文有未保存修改，保存后退出？",{title:"退出 LLMChat",okLabel:"保存后退出",cancelLabel:"取消"}))return false;
@@ -356,7 +361,11 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const refineThresholdHint = `当前阈值 ${refineConfidence}%。文字存在概率${refineLimits.text === 50 ? "＞" : "≥"}${refineLimits.text}%判有字，${refineLimits.noText === 50 ? "＜" : "≤"}${refineLimits.noText}%判无字，其余待复核。`;
   const refineKey = refineMethod === "off" ? undefined : JSON.stringify([refineMethod, refineConfidence, refineMethod === "llm" ? "text-probability-negative-audit-v3" : "local-evidence-negative-audit-v3",
     refineMethod === "local" ? refineOcr.id : [refineModel, promptState.selection.refine || "builtin:refine"]]);
-  const screen=async(controller:AbortController,resume=false)=>{if(stageModels.filter!==undefined&&!stageModels.filter)throw new Error("请选择筛选视觉模型");task.select({kind:"screen",options:{backend,strategy,mode,source,target,concurrency,provider,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}});const base=current.current;if(!base)return;
+  const screen=async(controller:AbortController,resume=false)=>{
+    const base = current.current;
+    if (!base?.images?.some(needsGameImageScreening)) return;
+    if (stageModels.filter !== undefined && !stageModels.filter) throw new Error("请选择筛选视觉模型");
+    task.select({kind:"screen",options:{backend,strategy,mode,source,target,concurrency,provider,translationKind,translationModel,reviewModel,onlySourceLanguage,skipTargetLanguage}});
     const screeningLanes=stageModels.filter?modelConcurrency(promptState.scope,"screen",stageModels.filter):localGameImageScreeningLanes(concurrency);
     const workers=Array.from({length:screeningLanes},()=>new LocalPaddleOcr("fast",{upscale:false,maxSide:1280,boxThresh:.3,backend,onDevice:reportDevice}));
     setImagePhaseStarted("filter");
@@ -376,6 +385,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     setStep("filter");
     return execute("筛选图片", async () => {
       await save(true);
+      flowController.current?.signal.throwIfAborted();
       const controller = new AbortController();
       abort.current = controller;
       await screen(controller, true);
@@ -387,6 +397,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     setStep("refine");
     return execute("复筛图片", async () => {
       await save(true);
+      flowController.current?.signal.throwIfAborted();
       if (!current.current?.images?.some(image => needsGameImageRefinement(image, refineKey))) {
         setProgress({ detail: "复筛已结束，所选图片均已处理。", state: "done" });
         return;
@@ -469,7 +480,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   const needsRender = (project: UnityProject, signal: AbortSignal) => needsGameImageRender(project, target, pageRenderInputs(project, signal),
     image => unityImageTranslationRegions(image.regions, confidence, image)
       .map(region => includesRegion(region.text) ? region : { ...region, selected: false }), signal);
-  const createTranslator=(signal:AbortSignal, stage: "combined" | "initial" | "review" = "combined", names?: ImageNameMemory)=>{
+  const createTranslator=(signal:AbortSignal, stage: "combined" | "initial" | "review" | "idle" = "combined", names?: ImageNameMemory)=>{
     const request=async(engine:typeof provider,text:string,visible?: ReadonlyMap<string, string>)=>{
       if (engine === "llm" && !models.includes(stage === "review" ? reviewModel : translationModel)) throw new Error("请选择图片文字翻译模型");
       const model = stage === "review" && reviewModel ? reviewModel : translationModel;
@@ -486,7 +497,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       if (!validateImageTranslation(text, translated)) return translated;
       return translate(buildUnityTranslateOptions(settings, "llm", source, target, reviewModel, false, !!loadLocalModelProfiles()[reviewModel],gameTaskPrompt("review",promptState.selection,{source,target}), "keep", {selection:promptState.selection,role:"review"}));
     };
-    const pool=translationKind==="engine"&&stage!=="review"?createUnityEnginePool(engines.filter(row=>engineReady(parseEngineKeys(settings.translateEngineKeys),row.id)),signal,request,{timingScope:promptState.scope + ":images"}):null;
+    const pool=translationKind==="engine"&&stage!=="review"&&stage!=="idle"?createUnityEnginePool(engines.filter(row=>engineReady(parseEngineKeys(settings.translateEngineKeys),row.id)),signal,request,{timingScope:promptState.scope + ":images"}):null;
     const translationLanes = modelConcurrency(promptState.scope, "image", translationModel || settings.model);
     const reviewLanes = modelConcurrency(promptState.scope, "review", reviewModel);
     const lanes = pool ? Math.max(1, pool.concurrency) : stage === "review" ? reviewLanes : translationLanes;
@@ -503,6 +514,9 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     const taskBudget = phase === "recognize" ? normalizeGameOcrInputBudget(
       pending?.kind === "recognize" && pending.imageId === only?.id ? pending.imageOcrBudget : imageOcrBudget) : undefined;
     return execute(phase==="recognize"?"识别图片":outputMode==="render"?"生成译图":outputMode==="review"?"复核与重译":"翻译图片",async()=>{
+    if (!only && !current.current?.images?.some(image => gameImageSelectedForTranslation(image) &&
+      (phase === "recognize" ? !gameImageRecognitionDone(image) : outputMode === "render" ? !image.noTranslationNeeded :
+        !isAdoptedImageRender(image)))) return;
     if(phase==="recognize"&&stageModels.recognize!==undefined&&!stageModels.recognize)throw new Error("请选择识字视觉模型");
     if(phase==="translate"&&outputMode==="render"&&stageModels.render!==undefined&&!stageModels.render)throw new Error("请选择断行排版模型");
     if (phase === "translate" && outputMode === "review" && !models.includes(reviewModel)) throw new Error("请选择可用的图片复核模型");
@@ -513,6 +527,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     setImagePhaseStarted(phase);
     await save(true);
     signal?.throwIfAborted();
+    flowController.current?.signal.throwIfAborted();
     const base = current.current;
     if (!base) return;
     if (!base.images?.length || base.images.some(needsGameImageScreening)) throw new Error("请先完成扫描与筛选");
@@ -541,17 +556,19 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       }
       if (skipped) onMessage(`${skipped} 张图片没有需要翻译的文字，已移入「无需翻译」`, "info");
     }
+    if (!input.images?.some(gameImageSelectedForTranslation)) return;
     if(outputMode==="review")input.images=input.images?.map(image=>gameImageSelectedForTranslation(image)?{...image,regions:image.regions.map((region:ReviewedRegion)=>region.selected&&includesRegion(region.text)&&(!region.translation||region.error||validateImageTranslation(region.text,region.translation))?{...region,beforeReview:region.beforeReview||{translation:region.translation,error:region.error}}:region)}:image);
     const visionModel = phase === "recognize" ? stageModels.recognize : undefined;
     const recognitionGroup = visionModel ? (image: UnityImage) => gameImageVisionForAsset(visionModel, image.name, models) : undefined;
     const names = (visionModel || phase === "translate" && outputMode !== "render") ? await readImageNames(controller.signal) : undefined;
     const ocrReuse = createGameImageOcrReuse(promptState.scope + ":images");
     const recognitionLanes = visionModel ? modelConcurrency(promptState.scope, "recognize", visionModel) : concurrency;
-    const ocr = Array.from({ length: phase === "recognize" ? recognitionLanes : 1 }, () => createUnityImageOcr(ocrMode, backend, reportDevice));
+    const ocr = Array.from({ length: phase === "recognize" ? recognitionLanes : 0 }, () => createUnityImageOcr(ocrMode, backend, reportDevice));
     const renderedCandidates = new WeakMap<Blob, ReturnType<typeof renderedConfirmation>>();
     let pendingWrites:UnityImage[]=[];let writes=Promise.resolve();let lastWrite=performance.now();
     const flushWrites=()=>{if(pendingWrites.length){const batch=pendingWrites;pendingWrites=[];lastWrite=performance.now();writes=writes.then(()=>persistMany(batch));}return writes;};
-    const translator=createTranslator(controller.signal, outputMode === "review" ? "review" : outputMode === "translate-only" ? "initial" : "combined", names);
+    const translator = createTranslator(controller.signal, phase === "recognize" || outputMode === "render" ? "idle"
+      : outputMode === "review" ? "review" : outputMode === "translate-only" ? "initial" : "combined", names);
     const previous=task.task?.options;const reuseTranslations=!previous||previous.source===source&&previous.target===target&&previous.provider===provider;
     const translationInput = phase === "translate" && outputMode !== "render" && outputMode !== "review" ? pageTranslationInputs(names) : undefined;
     const renderInput = phase === "translate" ? pageRenderInputs(base, controller.signal) : undefined;
@@ -565,8 +582,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
       const currentCache = new Set<string>();
       if (phase === "recognize" && !stageModels.recognize) {
         const pending = input.images?.filter(image => gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image)) ?? [];
-        const candidates = !only && ocrMode === "fast" ? pending.filter(image => image.screening?.sourceHash === image.sourceHash &&
-          image.screening?.recognition?.profile === "fast:1280:0.3:false") : [];
+        const candidates = !only && ocrMode === "fast" ? pending.filter(fastImageRecognition) : [];
         if (candidates.length) publishProgress({ detail: "正在校验识字缓存", completed: 0, total: pending.length });
         for (let offset = 0; offset < candidates.length; offset += 512) {
           controller.signal.throwIfAborted();
@@ -794,7 +810,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
           imageTranslate: translationKind === "engine" ? "" : translationModel, review: reviewModel, render: stageModels.render || "" } },
       getWorkload: () => { flushImages(); const project = current.current; return { project, selected: project?.images?.filter(image => image.selected) || [], embedded: true }; },
     }),
-    stop: () => abort.current?.abort(),
+    stop: stopImageWork,
     ensureIndex: async signal => {
       signal.throwIfAborted();
       const stop = () => abort.current?.abort();
@@ -808,58 +824,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     },
     saveChanges: () => save(true),
     prepare: async () => { if(busy||clearing)return false;if(!edits.current.size)return true;if(!await confirm("保存图片修改后开始一键流程？",{title:"保存图片修改",okLabel:"保存并继续",cancelLabel:"取消"}))return false;try{await save();return true;}catch(cause){onMessage(String(cause),"error");return false;} },
-    automatic: async signal => {
-      const stop = () => abort.current?.abort(); signal.addEventListener("abort", stop, {once:true});
-      try {
-        if (signal.aborted) return false;
-        if (!current.current && !await loadExisting()) return false;
-        if (!current.current && !await scan()) return false;
-        if (signal.aborted) return false;
-        if (!current.current?.images?.length) return true;
-        const advance = async (step: string, run: () => Promise<boolean>) => {
-          if (signal.aborted) return false;
-          const saved = await configurationCommit.current?.(step);
-          return saved !== false && !signal.aborted && await run() && !signal.aborted;
-        };
-        if (current.current.images.some(needsGameImageScreening) &&
-            !await advance("filter", () => automaticSteps.current.filterStep())) return false;
-        if ((automaticSteps.current.refineNeedsResume || current.current.images.some(image => automaticSteps.current.needsRefinement(image))) &&
-            !await advance("refine", () => automaticSteps.current.refineStep())) return false;
-        if (current.current.images.some(image => gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image)) &&
-            !await advance("recognize", () => automaticSteps.current.recognize())) return false;
-        const pendingInitial = () => {
-          const pending = task.pendingTask();
-          return pending?.kind === "translate" && !pending.imageId ||
-            current.current?.images?.some(image => gameImageSelectedForTranslation(image) && (automaticSteps.current.requiresInitial(image) ||
-              !automaticSteps.current.reviewModel && !automaticSteps.current.translated(image)));
-        };
-        const refreshTranslations = current.current.images.some(image => gameImageSelectedForTranslation(image) && image.regions.some(region => !!region.translationInput)) &&
-          await automaticSteps.current.staleTranslations(current.current, signal);
-        if (refreshTranslations || pendingInitial() || current.current.images.some(image => gameImageSelectedForTranslation(image) && !automaticSteps.current.translated(image))) {
-          setStep("translate");
-          if ((refreshTranslations || pendingInitial()) && !await advance("translate", () => automaticSteps.current.translate())) return false;
-          const { reviewReady } = gameImageTranslationReadiness(true, !!pendingInitial(),
-            current.current.images.some(image => gameImageSelectedForTranslation(image) && !automaticSteps.current.translated(image)), !!automaticSteps.current.reviewModel);
-          if (reviewReady && !await advance("review", () => automaticSteps.current.review())) return false;
-          if (current.current.images.some(image => gameImageSelectedForTranslation(image) && !automaticSteps.current.translated(image))) {
-            onMessage("图片文字尚未全部通过校验，请检查失败区域", "error"); return false;
-          }
-        }
-        let outputComplete = true;
-        if (await automaticSteps.current.needsRender(current.current, signal)) {
-          setStep("translate");
-          if (!await advance("render", () => automaticSteps.current.render())) outputComplete = false;
-        }
-        if (signal.aborted) return false;
-        if (current.current.images.some(gameImageRedrawSelected) &&
-            !await advance("redraw", () => automaticSteps.current.redraw())) outputComplete = false;
-        if (current.current.images.some(image => !gameImageUsesRedrawOnly(image) && unityImageResultGroup(image) === "manual-review")) {
-          onMessage("还有图片待人工确认，请处理后继续或跳过剩余内容", "warning");
-          return false;
-        }
-        return outputComplete && current.current.images.filter(image => image.selected).every(image => unityImageWorkDone(image,target));
-      } finally { signal.removeEventListener("abort",stop); }
-    },
+    automatic: (signal, onStop) => runImageFlow(undefined, signal, onStop),
     outputIds: imageOutputIds,
     exportCandidates: () => collectExportCandidates(current.current?.images || []),
     generate: async signal => {
@@ -964,7 +929,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     setStep(stage === "recognize" ? "recognize" : "translate");
     return stage === "recognize" ? process("recognize") : process("translate", undefined, mode, stage === "render" ? "render" : "translate-only");
   };
-  const execution = { filterStep, refineStep, needsRefinement, refineNeedsResume, requiresInitial, translated, reviewModel, textDone, needsRender,
+  const execution = { filter: filterStep, refine: refineStep, needsRefinement, requiresInitial, translated, reviewModel, textDone, needsRender,
     staleTranslations: async (base: UnityProject, signal: AbortSignal) => {
       const names = await readImageNames(signal);
       return names ? hasStaleImageTranslation(base.images || [], pageTranslationInputs(names), includesRegion, signal) : false;
@@ -977,9 +942,82 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
   };
   const automaticSteps = useRef(execution);
   automaticSteps.current = execution;
+  async function runImageFlow(group?: ImageGroup, parent?: AbortSignal, onStop?: () => void) {
+    if (flowController.current || operationActive.current || parent?.aborted) return false;
+    const controller = new AbortController();
+    flowController.current = controller;
+    notifyStop.current = onStop;
+    const { signal } = controller;
+    parent?.addEventListener("abort", stopImageWork, { once: true });
+    try {
+      if (!current.current && !await loadExisting()) return false;
+      signal.throwIfAborted();
+      if (!current.current && !await scan()) return false;
+      signal.throwIfAborted();
+      if (!current.current?.images?.length) return true;
+      const pendingText = () => current.current?.images?.some(image =>
+        gameImageSelectedForTranslation(image) && !automaticSteps.current.translated(image));
+      await runImagePasses(imagePhases(group), signal, {
+        pending: async phase => {
+          const project = current.current!;
+          const images = project.images || [];
+          const actions = automaticSteps.current;
+          if (phase === "redraw") return images.some(gameImageRedrawSelected);
+          if (phase === "filter") return images.some(needsGameImageScreening);
+          if (phase === "refine") return images.some(actions.needsRefinement);
+          if (!images.some(gameImageSelectedForTranslation)) return false;
+          if (phase === "recognize") return images.some(image => gameImageSelectedForTranslation(image) && !gameImageRecognitionDone(image));
+          if (phase === "translate") {
+            const pending = task.pendingTask();
+            return pending?.kind === "translate" && !pending.imageId ||
+              images.some(image => gameImageSelectedForTranslation(image) && (actions.requiresInitial(image) || !actions.reviewModel && !actions.translated(image))) ||
+              images.some(image => gameImageSelectedForTranslation(image) && image.regions.some(region => !!region.translationInput)) &&
+                await actions.staleTranslations(project, signal);
+          }
+          if (phase === "review") return !!actions.reviewModel && !!pendingText();
+          if (pendingText()) throw new Error("图片文字尚未全部通过校验，请检查失败区域");
+          return actions.needsRender(project, signal);
+        },
+        execute: async phase => {
+          if (await configurationCommit.current?.(phase) === false) throw new Error("配置保存失败");
+          signal.throwIfAborted();
+          const actions = automaticSteps.current;
+          if (phase === "translate" || phase === "review" || phase === "render" || phase === "redraw") setStep("translate");
+          const ok = await actions[phase](signal);
+          signal.throwIfAborted();
+          if (!ok) throw new Error(operationError.current || "图片步骤未完成");
+        },
+        captureFailure: phase => {
+          const failed = task.pendingTask();
+          const kind = phase === "filter" ? "screen" : phase;
+          return () => {
+            operationStep.current = phase;
+            task.select(failed?.kind === kind ? failed : { kind });
+          };
+        },
+      });
+      if (group) return true;
+      const images = current.current.images || [];
+      if (images.some(image => !gameImageUsesRedrawOnly(image) && unityImageResultGroup(image) === "manual-review")) {
+        onMessage("还有图片待人工确认，请处理后继续或跳过剩余内容", "warning");
+        return false;
+      }
+      return images.filter(image => image.selected).every(image => unityImageWorkDone(image, target));
+    } catch (error) {
+      if (signal.aborted) return false;
+      const detail = error instanceof Error ? error.message : String(error);
+      setProgress({ detail, state: "error" });
+      onMessage(detail, "error");
+      return false;
+    } finally {
+      parent?.removeEventListener("abort", stopImageWork);
+      if (flowController.current === controller) { flowController.current = null; notifyStop.current = undefined; }
+    }
+  }
   const imageFlow: GameFlowStep[] = ([
     { id: "filter", title: "筛选图片", models: [{role:"screen",id:stageModels.filter}], summary: stageModels.filter!==undefined ? "大模型筛选" : strategy === "staged" ? "分级快速筛选" : "完整范围筛选", state: complete.filter ? "done" : "current",
       run: !flowBusy && !project ? () => void loadExisting() : !flowBusy && !complete.filter && images.length ? () => void filterStep() : undefined,
+      runGroup: !flowBusy && project && !recognitionReady ? () => void runImageFlow("filter") : undefined,
       clear: !flowBusy && imageScreeningAttempted ? () => void resetImages("filter") : undefined },
     { id: "refine", title: "复筛图片", models: [{role:"refine",id:refineModel}],
       stateLabel: refineUpdateRequired ? "配置或规则已更新，需重新复筛" : undefined,
@@ -993,6 +1031,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     { id: "translate", title: "翻译图片文字", groupedParameters: true, models: translationKind === "engine" ? [] : [{role:"image",id:translationModel}], summary: translationKind === "engine" ? "翻译引擎" : translationModel.split("/").pop(), state: !recognitionReady ? "waiting" : textDone || reviewReady ? "done" : "current",
       stateLabel: reviewReady ? "初译结束，有待复核" : undefined,
       run: !flowBusy && recognitionReady && !textDone && !reviewReady ? () => void runStage("translate") : undefined,
+      runGroup: !flowBusy && recognitionReady && !textDone ? () => void runImageFlow("translate") : undefined,
       clear: !flowBusy && imageTranslationAttempted ? () => void resetImages("translate") : undefined },
     { id: "review", title: "复核与重译", models: translationKind === "engine" && !reviewModel ? [] : [{role:"review",id:reviewModel}], summary: reviewModel.split("/").pop() || "未配置复核模型", state: textDone ? "done" : reviewReady ? "current" : "waiting",
       stateLabel: textDone && !hasReviewResults ? "无需复核" : undefined,
@@ -1009,7 +1048,7 @@ export function GameImageWorkbench({ handle, gamePath, settings, backupMode, mos
     ...flow,
     groupedParameters: true,
     stop: busy && (operationStep.current === flow.id || reading.current && flow.id === "filter")
-      ? () => { if (reading.current) void stopAndClear(); else abort.current?.abort(); } : undefined,
+      ? () => { notifyStop.current?.(); if (reading.current) void stopAndClear(); else stopImageWork(); } : undefined,
     runLabel: !project ? "读取" : ((stepProgress?.state === "stopped" || stepProgress?.state === "error") && operationStep.current === flow.id || task.task && (task.task.kind === "screen" || task.task.kind === "scan" ? flow.id === "filter" : task.task.kind === flow.id)) ? "继续" : "开始",
     runDisabled: clearing,
     stopDisabled: !!abort.current?.signal.aborted,

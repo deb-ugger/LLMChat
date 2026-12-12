@@ -2,7 +2,8 @@ import { useRef, type RefObject } from "react";
 import type { Settings, OcrMode } from "../../api";
 import type { OutputLevel } from "../../appOutput";
 import { isBenchmarkRunning } from "../../benchmark/benchmarkRunner";
-import { gameImageRedrawSelected, gameImageSelectedForTranslation } from "../../gameImageSelection";
+import { gameImageRedrawSelected } from "../../gameImageSelection";
+import { imagePhases, runImagePasses, type ImageGroup } from "../../gameImageFlow";
 import { defaultUnityImageScreening, needsUnityImageScreening, unityImageRefinementPending } from "../../unityImageFiltering";
 import { beginGameStep, completeGameStep, finishGameStep, reportGameStepItems, stepPerformance } from "../../gameModelPerformance";
 import { screenGameText } from "../../gameTextScreening";
@@ -16,7 +17,7 @@ import type { useGameActionConfirm } from "../GameActionConfirm";
 import type { GameStepConfigurationCommit } from "../GameFlowSequence";
 import type { DeploymentPatch } from "./offlineExport";
 import type { RunCheckpoint } from "./useCheckpointWriter";
-import { runImagePasses, unityImagePhaseNames, unityImagePhases, type UnityImagePhase } from "./useImageOrchestration";
+import { hasUnityImagePhase, unityImagePhaseNames, type UnityImagePhase } from "./useImageOrchestration";
 import { runTextBranch } from "./useTextOrchestration";
 
 type ScanOptions = Parameters<typeof unityScanOptionChanges>[1];
@@ -43,7 +44,7 @@ type WorkflowOptions = ScanOptions & Pick<RunCheckpoint,
   projectWrites: RefObject<Promise<unknown>>;
   elapsedOrigins: RefObject<Partial<Record<"scan" | UnityTranslationPart, number>>>;
   engineChoices: RunCheckpoint["engines"];
-  picture: { source: string; target: string };
+  picture: { source: string; target: string; kind: RunCheckpoint["translationKind"] };
   imagePart: boolean;
   imageTask: RefObject<UnityImagePhase>;
   imageThreshold: RefObject<number>;
@@ -102,7 +103,7 @@ export function getPausedScanState(checkpoint: RunCheckpoint | null, scanOptions
 export function usePauseResume(getOptions: () => WorkflowOptions) {
   const translationJobs = useRef<ReturnType<typeof createUnityTranslationJobs> | null>(null);
   const abort = useRef<AbortController | null>(null);
-  async function startWorkflow(startStep: number, endStep: number, resume = false, automatic = startStep < endStep, updateScan = false, part?: UnityTranslationPart, imageChain = false) {
+  async function startWorkflow(startStep: number, endStep: number, resume = false, automatic = startStep < endStep, updateScan = false, part?: UnityTranslationPart, imageChain: boolean | ImageGroup | "screen" = false) {
     const { importPreviewRef, setActionError, busy, applyingTestConfiguration, imageEditorWork, restoring, running,
       checkpointRef, includeCode, textMode, typeDirectory, codeAssemblies, needsScan, preparingRescan, confirm, scanUpdate,
       setPreparingRescan, operation } = getOptions();
@@ -115,7 +116,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
     setPreparingRescan(false);
     await operation("准备任务", () => runWorkflow(startStep, endStep, resume, automatic, rescan, part, preparingRescan, imageChain), true);
   }
-  async function runWorkflow(startStep: number, endStep: number, resume = false, automatic = startStep < endStep, rescan = false, part?: UnityTranslationPart, preparedRescan = false, imageChain = false, deployment?: { parts: UnityTranslationPart[]; finishedParts: Set<UnityTranslationPart>; controller: AbortController }) {
+  async function runWorkflow(startStep: number, endStep: number, resume = false, automatic = startStep < endStep, rescan = false, part?: UnityTranslationPart, preparedRescan = false, imageChain: boolean | ImageGroup | "screen" = false, deployment?: { parts: UnityTranslationPart[]; finishedParts: Set<UnityTranslationPart>; controller: AbortController }) {
     const {
       root, project, patch, checkpointRef, latest, taskWrites, projectWrites, elapsedOrigins,
       translationKind, llmModel, dialogueModel, nameModel, imageModel, imageReviewModel, engine, engineChoices,
@@ -129,7 +130,10 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
     } = getOptions();
     const controller = deployment?.controller ?? new AbortController(); abort.current = controller;
     let run: RunCheckpoint = resume && checkpointRef.current ? { ...checkpointRef.current, endStep } : {
-      step: startStep, endStep, automatic, finished: false, imageOnly: startStep === 2 && (part ? part === "images" : automatic ? isTextReady() : imagePart), imageChain, imageScreeningOptions, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold,
+      step: startStep, endStep, automatic, finished: false, imageOnly: startStep === 2 && (part ? part === "images" : automatic ? isTextReady() : imagePart),
+      imageChain: imageChain !== "screen" && !!imageChain, group: typeof imageChain === "string" ? imageChain :
+        deployment && part === "text" ? "screen" : undefined,
+      imageScreeningOptions, imageOcrMode, imageVisionModel, imageLayoutModel, imageRedrawProfile, imageConcurrency, imageConfidenceThreshold,
       imageOcrBudget, imageOcrBudgetSnapshot: imageOcrBudget ?? "original",
       projectFolder: startStep === 1 && endStep === 1 ? "" : project?.folder || "", scanFolder: "", patchFolder: "", patch: startStep === 4 ? patch : null,
       previousProjectFolder: startStep === 1 && endStep === 1 ? checkpointRef.current?.previousProjectFolder || project?.folder : undefined,
@@ -258,25 +262,42 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
               if (part === "images") {
                 run.imageTask = resume && run.imageTask ? run.imageTask : imageTask.current;
                 if (run.automatic || run.imageChain) {
-                  const resumePhase = run.imageTask === "redraw" ? "render" : run.imageTask;
-                  const firstPhase = resume ? Math.max(0, unityImagePhases.indexOf(resumePhase)) : 0;
-                  await runImagePasses(unityImagePhases.slice(firstPhase), job.signal, {
-                    hasRedrawTargets: () => !!(latest.current || current).images?.some(gameImageRedrawSelected),
-                    hasRenderTargets: () => !!(latest.current || current).images?.some(image =>
-                      gameImageSelectedForTranslation(image) && !image.noTranslationNeeded),
-                    beginPhase: phase => { run.imageTask = phase; imageTask.current = phase; remember(run); },
-                    commitConfiguration: phase => imageConfigurationCommit.current?.(phase),
-                    executePhase: () => {
-                      const latestConfig = getExecution();
-                      return latestConfig.translateImages(latest.current || current, job, { ...run, ...latestConfig.parameters }, value => reportPart(part, value));
+                  const group = run.group === "screen" ? undefined : run.group;
+                  const phases = imagePhases(group, resume && !rescan ? run.imageTask : undefined);
+                  await runImagePasses(phases, job.signal, {
+                    pending: phase => hasUnityImagePhase(latest.current || current, phase, getExecution().parameters,
+                      { ...picture, translationKind: picture.kind }),
+                    execute: async phase => {
+                      run.imageTask = phase;
+                      imageTask.current = phase;
+                      remember(run);
+                      if (await imageConfigurationCommit.current?.(phase) === false) throw new Error("配置保存失败");
+                      job.signal.throwIfAborted();
+                      const config = getExecution();
+                      try {
+                        await config.translateImages(latest.current || current, job, { ...run, ...config.parameters },
+                          value => reportPart(part, value));
+                      } catch (error) {
+                        if (error instanceof UnityPaused || error instanceof UnityTranslationStopped) job.abort();
+                        throw error;
+                      }
+                      job.signal.throwIfAborted();
+                      completeGameStep(promptState.scope + ":images", phase);
                     },
-                    completePhase: phase => completeGameStep(promptState.scope + ":images", phase),
+                    captureFailure: phase => {
+                      const failed = run.translationRuns!.images;
+                      finishGameStep(promptState.scope + ":images", false);
+                      return () => {
+                        imageTask.current = phase;
+                        run = { ...run, imageTask: phase, translationRuns: { ...run.translationRuns!, images: failed } };
+                      };
+                    },
                   });
                 } else await getExecution().translateImages(current, job, { ...run, ...getExecution().parameters, imageConfidenceThreshold: imageThreshold.current, imageOcrMode: imageMode.current }, value => reportPart(part, value));
                 return;
               }
               await runTextBranch(current, job, value => reportPart(part, value), {
-                getRun: () => run, deployment: !!deployment, textScreened,
+                getRun: () => run.group === "screen" ? { ...run, automatic: true } : run, deployment: !!deployment, textScreened,
                 commitConfiguration: stage => textConfigurationCommit.current?.(stage), getExecution,
                 settings, logAction, saveTranslation: project => saveTranslation(project, "text"), setTextScreened,
                 getCurrent: () => latest.current, screenGameText,
@@ -349,6 +370,7 @@ export function usePauseResume(getOptions: () => WorkflowOptions) {
     if (phase) imageTask.current = phase;
     const jobs = translationJobs.current;
     if (jobs) { jobs.start(part, part === "images" && !!phase); return; }
+    if (phase) return void startWorkflow(2, 2, false, false, false, "images");
     void startWorkflow(2, checkpoint?.automatic && !checkpoint.finished ? checkpoint.endStep : 2, !!checkpoint && !checkpoint.finished, !!checkpoint?.automatic && !checkpoint.finished, false, part);
   };
   const stop = () => {
