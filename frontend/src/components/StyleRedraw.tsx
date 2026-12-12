@@ -7,6 +7,7 @@ import { getOutputDirectory, saveOutputFile } from "../outputFiles";
 import { showAppNotice } from "./AppNotice";
 import { SearchableSelect } from "./SearchableSelect";
 import { ComfyWorkflowEditor } from "./ComfyWorkflowEditor";
+import { watchComfyQueue } from "../comfyPolling";
 import { api } from "../api";
 import { savedVisualRedrawParameters, type ComfyRedrawParameters } from "../comfySavedWorkflow";
 import type { MosaicComfyWorkflow } from "../gameMosaic";
@@ -343,23 +344,19 @@ function Editor({ active, game, onBusy }: { active: boolean; game?: GameInput; o
   }, []);
   useEffect(() => {
     if (!active) return;
-    let current = true;
-    let timer: number | undefined;
-    const poll = async () => {
-      if (!document.hidden && editor.current?.getClientRects().length) {
-        await Promise.all([
-          invoke<ComfyQueue>("read_redraw_queue").then(result => {
-            if (current) { setQueue(result); setQueueError(""); }
-          }, error => { if (current) setQueueError(String(error)); }),
-          invoke<SavedWorkflow[] | null>("list_redraw_workflows").then(result => {
-            if (current) { setWorkflowFiles(result); setWorkflowError(""); }
-          }, error => { if (current) setWorkflowError(String(error)); }),
-        ]);
-      }
-      if (current) timer = window.setTimeout(poll, 3000);
-    };
-    void poll();
-    return () => { current = false; window.clearTimeout(timer); };
+    return watchComfyQueue(async current => {
+      if (!editor.current?.getClientRects().length) return null;
+      const [latest] = await Promise.all([
+        invoke<ComfyQueue>("read_redraw_queue").then(result => {
+          if (current()) { setQueue(result); setQueueError(""); }
+          return result;
+        }, error => { if (current()) setQueueError(String(error)); return null; }),
+        invoke<SavedWorkflow[] | null>("list_redraw_workflows").then(result => {
+          if (current()) { setWorkflowFiles(result); setWorkflowError(""); }
+        }, error => { if (current()) setWorkflowError(String(error)); }),
+      ]);
+      return latest;
+    });
   }, [active]);
   useEffect(() => {
     if (!active || !workflowRevision) return;

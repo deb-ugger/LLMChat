@@ -7,6 +7,7 @@ import { showAppNotice } from "./AppNotice";
 import { workflowControls, workflowEdits, type WorkflowControl } from "../comfyWorkflowFields";
 import { readFileBytes } from "../localDocFile";
 import { useGameActionConfirm } from "./GameActionConfirm";
+import { watchComfyQueue, type QueueActivity } from "../comfyPolling";
 
 type WorkflowFile = { path: string; modified?: number | null };
 type Saved = { workflow: unknown; revision: string };
@@ -89,7 +90,7 @@ function Control({ field, text, change }: {
   return <input type="text" aria-label={field.label} value={text} onChange={event => change(event.target.value)} />;
 }
 
-export function ComfyWorkflowEditor<Queue>({ active, renderQueue }: {
+export function ComfyWorkflowEditor<Queue extends QueueActivity>({ active, renderQueue }: {
   active: boolean; renderQueue: (queue: Queue | null, error: string) => ReactNode;
 }) {
   const [files, setFiles] = useState<WorkflowFile[] | null>(null);
@@ -101,6 +102,7 @@ export function ComfyWorkflowEditor<Queue>({ active, renderQueue }: {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [changes, setChanges] = useState<Record<string, string>>({});
   const [refresh, setRefresh] = useState(0);
+  const [queueRevision, setQueueRevision] = useState(0);
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState<"run" | "save" | "upload" | "connect" | null>(null);
   const [directories, setDirectories] = useState<string[]>([]);
@@ -161,22 +163,19 @@ export function ComfyWorkflowEditor<Queue>({ active, renderQueue }: {
 
   useEffect(() => {
     if (!active) return;
-    let watching = true;
-    let timer: number | undefined;
-    const poll = async () => {
-      await Promise.all([
+    return watchComfyQueue(async current => {
+      const [, latest] = await Promise.all([
         invoke<WorkflowFile[] | null>("list_redraw_workflows").then(value => {
-          if (watching) { setFiles(value); setListError(""); }
-        }, error => { if (watching) setListError(String(error)); }),
+          if (current()) { setFiles(value); setListError(""); }
+        }, error => { if (current()) setListError(String(error)); }),
         invoke<Queue>("read_redraw_queue").then(value => {
-          if (watching) { setQueue(value); setQueueError(""); }
-        }, error => { if (watching) setQueueError(String(error)); }),
+          if (current()) { setQueue(value); setQueueError(""); }
+          return value;
+        }, error => { if (current()) setQueueError(String(error)); return null; }),
       ]);
-      if (watching) timer = window.setTimeout(poll, 3000);
-    };
-    void poll();
-    return () => { watching = false; window.clearTimeout(timer); };
-  }, [active]);
+      return latest;
+    });
+  }, [active, refresh, queueRevision]);
 
   useEffect(() => {
     if (!active || !file || dirty) { setLoading(false); return; }
@@ -213,6 +212,7 @@ export function ComfyWorkflowEditor<Queue>({ active, renderQueue }: {
         showAppNotice("已保存到原工作流");
       } else {
         const job = await invoke<{ prompt_id: string; number?: number }>("submit_redraw_workflow", args);
+        setQueueRevision(value => value + 1);
         showAppNotice(`已加入 ComfyUI 队列 · ${job.number == null ? job.prompt_id.slice(0, 8) : `任务 #${job.number}`}`);
       }
     } catch (error) { showAppNotice(String(error), "error"); }
@@ -261,6 +261,7 @@ export function ComfyWorkflowEditor<Queue>({ active, renderQueue }: {
     try {
       await invoke("prepare_redraw_ui", { directory: inventory.directory, progress: new Channel<string>() });
       setFiles(await invoke<WorkflowFile[] | null>("list_redraw_workflows"));
+      setQueueRevision(value => value + 1);
     } catch (cause) { setListError(String(cause)); }
     finally { setWorking(null); }
   };
