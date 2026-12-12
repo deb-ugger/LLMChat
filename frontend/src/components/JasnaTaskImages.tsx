@@ -18,6 +18,21 @@ import { jasnaImageDatasetPaths } from "../jasnaImageSources";
 const fileName = (path: string) => path.split(/[/\\]/).at(-1) || path;
 const pathKey = (path: string) => path.replaceAll("\\", "/").toLowerCase();
 
+function QueueThumbnail({ sample }: { sample: DatasetBrowseSample }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(entries => {
+      setVisible(!!entries.at(-1)?.isIntersecting);
+    }, { rootMargin: "200px" });
+    if (host.current) observer.observe(host.current);
+    return () => observer.disconnect();
+  }, []);
+  return <span ref={host} style={{ display: "block", height: 100, width: "100%" }}>
+    {visible && <SamplePicture image={sample.image} read={sample.read} />}
+  </span>;
+}
+
 function TaskPicture({ sample }: { sample: DatasetBrowseSample }) {
   const picture = useSamplePicture(sample.image, sample.read);
   const boxes=sample.image.annotation.mosaic?.boxes??[],[showMasks,setShowMasks]=useState(true);
@@ -84,7 +99,13 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
     setLoading(!!sources.length);
     void Promise.all(sources.map(async source=>({source,dataset:await openTrainingDataset(source)}))).then(datasets=>{
       if (!live) return;
-      for(const {dataset} of datasets)for(const sample of datasetBrowseSamples(dataset))cache.current.set(pathKey(sample.sourcePath!),sample);
+      const wanted = new Set(queuePaths.map(pathKey));
+      for (const { dataset } of datasets) {
+        for (const sample of datasetBrowseSamples(dataset)) {
+          const key = pathKey(sample.sourcePath!);
+          if (wanted.has(key)) cache.current.set(key, sample);
+        }
+      }
       const browsing=datasets.find(value=>value.source===path);
       setSamples(browsing?datasetBrowseSamples(browsing.dataset):[]);setRevision(value=>value+1);
     }).catch(reason=>{if(live)setError("读取测试集失败："+String(reason));}).finally(()=>{if(live)setLoading(false);});
@@ -93,9 +114,16 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
   useEffect(()=>{setSamples([]);setSelected(new Set());setPage(0);if(path)setBrowserOpen(true);},[path]);
   useEffect(() => {
     let live = true;
+    const paths = new Set(queuePaths);
+    const keys = new Set(queuePaths.map(pathKey));
+    for (const key of cache.current.keys()) {
+      if (!keys.has(key)) cache.current.delete(key);
+    }
     const missing = queuePaths.filter(path => !cache.current.has(pathKey(path)));
     if (missing.length) void (async () => {
       for (const path of missing) {
+        if (!live) return;
+        if (cache.current.has(pathKey(path))) continue;
         try {
           const bitmap = await createImageBitmap(new Blob([await readFileBytes(path)]));
           try {
@@ -111,19 +139,43 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
         } catch (reason) { if (live) setError("读取队列图片失败：" + String(reason)); }
       }
     })();
-    setQueueSelected(previous => new Set([...previous].filter(path => queuePaths.includes(path))));
+    setQueueSelected(previous => new Set([...previous].filter(path => paths.has(path))));
     return () => { live = false; };
   }, [pathsKey,sourceRevision]);
-  const queueSamples = useMemo(() => queuePaths.flatMap(path => { const sample = samples.find(sample => pathKey(sample.sourcePath!) === pathKey(path)) ?? cache.current.get(pathKey(path)); return sample ? [sample] : []; }), [pathsKey, revision, samples]);
+  const samplesByPath = useMemo(() => {
+    const index = new Map<string, DatasetBrowseSample>();
+    for (const sample of samples) {
+      const key = pathKey(sample.sourcePath!);
+      if (!index.has(key)) index.set(key, sample);
+    }
+    return index;
+  }, [samples]);
+  const queued = useMemo(() => new Set(queuePaths.map(pathKey)), [pathsKey]);
+  const queueByPath = useMemo(() => {
+    const index = new Map<string, DatasetBrowseSample>();
+    for (const key of queued) {
+      const sample = samplesByPath.get(key) ?? cache.current.get(key);
+      if (sample) index.set(key, sample);
+    }
+    return index;
+  }, [queued, revision, samplesByPath]);
+  const queueSamples = useMemo(() => Array.from(queueByPath.values()), [queueByPath]);
   const browseSamples = path ? samples : queueSamples;
-  const queued = new Set(queuePaths.map(pathKey));
-  const visible = browseSamples.filter(sample => {
-    if (search && !sample.image.name.toLowerCase().includes(search.toLowerCase())) return false;
-    const inQueue = queued.has(pathKey(sample.sourcePath!)), masks = !!sample.image.annotation.mosaic?.boxes?.length;
-    return filter === "queued" ? inQueue : filter === "unqueued" ? !inQueue : filter === "masks" ? masks : filter === "no-masks" ? !masks : filter !== "tested";
-  });
+  const visible = useMemo(() => {
+    const query = search.toLowerCase();
+    return browseSamples.filter(sample => {
+      if (query && !sample.image.name.toLowerCase().includes(query)) return false;
+      if (filter === "queued") return queued.has(pathKey(sample.sourcePath!));
+      if (filter === "unqueued") return !queued.has(pathKey(sample.sourcePath!));
+      const masks = !!sample.image.annotation.mosaic?.boxes?.length;
+      if (filter === "masks") return masks;
+      if (filter === "no-masks") return !masks;
+      return filter !== "tested";
+    });
+  }, [browseSamples, search, filter, queued]);
   const pages = Math.max(1, Math.ceil(visible.length / 48)), currentPage = Math.min(page, pages - 1), shown = visible.slice(currentPage * 48, (currentPage + 1) * 48);
-  const active = [...browseSamples, ...queueSamples].find(sample => pathKey(sample.sourcePath!) === pathKey(activePath)) ?? shown[0] ?? queueSamples[0];
+  const activeKey = pathKey(activePath);
+  const active = (path ? samplesByPath.get(activeKey) : undefined) ?? queueByPath.get(activeKey) ?? shown[0] ?? queueSamples[0];
   function activate(id: string) { const sample = browseSamples.find(sample => sample.image.id === id); if (sample) setActivePath(sample.sourcePath!); }
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || (event.target as Element).closest("input,textarea,select,[contenteditable]")) return;
@@ -168,12 +220,13 @@ export function JasnaTaskImages({ path, imagePaths, onDataset, onImages, onBrows
           <ImageListToolbar><button className="unity-btn" type="button" disabled={disabled || !queueSelected.size} onClick={() => onImages?.(queuePaths.filter(path => !queueSelected.has(path)))}>移除所选</button>
             <button className="unity-btn" type="button" disabled={disabled || !queuePaths.length} onClick={() => onImages?.([])}>清空</button><ImageSelectionCount selected={queueSelected.size} /></ImageListToolbar></header>
           <ul ref={queueList} data-layout={queueLayout}>{queuePaths.map(path => {
-            const sample = queueSamples.find(sample => pathKey(sample.sourcePath!) === pathKey(path)), name = sample?.image.name || fileName(path);
+            const sample = queueByPath.get(pathKey(path));
+            const name = sample?.image.name || fileName(path);
             return <li key={path} data-source-path={path} data-image-name={name} data-active={active && pathKey(active.sourcePath!) === pathKey(path)}
               onContextMenu={event => { queuePath.current = path; menu.open(event, () => sample ? sample.read(sample.image, new AbortController().signal) : Promise.reject(new Error("图片尚未读取")), name); }}>
               <input type="checkbox" aria-label={"选择队列图片 " + name} checked={queueSelected.has(path)} onChange={event => { const checked = event.target.checked; setQueueSelected(previous => { const next = new Set(previous); if (checked) next.add(path); else next.delete(path); return next; }); }} />
               <button className="jasna-task-queue-image" type="button" aria-label={"查看 " + name} onClick={() => setActivePath(path)}>
-                {queueLayout === "thumbnails" && sample && <SamplePicture image={sample.image} read={sample.read} />}<strong title={path}>{name}</strong>
+                {queueLayout === "thumbnails" && sample && <QueueThumbnail sample={sample} />}<strong title={path}>{name}</strong>
                 <span className="jasna-task-mask-status">{sample?sample.image.annotation.mosaic?.boxes?.length?`蒙版 ${sample.image.annotation.mosaic.boxes.length}`:"无蒙版":"读取中…"}</span>
               </button>
             </li>;

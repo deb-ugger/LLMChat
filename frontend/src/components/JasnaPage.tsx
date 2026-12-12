@@ -41,14 +41,22 @@ const defaultOptions = defaultJasnaOptions;
 function QueueImage({ path }: { path: string }) {
   const [blob, setBlob] = useState<Blob>();
   const element = useRef<HTMLSpanElement>(null);
-  useEffect(() => { let live = true;
+  useEffect(() => {
+    let generation = 0;
     const observer = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      observer.disconnect();
-      void readFileBytes(path).then(bytes => { if (live) setBlob(new Blob([bytes])); }).catch(error => { if (live) showAppNotice("读取缩略图失败：" + String(error), "error"); });
+      const token = ++generation;
+      if (!entries.at(-1)?.isIntersecting) {
+        setBlob(undefined);
+        return;
+      }
+      void readFileBytes(path).then(bytes => {
+        if (token === generation) setBlob(new Blob([bytes]));
+      }).catch(error => {
+        if (token === generation) showAppNotice("读取缩略图失败：" + String(error), "error");
+      });
     }, { rootMargin: "200px" });
     if (element.current) observer.observe(element.current);
-    return () => { live = false; observer.disconnect(); };
+    return () => { generation++; observer.disconnect(); };
   }, [path]);
   const url = useImageBlobUrl(blob);
   return <span ref={element} className="jasna-queue-thumbnail">{url ? <img src={url} alt="" draggable={false} loading="lazy" decoding="async" /> : "读取图片…"}</span>;
