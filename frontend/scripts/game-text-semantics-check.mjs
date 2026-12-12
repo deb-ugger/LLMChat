@@ -71,6 +71,45 @@ for (const [message, source, translated] of [
 ]) { assert.equal(display.translateRpgSystemMessage({source, rpgSystemMessage:message}, "zh-CN"), translated); assert.equal(project.gameTextProblem(source, translated), ""); }
 assert.equal(params.knownGameSystemTranslation({ source: "%1は別のことをした", rpgSystemMessage: "obtainExp" }, "zh-CN"), undefined, "custom system wording is not replaced by a field-name-only template");
 const row = (id, source, translation) => ({ id, source, translation, selected: true, error: "", translationTarget: "zh-CN" });
+for (const [source, translation] of [
+  ["<b>{0}</b> to {1}", "{1}对应<b>{0}</b>"],
+  ["<color=red>{0}</color> + {0}", "{0} 和 <color=red>{0}</color>"],
+  ["<sprite=2>{0}", "{0}<sprite=2>"],
+  ["<b>%2$s %1$d</b>", "<b>%1$d %2$s</b>"],
+]) assert.equal(project.gameTextProblem(source,translation),"",source);
+for (const [source, translation] of [
+  ["<b>{0}</b>を獲得", "<b>获得</b>{0}"],
+  ["<color=red>{0}</color>に{1}を渡す", "把<color=red>{1}</color>交给{0}"],
+  ["<color=red><b>{0}</b></color>", "<color=red><b>名称</b>{0}</color>"],
+  ["<b>%2$s</b> %1$d", "<b>%1$d</b> %2$s"],
+  ["<#FF0000>{0}</color> + {0}", "<#FF0000>{0} 和 {0}</color>"],
+]) assert.match(project.gameTextProblem(source,translation),/占位符所在/,source);
+const contrast = [
+  ["numbers", "HPを20、MPを5回復する。", "恢复HP 5、MP 20。", "恢复MP 5、HP 20。"],
+  ["numbers", "HPを20、MPを5回復する。", "恢复5点HP、20点MP。", "恢复5点MP、20点HP。"],
+  ["numbers", "ＨＰを２０、ＭＰを５回復する。", "恢复HP 5、MP 20。", "恢复HP 20、MP 5。"],
+  ["negative", "扉は開かない。", "门会打开。", "门打不开。"],
+  ["negative", "ここには入れません。鍵は必要ない。", "可以进入。无需钥匙。", "無法進入。不需要鑰匙。"],
+  ["direction", "魔力が50増えた。", "魔力减少了50。", "魔力增加了50。"],
+  ["direction", "攻撃力が低下した。", "攻击力提升了。", "攻击力降低了。"],
+  ["omission", "敵を3体倒すと鍵がもらえる。", "打败3名敌人。", "打败3名敌人可获得钥匙。"],
+];
+const contrastRows = contrast.flatMap(([code, source, bad, good], i) => {
+  const wrong = row("bad" + i, source, bad), right = row("good" + i, source, good);
+  assert.deepEqual(semantics.gameTextSemanticIssues(wrong, "zh-CN").map(issue => issue.code), [code], bad);
+  assert.deepEqual(semantics.gameTextSemanticIssues(right, "zh-CN"), [], good);
+  return [wrong, right];
+});
+const sent = [];
+const contrastResult = await review.reviewGameText(contrastRows, {target:"zh-CN", terms:[], signal:new AbortController().signal,
+  request:async items=>items.map(({id,entry})=>{sent.push(entry.id);return {id,verdict:"uncertain",reason:"需要核对原文。"};}),
+  validate:project.gameTextProblem,persist:async()=>{}});
+assert.deepEqual(sent,contrast.map((_,i)=>"bad"+i));
+assert.deepEqual(contrastResult,{total:contrast.length,changed:0,unresolved:contrast.length});
+for (const [source, translation] of [
+  ["行かなければならない。","必须去。"], ["攻撃力が上昇し、防御力が低下。","攻击力提高，防御力下降。"],
+  [String.raw`\V[1]HPを5回復する。`,String.raw`\V[1]恢复HP 5。`],
+]) assert.deepEqual(semantics.gameTextSemanticIssues(row("ok",source,translation),"zh-CN"),[]);
 const rows = [row("1", String.raw`\P[1]は本を開いた。`, String.raw`\P[1]她打开了书。`), row("2", "こちらを見た。", "看见了我。"), row("3", "魔力が50増えた。", "魔力增加了5。"), row("4", "できない", "可以"), row("5", "普通の文", "普通的句子")];
 assert.ok(semantics.gameTextSemanticIssues(rows[0], "zh-CN").some(issue => issue.code === "subject"));
 assert.ok(semantics.gameTextSemanticIssues(rows[1], "zh-CN").some(issue => issue.code === "perspective"));
@@ -196,6 +235,16 @@ assert.deepEqual(JSON.parse(overlapPrompt.slice(overlapPrompt.indexOf("\n") + 1)
 assert.deepEqual(display.gameDisplayTermInputs("HTTP HP 、青風港 青の", "zh-CN",
   new Map([["青","蓝"],["青風","青岚"],["風港","风港"],["HP","生命值"]])), [["HP","生命值"],["青風","青岚"]]);
 const termRow=row("term","青風港に着いた。","到港了。");
+const nested = ["青風港","風港","HP"].map((src,i)=>({src,dst:["青岚港","风港","生命值"][i],target:"zh-CN"}));
+for (const terms of [nested, [...nested].reverse()]) {
+  const port = row("port","青風港に着いた。","抵达青岚港。");
+  assert.equal(semantics.pendingFormalGameTextReview(port,"zh-CN",terms),undefined);
+  assert.deepEqual(semantics.gameTextTermIssues({...port,source:"青風港と風港。"},"zh-CN",terms).map(issue=>issue.code),["term"]);
+  assert.deepEqual(semantics.gameTextTermIssues({...port,source:"青風港と風港。",translation:"青岚港和风港。"},"zh-CN",terms),[]);
+  assert.deepEqual(semantics.gameTextTermIssues({...port,source:"MHPは？<link=HP>"},"zh-CN",terms),[]);
+  assert.deepEqual(semantics.gameTextTermIssues({...port,source:"HPは？"},"zh-CN",terms).map(issue=>issue.code),["term"]);
+  assert.deepEqual(semantics.gameTextTermIssues(port,"zh-CN",[{...nested[0],target:"en"},nested[1]]).map(issue=>issue.code),["term"]);
+}
 await review.reviewGameText([termRow],{target:"zh-CN",terms:[{src:"青風港",dst:"青岚港",target:"zh-CN"}],
   signal:new AbortController().signal,request:async()=>[{id:0,verdict:"revise",translation:"到达港口。",reason:"确认"}],
   validate:project.gameTextProblem,persist:async()=>{}});

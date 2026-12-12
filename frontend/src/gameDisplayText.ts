@@ -328,6 +328,12 @@ export function gameTermRepeated(source: string, translation: string, from: stri
     !source.includes(to + to) && translation.includes(to + to);
 }
 
+export function gameTermAtBoundary(input: string, offset: number, term: string) {
+  if (/^[A-Za-z0-9_]/.test(term) && offset > 0 && /[A-Za-z0-9_]/.test(input[offset - 1])) return false;
+  if (/[A-Za-z0-9_]$/.test(term) && /[A-Za-z0-9_]/.test(input[offset + term.length] || "")) return false;
+  return !/^\p{Script=Han}$/u.test(term) || input.trim() === term;
+}
+
 function prepareGameDisplayText(source: string, target: string, sourceLanguage: string, terms: ReadonlyMap<string, string>,
   skipTarget: boolean, preserveDialogueLines: boolean, preserveSemanticParameters: boolean, fixedInlineTerms = terms) {
   const appliedTerms = new Map<string, string>();
@@ -389,8 +395,7 @@ function prepareGameDisplayText(source: string, target: string, sourceLanguage: 
   }
   const termMarkers = new Map<string, { from: string; to: string }>();
   const protectedText = termPattern ? screenedText.split(/(\{LLMCHAT_FORMAT_\d+\})/).map(part => /^\{LLMCHAT_FORMAT_\d+\}$/.test(part) ? part : part.replace(termPattern, (term: string, offset: number, input: string) => {
-    if (/^[A-Za-z0-9_]/.test(term) && offset > 0 && /[A-Za-z0-9_]/.test(input[offset - 1]) || /[A-Za-z0-9_]$/.test(term) && /[A-Za-z0-9_]/.test(input[offset + term.length] || "")) return term;
-    if (/^\p{Script=Han}$/u.test(term) && part.trim() !== term) return term;
+    if (!gameTermAtBoundary(input, offset, term)) return term;
     const translation = fixedInlineTerms.get(term)!;
     appliedTerms.set(term, translation);
     const marker = protect(translation, true);

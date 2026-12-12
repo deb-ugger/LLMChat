@@ -1,6 +1,6 @@
 import type { UnityEntry } from "./unityOffline";
 import { gameBracketIssue } from "./gameTextStructure";
-import { gameFormatTokens, gameJapaneseTextIssue } from "./gameDisplayText";
+import { gameFormatTokens, gameJapaneseTextIssue, gameSpeakerNames, gameTermAtBoundary } from "./gameDisplayText";
 
 export type GameProjectTerm = { src: string; dst: string; target: string };
 type Term = { src: string; dst: string; enabled?: boolean; info?: string };
@@ -56,6 +56,32 @@ export function matchingGameGlossary<T extends GlossarySource>(terms: readonly T
     }
   }
   return [...matched].sort((a, b) => a - b).map(index => terms[index]);
+}
+
+/** Enforce only the longest applicable term at each position, outside formatting codes. */
+export function requiredGameGlossary(terms: readonly GameProjectTerm[], source: string, target: string) {
+  if (!terms.length) return [];
+  const root = glossaryIndex(terms);
+  const required = new Set<GameProjectTerm>();
+  const body = source.replace(gameFormatTokens(), "\0");
+  for (const part of [...body.split("\0"), ...gameSpeakerNames(source)]) {
+    for (let start = 0; start < part.length;) {
+      let node = root;
+      let longest: GameProjectTerm | undefined;
+      for (let end = start; end < part.length; end++) {
+        const child = node.children.get(part[end]);
+        if (!child) break;
+        node = child;
+        const index = node.indices?.find(i => terms[i].target === target);
+        if (index === undefined) continue;
+        const term = terms[index];
+        if ((term.src.length >= 2 || part.trim() === term.src) && gameTermAtBoundary(part, start, term.src)) longest = term;
+      }
+      if (longest) required.add(longest);
+      start += longest?.src.length ?? 1;
+    }
+  }
+  return [...required];
 }
 
 export function gameProjectTermProblem(term: GameProjectTerm) {

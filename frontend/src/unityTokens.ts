@@ -57,6 +57,27 @@ export function hasTranslationPromptLeak(source: string, translation: string) {
     "Use reference_context as read-only reference"].some(phrase => output.includes(phrase) && !original.includes(phrase));
 }
 
+// Numbered arguments may move with their styling. Compare the enclosing tags per occurrence.
+function styledArguments(tokens: string[]) {
+  const names: string[] = [], tags: string[] = [], bindings: string[] = [];
+  for (const token of tokens) {
+    if (token.startsWith("{") || token.startsWith("%") && token !== "%%") {
+      if (tags.length) bindings.push(token + tags.join(""));
+      continue;
+    }
+    const style = /^<(\/?)(b|i|u|s|color|size|font|material|link|mark|style|sub|sup|#[0-9a-f]{6,8})(?=[\s=>])/i.exec(token);
+    if (!style || token.endsWith("/>")) continue;
+    const name = style[2].startsWith("#") ? "color" : style[2].toLowerCase();
+    if (style[1]) {
+      const index = names.lastIndexOf(name);
+      if (index >= 0) { names.splice(index, 1); tags.splice(index, 1); }
+    } else {
+      names.push(name); tags.push(token);
+    }
+  }
+  return bindings.sort();
+}
+
 export function unityTranslationProblem(source: string, translation: string) {
   if (!translation.trim()) return "译文为空";
   if (readGameTranslationEnvelope(source, translation) === null) return "模型返回的 JSON 翻译模板中没有有效译文，请重译此条";
@@ -75,5 +96,8 @@ export function unityTranslationProblem(source: string, translation: string) {
     return "占位符、转义或富文本标签发生变化：" + [missing.length ? `缺少 ${missing.map(token => JSON.stringify(token)).join("、")}` : "", added.length ? `新增 ${added.map(token => JSON.stringify(token)).join("、")}` : ""].filter(Boolean).join("；");
   }
   const ordered = (value: string) => value.startsWith("<") || value.startsWith("\\") || value.startsWith("%") && !/^%\d+\$/.test(value);
-  return JSON.stringify(original.filter(ordered)) === JSON.stringify(translated.filter(ordered)) ? "" : "富文本标签嵌套、转义或非定位格式参数的顺序发生变化";
+  if (JSON.stringify(original.filter(ordered)) !== JSON.stringify(translated.filter(ordered))) return "富文本标签嵌套、转义或非定位格式参数的顺序发生变化";
+  if (original.some(token => token.startsWith("<")) && JSON.stringify(styledArguments(original)) !== JSON.stringify(styledArguments(translated)))
+    return "占位符所在的富文本标签发生变化，请保留参数原有的样式";
+  return "";
 }

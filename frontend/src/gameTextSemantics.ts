@@ -1,7 +1,7 @@
 import type { UnityEntry } from "./unityOffline";
 import type { GameTextOptions, GameTextProject } from "./gameTextProject";
 import type { GameSceneLocation } from "./gameTextScenes";
-import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
+import { requiredGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
 import { gameBracketIssue } from "./gameTextStructure";
 
@@ -18,6 +18,7 @@ export type GameSemanticEntry = UnityEntry & {
 const semanticIssueLabels: Readonly<Record<string, string>> = {
   term: "术语需核对", scene: "场景语境需核对", subject: "主语指代需核对", perspective: "叙述人称需核对",
   numbers: "数值与参数需核对", negative: "否定含义需核对", repetition: "译文疑似重复", expansion: "译文疑似增译",
+  direction: "增减方向需核对", omission: "条件与结果需核对",
 };
 
 export function gameSemanticIssueLabel(code: string) {
@@ -63,23 +64,61 @@ export function gameTextNumberValues(value: string) {
   return (value.replace(gameFormatTokens(), "").normalize("NFKC").match(/[+-]?\d+(?:\.\d+)?%?/g) || []).sort();
 }
 
+function resourceValues(text: string) {
+  const values = new Map<string, string[]>();
+  const pairs = /\b(HP|MP|TP|SP|EXP)(?![A-Z_])\s*(?:を|が|は|:|恢复|回復|增加|减少|減少)?\s*([+-]?\d+(?:\.\d+)?%?)|([+-]?\d+(?:\.\d+)?%?)\s*[点點]?\s*(HP|MP|TP|SP|EXP)\b/gi;
+  for (const match of text.normalize("NFKC").matchAll(pairs)) {
+    const name = (match[1] ?? match[4]).toUpperCase();
+    const amounts = values.get(name) ?? [];
+    amounts.push(match[2] ?? match[3]);
+    values.set(name, amounts);
+  }
+  return values;
+}
+
 function numberIssue(source: string, translation: string) {
   const original = gameTextNumberValues(source), translated = gameTextNumberValues(translation);
-  return JSON.stringify(original) === JSON.stringify(translated) ? undefined : {
+  if (JSON.stringify(original) !== JSON.stringify(translated)) return {
     code: "numbers", detail: `数值写法需要核对（原文 ${original.join("、") || "无"}，译文 ${translated.join("、") || "无"}）`,
   };
+  if (original.length < 2 || new Set(original).size < 2) return;
+  const before = resourceValues(source.replace(gameFormatTokens(), " "));
+  const after = resourceValues(translation.replace(gameFormatTokens(), " "));
+  for (const [name, amounts] of before) {
+    const next = after.get(name);
+    if (next?.length === amounts.length && next.sort().join() !== amounts.sort().join())
+      return { code: "numbers", detail: `${name} 的数值需要核对（原文 ${amounts.join("、")}，译文 ${next.join("、")}）` };
+  }
 }
 
 export function gameTextTermIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[]) {
   const issues: GameSemanticIssue[] = [];
-  for (const term of matchingGameGlossary(terms, [entry.source], 2)) {
-    if (term.target !== target) continue;
+  for (const term of requiredGameGlossary(terms, entry.source, target)) {
     if (!entry.translation.includes(term.dst))
       issues.push({ code: "term", detail: `正式词表要求「${term.src}」使用「${term.dst}」` });
     else if (gameTermRepeated(entry.source, entry.translation, term.src, term.dst))
       issues.push({ code: "term", detail: `译文重复了术语「${term.dst}」` });
   }
   return issues;
+}
+
+function missingNegation(source: string, translation: string) {
+  const negative = /禁止|無効|必要ない|ならない|(?:でき|開か|閉まら|入れ|使え|動か|通れ|取れ|足り|届か|戻れ|進め|見え|効か|行け|持ってい)(?:ない|なかった|ません)/u;
+  const retained = /[不没沒无無禁免别別未勿莫]|休想|失效|缺少/u;
+  const parts = (text: string) => text.split(/[。！？!?\n]+/u).map(part => part.trim()).filter(Boolean);
+  if (!negative.test(source)) return false;
+  const from = parts(source), to = parts(translation);
+  return from.some((part, i) => negative.test(part) && !/(?:なければ|なくては|ないと)ならない/u.test(part)
+    && !retained.test(from.length === to.length ? to[i] : translation));
+}
+
+function reversedDirection(source: string, translation: string) {
+  const increase = /増えた|増える|増加|上昇|アップ/u.test(source);
+  const decrease = /減った|減る|減少|低下|ダウン/u.test(source);
+  if (increase === decrease || /ない|ません|禁止/u.test(source) || /不|没|沒|无|無|未/u.test(translation)) return false;
+  const up = /增加|上升|提升|提高|增长|增長/u.test(translation);
+  const down = /减少|減少|下降|降低|下滑/u.test(translation);
+  return up !== down && increase !== up;
 }
 
 export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
@@ -91,7 +130,11 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   if (perspectivePronoun(source, text)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
   const number = numberIssue(entry.source, entry.translation);
   if (number) issues.push(number);
-  if (/(?:できない|できません|禁止|無効|必要ない|ならない)/.test(source) && !/不|没|无|禁|免|别/.test(text)) issues.push({ code: "negative", detail: "原文含否定或限制条件，译文可能遗漏了否定关系" });
+  if (missingNegation(source, text)) issues.push({ code: "negative", detail: "原文含否定或限制条件，译文可能遗漏了否定关系" });
+  if (reversedDirection(source, text)) issues.push({ code: "direction", detail: "原文与译文的增减方向可能相反" });
+  const reward = /(?:すと|ると|れば|たら)[、\s]*([^。！？\n]{1,30}(?:[がを]もらえる|を獲得できる|が手に入る))/u.exec(source);
+  if (reward && !/[得拿领領收给給赠贈送]|奖励|獎勵|入手|掉落|解锁|解鎖|换取|換取/u.test(text))
+    issues.push({ code: "omission", detail: `请核对是否漏译了条件达成后的奖励「${reward[1]}」` });
   const repetition = /([\p{Script=Han}]{5,20})\1/u.exec(text);
   if (repetition && !source.includes(repetition[1] + repetition[1])) issues.push({ code: "repetition", detail: "译文有原文没有的连续重复片段" });
   if (source.length >= 15 && text.length > Math.max(80, source.length * 2.5)) issues.push({ code: "expansion", detail: "译文明显偏长，需要核对是否重复表达或添加解释" });

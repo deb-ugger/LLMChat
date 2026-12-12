@@ -27,7 +27,7 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
     };
   });
   const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
-  const reasonRule = "reason 用简短完整的句子说明判定依据，指出相关的原文和译文词句。若无法判断，说明缺少哪项上下文。";
+  const reasonRule = "重叠术语从左到右优先匹配最长词，短词另有独立出现时才单独核对。逐项核对资源名与数值、增减方向、条件与结果。reason 用简短完整的句子说明判定依据，指出相关的原文和译文词句。若无法判断，说明缺少哪项上下文。";
   return (items[0]?.candidates ? comparisonRules : rules) + " " + reasonRule + "\n" + JSON.stringify({ target, glossary: relevant, entries });
 }
 
