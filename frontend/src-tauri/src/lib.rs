@@ -1113,6 +1113,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
         .invoke_handler(tauri::generate_handler![
             dsh::dsh_prepare_workbench,
             dsh::dsh_layout_workbench,
+            dsh::dsh_session_command,
             build_speed_test::run_build_speed_test,
             train_dataset::start_training,
             train_dataset::cancel_training,
