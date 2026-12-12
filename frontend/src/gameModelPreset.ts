@@ -83,6 +83,18 @@ export function saveGameTestConfigurations(scope: string, rows: SavedGameTestCon
   localStorage.setItem(configurationsKey(scope), JSON.stringify(rows));
 }
 
+export function saveGameTestConfiguration(scope: string, row: SavedGameTestConfiguration) {
+  if (!row.id || isBuiltinGameTestConfiguration(row.id)) throw new Error("内置配置单不能覆盖，请另存为自定义配置单");
+  const name = row.name.trim();
+  if (!name || name.length > 80) throw new Error("配置单名称须为 1 至 80 个字符");
+  const rows = readGameTestConfigurations(scope);
+  if (rows.some(saved => saved.id !== row.id && saved.name === name)) throw new Error("已存在同名配置单");
+  const index = rows.findIndex(saved => saved.id === row.id);
+  rows[index < 0 ? rows.length : index] = { ...row, name };
+  saveGameTestConfigurations(scope, rows);
+  return rows;
+}
+
 const gameEngineChoicesKey = (scope: string) => UNITY_ENGINE_CHOICES_KEY + ":" + scope;
 export function loadGameWorkflowEngines(scope: string) {
   const saved = localStorage.getItem(gameEngineChoicesKey(scope));
@@ -214,6 +226,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   text.options.kind = "llm";
   text.options.includeContext = true;
   text.options.semanticReview = true;
+  text.options.reviewSamplePercent = 0;
   text.options.sceneAware = true;
   text.options.wrapMode = "natural";
   text.options.joinLines = true;

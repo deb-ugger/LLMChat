@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GameConfigurationSetup } from "../gameAuxWindows";
 import { GAME_PROMPT_SCENES, useGamePromptCatalog, type GamePromptScene } from "../gamePrompts";
 import { gameTestPartLabels, type GameTestApplyPlan, builtinGameTestConfigurations, defaultGameTestConfiguration, fallbackGameTestLayoutModel, fallbackGameTestReviewModel,
-  listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfigurations,
+  listGameTestOllamaModels, readGameTestConfigurations, saveGameTestConfiguration,
   type GameTestConfiguration, type GameTestConfigurationPart, type GameTestRole, type GameTestTextOptions, type SavedGameTestConfiguration } from "../gameModelPreset";
 import { UNITY_LANGUAGES } from "../unityTranslation";
 import { gameReviewSampleRates } from "../gameTextSemantics";
@@ -81,7 +81,8 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
   const [savedDraft, setDraft] = useState(() => presets[0]);
   const draft = presets.find(preset => preset.id === savedDraft.id) ?? savedDraft;
   const [configurationSession, setConfigurationSession] = useState(0);
-  const [part, setPart] = useState(setup.initialPart);
+  const [selectedPart, setPart] = useState(setup.initialPart);
+  const part = draft.value.images ? selectedPart : "text";
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState<{ row: SavedGameTestConfiguration; part?: GameTestConfigurationPart; plan: GameTestApplyPlan }>();
   const [applyError, setApplyError] = useState("");
@@ -110,10 +111,8 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
     setPart(setup.initialPart);
   });
   const save = (row: SavedGameTestConfiguration) => {
-    const latest = readGameTestConfigurations(setup.scope);
-    const next = latest.some(saved => saved.id === row.id) ? latest.map(saved => saved.id === row.id ? row : saved) : [...latest, row];
-    saveGameTestConfigurations(setup.scope, next);
-    setRows(next); setDraft(row);
+    setRows(saveGameTestConfiguration(setup.scope, row));
+    setDraft(row);
   };
   const updateValue = (next: NonNullable<typeof value>) => setDraft(previous =>
     presets.some(preset => preset.id === previous.id) ? newConfiguration(next) : { ...previous, value: next });
@@ -235,20 +234,19 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
       <button type="button" className="unity-btn" disabled={working} aria-pressed={part === "mosaic"} onClick={() => setPart("mosaic")}>图片去码</button>
     </div>}
     </header>
-    <div className="game-test-scroll">
+    <div className="game-test-scroll" key={part}>
     <fieldset className="game-test-editor" disabled={working}><div className="game-test-groups">
       {(part === "text" || !images) && <>
-        <Group title={imageOptions && !imageTranslation ? "文本与图片共用设置" : "语言与方式"}>
-          <Languages value={textOptions} change={updateText} />
-          <Select label="翻译方式" value={textOptions.kind === "engine" ? "engine" : "llm"} choices={translationChoices} change={kind => updateText({ kind })} />
-          {textOptions.kind === "engine" && <Engines value={textOptions.engines} change={engines => updateText({ engines })} />}
-        </Group>
-        <Group title="筛选文本">{toggleModel("text", "textScreen", "筛选方式", "按语言规则筛选")}</Group>
-        {textOptions.kind !== "engine" && <Group title="术语">{roleFields("text", "names", "术语模型", "跟随常规模型")}</Group>}
         <Group title="翻译正文">
+          {imageOptions && !imageTranslation && <small className="hint">语言与翻译方式同时用于图片文字。</small>}
+          <div className="game-test-options">
+            <Languages value={textOptions} change={updateText} />
+            <Select label="翻译方式" value={textOptions.kind === "engine" ? "engine" : "llm"} choices={translationChoices}
+              change={kind => updateText(kind === "engine" && textOptions.wrapMode === "natural" ? {kind,wrapMode:"join",joinLines:true} : {kind})} />
+          </div>
+          {toggleModel("text", "textScreen", "筛选方式", "按语言规则筛选")}
+          {textOptions.kind === "engine" && <Engines value={textOptions.engines} change={engines => updateText({ engines })} />}
           {textOptions.kind !== "engine" && <>
-            {roleFields("text", "text", "常规模型")}
-            {roleFields("text", "dialogue", "对白模型", "跟随常规模型")}
             <Flag label="附带上下文" value={!!textOptions.includeContext} change={includeContext => updateText({ includeContext })} />
             {supportsTextReview && <Flag label="区分重复场景" value={textOptions.sceneAware !== false} change={sceneAware => updateText({ sceneAware })} />}
           </>}
@@ -259,27 +257,33 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             <Select label="断行方式" value={textOptions.lineMode} choices={[{ value: "local", label: "本地智能断行" }, { value: "ratio", label: "按比例断行" }, { value: "wtp", label: "WtP 断句" }, { value: "model", label: "大模型断行" }]} change={lineMode => updateText({ lineMode })} />
             {textOptions.lineMode === "model" && roleFields("text", "line", GAME_PROMPT_SCENES.line, "跟随通用模型")}
           </>}
+          {textOptions.kind !== "engine" && <>
+            {roleFields("text", "names", "术语模型", "跟随常规模型")}
+            {roleFields("text", "text", "常规模型")}
+            {roleFields("text", "dialogue", "对白模型", "跟随常规模型")}
+          </>}
         </Group>
-        {supportsTextReview && textOptions.kind !== "engine" && <Group title="语义复核">
+        {supportsTextReview && textOptions.kind !== "engine" && <Group title="质量复核">
           <Flag label="风险语义复核" value={textOptions.semanticReview !== false} change={semanticReview => updateText({ semanticReview })} />
           {textOptions.semanticReview !== false && <Select label="无风险译文抽检" value={String(textOptions.reviewSamplePercent ?? 0)}
             choices={gameReviewSampleRates.map(rate => ({value:String(rate),label:rate ? rate + "%" : "关闭"}))}
-            change={rate => updateText({reviewSamplePercent:Number(rate) || undefined})} />}
+            change={rate => updateText({reviewSamplePercent:Number(rate)})} />}
           {roleFields("text", "textReview", "复核模型", "跟随术语模型或常规模型")}
         </Group>}
       </>}
       {part === "images" && imageOptions && <>
-        {imageOptions.strategy && <Group title="筛选图片">
+        <Group title="识别图片文字">
+        {imageOptions.strategy && <>
           {toggleModel("images", "screen", "筛选方式", "本地筛选")}
           {images.roles.screen?.model === undefined && <Select label="本地筛选策略" value={imageOptions.strategy} choices={[{ value: "staged", label: "分级快速筛选" }, { value: "full", label: "完整范围筛选" }]} change={strategy => updateImages({ strategy })} />}
-        </Group>}
-        {refine && <Group title="复筛图片" fieldsClass={refine.method === "local" ? "game-test-refine-fields" : undefined}>
+        </>}
+        {refine && <div className="game-test-options">
           <Select label="复筛方式" value={refine.method} choices={[{ value: "off", label: "关闭" }, { value: "local", label: "本地 OCR" }, { value: "llm", label: "视觉模型" }]} change={method => updateImages({ refine: { ...refine, method } })} />
-          {refine.method === "llm" && <>{roleFields("images", "refine", "复筛模型")}<label>复筛置信度阈值<input type="number" min={0} max={100} value={refine.confidence} onChange={event => updateImages({ refine: { ...refine, confidence: Math.max(0, Math.min(100, Number(event.target.value))) } })} /></label></>}
+          {refine.method === "llm" && <label>复筛置信度阈值<input type="number" min={0} max={100} value={refine.confidence} onChange={event => updateImages({ refine: { ...refine, confidence: Math.max(0, Math.min(100, Number(event.target.value))) } })} /></label>}
           {refine.method === "local" && <><Select label="本地复筛模型" value={refine.mode} choices={ocrChoices.filter(choice => choice.value !== "manga" && choice.value !== "native")} change={mode => updateImages({ refine: { ...refine, mode: mode === "manga" || mode === "native" ? "precise" : mode } })} />
             <Count label="复筛并发" value={refine.concurrency} choices={lanes} change={concurrency => updateImages({ refine: { ...refine, concurrency } })} /></>}
-        </Group>}
-        <Group title="识字与定位">
+        </div>}
+          {refine?.method === "llm" && roleFields("images", "refine", "复筛模型")}
           {toggleModel("images", "recognize", "识字方式", "本地 OCR")}
           {images.roles.recognize?.model === undefined && <><Select label="本地 OCR" value={imageOptions.mode} choices={ocrChoices} change={mode => updateImages({ mode })} />
             <Count label="识字并发" value={imageOptions.concurrency} choices={lanes} change={concurrency => updateImages({ concurrency })} /></>}
@@ -296,37 +300,33 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
             <Select label="翻译方式" value={imageTranslation.kind === "engine" ? "engine" : "llm"} choices={translationChoices} change={kind => updateImages({ translation: { ...imageTranslation, kind, provider: kind === "llm" ? "llm" : imageTranslation.provider === "llm" ? "bing" : imageTranslation.provider } })} />
             {imageTranslation.kind === "engine" && <Engines value={imageTranslation.engines} change={engines => updateImages({ translation: { ...imageTranslation, engines } })} />}</>}
           {(imageTranslation?.kind ?? textOptions.kind) !== "engine" && roleFields("images", "image", "图片初译模型")}
-        </Group>
-        {(imageTranslation || textOptions.kind !== "engine") && <Group title="复核与重译">
-          {roleFields("images", "review", "校验失败重译模型", "关闭")}
+          {(imageTranslation || textOptions.kind !== "engine") && roleFields("images", "review", "复核与重译模型", "关闭")}
           {builtIn && !setup.llamaImages?.review && localProfiles[gameLlamaReviewer.model] && images.roles.review?.model === fallbackGameTestReviewModel(models) &&
             <small className="hint">llama.cpp 的内置复核档位未就绪，当前使用上方模型。</small>}
-        </Group>}
-        {imageOptions.redrawProfile && <Group title="AI 风格重绘"><Select label="模型工作流" value={imageOptions.redrawProfile}
-          choices={Object.entries(gameImageRedrawLabels).map(([value, label]) => ({ value: value as GameImageRedrawProfileId, label }))}
-          change={redrawProfile => updateImages({redrawProfile})}/></Group>}
+        </Group>
         <Group title="生成译图">
           {toggleModel("images", "layout", "排版方式", "本地原位排版")}
+          {imageOptions.redrawProfile && <Select label="AI 重绘工作流" value={imageOptions.redrawProfile}
+          choices={Object.entries(gameImageRedrawLabels).map(([value, label]) => ({ value: value as GameImageRedrawProfileId, label }))}
+          change={redrawProfile => updateImages({redrawProfile})}/>}
           {builtIn && !setup.llamaImages?.layout && localProfiles[gameLlamaLayoutModel] && images.roles.layout?.model === fallbackGameTestLayoutModel(models) &&
             <small className="hint">llama.cpp 排版模型未就绪，当前使用上方模型。</small>}
         </Group>
       </>}
       {part === "mosaic" && images && <>
         {mosaic && <>
-        <Group title="筛选图片" fieldsClass="game-test-mosaic-fields">
+        <Group title="检测打码区域" fieldsClass="game-test-mosaic-fields">
           <Select label="筛选范围" value={mosaic.scope} choices={[{value:"scenes",label:"场景图片"},{value:"all",label:"全部图片"}]} change={scope=>updateMosaic({scope})}/>
           <Select label="筛选方式" value={mosaic.detector} choices={[{value:"grid",label:"方格规则"},{value:"anime",label:"高召回初筛（分类＋定位）"}]} change={detector=>updateMosaic({detector})}/>
           {mosaic.detector !== "grid" && <MosaicScreeningFields value={mosaic.screening} disabled={working}
             onChange={screening => updateMosaic({ screening })} />}
-        </Group>
-        <Group title="复筛候选区域" fieldsClass="game-test-mosaic-fields">
           <Count label="图片处理并发" value={mosaic.concurrency ?? 2} choices={[1,2,4]} change={concurrency=>updateMosaic({concurrency})}/>
           <Flag label="自动流程执行视觉复筛" value={mosaic.refine!==false} change={refine=>updateMosaic({refine})}/>
           <Select label="候选区域推理模型" value={mosaic.refineModel || "qwen3.5:latest"} choices={[...new Set(["qwen3.5:latest",...setup.models])].map(model=>({value:model,label:model.split("/").pop() || model}))} change={refineModel=>updateMosaic({refineModel})}/>
           <Select label="纹理与漏检复核模型" value={mosaic.refineGuardModel || "qwen3-vl:8b-instruct"} choices={[...new Set(["qwen3-vl:8b-instruct",...setup.models])].map(model=>({value:model,label:model.split("/").pop() || model}))} change={refineGuardModel=>updateMosaic({refineGuardModel})}/>
           <Count label="去码复筛并发" value={mosaic.refineConcurrency ?? 1} choices={mosaicRefineConcurrencyChoices} change={refineConcurrency=>updateMosaic({refineConcurrency})}/>
         </Group>
-        <Group title="修复图片" fieldsClass="game-test-mosaic-fields">
+        <Group title="重绘与确认" fieldsClass="game-test-mosaic-fields">
           <Select label="去码模型" value={mosaic.model} choices={mosaicModelChoices} change={model=>updateMosaic({model,steps:mosaicDefaultSteps[model]})}/>
           {mosaic.model === "jasna" && <MosaicJasnaConfiguration key={configurationSession} value={mosaic.jasna} disabled={working} onChange={jasna=>updateMosaic({jasna})}/>}
           {mosaic.model!=="jasna" && mosaic.model!=="turbo" && mosaic.model!=="2511-lightning" && <label>步数<input type="number" min={1} max={100} value={mosaic.steps} disabled={mosaicUsesFixedSteps(mosaic.model)} onChange={e=>updateMosaic({steps:Math.max(1,Math.min(100,Number(e.target.value)))})}/></label>}

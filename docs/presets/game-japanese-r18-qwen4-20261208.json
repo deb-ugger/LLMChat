@@ -12,6 +12,7 @@
         "skipTargetLanguage": false,
         "includeContext": true,
         "semanticReview": true,
+        "reviewSamplePercent": 0,
         "joinLines": true,
         "lineMode": "local",
         "engines": [],
