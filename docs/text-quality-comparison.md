@@ -1,5 +1,17 @@
 # 比较两次正文测试
 
+## 抽检未送审译文
+
+从已启用并完成语义复核的正文测试取出全部 `results.items`，合并成一个 JSON 数组。下面的命令按文件和场景类型各抽取最多 3 条，输出到标准输出。使用 PowerShell 7.4 或更新版本时可直接重定向到新的 UTF-8 文件。
+
+```powershell
+python scripts/sample-text-archive.py archive.json --per-group 3 --seed 42 > audit.json
+```
+
+只抽取归档中已完成、没有复核请求的场景。每个场景独立计数，固定种子下调整输入顺序不会改变样本。未启用复核或中途停止的归档也可能没有复核记录，不能据此判断规则是否漏检。评阅人结合原文、译文和场景填写 `errorCategory`、`severity` 和 `notes`。各组抽样比例可能不同。估算总体漏检比例时，按各组候选数 `eligible` 加权计算组内错误占比。
+
+## 比较两次运行
+
 在同一测试集上运行两个配置。用队列的 `results` 接口获取各自的任务 ID 和运行 ID。带 `textDetails` 的运行支持逐条对照。评测在本地读取已经保存的译文。
 
 在单独的 Python 环境安装 `sacrebleu>=2,<3`。参考集使用 UTF-8 JSON，每项填写人工参考译文。原文唯一时可用 `source`，重复原文或多场景对白用归档返回的稳定样本或场景 `id`。
