@@ -3,6 +3,7 @@ import { ImageCanvasMinimap, ImageCanvasViewport, useImageCanvasScroll } from ".
 import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getFixedMenuPoint } from "../viewportLayout";
+import { useImageBlobUrl } from "../hooks/useImageBlobUrl";
 import { ImageFileMenuItems, readImageElement } from "./ImageContextMenu";
 
 export type GameImageView = {
@@ -13,16 +14,7 @@ export type GameImageView = {
 
 export type GameImageViews = readonly [GameImageView, ...GameImageView[]];
 
-export function useImageBlobUrl(blob?: Blob) {
-  const [preview, setPreview] = useState<{ blob: Blob; url: string }>();
-  useEffect(() => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    setPreview({ blob, url });
-    return () => URL.revokeObjectURL(url);
-  }, [blob]);
-  return preview && preview.blob === blob ? preview.url : "";
-}
+export { useImageBlobUrl };
 
 function BitmapPreview({ view, title, zoom }: { view: GameImageView & { src?: string | Blob; error?: string }; title: string; zoom: number }) {
   const url = useImageBlobUrl(typeof view.src === "string" ? undefined : view.src);

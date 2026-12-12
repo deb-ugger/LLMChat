@@ -30,6 +30,7 @@ SpreadMode,
 import { sha256Hex } from "../fileFingerprint";
 import { highlightSearchHtml } from "../highlightText";
 import { usePersistedWidth } from "../hooks/usePersistedWidth";
+import { useImageBlobUrl } from "../hooks/useImageBlobUrl";
 import {
 listRecentDocuments,
 recentKindLabel,
@@ -493,6 +494,7 @@ export function PdfPane({
     naturalH: number;
   } | null>(null);
   const [imgBusy, setImgBusy] = useState(false);
+  const imgPreviewUrl = useImageBlobUrl(imgPreview?.hit.blob);
   const [pageOcrBusy, setPageOcrBusy] = useState(false);
   const [pageOcrStatus, setPageOcrStatus] = useState<string | null>(null);
   const [imgToast, setImgToast] = useState<{
@@ -2338,11 +2340,20 @@ export function PdfPane({
     };
   }, [file, viewerReady]);
 
-  // Right-click on PDF page: zoom/fit (whole doc) + rotate (this page); image actions if hit
-  // Double-click image: open fullscreen preview
+  const openImgPreview = useCallback((hit: PdfImageHit) => {
+    setImgPreview({ hit, zoom: 1, naturalW: 0, naturalH: 0 });
+  }, []);
+
+  useEffect(() => {
+    setImgMenu(null);
+    setImgPreview(null);
+  }, [file, visible]);
+
+  // The last request wins, even if an earlier high-resolution crop finishes later.
   useEffect(() => {
     const root = scrollRef.current;
-    if (!root || !file) return;
+    if (!root || !file || !visible || handMode) return;
+    let request = 0;
 
     const resolveHit = async (
       pageEl: HTMLElement,
@@ -2360,8 +2371,7 @@ export function PdfPane({
       }
     };
 
-    const onContextMenu = (e: MouseEvent) => {
-      if (handMode) return;
+    const onImageAction = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       const pageEl = target.closest(".page") as HTMLElement | null;
@@ -2372,70 +2382,43 @@ export function PdfPane({
       );
       if (!Number.isFinite(pageNum) || pageNum < 1) return;
 
-      e.preventDefault();
-      e.stopPropagation();
+      const menu = e.type === "contextmenu";
+      if (menu) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       const clientX = e.clientX;
       const clientY = e.clientY;
-      // Capture selection before async work (selection may clear later).
-      const selectedText = readPdfSelection();
+      const selectedText = menu ? readPdfSelection() : null;
+      const id = ++request;
       setImgBusy(true);
       void (async () => {
         const imageHit = await resolveHit(pageEl, pageNum, clientX, clientY);
+        if (id !== request) return;
         setImgBusy(false);
-        setImgMenu((prev) => {
-          if (prev?.imageHit?.objectUrl) {
-            URL.revokeObjectURL(prev.imageHit.objectUrl);
-          }
-          return {
+        if (menu) {
+          setImgMenu({
             ...getFixedMenuPoint(clientX, clientY, 230, 270),
             pageNumber: pageNum,
             imageHit,
             selectedText,
-          };
-        });
+          });
+        } else if (imageHit) {
+          window.getSelection()?.removeAllRanges();
+          openImgPreview(imageHit);
+        }
       })();
     };
 
-    const onDblClick = (e: MouseEvent) => {
-      if (handMode) return;
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
-      // textLayer 常盖住图片；与右键一样按坐标命中，有图则预览，无图则保留选词
-      const pageEl = target.closest(".page") as HTMLElement | null;
-      if (!pageEl || !root.contains(pageEl)) return;
-
-      const pageNum = Number(
-        pageEl.dataset.pageNumber || pageEl.getAttribute("data-page-number"),
-      );
-      if (!Number.isFinite(pageNum) || pageNum < 1) return;
-
-      const clientX = e.clientX;
-      const clientY = e.clientY;
-      setImgBusy(true);
-      void (async () => {
-        const imageHit = await resolveHit(pageEl, pageNum, clientX, clientY);
-        setImgBusy(false);
-        if (!imageHit) return;
-        window.getSelection()?.removeAllRanges();
-        setImgPreview((prev) => {
-          if (prev?.hit.objectUrl) URL.revokeObjectURL(prev.hit.objectUrl);
-          return {
-            hit: imageHit,
-            zoom: 1,
-            naturalW: 0,
-            naturalH: 0,
-          };
-        });
-      })();
-    };
-
-    root.addEventListener("contextmenu", onContextMenu, true);
-    root.addEventListener("dblclick", onDblClick, true);
+    root.addEventListener("contextmenu", onImageAction, true);
+    root.addEventListener("dblclick", onImageAction, true);
     return () => {
-      root.removeEventListener("contextmenu", onContextMenu, true);
-      root.removeEventListener("dblclick", onDblClick, true);
+      request++;
+      setImgBusy(false);
+      root.removeEventListener("contextmenu", onImageAction, true);
+      root.removeEventListener("dblclick", onImageAction, true);
     };
-  }, [file, handMode, viewerReady, readPdfSelection]);
+  }, [file, handMode, visible, viewerReady, readPdfSelection, openImgPreview]);
 
   // Ctrl/Meta + wheel → zoom 15%; Shift + wheel → horizontal scroll.
   useEffect(() => {
@@ -2458,33 +2441,8 @@ export function PdfPane({
     return () => root.removeEventListener("wheel", onWheel);
   }, [changeScale, file, restoring, viewerReady]);
 
-  useEffect(() => {
-    return () => {
-      if (imgMenu?.imageHit?.objectUrl) {
-        URL.revokeObjectURL(imgMenu.imageHit.objectUrl);
-      }
-      if (imgPreview?.hit.objectUrl) {
-        URL.revokeObjectURL(imgPreview.hit.objectUrl);
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const closeImgMenu = useCallback(() => {
-    setImgMenu((prev) => {
-      if (prev?.imageHit?.objectUrl) {
-        URL.revokeObjectURL(prev.imageHit.objectUrl);
-      }
-      return null;
-    });
-  }, []);
-
-  const closeImgPreview = useCallback(() => {
-    setImgPreview((prev) => {
-      if (prev?.hit.objectUrl) URL.revokeObjectURL(prev.hit.objectUrl);
-      return null;
-    });
-  }, []);
+  const closeImgMenu = useCallback(() => setImgMenu(null), []);
+  const closeImgPreview = useCallback(() => setImgPreview(null), []);
 
   const showImgToast = useCallback((message: string, ok = true) => {
     if (imgToastTimerRef.current != null) {
@@ -2551,15 +2509,6 @@ export function PdfPane({
         window.clearTimeout(imgToastTimerRef.current);
       }
     };
-  }, []);
-
-  const openImgPreview = useCallback((hit: PdfImageHit) => {
-    setImgPreview((prev) => {
-      if (prev?.hit.objectUrl && prev.hit.objectUrl !== hit.objectUrl) {
-        URL.revokeObjectURL(prev.hit.objectUrl);
-      }
-      return { hit, zoom: 1, naturalW: 0, naturalH: 0 };
-    });
   }, []);
 
   const applyImgPreviewNaturalSize = useCallback(
@@ -3356,7 +3305,7 @@ export function PdfPane({
             </div>
             <div className="pdf-image-viewer-stage" ref={imgStageRef}>
               <img
-                src={imgPreview.hit.objectUrl}
+                src={imgPreviewUrl || undefined}
                 alt={`PDF 第 ${imgPreview.hit.pageNumber} 页图片`}
                 style={{
                   width:

@@ -9,7 +9,6 @@ export type PdfImageHit = {
   /** CSS pixels relative to the page `.canvasWrapper` / page canvas */
   cssRect: { left: number; top: number; width: number; height: number };
   blob: Blob;
-  objectUrl: string;
 };
 
 type Mat = [number, number, number, number, number, number];
@@ -502,13 +501,11 @@ export async function findImageAtPoint(
     canvas,
     best.cssRect,
   );
-  const objectUrl = URL.createObjectURL(blob);
   return {
     pageNumber,
     pdfRect: best.collected.pdfRect,
     cssRect: best.cssRect,
     blob,
-    objectUrl,
   };
 }
 
