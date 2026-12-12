@@ -11,7 +11,7 @@ function section(file, from, to) {
 }
 
 const planner = section("../src/components/UnityDeploymentPanel.tsx", "export const deploymentPhases", "type CanvasNode =");
-const { deploymentLayers, deploymentSequence, validateDeploymentPlan, deploymentPhases } =
+const { runDeploymentSteps, deploymentLayers, deploymentSequence, validateDeploymentPlan, deploymentPhases } =
   await import("data:text/javascript;base64," + Buffer.from(planner).toString("base64"));
 const runner = section("../src/components/UnityOfflineView.tsx", "  function runDeployment(", "  function stopDeployment()");
 
@@ -50,7 +50,7 @@ const expectedRegions = [
   [[], [], []],
 ];
 
-async function runWithStubs(plan, options: { abortAfter?: string; failAt?: string; completed?: string[]; benchmarkRunning?: boolean; mosaicDrafts?: boolean } = {}) {
+async function runWithStubs(plan, options: { abortAfter?: string; failAt?: string; textIncomplete?: boolean; completed?: string[]; benchmarkRunning?: boolean; mosaicDrafts?: boolean } = {}) {
   const executed: string[] = [], counts: number[] = [], runSteps: string[][] = [], stopped: string[] = [], errors: string[] = [];
   const notices: string[] = [];
   let task: Promise<void> | undefined;
@@ -67,7 +67,7 @@ async function runWithStubs(plan, options: { abortAfter?: string; failAt?: strin
     hasMosaicDrafts: () => options.mosaicDrafts ?? false,
     showAppNotice: value => notices.push(value),
     root: "fixture", locked: false, deploymentController, running: {current:false}, mosaicBusy:false,
-    deploymentPlan:plan, deploymentValidation:{issues:[]}, deploymentSequence, deploymentPhases,
+    deploymentPlan:plan, deploymentValidation:{issues:[]}, runDeploymentSteps, deploymentSequence, deploymentPhases,
     disabledPhases:plan.disabled, deploymentCompleted:options.completed ?? [], currentStoppedStep:undefined,
     activePatch:null, checkpointRef:{current:null}, patch:null, latest, applied:false,
     deploymentLabel:Object.fromEntries(ids.map(id => [id,id])),
@@ -92,7 +92,8 @@ async function runWithStubs(plan, options: { abortAfter?: string; failAt?: strin
       context.finishedParts.add(part);
     },
     runDeploymentMosaic:async () => { action("mosaic"); },
-    unityTranslationReadiness:() => ({imagesReady:true}), unityTranslationError:noop, target:"zh", picture:{target:"en"}, invalidatePatch:noop,
+    unityLanguageScope:() => ({ ids:new Set() }), source:"ja", onlySourceLanguage:true,
+    unityTranslationReadiness:() => ({imagesReady:true, textReady:!options.textIncomplete}), unityTranslationError:noop, target:"zh", picture:{target:"en"}, invalidatePatch:noop,
     UnityPaused:class extends Error {}, UnityTranslationStopped:class extends Error {},
   };
   const start = new Function("deps", "const {" + Object.keys(deps).join(",") + "} = deps;\n" + runner + "\nreturn runDeployment;")(deps);
@@ -184,11 +185,17 @@ const base = {edges:edgesOf("01 02 14 24"),disabled:[],positions:{}};
 assert.deepEqual(await runWithStubs(base,{abortAfter:"text",completed:["scan"]}),
   {executed:["text"],counts:[1],stopped:["image"],errors:[]});
 assert.deepEqual(await runWithStubs(base,{failAt:"image"}),
-  {executed:["scan","text","image"],counts:[0,1,2],stopped:[],errors:["Error: 模拟失败 image"]});
+  {executed:["scan","text","image","mosaic"],counts:[0,1,2,2],stopped:[],errors:["Error: 图片翻译 · 模拟失败 image"]});
+const constrained = {edges:edgesOf("01 02 13 24 34"),disabled:[],positions:{}};
+const partial = await runWithStubs(constrained, {textIncomplete:true});
+assert.deepEqual(partial.executed, ["scan", "text", "image"]);
+assert.match(partial.errors.join(""), /正文仍有未完成/);
+assert.deepEqual(await runWithStubs(constrained, { failAt:"text" }),
+  {executed:["scan","text","image"],counts:[0,1,1],stopped:[],errors:["Error: 文本翻译 · 模拟失败 text"]});
 const edgeSkip = {...base,disabled:["scan","apply","mosaic"]};
 assert.deepEqual(deploymentSequence(edgeSkip),["text","image"]);
 assert.deepEqual((await runWithStubs(edgeSkip)).executed,["text","image"]);
-console.log("PASS 阶段逐一执行、完成计数、停止和失败截断");
+console.log("PASS 逐一执行、成功计数、主动停止、失败分支隔离及应用拦截");
 assert.deepEqual(await runWithStubs(base, { benchmarkRunning: true }),
   { executed: [], counts: [], stopped: [], errors: [] });
 assert.deepEqual(await runWithStubs(base, { mosaicDrafts: true }),

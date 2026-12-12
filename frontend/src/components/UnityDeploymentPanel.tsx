@@ -388,11 +388,12 @@ export class DeploymentBranchError extends Error {
 // Execute one branch at a time. Independent branches can still save work after
 // a failure, but never apply a partially successful automatic deployment.
 export async function runDeploymentSteps(plan: DeploymentPlan, sequence: DeploymentStep[], signal: AbortSignal,
-  execute: (step: DeploymentStep) => Promise<void | false>) {
+  execute: (step: DeploymentStep) => Promise<void | false>, onStop?: (next: DeploymentStep) => void) {
   const failed = new Map<DeploymentPhase, string>();
   const blocked = new Set<DeploymentStep>();
   const edges = validateDeploymentPlan(plan).effectiveEdges;
   for (const step of sequence) {
+    if (signal.aborted && onStop) { onStop(step); return; }
     signal.throwIfAborted();
     if (step === "apply" && failed.size) break;
     if (edges.some(edge => edge.to === step && blocked.has(edge.from))) {
@@ -402,7 +403,7 @@ export async function runDeploymentSteps(plan: DeploymentPlan, sequence: Deploym
     try {
       if (await execute(step) === false) return;
     } catch (error) {
-      if (signal.aborted || !isPhase(step) || error instanceof DOMException && error.name === "AbortError") throw error;
+      if (signal.aborted || !isPhase(step) || error instanceof Error && error.name === "AbortError") throw error;
       blocked.add(step);
       failed.set(step, error instanceof Error ? error.message : String(error));
     }

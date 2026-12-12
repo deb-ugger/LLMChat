@@ -411,8 +411,9 @@ export function StepRunningMetrics({ measured = emptyPerformance, models = [], p
 
 export type GameStepConfigurationCommit = (step: string) => Promise<boolean>;
 
-export function GameFlowSequence({ configurationCommit, steps, renderConfiguration, onRun, actions, activity, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope, restoring }: {
+export function GameFlowSequence({ configurationCommit, qualitySummary, steps, renderConfiguration, onRun, actions, activity, onSaveConfiguration, configurationScope, configuration, appliedConfiguration, restoreConfiguration, testConfigurations, testConfigurationDisabled, configurationRevision, runningParameters, configurationActions, formalScope, restoring }: {
   configurationCommit?: RefObject<GameStepConfigurationCommit | null>;
+  qualitySummary?: { count: number; checked: number; active: boolean; toggle: () => void };
   steps: GameFlowStep[];
   restoring?: boolean;
   renderConfiguration: (step: string) => ReactNode;
@@ -747,7 +748,16 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
           configuration={stepConfiguration ? <div key={step.id} className="game-flow-field-wide game-flow-config-content">
             <GameConcurrencyDraft.Provider value={draftForStep(step.id, testMetrics)}>{stepConfiguration}</GameConcurrencyDraft.Provider>
           </div> : undefined} /></li>;
-      })}</ol>
+      })}
+      {qualitySummary && <li><GameFlowCard title="质量复核" groupedParameters
+        state={qualitySummary.count ? "current" : qualitySummary.checked ? "done" : "waiting"}
+        label={qualitySummary.count ? "建议核对 " + qualitySummary.count + " 条" : qualitySummary.checked ? "未发现问题" : "等待译文"}
+        headerSummary="本地规则检查"
+        actions={(qualitySummary.active || qualitySummary.count > 0) &&
+          <button type="button" className="unity-btn" aria-pressed={qualitySummary.active} onClick={qualitySummary.toggle}>
+            {qualitySummary.active ? "显示全部" : "查看问题"}
+          </button>} /></li>}
+      </ol>
     </div>
     {configurationError&&<p className="unity-offline-error" role="alert">配置保存失败：{configurationError}</p>}
   </div>;

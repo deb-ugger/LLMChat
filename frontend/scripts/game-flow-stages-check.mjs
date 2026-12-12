@@ -34,13 +34,14 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
       window.show = (running, mode = "images") => {
         const ids = mode === "images" ? ${JSON.stringify(images)} : ["screen", "translate", "review"];
         const names = {screen:"筛选文本", filter:"筛选图片",refine:"复筛图片",recognize:"识字与定位",translate:"翻译正文",review:"语义复核",render:"生成译图",redraw:"AI 风格重绘"};
-        const steps = ids.map((id,i) => ({
+        const steps = ids.filter(id => mode !== "unity" || id !== "review").map((id,i) => ({
           id, title:names[id], groupedParameters:true, summary:"Qwen4-35B-A3B-UD-Q4-K-M",
           state: i === 0 || id === "refine" || id === "redraw" || id === "render" ? "current" : "waiting",
           run:()=>window.calls.push(id), runGroup:()=>window.calls.push("group:"+id),
           clear:()=>window.calls.push("clear:"+id), stop:running===id ? ()=>window.calls.push("stop:"+id) : undefined
         }));
         mount.render(<GameFlowSequence key={mode} configurationScope="fixture" steps={steps}
+          qualitySummary={mode === "unity" ? { count:2, checked:6, active:false, toggle:()=>window.calls.push("quality") } : undefined}
           configuration={{}} restoreConfiguration={()=>{}} onRun={()=>window.calls.push("all")}
           renderConfiguration={id=><label>{names[id]}模型<select defaultValue="local"><option value="local">Qwen4-35B-A3B</option></select></label>}
           activity={running?{step:running,state:"running",progress:{current:2,total:7,sample:"example.png"}}:undefined}/>);
@@ -83,7 +84,10 @@ if (process.env.GAME_FLOW_TEST_PLAYWRIGHT) {
     await page.evaluate(()=>window.show(null, "text"));
     await button("开始翻译正文").click();
     assert.equal(await page.locator(".game-flow-item").count(),2);
-    assert.deepEqual(await page.evaluate(()=>window.calls),["group:filter","filter","refine","render","redraw","stop:recognize","group:screen"]);
+    await page.evaluate(()=>window.show(null, "unity"));
+    await button("查看问题").click();
+    assert.equal(await page.locator(".game-flow-item").count(),2);
+    assert.deepEqual(await page.evaluate(()=>window.calls),["group:filter","filter","refine","render","redraw","stop:recognize","group:screen","quality"]);
     assert.deepEqual(errors,[]);
     console.log("PASS real grouped controls, narrow and wide layout, active stop, independent outputs, text group");
   } finally { await browser.close(); }

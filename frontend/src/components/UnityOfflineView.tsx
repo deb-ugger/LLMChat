@@ -71,7 +71,7 @@ import { gameImageRecognitionDone, gameImageSelectedForTranslation, gameImageUse
 import { UNITY_STAGE_TABS, unityImageWorkDone, unityImageCanApply, tagLegacyImageTargets, tagEditedImageTranslations, rememberLegacyGameTarget, UNITY_STEPS, unityLanguageScope, unityStageState, unityEntryLanguage, unityLanguageLabel, unityScanUpdate, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
 import { unityTranslationStats, unityTranslationContextKey, textTranslationMatchesTarget, tagLegacyTextTargets } from "../unityTranslationSession";
 import { type UnityLineMode } from "../unityLineLayout";
-import { deploymentSequence, deploymentPhases, loadDeploymentPlan, saveDeploymentPlan, validateDeploymentPlan, type DeploymentActions, type DeploymentModel, type DeploymentPhase, type DeploymentPlan, type DeploymentRun, type DeploymentStep } from "./UnityDeploymentPanel";
+import { runDeploymentSteps, deploymentSequence, deploymentPhases, loadDeploymentPlan, saveDeploymentPlan, validateDeploymentPlan, type DeploymentActions, type DeploymentModel, type DeploymentPhase, type DeploymentPlan, type DeploymentRun, type DeploymentStep } from "./UnityDeploymentPanel";
 import { redrawMosaic, gameDetectorFile, mosaicDetectorKey, openDeploymentDetector, readMosaicSettings, saveMosaicSettings } from "../gameMosaic";
 import { UnityProjectLoading } from "./UnityProjectLoading";
 import { reconcileImageEdit } from "../unityImageEdits";
@@ -1981,9 +1981,8 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     void operation(automatic ? "一键执行" : "生成补丁", async () => {
       await save();
       let finished = 0;
-      for (const step of sequence) {
-        if (!shouldRun(step)) { finished++; continue; }
-        if (signal.aborted) { setDeploymentStop({ root, step }); break; }
+      await runDeploymentSteps(deploymentPlan, sequence, signal, async step => {
+        if (!shouldRun(step)) { finished++; return; }
         const label = deploymentLabel[step];
         setDeploymentRun({ mode, steps: [step], completed: finished, total, stopping: false });
         setBusy(label);
@@ -2031,8 +2030,13 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
             } else {
               if (part) {
                 await runWorkflow(2, 2, false, false, false, part, false, part === "images", { parts, finishedParts, controller });
-                if (part === "images") {
-                  const saved = latest.current || current;
+                const saved = latest.current || current;
+                if (part === "text") {
+                  const scope = unityLanguageScope(saved.entries, source, onlySourceLanguage);
+                  const selected = saved.entries.filter(row => row.selected && scope.ids.has(row.id));
+                  if (!unityTranslationReadiness(saved, selected, unityTranslationError, false, target, picture.target).textReady)
+                    throw new Error("勾选的正文仍有未完成或校验失败的条目");
+                } else {
                   if (!unityTranslationReadiness(saved, [], unityTranslationError, false, target, picture.target).imagesReady)
                     throw new Error("图片翻译还有待确认项，请在图片翻译页处理后继续");
                   const cache = await unityRun<{ errors: string[] }>("save-image", { project: saved, cleanImageCache: true });
@@ -2068,7 +2072,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
                 progress: { ...saved.progress, state: "stopped", detail: "已中止，已完成结果保留" } });
               setDeploymentStop({ root, step });
               setMessage("已停止，已保存的结果和处理进度已保留。");
-              break;
+              return false;
             }
             const folder = outputPath || (error instanceof UnityPaused ? error.folder : "");
             if ((step === "scan" || step === "apply") && folder && folder !== formerPatch?.folder) {
@@ -2084,7 +2088,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
             setGeneration(null);
             setDeploymentStop({ root, step });
             setMessage("已停止，未完成阶段的产物已丢弃");
-            break;
+            return false;
           }
           if (signal.aborted) throw new Error("停止时未能安全完成清理：" + String(error));
           if (engineStep === 2) {
@@ -2094,7 +2098,7 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
           }
           throw error;
         }
-      }
+      }, step => setDeploymentStop({ root, step }));
     }, true, setActionError).finally(() => {
       deploymentController.current = null;
       setDeploymentRun(null);
@@ -2259,6 +2263,16 @@ export const UnityOfflineView = forwardRef<UnityOfflineHandle, Props>(function U
     activity: { ...((!generation || generation.step === 2 && progressIsImage === imagePart) ? cardActivity : {}),
       step: runningFlowStep, state: flowProgressState },
     renderConfiguration: renderTranslationConfiguration,
+    qualitySummary: !imagePart && !importPreview ? {
+      count: qualityIssues.size, checked: done, active: textFilters.quality || reviewFilter === "quality",
+      toggle: () => {
+        setSearch("");
+        setLocateAcrossLanguages(false);
+        setTextFilters({ ...defaultGameTextFilters, quality: !(textFilters.quality || reviewFilter === "quality") });
+        setReviewFilter("all");
+        setPage(0);
+      },
+    } : undefined,
     onRun: imagePart && !testConfigurationDisabled && !project?.imagesSkipped && !imagesReady ? () => void startWorkflow(2, 2, false, false, false, "images", true) : undefined,
     steps: imagePart ? [
             { id: "filter", title: "筛选图片", models: [{role:"screen",id:imageScreeningOptions.filterModel}],
