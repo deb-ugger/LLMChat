@@ -742,13 +742,27 @@ export function SettingsView({
   const [llamaSlots, setLlamaSlots] = useState(loadLlamaCppSlots);
   const [savedLlama, setSavedLlama] = useState(() => ({ apiUrl: llamaUrl, directory: llamaDirectory, context: llamaContext, slots: llamaSlots }));
   const [localModelSettings, setLocalModelSettings] = useState<{ engine: "Ollama" | "llama.cpp"; model: string } | null>(null);
-  const [llamaSkipped, setLlamaSkipped] = useState<string[]>([]);
+  const [llamaInspection, setLlamaInspection] = useState<LlamaCppCatalog>();
+  const llamaWarnings = llamaInspection?.models.flatMap(model =>
+    (model.warnings ?? []).map(reason => model.source + " · " + reason)) ?? [];
   const llamaEntries = Object.keys(profiles).filter(model => isLlamaCppProfile(model, profiles[model])).sort(compareModelLabels);
   const llamaDirty = llamaUrl.trim() !== savedLlama.apiUrl || llamaDirectory !== savedLlama.directory ||
     llamaContext !== savedLlama.context || llamaSlots !== savedLlama.slots;
-  const readLlamaCatalog = () => {
+  const readLlamaCatalog = async () => {
     if (!isTauri()) return;
-    return invoke<LlamaCppCatalog>("llama_cpp_catalog", { directory: llamaDirectory });
+    setLlamaInspection(undefined);
+    const catalog = await invoke<LlamaCppCatalog>("llama_cpp_catalog", { directory: llamaDirectory });
+    setLlamaInspection(catalog);
+    return catalog;
+  };
+  const inspectLlama = async () => {
+    setLlamaBusy(true);
+    try {
+      const catalog = await readLlamaCatalog();
+      if (catalog) notify(`已检查 ${catalog.models.length + catalog.skipped.length} 个模型，${catalog.models.filter(row => row.warnings?.length).length} 个需核对，${catalog.skipped.length} 个无法复用`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), false);
+    } finally { setLlamaBusy(false); }
   };
   const validatedLlamaContext = () => {
     const size = Number(llamaContext);
@@ -771,8 +785,7 @@ export function SettingsView({
     try {
       const apiUrl = localLlamaCppUrl(llamaUrl);
       const size = validatedLlamaContext();
-      const catalog = await readLlamaCatalog();
-      setLlamaSkipped(catalog?.skipped ?? []);
+      await readLlamaCatalog();
       storeLlamaSettings(apiUrl, size);
       notify("llama.cpp 设置已保存，下次启动或重启时生效");
     } catch (error) {
@@ -783,7 +796,6 @@ export function SettingsView({
     setLlamaBusy(true);
     try {
       const catalog = await readLlamaCatalog();
-      setLlamaSkipped(catalog?.skipped ?? []);
       const restart = catalog?.models.length ? async (apiUrl: string) => {
         const contextSize = validatedLlamaContext();
         if (!await confirmAction({
@@ -2983,7 +2995,7 @@ export function SettingsView({
                                 <ModelDirectorySelect label="llama.cpp 模型目录" value={llamaDirectory}
                                   directories={[...ollamaDirectories, ollamaDirectory]} searching={searchingModelDirectories}
                                   onSearch={discoverModelDirectories} disabled={llamaBusy}
-                                  onChange={setLlamaDirectory} onError={error => notify(String(error), false)} />
+                                  onChange={value => { setLlamaDirectory(value); setLlamaInspection(undefined); }} onError={error => notify(String(error), false)} />
                               </div>
                             </div>
                             <label className="settings-engine-field">服务地址
@@ -3002,8 +3014,15 @@ export function SettingsView({
                               <span className="settings-engine-card-hint">0 由模型决定。双槽按此长度分别分配上下文，保存后重启服务生效。</span>
                             </label>
                             <div className="settings-engine-panel-actions">
+                              {isTauri() && <button type="button" className="settings-panel-save" disabled={llamaBusy}
+                                data-tooltip="只读取本地 GGUF 目录、模板和张量位置，不加载模型。"
+                                onClick={() => void inspectLlama()}>检查本地 GGUF</button>}
                               <button type="button" className="settings-panel-save" disabled={!llamaDirty || llamaBusy} onClick={() => void saveLlama()}>保存设置</button>
                             </div>
+                            {!!llamaWarnings.length && <details open><summary>GGUF 需核对 · {llamaWarnings.length} 项</summary>
+                              <ul>{llamaWarnings.map((reason, index) => <li key={index}>{reason}</li>)}</ul></details>}
+                            {!!llamaInspection?.skipped.length && <details open><summary>无法复用的模型 · {llamaInspection.skipped.length}</summary>
+                              <ul>{llamaInspection.skipped.map(item => <li key={item}>{item}</li>)}</ul></details>}
                           </div>
                           <div className="settings-vendor-models">
                             <div className="settings-vendor-models-title">已配置模型</div>
@@ -3023,8 +3042,6 @@ export function SettingsView({
                                 {result && <p className={result.ok ? "settings-card-test-ok" : "settings-card-test-fail"}>{result.message}</p>}
                               </li>;
                             })}</ul>
-                            {!!llamaSkipped.length && <details><summary>无法复用的模型 · {llamaSkipped.length}</summary>
-                              <ul>{llamaSkipped.map(item => <li key={item}>{item}</li>)}</ul></details>}
                           </div>
                         </div>}
                       </div>

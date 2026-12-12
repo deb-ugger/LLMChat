@@ -21,7 +21,7 @@ type LlamaCppStartArgs = {
   port: number; directory: string; contextSize: number; slots: LlamaCppSlots;
   restart?: boolean; reuseRunning?: boolean;
 };
-export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean; registered?: boolean }[]; skipped: string[] };
+export type LlamaCppCatalog = { models: { id: string; source: string; vision: boolean; registered?: boolean; warnings?: string[] }[]; skipped: string[] };
 
 export const loadLlamaCppUrl = () => localStorage.getItem(llamaCppUrlKey) || gameLlamaReviewer.apiUrl;
 export const loadLlamaCppSlots = (): LlamaCppSlots => localStorage.getItem(llamaCppSlotsKey) === "2" ? 2 : 1;
