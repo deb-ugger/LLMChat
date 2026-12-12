@@ -101,7 +101,7 @@ enum RuntimeDevice {
 }
 
 struct Service {
-    process: Process,
+    process: Arc<Process>,
     device: RuntimeDevice,
 }
 
@@ -186,21 +186,25 @@ impl Broker {
     fn release_ollama_before_comfy(&self, stream: &mut TcpStream) -> io::Result<()> {
         // A Comfy ticket is exclusive and already holds the device here. New
         // inference requests cannot reload an Ollama model before the handoff.
-        let ports: Vec<u16> = self.services.lock().unwrap().iter().filter_map(|(&port, service)| {
+        let pending: Vec<_> = self.services.lock().unwrap().iter().filter_map(|(&port, service)| {
             (matches!(service.device, RuntimeDevice::ConfirmedOllama { release_pending: true }) && service.process.running())
-                .then_some(port)
+                .then(|| (port, Arc::clone(&service.process)))
         }).collect();
-        if ports.is_empty() { return Ok(()); }
+        if pending.is_empty() { return Ok(()); }
         stream.write_all(b"~")?;
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut failed = false;
-        for port in ports {
+        for (port, process) in pending {
+            // A restart can reuse the port while a different service is unloading.
             let owned = || self.services.lock().unwrap().get(&port).is_some_and(|service| {
-                matches!(service.device, RuntimeDevice::ConfirmedOllama { .. }) && service.process.running()
+                Arc::ptr_eq(&service.process, &process) && process.running()
             });
-            failed |= crate::ollama::release_gpu_models(port, deadline, owned).is_err();
+            if crate::ollama::release_gpu_models(port, deadline, owned).is_err() {
+                failed = true;
+                continue;
+            }
             if let Some(Service { device: RuntimeDevice::ConfirmedOllama { release_pending }, .. }) =
-                self.services.lock().unwrap().get_mut(&port)
+                self.services.lock().unwrap().get_mut(&port).filter(|service| Arc::ptr_eq(&service.process, &process))
             {
                 *release_pending = false;
             }
@@ -268,7 +272,7 @@ fn track(port: u16, pid: u32, device: RuntimeDevice) {
     if let (Some(broker), Some(process)) = (broker(), Process::open(pid)) {
         let mut services = broker.services.lock().unwrap();
         services.retain(|_, service| service.process.running());
-        services.insert(port, Service { process, device });
+        services.insert(port, Service { process: Arc::new(process), device });
     }
 }
 
@@ -472,6 +476,7 @@ mod tests {
         let model_port = ollama.local_addr().unwrap().port();
         let server = thread::spawn(move || {
             for (path, response) in [
+                ("GET /api/ps", r#"{"error":"not ready"}"#),
                 ("GET /api/ps", r#"{"models":[{"name":"gpu","size_vram":100},{"name":"cpu","size_vram":0}]}"#),
                 ("POST /api/generate", r#"{"done":true}"#),
                 ("GET /api/ps", r#"{"models":[{"name":"cpu","size_vram":0}]}"#),
@@ -501,7 +506,7 @@ mod tests {
         let broker = Broker::bind(nvidia(), "testkey".into()).unwrap();
         let port = broker.endpoint.split_once(':').unwrap().0.parse::<u16>().unwrap();
         broker.services.lock().unwrap().insert(model_port, Service {
-            process: Process::open(std::process::id()).unwrap(),
+            process: Arc::new(Process::open(std::process::id()).unwrap()),
             device: RuntimeDevice::ConfirmedOllama { release_pending: false },
         });
         let connect = |request: &str| {
@@ -519,6 +524,11 @@ mod tests {
         assert!(matches!(comfy.peek(&mut answer).unwrap_err().kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock));
         drop(inference);
         comfy.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut failed = [0; 3];
+        comfy.read_exact(&mut failed).unwrap();
+        assert_eq!(&failed, b"~!+");
+        drop(comfy);
+        let mut comfy = connect("comfy");
         let mut handoff = [0, 0];
         comfy.read_exact(&mut handoff).unwrap();
         assert_eq!(&handoff, b"~+");
@@ -545,7 +555,7 @@ mod tests {
 
         #[cfg(windows)]
         broker.services.lock().unwrap().insert(11434, Service {
-            process: Process::open(std::process::id()).unwrap(),
+            process: Arc::new(Process::open(std::process::id()).unwrap()),
             device: RuntimeDevice::Llama,
         });
         #[cfg(windows)]
