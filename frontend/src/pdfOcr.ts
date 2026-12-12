@@ -121,17 +121,34 @@ export function planMixedPdfTiles(rects: PixelRect[], width: number, height: num
 export function mergeMixedPdfLines(native: PdfStructuredLine[], scanned: PdfStructuredLine[], scale: number) {
   const result = native.map(line => ({ ...line, x0: line.x0 * scale, y0: line.y0 * scale,
     x1: line.x1 * scale, y1: line.y1 * scale }));
-  // PDF.js may return several spans for one OCR line. Count their shared coverage
-  // before deciding whether that line is already supplied by the native layer.
-  for (const line of scanned) {
-    let covered = 0;
-    for (const other of result) {
-      const ratio = overlapRatio(line, other);
-      if (!ratio) continue;
-      covered += ratio;
-      if (covered >= .5) break;
+  // A scanned row can include an existing native label and an image-only value.
+  // Keep the value when the label text and its position agree at the same edge.
+  for (const raw of scanned) {
+    const line = { ...raw, text: normalizeLineText(raw.text) };
+    const height = line.y1 - line.y0;
+    const spans = result.filter(other => other.x0 < line.x1 && other.x1 > line.x0 &&
+      Math.min(other.y1, line.y1) - Math.max(other.y0, line.y0) >= height * .5)
+      .sort((a, b) => a.x0 - b.x0);
+    for (const span of spans) {
+      if (Math.abs(span.x0 - line.x0) > height * .5 || !line.text.startsWith(span.text)) continue;
+      line.text = line.text.slice(span.text.length).trimStart();
+      line.x0 = span.x1;
     }
-    if (covered < .5) result.push(line);
+    for (let i = spans.length - 1; i >= 0; i--) {
+      const span = spans[i];
+      if (Math.abs(span.x1 - line.x1) > height * .5 || !line.text.endsWith(span.text)) continue;
+      line.text = line.text.slice(0, -span.text.length).trimEnd();
+      line.x1 = span.x0;
+    }
+    if (!line.text || line.x0 >= line.x1) continue;
+    // Overlapping PDF spans (for example a shadow) must not count twice.
+    let covered = 0, edge = line.x0;
+    for (const span of spans) {
+      const right = Math.min(span.x1, line.x1);
+      covered += Math.max(0, right - Math.max(edge, span.x0));
+      edge = Math.max(edge, right);
+    }
+    if (covered < .5 * (line.x1 - line.x0)) result.push(line);
   }
   return result;
 }

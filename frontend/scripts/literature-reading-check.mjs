@@ -54,6 +54,14 @@ const formatted = buildStructuredPdfText(merged, 500, 700).text;
 assert.match(formatted, /原生\s*文字/);
 assert.equal((formatted.match(/扫描/g) || []).length, 2);
 assert.doesNotMatch(formatted, /文宇/);
+const labels = [line("售价", 0, 20, 60, 40), line("元", 95, 20, 115, 40)];
+const price = line("售价 540 元", 0, 20, 115, 40);
+const withPrice = mergeMixedPdfLines(labels, [price, price], 1);
+assert.deepEqual(withPrice.map(row => row.text), ["售价", "元", "540"]);
+assert.deepEqual([withPrice[2].x0, withPrice[2].x1], [60, 95]);
+assert.equal(price.text, "售价 540 元");
+const shaded = [line("A", 0, 20, 30, 40), line("A", 1, 20, 31, 40)];
+assert.equal(mergeMixedPdfLines(shaded, [line("正文", 0, 20, 100, 40)], 1).length, 3);
 
 const position = { cfi: "epubcfi(/6/8!/4/2)", href: "chapter4.xhtml" };
 for (const [input, failures, expected] of [
