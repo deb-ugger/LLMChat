@@ -1,6 +1,6 @@
 import type { UnityEntry } from "./unityOffline";
 import type { GameTextOptions, GameTextProject } from "./gameTextProject";
-import type { GameSceneLocation } from "./gameTextScenes";
+import { gameSceneKey, type GameSceneLocation } from "./gameTextScenes";
 import { requiredGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameFormatTokens, gameTermRepeated } from "./gameDisplayText";
 import { gameBracketIssue } from "./gameTextStructure";
@@ -12,6 +12,7 @@ export type GameSemanticEntry = UnityEntry & {
   dialoguePositions?: { page: number; line: number }[];
   semanticReview?: GameSemanticReview;
   sceneContextPending?: boolean;
+  reviewScene?: GameSceneLocation;
   rpgTerm?: boolean;
 };
 
@@ -148,24 +149,38 @@ export function outstandingGameSemanticIssues(entry: GameSemanticEntry, target: 
   return review?.issues.length ? review.issues : gameTextSemanticIssues(entry, target, terms);
 }
 
-export function pendingFormalGameTextReview(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []) {
+export const gameReviewSampleRates = [0, 1, 5, 10, 20, 50, 100];
+
+// Stable per source, language and event position, independent of batch order and resume boundaries.
+function inReviewSample(entry: GameSemanticEntry, target: string, percent: number) {
+  if (!percent || entry.translation === entry.source) return false;
+  const identity = JSON.stringify([target, entry.source, entry.reviewScene && gameSceneKey(entry.reviewScene)]);
+  let hash = 2166136261;
+  for (let i = 0; i < identity.length; i++) hash = Math.imul(hash ^ identity.charCodeAt(i), 16777619);
+  return (hash >>> 0) % 100 < percent;
+}
+
+export function pendingFormalGameTextReview(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = [], samplePercent = 0) {
   if (entry.error || !entry.translation.trim() || entry.translationTarget && entry.translationTarget !== target || gameTextManuallyConfirmed(entry, target)) return;
   const review = currentGameSemanticReview(entry, target);
   const issues = outstandingGameSemanticIssues(entry, target, terms);
   if (review?.state === "uncertain") return { kind: "manual" as const, issues };
   if (review?.state === "failed") return { kind: "retry" as const, issues };
   if (issues.length) return { kind: "unreviewed" as const, issues };
+  if (!review && inReviewSample(entry, target, samplePercent)) return { kind: "sampled" as const, issues };
 }
 
 export function gameTextReviewQueue(value: Pick<GameTextProject, "entries" | "sceneTranslations" | "glossary"> | null,
-  options: Pick<GameTextOptions, "kind" | "target" | "semanticReview" | "sceneAware">) {
-  const queue = { unreviewed: 0, retry: 0, manual: 0, reviewed: 0, manualEntries: [] as GameTextManualReviewItem[] };
+  options: Pick<GameTextOptions, "kind" | "target" | "semanticReview" | "sceneAware" | "reviewSamplePercent">,
+  eligible?: (entry: GameSemanticEntry) => boolean) {
+  const queue = { unreviewed: 0, sampled: 0, retry: 0, manual: 0, reviewed: 0, manualEntries: [] as GameTextManualReviewItem[] };
   if (!value || options.kind === "engine") return queue;
   const parents = new Map(value.entries.filter(entry => entry.selected).map(entry => [entry.source, entry]));
   const count = (entry: GameSemanticEntry, id: string, scene?: GameSceneLocation) => {
+    if (eligible && !eligible(entry)) return;
     if ((options.semanticReview !== false || scene || entry.sceneContextPending) && canRecheckGameTextReview(entry, options.target)) queue.reviewed++;
     if (options.semanticReview === false && !entry.sceneContextPending) return;
-    const pending = pendingFormalGameTextReview(entry, options.target, value.glossary);
+    const pending = pendingFormalGameTextReview(entry, options.target, value.glossary, options.reviewSamplePercent);
     if (!pending) return;
     queue[pending.kind]++;
     if (pending.kind === "manual") {
@@ -180,9 +195,10 @@ export function gameTextReviewQueue(value: Pick<GameTextProject, "entries" | "sc
     const parent = parents.get(scene.source);
     if (!parent || scene.target !== options.target) continue;
     scoped.add(scene.source);
-    count({ ...parent, translation: scene.translation, translationTarget: scene.target, error: scene.error,
+    const location = { file: scene.file, event: scene.event, page: scene.page, command: scene.command, slot: scene.slot };
+    count({ ...parent, translation: scene.translation, translationTarget: scene.target, error: scene.error, reviewScene: location,
       semanticReview: scene.semanticReview, sceneContextPending: !scene.contextKnown }, parent.id,
-    { file: scene.file, event: scene.event, page: scene.page, command: scene.command, slot: scene.slot });
+      location);
   }
   for (const entry of parents.values()) if (!scoped.has(entry.source))
     count({ ...entry, sceneContextPending: options.sceneAware !== false && (entry.dialoguePositions?.length ?? 0) > 1 }, entry.id);

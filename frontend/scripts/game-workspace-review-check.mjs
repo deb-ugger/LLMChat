@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-Error.stackTraceLimit = 0;
+Error.stackTraceLimit = 4;
 import { build, transform } from "esbuild";
 import { fileURLToPath } from "node:url";
 
@@ -258,20 +258,20 @@ const actualScreen = (await transform(workspaceCode.slice(screenStart, screenEnd
 const runScreen = new Function("context", "with(context) {" + actualScreen + ";return screen;}")(context);
 assert.equal(await runScreen(), false, "screening preserves per-entry errors and reports an incomplete stage");
 assert.deepEqual(context.configurationChangesRef.current, { screen: false, translate: true });
-assert.equal(savedScreen.entries.find(row => row.id === "done").selected, false);
+assert.equal(savedScreen.entries.find(row => row.id === "done").selected, true);
 assert.equal(savedScreen.entries.find(row => row.id === "missing").selected, true);
 assert.equal(savedScreen.entries.find(row => row.id === "partial").selected, true);
 assert.equal(savedScreen.entries.find(row => row.id === "broken").selected, true);
 assert.equal(savedScreen.entries.find(row => row.id === "target").selected, false);
 assert.equal(savedScreen.entries.find(row => row.id === "manual").selected, false);
-assert.deepEqual(savedScreen.workflow.skippedIds.sort(), ["done", "target"]);
-assert.deepEqual(savedScreen.workflow.supplementalIds, ["missing", "partial", "broken"]);
+assert.deepEqual(savedScreen.workflow.skippedIds.sort(), ["target"]);
+assert.deepEqual(savedScreen.workflow.supplementalIds, ["done","missing", "partial", "broken"]);
 assert.deepEqual(screenMessages.filter(row => row.level === "error").map(row => row.message), [
   "筛选文本出现错误，详情见文本翻译区域，结束后汇总", "筛选文本结束，错误共 1 条：括号与引用结构错误 1 条",
 ]);
 assert.equal(project.isGameTextScreened(savedScreen), true);
 assert.equal(await runScreen(), false, "repeating screening does not hide the retained entry error");
-assert.equal(savedScreen.entries.find(row => row.id === "done").selected, false);
+assert.equal(savedScreen.entries.find(row => row.id === "done").selected, true);
 const screenCompleteExpression = workspaceCode.match(/const screenComplete = ([^;]+);/);
 assert.ok(screenCompleteExpression);
 const screenComplete = new Function("screened", "configurationChanges", "return " + screenCompleteExpression[1]);
@@ -288,7 +288,7 @@ for (const row of supplementalProject.entries) {
   row.translation = "完整译文"; row.error = ""; delete row.importPartial;
 }
 const supplementalIds = project.gameTextSupplementIds(supplementalProject);
-assert.deepEqual([...supplementalIds], ["missing", "partial", "broken"], "the saved screening cohort survives translating and reopening");
+assert.deepEqual([...supplementalIds], ["done","missing", "partial", "broken"], "the saved screening cohort survives translating and reopening");
 const oldWorkflow = { ...supplementalProject.workflow };
 delete oldWorkflow.supplementalIds;
 assert.deepEqual([...project.gameTextSupplementIds({ workflow: oldWorkflow })], [...supplementalIds], "restore the cohort from previously saved screening results");
@@ -302,7 +302,7 @@ const matchContext = { entries: supplementalProject.entries, matchesGameTextFilt
   options: { target: "zh-CN" }, sourceFilter: "ja", messageCore: false, filter: "all", search: "",
 };
 const matchRows = new Function("context", "with(context) {" + matchCode + ";return rows;}")(matchContext);
-assert.deepEqual(matchRows.map(row => row.id), ["missing", "partial", "broken"], "completed rows stay visible in the supplemental filter");
+assert.deepEqual(matchRows.map(row => row.id), ["done","missing", "partial", "broken"], "completed rows stay visible in the supplemental filter");
 console.log("PASS stable supplemental rows after translation, project reload, legacy screening and reset");
 
 const editStart = workspaceCode.indexOf("  const editEntries =");
@@ -317,16 +317,16 @@ const editContext = {
 };
 editContext.publish = value => { editContext.current.current = value; };
 const editRows = new Function("context", "with(context) {" + editCode + ";return editEntries;}")(editContext);
-editRows(new Set(["done"]), { selected: false });
-assert.equal(editContext.current.current.entries.find(row => row.id === "done").selected, false);
+editRows(new Set(["target"]), { selected: false });
+assert.equal(editContext.current.current.entries.find(row => row.id === "target").selected, false);
 assert.deepEqual(editContext.current.current.workflow, editContext.baseline.current.workflow);
 assert.equal(editContext.dirty, false, "an unchanged checkbox retains its saved screening provenance");
-editRows(new Set(["done"]), { selected: true });
-assert.ok(!editContext.current.current.workflow.skippedIds.includes("done"));
+editRows(new Set(["target"]), { selected: true });
+assert.ok(!editContext.current.current.workflow.skippedIds.includes("target"));
 assert.equal(editContext.dirty, true);
-assert.deepEqual(editContext.current.current.workflow.supplementalIds, ["missing", "partial", "broken"]);
+assert.deepEqual(editContext.current.current.workflow.supplementalIds, ["done","missing", "partial", "broken"]);
 assert.deepEqual(editContext.configurationChangesRef.current, { screen: false, translate: false });
-editRows(new Set(["done"]), { selected: false });
+editRows(new Set(["target"]), { selected: false });
 assert.equal(editContext.dirty, false, "restoring the saved selection clears its dirty state");
 console.log("PASS manual selection changes update provenance and restoring the saved checkbox clears save state");
 
@@ -342,6 +342,9 @@ const runtime = {
   gameTextSupplementIds: project.gameTextSupplementIds, setTextPhase() {}, setLastBodyResult() {},
   ...configurationFixture({ translate: true }),
   gameTextManuallyConfirmed: semantics.gameTextManuallyConfirmed, acceptGameTextTranslation: project.acceptGameTextTranslation,
+  gameAvailableModels: () => runtime.models, reviewer: "fixture-model", pendingGameScenes: failures.pendingGameScenes,
+  gameSceneKey: scenes.gameSceneKey, gameEntrySceneLocations: scenes.gameEntrySceneLocations,
+  canRecheckGameTextReview: semantics.canRecheckGameTextReview, confirmedGameJapaneseSubjects: display.confirmedGameJapaneseSubjects,
   gameTextReviewPrompt,
   models: [], screened: false, isGameTextScreened: project.isGameTextScreened, baseline: { current: JSON.parse(JSON.stringify(runningProject)) },
   current: { current: runningProject }, controller: { current: null }, writes: { current: Promise.resolve() }, work: { current: null }, queue: { current: null },
@@ -369,7 +372,8 @@ const runtime = {
 const readinessStart = workspaceCode.indexOf("  const completeSceneTranslations =");
 const readinessEnd = workspaceCode.indexOf("  const stats =", readinessStart);
 const readiness = (await transform(workspaceCode.slice(readinessStart, readinessEnd), { loader: "ts", target: "es2022" })).code;
-runtime.bodyReadyFor = new Function("context", "with(context) {" + readiness + ";return bodyReadyFor;}")(runtime);
+Object.assign(runtime,new Function("context", "with(context) {" + readiness + ";return {bodyReadyFor,reviewable};}")(runtime));
+runtime.reviewQueue = value => semantics.gameTextReviewQueue(value,runtime.options,runtime.reviewable);
 const runTranslation = new Function("context", "with(context) {" + runCode + ";return run;}")(runtime);
 assert.equal(await runTranslation(true), false);
 assert.equal(savedBatches[0].workflow.screened, true, "automatic translation keeps the freshly saved screen result before React renders");
@@ -420,7 +424,7 @@ context.screenGameText = async (rows, options) => {
 assert.equal(await runScreen(), false, "a model decision does not clear the retained entry error");
 assert.equal(savedScreen.entries.find(row => row.id === "target").selected, true, "model screening is not followed by local target-language deselection");
 assert.equal(savedScreen.entries.find(row => row.id === "broken").selected, true);
-assert.equal(savedScreen.entries.find(row => row.id === "done").selected, false, "existing valid completed translations remain reusable");
+assert.equal(savedScreen.entries.find(row => row.id === "done").selected, true, "screening retains completed translations for review");
 assert.ok(savedScreen.workflow.supplementalIds.includes("target"));
 assert.ok(!workspaceCode.slice(screenStart, screenEnd).includes('if (!options.screeningModel'));
 
@@ -520,7 +524,9 @@ runtime.gameTranslationRetry = () => ({});
 runtime.canDisableOllamaNameThinking = () => false;
 runtime.isGameDialogue = () => true;
 let validations = 0;
-runtime.validateGameNaturalLines = (source, translated) => { validations++; return layout.validateGameNaturalLines(source, translated); };
+runtime.validateGameNaturalLines = layout.validateGameNaturalLines;
+runtime.repairGameNaturalLines = (source, translated) => { validations++; return layout.repairGameNaturalLines(source, translated); };
+runtime.recoverGameTextCandidate = layout.recoverGameTextCandidate;
 const naturalSource = "こんにちは\nお元気ですか";
 const naturalTranslation = "你好，最近\n怎么样？";
 runtime.translateGameWithOllama = async (input, _init, config) => {
@@ -553,6 +559,7 @@ const resetEnd = workspaceCode.indexOf("  const run = async", resetStart);
 const resetCode = (await transform(workspaceCode.slice(resetStart, resetEnd), { loader: "ts", target: "es2022" })).code;
 const removedCaches = [];
 const resetContext = { ...context, busy: false, screened: true, gamePath: "fixture-game", confirmation: { ask: async () => true },
+  isGameTextScreened:project.isGameTextScreened, preserveTargetGameText:display.preserveTargetGameText,
   current: { current: { ...initialProject, entries: [{ ...entry, translationResult: { translation: "旧译文", target: "zh-CN" } }, { ...entry, id: "kept", selected: false }], workflow: { screened: true, version: project.gameTextScreeningVersion, screenedIds: ["1"] } } },
   clearGameTermMemory: (...args) => removedCaches.push(args), clearGamePerformance() {},
 };
@@ -603,7 +610,7 @@ runtime.requestGameModelJson = async (_settings, _model, prompt) => {
   reviews++;
   assert.equal(primary, 2, "review batches start after all primary translations finish");
   const data = JSON.parse(prompt.slice(prompt.indexOf('\n{"target"') + 1));
-  assert.equal(data.entries.length, 2);
+  assert.equal(data.entries.length, 1);
   reviewKinds.push(data.entries[0].candidates ? "comparison" : "proposal");
   return data.entries.map(value => {
     const translation = value.context.some(item => item.source.includes("受傷"))
@@ -620,20 +627,30 @@ assert.equal(await runTranslation(), true, runtime.progressFailure);
 assert.equal(primary, 2);
 assert.equal(reviews, 0, "finishing the translation step does not start the review step");
 const savedScenes = runtime.current.current.sceneTranslations;
+assert.equal(runtime.bodyReadyFor({...runtime.current.current,sceneTranslations:savedScenes.slice(0,1)}),false,
+  "a partial scene checkpoint must not qualify the entire source for application");
+assert.equal(runtime.reviewable({...entry,translation:"译文",translationTarget:"en"}),false);
+assert.equal(runtime.reviewable(partial),false);
+assert.equal(runtime.reviewable({...entry,source:"%1 鍵",translation:"钥匙"}),false);
 const failedScene = savedScenes[0];
 failedScene.error = "译文仍含日文";
-assert.equal(await runTranslation(false, false, undefined, "review"), false, "one failed scene blocks review even with a usable parent translation");
-failedScene.error = "";
+assert.equal(await runTranslation(false, false, undefined, "review"), true, runtime.progressFailure);
+assert.equal(reviews,2);
+assert.equal(runtime.finalFile.sceneTranslations[0].error, "译文仍含日文");
+assert.equal(runtime.finalFile.sceneTranslations[0].semanticReview, undefined);
+assert.equal(runtime.finalFile.sceneTranslations[1].semanticReview.state, "changed");
+assert.equal(runtime.bodyReadyFor(runtime.current.current),false,"a failed sibling still blocks application");
+runtime.current.current.sceneTranslations[0].error = "";
 assert.equal(await runTranslation(false, true, "1"), true, runtime.progressFailure);
-assert.equal(reviews, 0, "a row retry must not launch review");
+assert.equal(reviews, 2, "a row retry must not launch review");
 assert.equal(await runTranslation(false, false, undefined, "review"), true, runtime.progressFailure);
 assert.equal(primary, 2, "review must not rerun the translation models");
-assert.equal(reviews, 2);
-assert.deepEqual(reviewKinds, ["proposal", "comparison"], "revisions require independent candidate selection");
+assert.equal(reviews, 4);
+assert.deepEqual(reviewKinds, ["proposal", "comparison","proposal","comparison"], "only the recovered sibling needs a second review");
 assert.deepEqual(new Set(runtime.finalFile.sceneTranslations.map(value=>value.translation)),new Set([String.raw`\P[1]伤得重吗？`,String.raw`\P[1]准备好了吗？`]));assert.ok(runtime.finalFile.sceneTranslations.every(value=>value.contextKnown&&value.semanticReview.state==="changed"));
 console.log("PASS actual workspace repeated-scene translation, batched semantic revision and full project persistence");
 
-const automaticSignature = "automatic: async signal => {";
+const automaticSignature = "automatic: async (signal, onStop) => {";
 const automaticStart = workspaceCode.indexOf(automaticSignature) + "automatic: ".length;
 const automaticEnd = workspaceCode.indexOf("  } };", automaticStart);
 assert.ok(automaticStart > 0 && automaticEnd > automaticStart);
@@ -642,12 +659,12 @@ const automaticCalls = [];
 let bodyComplete = false, translateSucceeds = false;
 let remainingReview = { unreviewed: 1, retry: 0, manual: 0 };
 const stageRuntime = {
-  current: { current: runningProject }, controller: { current: null }, isGameTextScreened: project.isGameTextScreened,
+  current: { current: runningProject }, controller: { current: null }, deploymentStop: {current: undefined}, isGameTextScreened: project.isGameTextScreened,
   bodyReadyFor: () => bodyComplete, reviewQueue: () => remainingReview,
-  automaticSteps: { current: { run: async (_automatic, _failedOnly, _id, phase = "translate") => {
+  automaticSteps: { current: { run: async (_automatic, _failedOnly, _id, phase = "translate", _recheck, continueOnPartial) => {
     automaticCalls.push(phase);
     if (phase === "translate") bodyComplete = translateSucceeds;
-    return bodyComplete;
+    return phase === "review" || bodyComplete || continueOnPartial;
   } } },
 };
 const chainStart = workspaceCode.indexOf("  const continueRequiredReview =");
@@ -655,9 +672,9 @@ const chainEnd = workspaceCode.indexOf("  const retranslate =", chainStart);
 assert.ok(chainStart > 0 && chainEnd > chainStart);
 const chainCode = (await transform(workspaceCode.slice(chainStart, chainEnd), { loader: "ts", target: "es2022" })).code;
 stageRuntime.run = stageRuntime.automaticSteps.current.run;
-const { execute, runAndReview } = new Function("context", "with(context) {" + chainCode + automaticCode + ";return { execute, runAndReview };}")(stageRuntime);
+const { execute, runAndReview, runBodyGroup } = new Function("context", "with(context) {" + chainCode + automaticCode + ";return { execute, runAndReview, runBodyGroup };}")(stageRuntime);
 assert.equal(await execute(new AbortController().signal), false);
-assert.deepEqual(automaticCalls, ["translate"], "the full workflow stops before review if translation is incomplete");
+assert.deepEqual(automaticCalls, ["translate","review"], "partial translation still reviews eligible rows and blocks application");
 automaticCalls.length = 0;
 translateSucceeds = true;
 assert.equal(await execute(new AbortController().signal), true);
@@ -665,7 +682,7 @@ assert.deepEqual(automaticCalls, ["translate", "review"], "the full workflow run
 automaticCalls.length = 0;
 translateSucceeds = false;
 assert.equal(await runAndReview(false, true, "1"), false);
-assert.deepEqual(automaticCalls, ["translate"], "a row retry cannot start review while another translation error remains");
+assert.deepEqual(automaticCalls, ["translate","review"], "a retry can review valid translations independently");
 automaticCalls.length = 0;
 translateSucceeds = true;
 assert.equal(await runAndReview(false, true, "2"), true);
@@ -674,4 +691,36 @@ automaticCalls.length = 0;
 remainingReview = { unreviewed: 0, retry: 0, manual: 3 };
 assert.equal(await execute(new AbortController().signal), false);
 assert.deepEqual(automaticCalls, [], "manual-only results neither rerun the model nor report the formal workflow as complete");
-console.log("PASS workflow and row retry start review only when every translation is ready");
+console.log("PASS partial review, retries and application gating");
+const prepareStart = workspaceCode.indexOf("prepare: async forApplication =>") + "prepare: ".length;
+const prepareEnd = workspaceCode.indexOf("}, leave, stop:",prepareStart);
+const prepareCode = (await transform("const prepare = "+workspaceCode.slice(prepareStart,prepareEnd)+"};",{loader:"ts",target:"es2022"})).code;
+const prepare = new Function("context","with(context){"+prepareCode+";return prepare;}")(stageRuntime);
+Object.assign(stageRuntime,{loading:false,skipped:false,busy:false,save:async()=>"file",report(){},qualityPending:()=>remainingReview.manual});
+assert.equal(await prepare(), "file");
+assert.equal(await prepare(true), false, "manual actions are required before application");
+remainingReview.manual = 0;
+bodyComplete = false;
+assert.equal(await prepare(true),false,"unfinished primary translations still block application");
+stageRuntime.screen = async () => { automaticCalls.push("screen");stageRuntime.current.current=runningProject;return true; };
+stageRuntime.current.current = {...runningProject,workflow:{screened:false}};
+await runBodyGroup();
+assert.deepEqual(automaticCalls,["screen","translate"]);
+await runBodyGroup();
+assert.deepEqual(automaticCalls,["screen","translate"],"completed stages must be reused");
+assert.equal(await prepare(true),"file");
+const stopCode = workspaceCode.slice(workspaceCode.indexOf("  const stopTextStep ="),workspaceCode.indexOf("  const callbacks ="));
+const stopStep = new Function("context","with(context){"+stopCode+";return stopTextStep;}")(stageRuntime);
+const deployment = new AbortController();
+let stopCount = 0;
+bodyComplete = false;
+stageRuntime.automaticSteps.current.run = async () => {
+  stageRuntime.controller.current = new AbortController();
+  stopStep(); stopStep();
+  assert.equal(stageRuntime.controller.current.signal.aborted,true);
+  return false;
+};
+assert.equal(await execute(deployment.signal,()=>{stopCount++;deployment.abort();}),false);
+assert.equal(stopCount,1);
+assert.equal(stageRuntime.deploymentStop.current,undefined);
+console.log("PASS grouped screening and translation, manual patch readiness, stop propagation and cleanup");

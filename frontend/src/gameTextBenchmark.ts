@@ -179,7 +179,6 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   const reviewPrompts = { ...config.prompts };
   rememberBenchmarkExecution(reviewPrompts, scope, "translate", 1);
   let pendingReview = 0;
-  let reviewBlocked = false;
   const glossary = mergeGameGlossary(settings.textGlossary, config.glossary || [], config.target);
   const fixedTerms = new Map(glossary.map(term => [term.src, term.dst]));
   measureGameWork(scope, "processingMs", () => preserveTargetGameText(rows, config.target, config.source, config.skipTarget));
@@ -257,10 +256,9 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     textTiming.bodyMs = performance.now() - bodyStarted;
     const bodyFailures = new Set(rows.filter(entry => entry.error || !entry.translation).map(entry => entry.source));
     textTiming.bodyPassed = entries.filter(entry => entry.selected && !bodyFailures.has(entry.source)).length;
-    const reviewRows = config.semanticReview === false ? rows.filter(entry => entry.sceneContextPending) : rows;
-    const reviewEnabled = !pool && (config.semanticReview !== false || config.sceneAware !== false) && reviewRows.length > 0;
-    reviewBlocked = reviewEnabled && bodyFailures.size > 0;
-    if (reviewEnabled && !reviewBlocked) {
+    const reviewRows = pool ? [] : rows.filter(entry => (config.semanticReview !== false || entry.sceneContextPending)
+      && !entry.error && entry.translation.trim() && !gameTextProblem(entry.source, entry.translation));
+    if (reviewRows.length) {
       const reviewStarted = performance.now();
       const reviewModel = config.reviewModel || models.names.model || models.text.model || "";
       pendingReview = (await reviewGameText(reviewRows, { target: config.target, terms: config.glossary || [], signal,
@@ -284,7 +282,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     return issues.length > 0;
   }).map(entry => entry.source));
   const failed = entries.filter(entry => entry.selected && failedSources.has(entry.source)).length;
-  const summary = reviewBlocked ? "正文存在未通过校验的译文，语义复核未执行" : pendingReview ? `语义复核有 ${pendingReview} 处待确认` : undefined;
+  const summary = pendingReview ? `语义复核有 ${pendingReview} 处待确认` : undefined;
   return { failed, translated: workload.selectedIds.size - failed, textTiming, ...(summary ? { summary } : {}) };
 }
 

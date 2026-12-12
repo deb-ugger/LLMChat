@@ -82,6 +82,7 @@ export function createGameScenePlan(project: GameSceneProject, selected: GameSem
       const saved = records.get(key);
       const record = saved?.source === entry.source ? saved : undefined;
       const value = gameSceneReference(entry, target, hasSaved, record);
+      value.reviewScene = location;
       value.id = `${entry.id}@${position.page}:${position.line}`;
       value.dialoguePosition = position;
       value.dialoguePositions = undefined;

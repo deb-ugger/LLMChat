@@ -344,3 +344,33 @@ assert.equal(repeated.total, 1);
 assert.match(completedReview.semanticReview.reason, /与原文一致/);
 assert.equal(humanConfirmed.semanticReview.reason, "人工确认当前译文");
 assert.equal(quiet.semanticReview, undefined);
+
+const unscreenedRisk = row("risk", "扉は開かない。","门会打开。");
+const untouched = row("unchanged","保留","保留");
+const badTranslation = { ...row("broken","失敗です。","失败。"), error:"结构错误" };
+const foreign = { ...row("foreign","行きます。","Go."), translationTarget:"en" };
+const sampleRows = Array.from({length: 150}, (_, i) => row(String(i), "挨拶" + i, "问候" + i));
+const selectedSample = (entries, rate) => entries.filter(entry =>
+  semantics.pendingFormalGameTextReview(entry,"zh-CN",[],rate)?.kind === "sampled").map(entry=>entry.id).sort();
+const selected20 = selectedSample(sampleRows,20);
+assert.ok(selected20.length>0 && selected20.length<sampleRows.length);
+assert.deepEqual(selectedSample([...sampleRows].reverse(),20),selected20);
+assert.ok(selected20.every(id => selectedSample(sampleRows,50).includes(id)));
+const auditProject = { entries:[humanConfirmed,completedReview,quiet,unscreenedRisk,untouched,badTranslation,foreign] };
+const auditOptions = {kind:"llm",target:"zh-CN",reviewSamplePercent:100};
+assert.equal(semantics.gameTextReviewQueue(auditProject,{...auditOptions,reviewSamplePercent:undefined}).sampled,0);
+assert.equal(semantics.gameTextReviewQueue(auditProject,{...auditOptions,semanticReview:false}).sampled,0);
+const auditQueue = semantics.gameTextReviewQueue(auditProject,auditOptions);
+assert.deepEqual([auditQueue.unreviewed,auditQueue.sampled],[1,1]);
+const auditRequests = [];
+const reviewOptions = {target:"zh-CN",terms:[],signal:new AbortController().signal,samplePercent:100,leaveUncertainForManualReview:true,
+  request:async items=>items.map(({id,entry})=>{
+    auditRequests.push(entry.id);
+    return {id,verdict:entry.id==="quiet" ? "uncertain" : "keep",reason:"需要检查同场景中的说话人"};
+  }), validate:project.gameTextProblem,persist:async()=>{}};
+await review.reviewGameText(auditProject.entries,reviewOptions);
+assert.deepEqual(auditRequests,["quiet","risk"]);
+const afterAudit = semantics.gameTextReviewQueue(auditProject,auditOptions);
+assert.deepEqual([afterAudit.sampled,afterAudit.manual],[0,1]);
+assert.equal((await review.reviewGameText(auditProject.entries,reviewOptions)).total,0);
+console.log("PASS stable opt-in sampling, language and manual isolation, risk coverage and resumable uncertainty");

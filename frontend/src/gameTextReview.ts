@@ -27,7 +27,8 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
     };
   });
   const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
-  const reasonRule = "重叠术语从左到右优先匹配最长词，短词另有独立出现时才单独核对。逐项核对资源名与数值、增减方向、条件与结果。reason 用简短完整的句子说明判定依据，指出相关的原文和译文词句。若无法判断，说明缺少哪项上下文。";
+  const reasonRule = (items.some(item => !item.candidates && !item.issues.length) ? "无风险提示的抽检项仅在有明确错误时修订。" : "") +
+    "重叠术语从左到右优先匹配最长词，短词另有独立出现时才单独核对。逐项核对资源名与数值、增减方向、条件与结果。reason 用简短完整的句子说明判定依据，指出相关的原文和译文词句。若无法判断，说明缺少哪项上下文。";
   return (items[0]?.candidates ? comparisonRules : rules) + " " + reasonRule + "\n" + JSON.stringify({ target, glossary: relevant, entries });
 }
 
@@ -42,6 +43,7 @@ const comparisonRules = [
 type Options = {
   target: string; terms: readonly GameProjectTerm[]; signal: AbortSignal; includeFailures?: boolean;
   leaveUncertainForManualReview?: boolean;
+  samplePercent?: number;
   recheckReviewed?: boolean;
   buildPrompt?: (items: GameTextReviewItem[]) => string;
   request: (items: GameTextReviewItem[], prompt: string) => Promise<unknown>;
@@ -69,7 +71,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
       return [{ entry, issues: gameTextSemanticIssues(entry, target, terms) }];
     }
     if (options.leaveUncertainForManualReview) {
-      const task = pendingFormalGameTextReview(entry, target, terms);
+      const task = pendingFormalGameTextReview(entry, target, terms, options.samplePercent);
       return task && task.kind !== "manual" ? [{ entry, issues: task.issues }] : [];
     }
     if (entry.translationTarget && entry.translationTarget !== target || gameTextManuallyConfirmed(entry, target)) return [];

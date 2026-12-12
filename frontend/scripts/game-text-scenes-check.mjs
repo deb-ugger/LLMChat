@@ -154,7 +154,10 @@ runtime.translateGameWithOllama = async (input, init, config) => input === '別�
 const blockedArchive = scenes.createBenchmarkTextArchive(blockedWorkload.entries.map(entry => ({ id: entry.id, entryId: entry.id, source: entry.source })));
 const blocked = await runSample(benchmarkConfig, blockedWorkload, {}, 'fixture', new AbortController().signal, () => {}, () => {}, blockedArchive);
 assert.equal(blocked.failed, 1);
-assert.equal(blocked.textTiming.reviewMs, undefined);
-assert.equal(reviewed, 1, 'the review model must not run while any selected benchmark translation failed');
-assert.match(blocked.summary, /语义复核未执行/u);
-console.log('PASS benchmark translation failures block review without counting successful body translations as failed');
+assert.ok(blocked.textTiming.reviewMs >= 0);
+assert.equal(reviewed, 2, 'valid scenes still receive review when an unrelated row fails');
+const [validArchive, failedArchive] = blockedArchive.results(false);
+assert.ok(validArchive.variants.every(scene=>scene.attempts.some(attempt=>attempt.stage==="review")));
+assert.equal(failedArchive.status,"failed");
+assert.ok(failedArchive.variants.every(scene=>scene.attempts.every(attempt=>attempt.stage!=="review")));
+console.log('PASS benchmark reviews valid scenes independently of body failures');

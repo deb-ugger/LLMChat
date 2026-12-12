@@ -147,8 +147,9 @@ const blockedRun = (await results(blockedQueue)).data.runs[0];
 assert.equal(blockedRun.delivered,2);
 assert.equal(blockedRun.completionRate,2/3);
 const [blocked,,three] = (await results(blockedQueue,{runId:blockedRun.runId})).data.items;
-assert.equal(blocked.finalTranslation,"我会去。");
-assert.ok(blocked.variants[0].attempts.every(attempt=>attempt.stage !== "review"));
+assert.equal(blocked.finalTranslation,"我不会去。");
+assert.ok(blocked.variants[0].attempts.some(attempt=>attempt.stage === "review"));
+assert.ok(three.variants[0].attempts.every(attempt=>attempt.stage !== "review"));
 assert.equal(three.status, "failed");
 assert.equal(three.error, "连接失败 api_key=[redacted]");
 

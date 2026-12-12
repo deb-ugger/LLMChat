@@ -117,6 +117,8 @@ assert.equal(keys({ ...modelLine, lineModel: "default" }).translate, keys(modelL
 assert.notEqual(keys(modelLine, { line: "custom-lines" }).translate, keys(modelLine).translate);
 assert.equal(keys({ ...savedOptions, reviewModel: "other-review" }).translate, originalKeys.translate);
 assert.notEqual(keys({ ...savedOptions, reviewModel: "other-review" }).review, originalKeys.review);
+assert.equal(keys({ ...savedOptions, reviewSamplePercent: 5 }).translate, originalKeys.translate);
+assert.notEqual(keys({ ...savedOptions, reviewSamplePercent: 5 }).review, originalKeys.review);
 
 const commits = [];
 const editor = {
@@ -145,7 +147,7 @@ editor.configuration = keys(editor.draftOptions, editor.draftSelection);
 assert.equal(editor.options.target, "zh-CN");
 assert.deepEqual(commits, [], "working changes do not commit or reset screening");
 await commitDraft(["translate"]);
-assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined, reviewModel: undefined, semanticReview: undefined }, { translate: false }],
+assert.deepEqual(commits, [["save", { ...savedOptions, target: "en", screeningModel: undefined, reviewModel: undefined, semanticReview: undefined, reviewSamplePercent: undefined }, { translate: false }],
   ["prompt", "text", "draft-prompt"]]);
 assert.deepEqual(editor.draftSelection, { textScreen: "screen-prompt-draft" });
 assert.equal(editor.draftOptions.screeningModel, "screen-draft", "saving translation keeps the screening model draft");
