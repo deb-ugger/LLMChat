@@ -20,7 +20,13 @@ function production(text: string, names: string) {
   return new Function(code + "\nreturn load;")();
 }
 
-const patchSource = source("../src/gamePatchWorkflow.ts");
+const dropSource = section(source("../src/unityLastGame.ts"),"export function gameSelectionDropPath", "export type RecentUnityGame");
+const {gameSelectionDropPath,openDroppedGameDirectly} = production(dropSource + "\nreturn {gameSelectionDropPath,openDroppedGameDirectly};","")({});
+assert.equal(gameSelectionDropPath([], "file:///E:/game%20test/main.exe"), "E:/game test/main.exe");
+assert.equal(gameSelectionDropPath([], "file://server/games/main.exe"), "\\\\server\\games\\main.exe");
+assert.equal(openDroppedGameDirectly("main.EXE"), true);
+assert.throws(()=>gameSelectionDropPath([{},{}], ""), /一次/);
+const patchSource = section(source("../src/unityWorkflow.ts"),"export type GamePatchWorkflow","export function isGameDeploymentComplete");
 const { canGenerateTextPatch } = production(patchSource + "\nreturn { canGenerateTextPatch };", "")({});
 const draft = { sourcePath: "fixture", ready: false, changed: 2 };
 assert.equal(canGenerateTextPatch(draft, { textSkipped: false, imagesSkipped: true }), false);

@@ -24,8 +24,7 @@ import { loadGameStage, rememberGameStage, rememberRecentGameFailures } from "..
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
 import { gameTextScanDecision, gameTextRequest } from "../gameTextProject";
 import { beginGameStep, finishFormalGameStep, finishGameStep, gameDuration, reportGameStepItems, stepPerformance } from "../gameModelPerformance";
-import { deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage } from "../unityWorkflow";
-import { canGenerateTextPatch, type GamePatchWorkflow } from "../gamePatchWorkflow";
+import { canGenerateTextPatch, deploymentMetrics, deploymentMetricScope, isGameDeploymentComplete, measureDeploymentStage, type GamePatchWorkflow } from "../unityWorkflow";
 import { GameWorkDirectory } from "./GameWorkDirectory";
 import { gameDropTarget } from "../hooks/useGameFileDrop";
 import { GameTextWorkspace, type GameTextHandle, type GameTextInfo } from "./GameTextWorkspace";

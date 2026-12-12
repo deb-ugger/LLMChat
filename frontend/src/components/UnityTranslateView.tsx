@@ -5,7 +5,6 @@ import { getFixedMenuPoint, getLayoutRect, getLayoutViewport } from "../viewport
 import { writeOutput } from "../appOutput";
 import { useGameActionConfirm, logGameButton } from "./GameActionConfirm";
 import { registerAppCloseGuard } from "../appClose";
-import { gameSelectionDropPath, openDroppedGameDirectly } from "../gameSelectionDrop";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -30,6 +29,8 @@ sectionMeta,
 import { isBoolIniValue,setIniValue } from "../unityIni";
 import {
 lastUnityGameDir,
+gameSelectionDropPath,
+openDroppedGameDirectly,
 loadGameWorkspace,
 rememberGameWorkspace,
 loadRecentUnityGames,
