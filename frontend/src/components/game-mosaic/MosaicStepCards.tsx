@@ -1,7 +1,7 @@
 import { formalTaskState, useFormalWorkflowTargets } from "../../benchmark/formalWorkflowTargets";
 import { MosaicJasnaConfiguration } from "./MosaicJasnaConfiguration";
 import { MosaicScreeningFields } from "./MosaicScreeningFields";
-import { useRef, type CSSProperties, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { BenchmarkState } from "../../benchmark/benchmarkRunner";
 import { mosaicDefaultSteps, mosaicEdgeRefineSteps, mosaicModelChoices, mosaicModelLabels, mosaicRefineConcurrencyChoices, mosaicUsesFixedSteps, type MosaicModel, type MosaicSettings } from "../../gameMosaic";
 import { gameDuration, liveGameModelRates, type StepPerformance } from "../../gameModelPerformance";
@@ -34,7 +34,7 @@ type Props = {
   screen: {
     status: StepRun;
     summary: string;
-    action: string;
+    action: "开始" | "继续" | "重新";
     targetCount: number;
     screenedCount: number;
     remainingCount: number;
@@ -44,7 +44,7 @@ type Props = {
     changeScope: (scope: MosaicSettings["scope"]) => void;
     chooseDetectorFile: (file?: File) => void;
     useBuiltInDetector: () => void;
-    start: (restart?: boolean) => void;
+    start: (restart?: boolean, reviewAfter?: boolean) => void;
     clear: () => Promise<void>;
   };
   refine: {
@@ -116,15 +116,24 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
         start: resumable ? undefined : activate, resume: resumable ? activate : undefined };
     });
   });
-  const defaultStep = order.find(id => stage[id].status?.state === "running") ??
-    order.find(id => benchmarkProgress?.state === "running" && benchmarkProgress.step === benchmarkSteps[id]) ??
-    order.find(id => stage[id].status?.state !== "done" && stage[id].status?.state !== "skipped" &&
+  const activeStep = order.find(id => stage[id].status?.state === "running") ??
+    order.find(id => benchmarkProgress?.state === "running" && benchmarkProgress.step === benchmarkSteps[id]);
+  const defaultStep = activeStep ?? order.find(id => stage[id].status?.state !== "done" && stage[id].status?.state !== "skipped" &&
       (id !== "refine" || preferences.refine !== false && refine.pendingCount > 0)) ??
     "redraw";
+  const [focused, setFocused] = useState<"screen" | "refine">();
+  const reviewEnabled = preferences.refine !== false;
+  const continueReview = reviewEnabled && !screen.remainingCount && refine.pendingCount > 0;
+  const activeDetection = activeStep === "screen" || activeStep === "refine" ? activeStep : undefined;
+  const detectionStep = activeDetection ?? focused ??
+    (continueReview || reviewEnabled && !screen.remainingCount && refine.reviewedCount ? "refine" : "screen");
+  const detectionCount = continueReview ? refine.pendingCount : screen.remainingCount || screen.targetCount;
+  const detectionAction = continueReview ? "继续检测" : screen.action + "检测";
+  const stepNames = { screen: "初筛", refine: "复筛" };
   const cancelRedraw = <button type="button" className="unity-btn" disabled={redraw.cancelling}
     data-tooltip="取消当前重绘，保留已生成的候选。中断采样的图片下次从第 1 步开始。"
     onClick={() => void redraw.cancel()}>{redraw.cancelling ? "正在取消…" : "取消任务"}</button>;
-  const stepCard = (id: MosaicStep, title: string, actions: ReactNode, settings: ReactNode) => {
+  const stepCard = (id: MosaicStep, title: string, actions: ReactNode, settings: ReactNode, tools?: ReactNode) => {
     const status = stage[id].status;
     const state = status?.state || "pending";
     const running = state === "running";
@@ -135,7 +144,8 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
     const { measured } = measurements[id];
     const elapsed = measured.taskId ? measured.elapsedMs : status?.elapsed ??
       (status?.started == null ? undefined : now - status.started);
-    const expanded = expansion.isExpanded(benchmarkSteps[id], id === defaultStep);
+    const cardKey = id === "redraw" ? benchmarkSteps.redraw : benchmarkSteps.screen;
+    const expanded = expansion.isExpanded(cardKey, id === "redraw" ? defaultStep === id : defaultStep !== "redraw");
     const models = Object.values(measured.models);
     const recordedModelNames = status?.parameters?.filter(parameter => parameter.label.endsWith("模型"))
       .map(parameter => parameter.value);
@@ -163,10 +173,11 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
     ) : id === "refine" ? (
       !running && !benchmark ? refineSelection : undefined
     ) : undefined;
-    return <li key={id} style={{ minInlineSize: 0 }}><GameFlowCard title={title} state={state} benchmark={benchmark} current={running || !!benchmark}
+    return <li key={cardKey} style={{ minInlineSize: 0 }}><GameFlowCard title={title} state={state} benchmark={benchmark} current={running || !!benchmark}
       groupedParameters headerSummary={headerSummary} stepMeasurement={benchmark ? benchmark.performance : measured}
-      disclosure={{ expanded, toggle: () => expansion.setExpanded(benchmarkSteps[id], !expanded) }}
-      label={screeningMethodChanged ? "待按当前方式筛选" : gameProgressLabels[state]}
+      disclosure={{ expanded, toggle: () => expansion.setExpanded(cardKey, !expanded) }}
+      stageTools={tools}
+      label={screeningMethodChanged ? "待按当前方式筛选" : id === "redraw" ? gameProgressLabels[state] : stepNames[id] + " · " + gameProgressLabels[state]}
       elapsed={elapsed != null && !screeningMethodChanged ? gameDuration(elapsed) : undefined}
       progress={{ sample, phase: id === "refine" && running ? preparing ? "prepare" : "run" : undefined,
         prepared: id === "refine" && running ? status?.prepared : undefined,
@@ -224,26 +235,40 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
     {screen.detectorFile && <button type="button" className="unity-btn is-secondary" disabled={parametersLocked}
       onClick={() => detectorInput.current?.click()}>更换模型文件</button>}
   </>;
-  return <div className="game-mosaic-controls game-flow" data-output-handled hidden={!paneVisible} style={hiddenStyle}>
-    <div className="game-flow-list"><ol>
-      {stepCard("screen", "筛选打码图片", <>
-        <button type="button" className="unity-btn unity-btn-primary game-flow-start" disabled={testing || actionsDisabled || !screen.targetCount} title={testTitle}
-          onClick={() => screen.start()}>{screen.action}</button>
-        {screen.canClear && <button type="button" className="unity-btn game-flow-clear" disabled={actionsDisabled}
-          onClick={() => void screen.clear()}>清理</button>}
-      </>, detectorKind === "grid" ? <>
-        <GameFlowParameterGroup kind="scope" title="范围与方式">{screenRuntime}</GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="runtime" title="运行"><div className="game-flow-chip-row">{screenConcurrency}</div></GameFlowParameterGroup>
-        <GameFlowParameterGroup kind="actions">{screenAction}</GameFlowParameterGroup>
-      </> : <MosaicScreeningFields value={preferences.screening} disabled={parametersLocked}
-        onChange={screening => changePreferences({ screening })}
-        groups={{ scope: screenRuntime, concurrency: screenConcurrency, actions: screenAction, customDetector }} />)}
-      {stepCard("refine","复筛打码图片", <>
-        <button type="button" className="unity-btn game-flow-start" disabled={testing || actionsDisabled || !refine.targetCount} title={testTitle}
-          onClick={()=>refine.start(!refine.pendingCount)}>{!refine.pendingCount&&refine.targetCount?"重新复筛":refine.reviewedCount||refine.wasStopped?"继续复筛":"开始复筛"}</button>
+  const detectionTools = <div className="game-flow-stage-tools">
+    <div className="game-flow-stage-switch" role="group" aria-label="检测步骤">
+      {(["screen", "refine"] as const).map(id => {
+        const { state, completed, total } = stage[id].status;
+        return <button type="button" key={id} aria-pressed={detectionStep === id}
+          disabled={!!activeDetection && activeDetection !== id} data-state={state}
+          title={stepNames[id] + " · " + gameProgressLabels[state]} onClick={() => setFocused(id)}>
+          {stepNames[id]}{id === "refine" && !reviewEnabled && !activeDetection ? " · 手动" : total > 0 && " " + completed + "/" + total}
+        </button>;
+      })}
+    </div>
+    {!activeDetection && <div className="game-flow-stage-actions">
+      {detectionStep === "screen" ? <>
+        <button type="button" className="unity-btn" disabled={testing || actionsDisabled || !screen.targetCount} title={testTitle}
+          onClick={() => screen.start()}>{screen.action === "开始" ? "仅初筛" : screen.action + "初筛"}</button>
+        {screen.canClear && <button type="button" className="unity-btn game-flow-clear" disabled={testing || actionsDisabled}
+          onClick={() => void screen.clear()}>清理全部</button>}
+      </> : <>
+        <button type="button" className="unity-btn" disabled={testing || actionsDisabled || !refine.targetCount} title={testTitle}
+          onClick={() => refine.start(!refine.pendingCount)}>{!refine.pendingCount && refine.targetCount ? "重新复筛" :
+            refine.reviewedCount || refine.wasStopped ? "继续复筛" : "仅复筛"}</button>
         {refine.canClear && <button type="button" className="unity-btn game-flow-clear"
-          aria-label="清理复筛" disabled={actionsDisabled} onClick={() => void refine.clear()}>清理</button>}
-      </>,<>
+          disabled={testing || actionsDisabled} onClick={() => void refine.clear()}>清理复筛</button>}
+      </>}
+    </div>}
+  </div>;
+  const screenSettings = detectorKind === "grid" ? <>
+    <GameFlowParameterGroup kind="scope" title="范围与方式">{screenRuntime}</GameFlowParameterGroup>
+    <GameFlowParameterGroup kind="runtime" title="运行"><div className="game-flow-chip-row">{screenConcurrency}</div></GameFlowParameterGroup>
+    {screenAction && <GameFlowParameterGroup kind="actions">{screenAction}</GameFlowParameterGroup>}
+  </> : <MosaicScreeningFields value={preferences.screening} disabled={parametersLocked}
+    onChange={screening => changePreferences({ screening })}
+    groups={{ scope: screenRuntime, concurrency: screenConcurrency, actions: screenAction, customDetector }} />;
+  const refineSettings = <>
         <GameFlowParameterGroup kind="models" title="复筛模型">
           <div className="game-mosaic-model-field">
             <span>候选区域</span>
@@ -265,7 +290,7 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
             <GameFlowNumberChip label="复筛并发" choices={mosaicRefineConcurrencyChoices} value={preferences.refineConcurrency ?? 1}
               disabled={parametersLocked} onChange={refineConcurrency => changePreferences({ refineConcurrency })} />
             <GameFlowParameterValue label="手动复筛范围" value={refineSelection} />
-            <label data-tooltip="自动流程复筛初筛后仍勾选的图片。关闭后可在工作台逐张确认。">
+            <label data-tooltip="检测时复筛初筛后仍勾选的图片。关闭后仍可单独复筛。">
               <input type="checkbox" role="switch" checked={preferences.refine !== false} disabled={parametersLocked}
                 onChange={e => changePreferences({ refine: e.target.checked })} />执行视觉复筛</label>
           </div>
@@ -275,8 +300,20 @@ export function MosaicStepCards({ configurationKey, paneVisible, hiddenStyle, ab
           {refine.reviewedCount > 0 && refine.pendingCount > 0 && <button type="button" className="unity-btn is-secondary"
             disabled={testing || actionsDisabled} onClick={() => refine.start(true)}>重新复筛已勾选图片</button>}
         </GameFlowParameterGroup>
-      </>)}
-      {stepCard("redraw", "重绘打码区域", <>
+  </>;
+  return <div className="game-mosaic-controls game-flow" data-output-handled hidden={!paneVisible} style={hiddenStyle}>
+    <div className="game-flow-list"><ol>
+      {stepCard(detectionStep, "检测打码区域",
+        <button type="button" className="unity-btn unity-btn-primary game-flow-start"
+          disabled={testing || actionsDisabled || !detectionCount} title={testTitle}
+          data-tooltip={continueReview ? "复筛剩余的已勾选图片" : reviewEnabled ? "初筛完成后，自动复筛仍勾选的图片" : "仅执行初筛"}
+          onClick={() => {
+            setFocused(undefined);
+            if (continueReview) refine.start();
+            else screen.start(false, reviewEnabled);
+          }}>{detectionAction} · {detectionCount}</button>,
+        detectionStep === "screen" ? screenSettings : refineSettings, detectionTools)}
+      {stepCard("redraw", "重绘与确认", <>
         <button type="button" className="unity-btn game-flow-start" disabled={!!redraw.batchReason} title={testTitle}
           data-tooltip={redraw.batchReason ?? redrawStartHint}
           onClick={redraw.start}>

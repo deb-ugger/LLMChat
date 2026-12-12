@@ -272,6 +272,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   const [busy, setBusy] = useState("");
   const [progressStep, setProgressStep] = useState<MosaicStep>();
   const [stepRuns, setStepRuns] = useState<Partial<Record<MosaicStep, StepRun>>>({});
+  const pendingDetectionReview = useRef<{ gamePath: string; session: string } | null>(null);
   const pendingRedraw = useRef<RedrawPlan | null>(null);
   const redrawTask = useRef<Promise<void> | undefined>(undefined);
   const redrawCancelRequested = useRef(false);
@@ -812,7 +813,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   }
 
   function run(label: string, work: MosaicBatchWork, step?: MosaicBatchStep,
-    output?: { action: string; detail?: string; manual?: boolean }) {
+    output?: { action: string; detail?: string; manual?: boolean }, onCompleted?: () => void) {
     if (waitForDraftSave()) return;
     const outputStep = output?.manual ? undefined : step?.id;
     const title = output?.manual ? "手动重绘" : outputStep ? mosaicStepLabels[outputStep] : label;
@@ -848,6 +849,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
       setProgress: text => setProgress(text, step?.id),
       setError: text => { reportedError = text; setError(text); },
       finish: (state, detail) => {
+        if (state === "done" && !task.current?.signal.aborted) onCompleted?.();
         task.current = null; setBusy("");
         activeOutput.current = undefined;
         if (state === "done") log(title + "完成", "success");
@@ -960,7 +962,7 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
   }
   const screenTotal = screenedCount + remaining.length;
 
-  function screen(restartChecked = false) {
+  function screen(restartChecked = false, reviewAfter = false) {
     const restart = restartChecked || remaining.length === 0 || (screenedCount === 0 && otherDetectorCount > 0);
     const targets = restart ? screenTargets : remaining;
     if (!targets.length) return;
@@ -980,7 +982,8 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
           detectorKind !== "grid" && detectorFile && parameter.label === "定位模型"
             ? { ...parameter, value: detectorFile.name } : parameter),
       ],
-      resume: !restart }, { action: restartChecked ? "重新筛选已勾选图片" : screenAction, detail: targets.length + " 张" });
+      resume: !restart }, { action: restartChecked ? "重新筛选已勾选图片" : screenAction + "筛选", detail: targets.length + " 张" },
+      reviewAfter ? () => { pendingDetectionReview.current = { gamePath, session: reviewSessionKey }; } : undefined);
   }
   function commitMaskEdits(edits: MosaicMaskCommit) {
     const nextRows = edits.rows;
@@ -1187,8 +1190,8 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
     (previousScreen.scope === currentScope || previousScreen.scope.every((image, i) =>
       image.id === currentScope[i].id && image.sourceHash === currentScope[i].sourceHash));
   const stoppedScreen = sameScreen && stepRuns.screen?.state === "stopped";
-  const screenAction = !remaining.length && screenedCount ? "重新筛选"
-    : screenedCount || stoppedScreen ? "继续筛选" : otherDetectorCount ? "重新筛选" : "开始筛选";
+  const screenAction = !remaining.length && screenedCount ? "重新"
+    : screenedCount || stoppedScreen ? "继续" : otherDetectorCount ? "重新" : "开始";
   const lastScreenRun = stepRuns.screen;
   const idleScreen: StepRun = {
     state: screenTotal && !remaining.length ? "done" : screenedCount ? "stopped"
@@ -1207,6 +1210,17 @@ export function GameMosaicWorkbench({ settings, gamePath, images, backupMode, st
       : (previousReview && stepRuns.refine?.state==="stopped") || reviewedCount ? "stopped" : "pending",
     total:reviewTotal,completed:reviewedCount,
   };
+  // Screening changes the checked set. Wait for the final checkpoint to render
+  // before choosing review targets, and consume the request exactly once.
+  useLayoutEffect(() => {
+    const next = pendingDetectionReview.current;
+    if (!next) return;
+    pendingDetectionReview.current = null;
+    if (next.gamePath !== gamePath || next.session !== reviewSessionKey || !sameScreen ||
+        screenStatus.state !== "done" || preferences.refine === false || !pendingReview.length ||
+        actionsDisabled || task.current || isBenchmarkRunning()) return;
+    refine();
+  }, [stepRuns.screen, busy]);
   const canClearStep = (state?: GameProgressState) => state === "stopped" || state === "error" || state === "done";
   const canClearRefine = canClearStep(refineStatus.state) || canClearStep(stepRuns.refine?.state) ||
     Object.values(rows).some(row => !row.saved && (row.refined || row.refineError || row.beforeRefine));
