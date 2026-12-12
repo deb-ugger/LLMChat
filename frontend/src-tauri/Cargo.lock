@@ -2428,19 +2428,27 @@ dependencies = [
  "arboard",
  "clipboard-win",
  "image",
- "oar-ocr",
- "ort",
+ "llmchat-native-ocr",
  "reqwest",
  "serde",
  "serde_json",
- "serde_yaml_ng",
- "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-shell",
  "windows",
+]
+
+[[package]]
+name = "llmchat-native-ocr"
+version = "0.1.0"
+dependencies = [
+ "oar-ocr",
+ "ort",
+ "serde",
+ "serde_yaml_ng",
+ "tar",
 ]
 
 [[package]]

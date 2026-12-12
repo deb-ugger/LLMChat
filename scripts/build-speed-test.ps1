@@ -27,7 +27,8 @@ function Copy-Input([string]$InputPath, [string]$Destination) {
             Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1))) {
         throw "测速输入含有符号链接或目录联接：$InputPath"
     }
-    Copy-Item -LiteralPath $InputPath -Destination $Destination -Recurse
+    # The pipeline merges its source trees into the isolated Cargo fixture.
+    Copy-Item -LiteralPath $InputPath -Destination $Destination -Recurse -Force
 }
 
 # Also invoked by the frontend/backend workers in separate PowerShell processes.
@@ -110,10 +111,21 @@ try {
         foreach ($variant in $variants) {
             $copy = Join-Path $work "$variant/frontend/src-tauri"
             $null = [IO.Directory]::CreateDirectory($copy)
-            foreach ($item in @('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src','capabilities','permissions','icons','binaries','resources')) {
+            foreach ($item in @('Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','src','native-ocr','capabilities','permissions','icons','binaries','resources')) {
                 Copy-Input (Join-Path $desktop $item) $copy
             }
             $frontend = Split-Path -Parent $copy
+            # style_redraw.rs embeds files outside src-tauri before the pipeline checkout is populated.
+            if ($wasmSelected -or 'cargo-cache' -in $selected) {
+                $checkout = Split-Path -Parent $frontend
+                foreach ($relative in @('frontend/src/jasnaCliOptions.json', 'scripts/region_classifier.py',
+                    'scripts/jasna-auto-detect.py', 'scripts/jasna-detect-eval.py',
+                    'scripts/jasna-query-refine.py', 'scripts/jasna-trt-parity.py')) {
+                    $destination = Split-Path -Parent (Join-Path $checkout $relative)
+                    $null = [IO.Directory]::CreateDirectory($destination)
+                    Copy-Input (Join-Path $root $relative) $destination
+                }
+            }
             if (Test-Path -LiteralPath $dist -PathType Container) {
                 Copy-Input $dist $frontend
             } elseif ($wasmSelected -or 'cargo-cache' -in $selected) {
@@ -166,7 +178,7 @@ try {
         if ($locked) {
             try {
                 . (Join-Path $PSScriptRoot 'build-temp-cleanup.ps1')
-                $report = Join-Path $root ('backend/build/incremental/logs/build-speed-{0:yyyyMMdd-HHmmss-fff}-{1}.temp-cleanup.json' -f (Get-Date), $PID)
+                $report = Join-Path $root 'backend/build/incremental/logs/build-speed.temp-cleanup.json'
                 $cleanup = Invoke-BuildTempCleanup -ReportPath $report
                 Write-Output ('Temp cleanup: deleted {0} files; freed {1:N2} GiB; remaining {2} items; report: {3}' -f
                     $cleanup.DeletedFiles, ($cleanup.DeletedBytes / 1GB), $cleanup.RemainingCount, $cleanup.ReportPath)
