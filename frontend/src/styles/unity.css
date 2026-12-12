@@ -4341,6 +4341,49 @@ details[open] > .game-benchmark-run-summary .game-benchmark-run-model small::bef
   margin-inline-start: auto;
 }
 .game-flow-header-operations .game-flow-actions { gap: 8px; pointer-events: auto; }
+.game-flow-stage-tools, .game-flow-stage-switch, .game-flow-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.game-flow-stage-tools {
+  justify-content: space-between;
+  margin-block: 10px 6px;
+}
+.game-flow-stage-switch {
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg-muted);
+  border-radius: var(--radius-md);
+}
+.game-flow-stage-switch button, .game-flow-stage-actions .unity-btn {
+  font: inherit;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.5;
+  min-block-size: 28px;
+  padding: 4px 9px;
+}
+.game-flow-stage-switch button {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.game-flow-stage-switch button:enabled:hover { color: var(--text); background: var(--bg-hover); }
+.game-flow-stage-switch button[aria-pressed=true] {
+  border-color: var(--border);
+  background: var(--bg-panel);
+  color: var(--text);
+  font-weight: 600;
+}
+.game-flow-stage-switch button:disabled { cursor: default; }
+.game-flow-stage-switch button[data-state=done]::before { content: "✓ "; color: var(--success); }
+.game-flow-stage-switch button[data-state=error] { color: var(--danger); }
+.game-flow-stage-actions { margin-inline-start: auto; }
+.game-flow-stage-actions:empty { display: none; }
+.game-flow-stage-tools + .game-flow-editable { margin-block-start: 6px; }
 .has-grouped-parameters .game-flow-elapsed { white-space: nowrap; }
 .game-flow-header-operations .unity-btn {
   min-inline-size: 0;

@@ -12,6 +12,8 @@ import { benchmarkBlockingReason, isBenchmarkRunning, resumeBenchmarkJob, useBen
 import { formalTaskState, useFormalWorkflowTargets } from "../benchmark/formalWorkflowTargets";
 import { loadGameLlamaParameters, normalizeGameLlamaParameters, saveGameLlamaParameters, type GameLlamaParameters } from "../gameLlamaParameters";
 
+import { gameFlowStages, gameFlowStepNames, stageTarget } from "./gameFlowStages";
+
 export type GameFlowStep = {
   id: string;
   title: string;
@@ -23,6 +25,7 @@ export type GameFlowStep = {
   stateLabel?: string;
   runningParameters?: BenchmarkParameter[];
   run?: () => void;
+  runGroup?: () => void;
   stop?: () => void;
   runLabel?: string;
   runDisabled?: boolean;
@@ -436,7 +439,7 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
   const pausedBenchmark = usePausedBenchmarkProgress(scope, imageFlow ? imageBenchmarkTargets : textBenchmarkTargets);
   const testing = useBenchmarkRunning();
   const testTitle = testing ? benchmarkBlockingReason : undefined;
-  const runConfigured = async (action?: () => void, step?: string) => {
+  const runConfigured = async (action?: () => void, step?: string | string[]) => {
     if (isBenchmarkRunning()) return false;
     let dispatched = false;
     await withConfiguration(() => {
@@ -538,10 +541,11 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
     (optionsChanged(step) || !!concurrencyDrafts[step]?.length || !!llamaDrafts[step]?.length || !!Object.keys(filterDrafts[step] || {}).length);
   const formalStep = activity?.state === "running" ? activity.step : undefined;
   const configurationLocked = testing || formalStep !== undefined;
-  const withConfiguration = async (action?: () => void, stepId?: string, announce = false) => {
+  const withConfiguration = async (action?: () => void, stepId?: string | string[], announce = false) => {
     if (pendingSave.current && !await pendingSave.current) return false;
     if (appliedConfiguration && !announce) { action?.(); return true; }
-    const selectedSteps = stepId ? announce ? configurationSteps(stepId) : [stepId] : steps.map(step => step.id);
+    const selectedSteps = Array.isArray(stepId) ? stepId : stepId
+      ? announce ? configurationSteps(stepId) : [stepId] : steps.map(step => step.id);
     const draftSteps = selectedSteps.filter(changed);
     if (!onSaveConfiguration || !draftSteps.length) { action?.(); return true; }
     setConfigurationError("");
@@ -618,12 +622,13 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
   };
   const expansion = useGameFlowExpansion();
   const benchmarkStep = benchmark?.step === "imageTranslate" ? "translate" : benchmark?.step;
-  const defaultStep = steps.find(step => activity?.state === "running" && step.id === activity.step) ??
-    steps.find(step => benchmarkRunning && benchmark?.state === "running" && step.id === benchmarkStep) ??
-    steps.find(step => step.state !== "done" && step.stateLabel !== "已跳过" && step.stateLabel !== "已关闭") ??
-    steps.at(-1);
-  const expansionId = (step: GameFlowStep) => imageFlow && step.id === "translate" ? "imageTranslate" : step.id;
-  const isExpanded = (step: GameFlowStep) => expansion.isExpanded(expansionId(step), step === defaultStep);
+  const pausedStep = pausedBenchmark?.step === "imageTranslate" ? "translate" : pausedBenchmark?.step;
+  const foreground = formalStep ?? (benchmarkRunning ? benchmarkStep : pausedStep) ??
+    (activity?.state === "error" || activity?.state === "stopped" ? activity.step : undefined);
+  const stages = gameFlowStages(steps, imageFlow);
+  const defaultStep = foreground ?? steps.find(step => step.state === "current")?.id;
+  const expansionId = (step: GameFlowStep) => stages.find(group => group.members.includes(step))!.id;
+  const [focused, setFocused] = useState<Record<string, string>>({});
   if (restoring) return <div className="game-flow"><p className="hint" role="status">正在恢复已保存的流程状态…</p></div>;
   return <div className="game-flow">
     <div className="game-flow-list">
@@ -632,12 +637,18 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
         {onRun && <button type="button" className="unity-btn unity-btn-primary" disabled={testing || savingConfiguration} title={testTitle} onClick={() => runConfigured(onRun)}>运行流程</button>}
         {actions}
       </div>}
-      <ol>{steps.map(step => {
+      <ol>{stages.map(({ id, title, members }) => {
+        const lead = stageTarget(members, foreground);
+        const expanded = expansion.isExpanded(id, members.some(member => member.id === defaultStep));
+        const pinned = !!lead.stop || lead.id === formalStep || benchmarkRunning && benchmarkStep === lead.id;
+        const step = (expanded && !pinned && members.find(member => member.id === focused[id])) || lead;
+        const output = id === "image-output";
+        const grouped = members.length > 1;
         const showingBenchmark = benchmarkRunning && benchmarkStep === step.id;
         const matchesActivity = activity?.step === step.id;
-        const state = matchesActivity && ["running", "error", "stopped"].includes(activity.state) ? activity.state : step.state;
-        const pausedStep = pausedBenchmark?.step === "imageTranslate" ? "translate" : pausedBenchmark?.step;
-        const pausedResume = pausedBenchmark?.jobId && pausedStep === step.id ? pausedBenchmark.jobId : undefined;
+        const activeStatus = activity?.step === lead.id && ["running", "error", "stopped"].includes(activity.state) ? activity : undefined;
+        const state = activeStatus?.state ?? lead.state;
+        const pausedResume = pausedStep === lead.id && !pinned ? pausedBenchmark?.jobId : undefined;
         const formalMeasurement = stepPerformance(performanceScope, step.id);
         const formalPaused = state === "stopped" && !!formalMeasurement.taskId;
         const displayedTest = state === "running" || formalPaused && !showingBenchmark ? undefined
@@ -648,13 +659,12 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
         const configuredModels = (chosen || []).flatMap(({ role, id }) => id
           ? [{ model: id, concurrency: modelConcurrency(promptScope, role, id) }] : []);
         const modelRows = Object.values(measured.models);
-        const statusLabel = matchesActivity && ["running", "error", "stopped"].includes(state) ? activity.label : undefined;
+        const statusLabel = activeStatus?.label;
         const current = state === "running" || showingBenchmark || !benchmarkRunning && activity?.state !== "running" && state === "current";
-        const runLabel = (state === "stopped" || state === "error") && (!step.runLabel || step.runLabel === "开始") ? "继续" : step.runLabel || "开始";
-        const actionLabel = step.stop ? (step.stopDisabled ? "正在中止" : "中止") : runLabel;
-        const expanded = isExpanded(step);
+        const runLabel = (state === "stopped" || state === "error") && (!lead.runLabel || lead.runLabel === "开始") ? "继续" : lead.runLabel || "开始";
+        const actionLabel = lead.stop ? (lead.stopDisabled ? "正在中止" : "中止") : runLabel;
         const toggle = () => expansion.setExpanded(expansionId(step), !expanded);
-        const clearAllowed = !!step.clear && step.state !== "waiting" && state !== "running";
+        const clearAllowed = !!step.clear && step.state !== "waiting" && !configurationLocked && !savingConfiguration;
         const stepConfiguration = expanded && renderConfiguration(step.id);
         const liveActivity = matchesActivity && (!benchmarkRunning || activity.state === "running") ? activity : undefined;
         const elapsed = liveActivity?.elapsed ?? (measured.elapsedMs > 0 || measured.started !== undefined
@@ -666,12 +676,20 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
         const sampling = redraw && state === "running" && liveActivity?.progress?.sampling;
         const liveRates = !sampling && (configuredModels.length || modelRows.length)
           ? (testMetrics ? undefined : liveGameModelRates(performanceScope, step.id)) ?? null : undefined;
-        return <li key={step.id} style={{ minInlineSize: 0 }}><GameFlowCard title={step.title} state={state} benchmark={displayedTest} current={current}
+        const runGroup = grouped && !output && lead.state === "current" && lead.run && (imageFlow || lead.id === "screen")
+          ? members[0].runGroup : undefined;
+        const clear = step.clear && <button type="button" className="unity-btn game-flow-clear" disabled={!clearAllowed}
+          aria-label={"清理" + step.title} onClick={step.clear}>清理</button>;
+        const headerHint = grouped && !expanded && (activeStatus || lead.state === "current")
+          ? gameFlowStepNames[lead.id] : step.summary;
+        const note = expanded ? step.configurationNotice : members.find(member => member.configurationNotice)?.configurationNotice;
+        const groupLabel = statusLabel ?? (lead.stateLabel && (state === "current" || state === "done") ? lead.stateLabel : stateLabels[state]);
+        return <li key={id} style={{ minInlineSize: 0 }}><GameFlowCard title={title} state={state} benchmark={displayedTest} current={current}
           textTranslation={textTranslation}
-          groupedParameters={step.groupedParameters} headerSummary={redraw && stepConfiguration ? undefined : step.summary}
+          groupedParameters={step.groupedParameters} headerSummary={redraw && stepConfiguration || output && !activeStatus && !expanded ? undefined : headerHint}
           stepMeasurement={measured} liveModelRates={redraw ? liveRates : undefined}
           disclosure={{ expanded, toggle }}
-          label={statusLabel ?? ((state === "current" || state === "done") && step.stateLabel ? step.stateLabel : stateLabels[state])}
+          label={groupLabel}
           elapsed={elapsed}
           progress={{ ...liveActivity?.progress, unit: imageFlow ? "张" : "条" }}
           foldedSummary={{ completed: measured.itemsDone, failed: measured.failures,
@@ -681,16 +699,43 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
           parametersLocked={formalStep === step.id || benchmarkRunning && benchmarkStep === step.id}
           runningParameters={step.runningParameters ?? (matchesActivity ? runningParameters : undefined)}
           details={stepDetails}
-          configurationNotice={step.configurationNotice}
+          configurationNotice={note}
           performance={(expanded || state === "running" || formalPaused || testMetrics) &&
             <GameFlowPerformance measured={measured} models={configuredModels} liveRates={liveRates} />}
+          stageTools={grouped && <div className="game-flow-stage-tools">
+            <div role="group" aria-label={title + "步骤"} className="game-flow-stage-switch">
+              {members.map(member => {
+                const memberState = lead === member ? state : member.state;
+                const label = member.stateLabel || stateLabels[memberState];
+                return <button type="button" key={member.id} aria-pressed={member === step}
+                  disabled={pinned && member !== step} data-state={memberState} title={member.title + " · " + label}
+                  onClick={() => setFocused(previous => ({ ...previous, [id]: member.id }))}>
+                  {gameFlowStepNames[member.id]}{changed(member.id) && <span aria-label="未保存"> *</span>}
+                </button>;
+              })}
+            </div>
+            <div className="game-flow-stage-actions">
+              {!output && step.run && step.state !== "waiting" && !pinned && (runGroup || step !== lead) &&
+                <button type="button" className="unity-btn" disabled={testing || step.runDisabled || savingConfiguration}
+                  title={testTitle || step.runDisabledReason} onClick={() => runConfigured(step.run, step.id)}>
+                  {step.runLabel && step.runLabel !== "开始" && step.runLabel !== "继续" ? step.runLabel : "仅" + gameFlowStepNames[step.id]}</button>}
+              {clear}
+            </div>
+          </div>}
           actions={<>
-              {liveActivity?.actions}
-              {(step.run || step.stop) && <button type="button" className="unity-btn unity-btn-primary game-flow-start"
-                aria-label={`${pausedResume ? "继续" : actionLabel}${step.title}`} disabled={step.stop ? step.stopDisabled : testing || step.runDisabled || savingConfiguration}
-                title={step.stop ? undefined : pausedResume ? "从中止处继续这次测试" : testTitle || step.runDisabledReason}
-                onClick={step.stop || (pausedResume ? () => { resumeBenchmarkJob(pausedResume); } : () => runConfigured(step.run, step.id))}>{pausedResume ? "继续" : actionLabel}</button>}
-              <button type="button" className="unity-btn game-flow-clear" disabled={!clearAllowed || configurationLocked || savingConfiguration} aria-label={`清理${step.title}`} onClick={step.clear}>清理</button>
+            {liveActivity?.actions}
+            {output && !lead.stop && !pausedResume ? members.map(member => member.run &&
+              <button key={member.id} type="button" className="unity-btn unity-btn-primary game-flow-start"
+                disabled={testing || member.runDisabled || savingConfiguration || member.state === "waiting"} title={testTitle || member.runDisabledReason}
+                onClick={() => runConfigured(member.run, member.id)}>
+                {member.runLabel === "继续" ? "继续" : ""}{gameFlowStepNames[member.id]}</button>)
+              : (lead.run && lead.state !== "waiting" || lead.stop || pausedResume) && <button type="button" className="unity-btn unity-btn-primary game-flow-start"
+                aria-label={(pausedResume ? "继续" : actionLabel) + title} disabled={lead.stop ? lead.stopDisabled : testing || lead.runDisabled || savingConfiguration}
+                title={lead.stop ? undefined : pausedResume ? "从中止处继续这次测试" : testTitle || lead.runDisabledReason}
+                onClick={lead.stop || (pausedResume ? () => { resumeBenchmarkJob(pausedResume); }
+                  : () => runConfigured(runGroup ?? lead.run, runGroup ? members.map(member => member.id) : lead.id))}>
+                {pausedResume ? "继续" : actionLabel}</button>}
+            {!grouped && clear}
           </>}
           saveConfiguration={stepConfiguration && onSaveConfiguration ? {
             disabled: savingConfiguration || formalStep === step.id || benchmarkRunning && benchmarkStep === step.id || !configurationSteps(step.id).some(changed),
@@ -699,7 +744,7 @@ export function GameFlowSequence({ configurationCommit, steps, renderConfigurati
             cancel: () => cancelConfiguration(step.id),
           } : undefined}
           configurationActions={stepConfiguration ? configurationActions?.(step.id) : undefined}
-          configuration={stepConfiguration ? <div className="game-flow-field-wide game-flow-config-content">
+          configuration={stepConfiguration ? <div key={step.id} className="game-flow-field-wide game-flow-config-content">
             <GameConcurrencyDraft.Provider value={draftForStep(step.id, testMetrics)}>{stepConfiguration}</GameConcurrencyDraft.Provider>
           </div> : undefined} /></li>;
       })}</ol>

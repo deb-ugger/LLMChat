@@ -317,6 +317,7 @@ type CardProps = GameFlowActivity & {
   textTranslation?: boolean;
   onConfigure?: () => void;
   body?: ReactNode;
+  stageTools?: ReactNode;
   resultLine?: string;
   configurationNotice?: string;
   configuration?: ReactNode;
@@ -338,7 +339,7 @@ export function StandaloneGameFlowCard({ stepId, ...props }: Omit<CardProps, "di
 }
 
 export function GameFlowCard({ title, state, current, benchmark, label, elapsed, progress, details, statusLine, performance, textTranslation,
-  actions, onConfigure, body, resultLine, configurationNotice, configuration, configurationActions, runningParameters, information, foldedSummary,
+  actions, onConfigure, body, stageTools, resultLine, configurationNotice, configuration, configurationActions, runningParameters, information, foldedSummary,
   parametersLocked, saveConfiguration, disclosure, groupedParameters = false, headerSummary, stepMeasurement, liveModelRates }: CardProps) {
   const detailsId = useId();
   const settingsId = useId();
@@ -420,7 +421,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
     : state === "done" ? "success" : state === "failed" || state === "error" ? "danger"
     : state === "paused" || state === "blocked" || state === "stopped" ? "warning" : "neutral";
   const status = benchmark ? benchmark.state === "paused" ? "测试已暂停" : "测试中" : label;
-  const elapsedText = groupedParameters ? elapsedLabel ?? "—" : elapsedLabel;
+  const elapsedText = groupedParameters && active ? elapsedLabel ?? "—" : elapsedLabel;
   const showHeaderTiming = groupedParameters && active && elapsedText != null;
   const elapsedDisplay = elapsedText != null && !showHeaderTiming && <span className="game-flow-elapsed">
     {(groupedParameters || expanded || active) && "已用 "}{elapsedText}</span>;
@@ -541,6 +542,7 @@ export function GameFlowCard({ title, state, current, benchmark, label, elapsed,
         </span>)}
       </div>}
       <div id={detailsId} hidden={!expanded}>
+        {expanded && stageTools}
         {infoRows.length > 0 && <dl className="game-flow-card-info" aria-label="步骤信息">
           {infoRows.map(({ label, value }, index) => <div key={label + index}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>}
