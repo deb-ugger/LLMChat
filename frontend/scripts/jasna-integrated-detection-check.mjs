@@ -13,12 +13,17 @@ for(const patch of [{detectionMode:'unknown'},{queryRefine:'true'}]){
   const invalid=structuredClone(file);Object.assign(invalid.presets[0].options,patch);assert.throws(()=>api.readJasnaPresetFile(invalid));
 }
 const rust=readFileSync(new URL('../src-tauri/src/style_redraw.rs',import.meta.url),'utf8');
-for(const path of ['jasna-auto-detect.py','jasna-detect-eval.py','jasna-query-refine.py','jasna-trt-parity.py'])assert.ok(rust.includes(`include_str!("../../../scripts/${path}")`));
-assert.ok(rust.includes('--jasna-detection-test'));assert.ok(rust.includes('"jasnaDetectionSources"'));
+const workers=readFileSync(new URL('../src-tauri/src/worker_bundle.rs',import.meta.url),'utf8');
+const publish=readFileSync(new URL('../../scripts/prepare-workers.ps1',import.meta.url),'utf8');
+for(const path of ['jasna-auto-detect.py','jasna-detect-eval.py','jasna-query-refine.py','jasna-trt-parity.py']){
+  assert.ok(workers.includes('scripts/'+path));
+  assert.ok(publish.includes('scripts/'+path));
+}
+assert.ok(rust.includes('--jasna-detection-test'));assert.ok(workers.includes('"jasnaDetectionSources"'));
 const panel=readFileSync(new URL('../src/components/JasnaConfigurationPanel.tsx',import.meta.url),'utf8');
 assert.ok(panel.includes('蒙版优先：仅检测'));assert.ok(panel.includes('蒙版优先：检测并修复'));assert.ok(panel.includes('小查询256补检'));
 const maskFile=JSON.parse(readFileSync(new URL('../../docs/presets/jasna-mask-guided.json',import.meta.url),'utf8'));
 assert.deepEqual(api.readJasnaPresetFile(maskFile).map(p=>p.options.detectionMode),['mask-detect','mask-repair']);
 for(const value of [0,129,'']){const invalid=structuredClone(maskFile);invalid.presets[0].options.preprocess.mosaicRetryExpansion=value;assert.throws(()=>api.readJasnaPresetFile(invalid));}
-const bridge=readFileSync(new URL('../src/benchmark/schemeTests.ts',import.meta.url),'utf8');assert.ok(bridge.includes('detected?:MosaicBox[]'));
+const bridge=readFileSync(new URL('../src/benchmark/schemeTestSession.ts',import.meta.url),'utf8');assert.match(bridge,/detected\?:\s*MosaicBox\[\]/);
 console.log('Integrated detection options, preset round-trip, source bundling, CLI and mask bridge checks passed.');
