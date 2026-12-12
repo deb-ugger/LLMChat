@@ -108,19 +108,22 @@ async function run(entries, taskId, signal = new AbortController().signal, confi
   await lib.runGameTextBenchmarks(configs, 1, { entries, selectedIds: new Set(entries.map(row => row.id)), fixedTextSamples: true },
     "archive-fixture", taskId, signal, () => {}, () => {}, () => {}, result => runs.push(result));
 }
-await run(rows, queueId);
+await run(rows.slice(0,2), queueId);
 const runId = runs[0].performance.taskId;
 const api = lib.createBenchmarkQueueApi({ history: async () => runs, storage: localStorage });
 const results = (taskId, args = {}) => api({ version: 1, requestId: id(), operation: "results", taskId, ...args });
-assert.equal((await results(queueId)).data.runs[0].textDetails, true);
+const completedRun = (await results(queueId)).data.runs[0];
+assert.equal(completedRun.textDetails, true);
+assert.equal(completedRun.delivered, 2);
+assert.equal(completedRun.completionRate, 1);
 const first = (await results(queueId, { runId, limit: 1 })).data;
 assert.equal(first.kind, "text");
-assert.equal(first.total, 3);
+assert.equal(first.total, 2);
 assert.equal(first.nextOffset, 1);
 const [one] = first.items;
 const last = (await results(queueId, { runId, offset: first.nextOffset, limit: 2 })).data;
 assert.equal(last.nextOffset, undefined);
-const [two, three] = last.items;
+const [two] = last.items;
 assert.equal(one.source, rows[0].source);
 assert.notEqual(one.id, two.id);
 assert.equal(one.finalTranslation, "我不会去。", JSON.stringify(one.variants[0].attempts));
@@ -138,6 +141,14 @@ if (comparison) {
 assert.equal(two.variants[0].sharedBodyWith, one.variants[0].id);
 assert.equal(two.variants[0].reused, true);
 assert.ok(two.variants[0].attempts.every(attempt => attempt.stage !== "body"));
+const blockedQueue = id();
+await run(rows,blockedQueue);
+const blockedRun = (await results(blockedQueue)).data.runs[0];
+assert.equal(blockedRun.delivered,2);
+assert.equal(blockedRun.completionRate,2/3);
+const [blocked,,three] = (await results(blockedQueue,{runId:blockedRun.runId})).data.items;
+assert.equal(blocked.finalTranslation,"我会去。");
+assert.ok(blocked.variants[0].attempts.every(attempt=>attempt.stage !== "review"));
 assert.equal(three.status, "failed");
 assert.equal(three.error, "连接失败 api_key=[redacted]");
 
@@ -201,10 +212,13 @@ globalThis.translateForArchive = () => {
   pause.abort(new Error("fixture pause"));
   throw pause.signal.reason;
 };
-await assert.rejects(run(rows, pausedQueue, pause.signal, [{ ...config, semanticReview: false }]), /fixture pause/);
+// More distinct inputs than can enter the first batch, so some remain unstarted.
+const pauseRows = Array.from({length:32}, (_,i) => entry(String(i), `今すぐ行きます。${i}`));
+await assert.rejects(run(pauseRows, pausedQueue, pause.signal, [{ ...config, semanticReview: false }]), /fixture pause/);
 const pausedRun = runs.at(-1);
 assert.equal(pausedRun.status, "已暂停");
-const paused = (await results(pausedQueue, { runId: pausedRun.performance.taskId })).data.items;
+const paused = (await results(pausedQueue, { runId: pausedRun.performance.taskId, limit:100 })).data.items;
+assert.equal(pausedRun.performance.benchmark.delivered, 0);
 assert.ok(paused.some(row => row.status === "cancelled"));
 assert.ok(paused.some(row => row.status === "pending"));
 

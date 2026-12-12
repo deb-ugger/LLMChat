@@ -3,6 +3,7 @@ import { configsForRound, type BenchmarkRoundPlan } from "./benchmark/benchmarkR
 import { latestJasnaRuns } from "./benchmark/jasnaRunHistory";
 import { readImageBenchmarkDetails, saveImageBenchmarkDetails, type ImageBenchmarkInput, type ImageBenchmarkOutcome, type RecordImageBenchmarkOutcome } from "./benchmark/imageBenchmarkHistory";
 import { benchmarkTextSamples, createBenchmarkTextArchive, saveBenchmarkTextDetails } from "./benchmark/benchmarkTextArchive";
+import { imageDeliveryCount } from "./benchmark/benchmarkCompare";
 import { mosaicWallClock, type MosaicScoreFreeze } from "./benchmark/mosaicScoreInputs";
 import { mosaicBenchmarkScoreSummary, mosaicBenchmarkSteps, type MosaicBenchmarkSetup, type MosaicBenchmarkStep } from "./gameMosaicBenchmark";
 import { clearMosaicReviews } from "./gameMosaicRefine";
@@ -391,6 +392,7 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
         reviewOnly: !!workload.reviewInputs || undefined,
         scoreFreeze: target?.scoreFreeze, scoreTiming, reusedImages,
         label: config.label, selected, config, translated: 0, failed: 0, status: "运行中",
+        delivered: undefined as number | undefined,
         detail: undefined as string | undefined, summary: undefined as string | undefined, imageDetails: false, textDetails: undefined as true | undefined };
       beginGameStep(scope, step, metadata);
       const runId = stepPerformance(scope,step).taskId!;
@@ -450,15 +452,17 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
         }
         metadata.status = status;
         metadata.detail = detail;
+        if (!samples && !textArchive) metadata.delivered = metadata.translated;
         const recorded = new Set(Object.values(stepPerformance(scope, step).models).filter(model => model.requests > 0).map(model => model.model));
         for (const id of new Set((target || config.models.text.id ? activeRoles : []).map(role => config.models[role].id))) {
           if (id && !recorded.has(id)) unobservedModels.push(id);
         }
         if (samples) {
+          metadata.delivered = imageDeliveryCount(results);
           if (interrupted) {
             const outcomes = Object.values(results);
             metadata.failed = outcomes.filter(row => row.status === "失败").length;
-            metadata.translated = outcomes.length - metadata.failed;
+            metadata.translated = metadata.delivered;
           }
           try {
             await measureGameAsync(scope, "saveMs", () => saveImageBenchmarkDetails(queueId, runId, savedSamples ? undefined : samples, results));
@@ -472,7 +476,11 @@ export async function runGameTextBenchmarks(baseConfigs: BenchmarkConfig[], roun
         }
         if (textArchive) {
           try {
-            await measureGameAsync(scope, "saveMs", () => saveBenchmarkTextDetails(queueId, runId, textArchive.results(interrupted, detail)));
+            await measureGameAsync(scope, "saveMs", () => {
+              const rows = textArchive.results(interrupted, detail);
+              metadata.delivered = rows.filter(row => row.status === "completed").length;
+              return saveBenchmarkTextDetails(queueId, runId, rows);
+            });
             metadata.textDetails = true;
           } catch (error) {
             status = interrupted ? "已暂停" : "失败";

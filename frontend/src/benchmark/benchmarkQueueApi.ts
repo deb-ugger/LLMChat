@@ -4,6 +4,7 @@ import { resolveJasnaTaskSamples, readJasnaSampleSelection } from "./jasnaTaskIm
 import { readDatasetCatalog } from "./trainingDatasets";
 import { readImageBenchmarkDetails } from "./imageBenchmarkHistory";
 import { readBenchmarkTextDetails } from "./benchmarkTextArchive";
+import { summarizeRun } from "./benchmarkCompare";
 import { imageBenchmarkSteps, type ImageBenchmarkStep } from "../gameImageBenchmark";
 import { normalizeGameOcrInputBudget } from "../gameImageRecognitionInput";
 import { readMosaicSettings } from "../gameMosaic";
@@ -50,12 +51,14 @@ export function exportBenchmarkQueueRuns(runs:readonly BenchmarkResult[],id:stri
   return runs.filter(run=>run.performance.benchmark?.queueId===id).map(run=>{
     const benchmark = run.performance.benchmark;
     const config = benchmark?.config as BenchmarkConfig | undefined;
+    const { delivered, deliveredPerSecond, successRate } = summarizeRun(run);
     return {
       runId:run.performance.taskId,imageDetails:benchmark?.imageDetails===true,textDetails:benchmark?.textDetails===true,
       ...(benchmark?.reviewOnly ? { reviewOnly: true, textTiming: numeric(benchmark.textTiming) } : {}),
       imageOcrBudget:run.performance.step==="recognize" && config?.models?.text?.id
         ? normalizeGameOcrInputBudget(config.imageOcrBudget) : undefined,
       round:run.round,label:run.label,status:run.status,selected:run.selected,
+      delivered, deliveredPerSecond, completionRate: successRate,
       translated:run.translated,failed:run.failed,detail:run.detail?redactRuntimeMessage(run.detail):undefined,
       summary:run.summary?redactRuntimeMessage(run.summary):undefined,performance:performanceForExport(run.performance),
     };

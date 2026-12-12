@@ -76,6 +76,12 @@
   border-radius: var(--radius-md);
 }
 .benchmark-report-table-section > p { margin: 0; padding: var(--space-2) var(--space-3); }
+.benchmark-deliveries { overflow: auto; max-block-size: 40dvh; }
+.benchmark-deliveries table { inline-size: 100%; border-spacing: 0; font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+.benchmark-deliveries th, .benchmark-deliveries td { padding: var(--space-2) var(--space-3); text-align: end; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.benchmark-deliveries th:first-child { text-align: start; white-space: normal; overflow-wrap: anywhere; min-inline-size: 12em; }
+.benchmark-deliveries thead th { position: sticky; inset-block-start: 0; background: var(--bg-app); }
+.benchmark-report-charts > section:only-child { grid-column: 1 / -1; }
 .benchmark-report-sort {
   display: flex;
   align-items: center;

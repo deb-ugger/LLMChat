@@ -22,6 +22,7 @@ import { useEChartsCanvas } from "../hooks/useEChartsCanvas";
 import {
   buildConcurrencyHeatmap,
   buildQualityScatter,
+  summarizeDelivery,
   summarizeRun,
   type BenchmarkCompareRun,
 } from "../benchmark/benchmarkCompare";
@@ -265,7 +266,9 @@ const RunComparePanel = memo(function RunComparePanel({
   const [sort, setSort] = useState<{ key: "score" | "f1" | "seconds"; descending: boolean }>({ key: "score", descending: true });
   const [selectedRunId, setSelectedRunId] = useState<string>();
   const [expandedRunId, setExpandedRunId] = useState<string>();
-  const f1 = new Map(runs.map(run => [run.performance.taskId, summarizeRun(run).f1]));
+  const summaries = useMemo(() => runs.map(summarizeRun), [runs]);
+  const delivery = summarizeDelivery(summaries);
+  const f1 = new Map(runs.map((run, index) => [run.performance.taskId, summaries[index].f1]));
   const runConfigs = new Map(runs.map(run => [run.performance.taskId, run.performance.benchmark?.config as BenchmarkConfig | undefined]));
   const groups = new Map<string, number>();
   const rows = (report?.totals ?? []).map(row => {
@@ -298,6 +301,7 @@ const RunComparePanel = memo(function RunComparePanel({
   const headerTime = firstTime && Number.isFinite(Date.parse(firstTime))
     ? new Date(firstTime).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" }) : "";
   const percent = (f1: number | null | undefined) => f1 == null ? "—" : `${(f1 * 100).toFixed(1)}%`;
+  const throughput = (rate: number | null) => rate == null ? "—" : `${rate.toFixed(2)} ${itemUnit}/秒`;
   const scoreValue = (row: typeof highest | undefined) => row?.score.displayScore == null ? "—" :
     `${row.score.provisional ? "暂定 " : ""}${row.score.displayScore.toFixed(1)} 分`;
   const runName = (row: typeof highest | undefined) => row ? `第 ${row.round} 轮 · ${row.label}` : "暂无可计算结果";
@@ -319,13 +323,35 @@ const RunComparePanel = memo(function RunComparePanel({
       </div>
     </header>
     <dl className="benchmark-report-kpis">
+      {report ? <>
       <div><dt>最高{scoreTitle}{groups.size > 1 ? `（第 ${activeGroup} 组）` : ""}</dt>
         <dd className="is-best">{scoreValue(highest)}</dd><dd title={runName(highest)}>{runName(highest)}</dd></div>
       <div><dt>有效样本数</dt><dd>{report ? `${validSamples.toLocaleString("zh-CN")} ${itemUnit}` : "—"}</dd>
         <dd>已确认原图，按运行累计</dd></div>
       <div><dt>最低{scoreTitle}</dt><dd className="is-worst">{scoreValue(lowest)}</dd><dd title={runName(lowest)}>{runName(lowest)}</dd></div>
+      </> : <>
+        <div><dt>已交付</dt><dd>{delivery.delivered.toLocaleString("zh-CN")} {itemUnit}</dd><dd>共选取 {delivery.samples.toLocaleString("zh-CN")} {itemUnit}</dd></div>
+        <div><dt>完成率</dt><dd>{percent(delivery.successRate)}</dd><dd>交付量 ÷ 选取量</dd></div>
+        <div><dt>交付吞吐</dt><dd>{throughput(delivery.deliveredPerSecond)}</dd><dd>仅计用时有效的运行</dd></div>
+      </>}
       <div><dt>总用时</dt><dd>{gameDuration(totalMs)}</dd><dd>{runs.length} 次运行累计</dd></div>
     </dl>
+    <section className="benchmark-report-table-section benchmark-deliveries" aria-label="逐轮交付对照">
+      <table>
+        <thead><tr><th>轮次与配置</th><th>状态</th><th>并发</th><th>交付 / 选取</th><th>失败</th><th>完成率</th><th>用时</th><th>交付吞吐</th></tr></thead>
+        <tbody>{runs.map((run, index) => {
+          const row = summaries[index];
+          return <tr key={run.performance.taskId ?? index}>
+            <th scope="row" title={row.model ?? run.label}>第 {run.round} 轮 · {run.label}</th>
+            <td>{run.status}</td><td>{row.concurrency ?? "—"}</td><td>{row.delivered} / {row.samples}</td><td>{run.failed}</td>
+            <td>{percent(row.successRate)}</td><td>{gameDuration(run.performance.elapsedMs)}</td><td>{throughput(row.deliveredPerSecond)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+      <p>完成率只反映交付进度，质量须结合标注或人工复核。分段计时及复用前轮结果的运行不计吞吐。
+        {runs.some(run => run.performance.benchmark && run.performance.benchmark.delivered == null) && " 未记录交付量的运行沿用原成功数。"}
+      </p>
+    </section>
     {report && <section className="benchmark-report-table-section" aria-label="数据集对照总结">
       <p>{report.title}，定位框按 IoU ≥ 0.5 最大一对一匹配</p>
       <p id={titleId + "-f1"}>{screening ? "初筛按有码保留和无码剔除评分。" : "复筛按图级判定、框级匹配、复核与速度评分。交付覆盖采用固定人工框分母。"} 排名先比较漏选，再比较漏框。F1 为明确图级判定的参考值。</p>
@@ -440,7 +466,7 @@ const RunComparePanel = memo(function RunComparePanel({
       </div>
     </section>}
     <div className="benchmark-report-charts">
-      <section aria-label="质量与用时">
+      {(report || loading || qualityError) && <section aria-label="质量与用时">
         <header><h3>质量与用时</h3>{report && <label>纵轴 <select value={qualityMetric} onChange={event => setQualityMetric(event.target.value === "f1" ? "f1" : "score")}>
           <option value="score">{scoreTitle}</option><option value="f1">图级 F1</option></select></label>}
           <p>点大小表示已确认原图数</p></header>
@@ -448,9 +474,9 @@ const RunComparePanel = memo(function RunComparePanel({
           : loading ? <p role="status">正在读取样本标注…</p>
           : qualityError ? <p className="unity-offline-error" role="alert">读取样本标注失败：{qualityError}</p>
           : <p>需要已标注样本的逐图结果。</p>}
-      </section>
+      </section>}
       <section aria-label="并发与吞吐">
-        <header><h3>并发与吞吐</h3><p>同模型、同并发的成功样本数 ÷ 累计用时</p></header>
+        <header><h3>并发与吞吐</h3><p>同模型、同并发的交付量 ÷ 累计有效用时（{itemUnit}/秒）</p></header>
         {cells.length > 0 ? <div ref={throughputRef} className="benchmark-report-chart" />
           : <p>没有可比较的并发吞吐数据。</p>}
       </section>

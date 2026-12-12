@@ -1,5 +1,6 @@
 import type { BenchmarkResult } from "../gameTextBenchmark";
 import type { MosaicTaskReport } from "./benchmarkMosaicReport";
+import type { ImageBenchmarkOutcome } from "./imageBenchmarkHistory";
 
 export type BenchmarkQualityCounts = Pick<MosaicTaskReport["totals"][number], "tp" | "fp" | "tn" | "fn">;
 type ScoredQuality = Partial<Pick<MosaicTaskReport["totals"][number], "confirmedPositive" | "confirmedNegative" | "score">>;
@@ -10,6 +11,8 @@ export type BenchmarkRunSummary = {
   concurrency: number | null;
   wallSeconds: number;
   samples: number;
+  delivered: number;
+  deliveredPerSecond: number | null;
   successRate: number | null;
   tokensPerSecond: number | null;
   f1: number | null;
@@ -39,12 +42,20 @@ export type BenchmarkStageBar = {
   seconds: number | null;
 };
 
+export function imageDeliveryCount(results: Record<string, ImageBenchmarkOutcome>) {
+  // Detector rows have a category but no status on a successful scan.
+  return Object.values(results).filter(row => row.status === "完成" || row.status === undefined).length;
+}
+
 export function summarizeRun(run: BenchmarkCompareRun): BenchmarkRunSummary {
   const meters = Object.values(run.performance.models).filter(meter => meter.model && meter.requests > 0);
   const models = [...new Set(meters.map(meter => meter.model))].sort();
   const lanes = new Set(meters.map(meter => meter.concurrency));
   const concurrency = meters[0]?.concurrency;
   const wallSeconds = run.performance.elapsedMs / 1000;
+  const { delivered, scoreTiming } = run.performance.benchmark ?? {};
+  const deliveredCount = typeof delivered === "number" ? delivered : run.translated;
+  const timed = Number.isFinite(wallSeconds) && wallSeconds > 0 && scoreTiming !== "segment-only" && scoreTiming !== "reused-output";
   const tokens = meters.map(meter => meter.usage?.completionTokens ?? (meter.tokens > 0 ? meter.tokens : undefined));
   const quality = run.quality;
   const denominator = quality ? 2 * quality.tp + quality.fp + quality.fn : 0;
@@ -53,11 +64,27 @@ export function summarizeRun(run: BenchmarkCompareRun): BenchmarkRunSummary {
     concurrency: lanes.size === 1 && Number.isInteger(concurrency) && concurrency > 0 ? concurrency : null,
     wallSeconds,
     samples: run.selected,
-    successRate: run.selected > 0 ? run.translated / run.selected : null,
+    delivered: deliveredCount,
+    deliveredPerSecond: timed && run.selected > 0 ? deliveredCount / wallSeconds : null,
+    successRate: run.selected > 0 ? deliveredCount / run.selected : null,
     tokensPerSecond: wallSeconds > 0 && tokens.length && tokens.every(token => token !== undefined)
       ? tokens.reduce((sum, token) => sum + token, 0) / wallSeconds : null,
     f1: quality && denominator > 0 ? 2 * quality.tp / denominator : null,
   };
+}
+
+export function summarizeDelivery(rows: readonly BenchmarkRunSummary[]) {
+  let samples = 0, delivered = 0, timed = 0, seconds = 0;
+  for (const row of rows) {
+    samples += row.samples;
+    delivered += row.delivered;
+    if (row.deliveredPerSecond !== null) {
+      timed += row.delivered;
+      seconds += row.wallSeconds;
+    }
+  }
+  return { samples, delivered, successRate: samples ? delivered / samples : null,
+    deliveredPerSecond: seconds ? timed / seconds : null };
 }
 
 export function buildQualityScatter(runs: readonly BenchmarkCompareRun[], metric: "f1" | "score" = "f1"): BenchmarkQualityPoint[] {
@@ -79,11 +106,11 @@ export function buildQualityScatter(runs: readonly BenchmarkCompareRun[], metric
 export function buildConcurrencyHeatmap(runs: readonly BenchmarkCompareRun[]): BenchmarkConcurrencyCell[] {
   const groups = new Map<string, { x: number; y: string; successes: number; seconds: number; runs: number }>();
   for (const run of runs) {
-    const { wallSeconds, model, concurrency } = summarizeRun(run);
-    if (!model || concurrency === null || wallSeconds <= 0 || run.selected <= 0) continue;
+    const { wallSeconds, model, concurrency, delivered, deliveredPerSecond } = summarizeRun(run);
+    if (!model || concurrency === null || deliveredPerSecond === null) continue;
     const key = JSON.stringify([model, concurrency]);
     const cell = groups.get(key) ?? { x: concurrency, y: model, successes: 0, seconds: 0, runs: 0 };
-    cell.successes += run.translated;
+    cell.successes += delivered;
     cell.seconds += wallSeconds;
     cell.runs++;
     groups.set(key, cell);
