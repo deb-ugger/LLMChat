@@ -1216,9 +1216,9 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
       </GameFlowParameterGroup>
       <div className="game-flow-chip-row">
         <label data-tooltip="复核已通过校验的风险译文，检查主语、数字、否定和术语。不确定时保留原译文。"><input type="checkbox" role="switch" checked={draftOptions.semanticReview !== false} disabled={configLocked} onChange={e => setDraft({ ...draftOptions, semanticReview: e.target.checked })} />风险语义复核</label>
-        {draftOptions.semanticReview !== false && <label data-tooltip="按原文和场景稳定抽取未命中风险规则的译文，会增加模型调用。已复核、人工确认和原样保留的文本不参与抽检。">无风险译文抽检
+        {draftOptions.semanticReview !== false && <label data-tooltip="按原文和场景稳定抽取未命中风险规则的译文，会增加模型调用。已复核、人工确认和原样保留的文本不参与抽检。">其余译文抽检
           <select disabled={configLocked} value={draftOptions.reviewSamplePercent ?? 0} onChange={e => setDraft({ ...draftOptions, reviewSamplePercent: Number(e.target.value) || undefined })}>
-            {gameReviewSampleRates.map(rate => <option key={rate} value={rate}>{rate ? rate + "%" : "关闭"}</option>)}
+            {gameReviewSampleRates.map(rate => <option key={rate} value={rate}>{rate === 100 ? "100% · 全部送审" : rate ? rate + "%" : "仅复核风险项"}</option>)}
           </select>
         </label>}
       </div>

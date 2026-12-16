@@ -102,14 +102,16 @@ export function useSystemCommands(settings: Settings, save: (patch: Partial<Sett
     overrides: () => loadLlamaCppModelOverrides(),
     configure: ({ model, slots, contextPerSlot, imageMinTokens }) => {
       const key = requiredString(model,"model");
-      if (slots !== undefined && slots !== 1 && slots !== 2) throw Error("槽数应为 1 或 2");
-      if (contextPerSlot !== undefined && !validLlamaCppContext(contextPerSlot)) throw Error("无效的上下文");
+      if (slots != null && slots !== 1 && slots !== 2) throw Error("槽数应为 1 或 2，传 null 恢复通用设置");
+      if (contextPerSlot != null && !validLlamaCppContext(contextPerSlot)) throw Error("无效的上下文");
       if (imageMinTokens != null && !validImageTokenFloor(imageMinTokens)) throw Error("视觉 token 下限可选 512、768、1024 或 null");
       if (slots === undefined && contextPerSlot === undefined && imageMinTokens === undefined) throw Error("缺少运行参数");
-      saveLlamaCppModelOverride(key,{...loadLlamaCppModelOverrides()[key],
-        ...(imageMinTokens === undefined ? {} : { imageMinTokens: imageMinTokens ?? undefined }),
-        ...(slots === 1 || slots === 2 ? {slots} : {}), ...(validLlamaCppContext(contextPerSlot) ? {contextPerSlot} : {})});
-      return loadLlamaCppModelOverrides()[key];
+      const next = { ...loadLlamaCppModelOverrides()[key] };
+      if (slots !== undefined) next.slots = slots ?? undefined;
+      if (contextPerSlot !== undefined) next.contextPerSlot = contextPerSlot ?? undefined;
+      if (imageMinTokens !== undefined) next.imageMinTokens = imageMinTokens ?? undefined;
+      saveLlamaCppModelOverride(key,next);
+      return loadLlamaCppModelOverrides()[key] ?? {};
     },
     ocr: () => api.getOcrModelStatus(),
     "ocr-install": async ({mode}) => {
@@ -125,7 +127,7 @@ export function useSystemCommands(settings: Settings, save: (patch: Partial<Sett
       return api.removeOcrMode(known.id);
     },
     describe: () => ({service:"status/start/stop/restart/idle 需 runtime=llama.cpp 或 ollama，停止和重启需 confirm，idle 可传 seconds",
-      configure:"model, slots?, contextPerSlot?, imageMinTokens? (512/768/1024, null 恢复默认)", ocr:"安装或移除用 mode，移除需 confirm" }),
+      configure:"model, slots?, contextPerSlot?, imageMinTokens? (512/768/1024)。各参数传 null 恢复默认，省略保留原值", ocr:"安装或移除用 mode，移除需 confirm" }),
   });
   useAppCommands("storage", {
     status: args => api.getStorage(args.sizes === true),

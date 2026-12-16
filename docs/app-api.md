@@ -35,7 +35,7 @@ $api = ".\scripts\app-api.ps1"
 | jasna | [队列、方案和重绘](app-api-jasna.md)，首次调用打开记录与测试窗口 |
 | settings | status、theme、update。theme 传 id，取 paper、mist、forest 或 ink。update 传需改动的设置字段，不支持直接改服务端口。禁止向日志打印凭证 |
 | storage | status 可传 sizes=true，paths 传目录映射，cleanup 传 ids 和 confirm=true，按原存储规则安排清理 |
-| models | list、status、start、stop、restart、idle、overrides、configure、ocr、ocr-install、ocr-remove。服务操作传 runtime，取 llama.cpp 或 ollama。idle 可传 seconds，configure 可传 model、slots、contextPerSlot，仅改变下次启动参数 |
+| models | list、status、start、stop、restart、idle、overrides、configure、ocr、ocr-install、ocr-remove。服务操作传 runtime，取 llama.cpp 或 ollama。idle 可传 seconds。configure 指定 llama.cpp 的 model，按需传 slots、contextPerSlot、imageMinTokens（视觉模型可选 512、768、1024）。省略保留当前设置，传 null 恢复通用设置或模型默认值。contextPerSlot 传 0 使用模型默认上下文。下次服务启动时生效 |
 | stats | status、events、report、pricing、save-pricing、clear。report 传 from、to，可选 page、pageSize、groupBy。写入价格表和清空统计须 confirm=true |
 | output | status 传 lines 和 legacy，export 返回日志字符串。响应过大时缩小读取范围 |
 | downloads | status 获取下载及可用动作，pause、resume、cancel 和 delete 传 id。删除实际文件还须 confirm=true |

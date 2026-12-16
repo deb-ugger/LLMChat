@@ -266,8 +266,8 @@ export function GameTestConfigurations({ setup, capture, checkApply, onApply, on
         </Group>
         {supportsTextReview && textOptions.kind !== "engine" && <Group title={gameFlowGroups.text.review.title}>
           <Flag label="风险语义复核" value={textOptions.semanticReview !== false} change={semanticReview => updateText({ semanticReview })} />
-          {textOptions.semanticReview !== false && <Select label="无风险译文抽检" value={String(textOptions.reviewSamplePercent ?? 0)}
-            choices={gameReviewSampleRates.map(rate => ({value:String(rate),label:rate ? rate + "%" : "关闭"}))}
+          {textOptions.semanticReview !== false && <Select label="其余译文抽检" value={String(textOptions.reviewSamplePercent ?? 0)}
+            choices={gameReviewSampleRates.map(rate => ({value:String(rate),label:rate === 100 ? "100% · 全部送审" : rate ? rate + "%" : "仅复核风险项"}))}
             change={rate => updateText({reviewSamplePercent:Number(rate)})} />}
           {roleFields("text", "textReview", "复核模型", "跟随术语模型或常规模型")}
         </Group>}
