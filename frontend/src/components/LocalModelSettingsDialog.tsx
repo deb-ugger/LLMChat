@@ -1,8 +1,8 @@
 import { useState } from "react";
 import {
-  loadLlamaCppModelOverrides, maxLlamaCppContext, saveLlamaCppModelOverride, validLlamaCppContext, type LlamaCppSlots,
+  imageTokenFloors, loadLlamaCppModelOverrides, maxLlamaCppContext, saveLlamaCppModelOverride, validLlamaCppContext, type LlamaCppSlots,
 } from "../gameLlamaReview";
-import { labelForModelId } from "../modelPresets";
+import { labelForModelId, loadLocalModelProfiles } from "../modelPresets";
 import { loadOllamaModelContext, maxOllamaContext, saveOllamaModelContext, validOllamaContext } from "../ollamaContext";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -36,12 +36,13 @@ export function LocalModelSettingsDialog(props: Props) {
   const value = customContext ? Number(context) : undefined;
   const maxContext = ollama ? maxOllamaContext : maxLlamaCppContext;
   const valid = value === undefined || context !== "" && (ollama ? validOllamaContext(value) : validLlamaCppContext(value));
-  const dirty = value !== savedContext || slots !== modelOverride?.slots;
+  const [imageMinTokens, setImageMinTokens] = useState(modelOverride?.imageMinTokens);
+  const dirty = value !== savedContext || slots !== modelOverride?.slots || imageMinTokens !== modelOverride?.imageMinTokens;
   const save = () => {
     if (!valid || !dirty) return;
     try {
       if (ollama) saveOllamaModelContext(model, value);
-      else saveLlamaCppModelOverride(model, { contextPerSlot: value, slots });
+      else saveLlamaCppModelOverride(model, { contextPerSlot: value, slots, imageMinTokens });
       onSaved();
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -73,6 +74,14 @@ export function LocalModelSettingsDialog(props: Props) {
           <option value="2">2 槽</option>
         </select>
       </label>}
+      {!ollama && (modelOverride?.imageMinTokens || loadLocalModelProfiles()[model]?.vision) &&
+        <label className="settings-engine-field">每张图片最少使用的 token
+          <select value={imageMinTokens ?? ""} onChange={event => setImageMinTokens(imageTokenFloors.find(n => n === Number(event.target.value)))}>
+            <option value="">模型默认值</option>
+            {imageTokenFloors.map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <span>小字定位可试 768。提高下限会占用更多上下文，可能增加耗时。</span>
+        </label>}
       <p>{ollama ? "保存后从该模型的下一次请求起生效。" : "下次启动或重启本软件管理的 llama.cpp 服务后生效。"}</p>
     </div>}
     confirmLabel="保存设置" confirmDisabled={!valid || !dirty} onConfirm={save} onCancel={onCancel} />;

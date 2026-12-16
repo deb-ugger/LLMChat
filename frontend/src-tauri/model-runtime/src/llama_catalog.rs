@@ -64,7 +64,7 @@ impl ServiceConfig {
 
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LlamaModelOverride { slots: Option<u8>, context_per_slot: Option<u32> }
+pub struct LlamaModelOverride { slots: Option<u8>, context_per_slot: Option<u32>, image_min_tokens: Option<u16> }
 
 fn blob_path(root: &Path, layer: &Value) -> Result<PathBuf, String> {
     let digest = layer["digest"].as_str().and_then(|d| d.strip_prefix("sha256:"))
@@ -287,6 +287,12 @@ pub fn router_preset(
         if let Some(projector) = &model.projector {
             let path = projector.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("视觉投影路径无效")?;
             preset.push_str(&format!("mmproj = {path}\n"));
+            if let Some(tokens) = overrides.get(&model.id).and_then(|o| o.image_min_tokens) {
+                if !matches!(tokens, 512 | 768 | 1024) {
+                    return Err(format!("{}：视觉 token 下限仅支持 512、768 或 1024", model.id));
+                }
+                preset.push_str(&format!("image-min-tokens = {tokens}\n"));
+            }
         }
         if let Some(ple) = &model.launch.ple {
             let path = ple.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("PLE 路径无效")?;

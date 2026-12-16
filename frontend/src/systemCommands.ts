@@ -7,7 +7,7 @@ import { appCapabilities, useAppCommands, type AppArgs } from "./appCommands";
 import { chatModelCatalog } from "./chatModels";
 import { maximumModelConcurrency } from "./gameModelPerformance";
 import { loadLlamaCppSlots, localLlamaCppUrl, loadLlamaCppUrl, llamaCppContextKey, llamaCppDirectoryKey,
-  loadLlamaCppModelOverrides, startLlamaCppService, saveLlamaCppModelOverride, validLlamaCppContext } from "./gameLlamaReview";
+  loadLlamaCppModelOverrides, startLlamaCppService, saveLlamaCppModelOverride, validImageTokenFloor, validLlamaCppContext } from "./gameLlamaReview";
 import { redactRuntimeMessage } from "./runtimeLog";
 
 export function requiredString(value: unknown, field: string) {
@@ -100,12 +100,14 @@ export function useSystemCommands(settings: Settings, save: (patch: Partial<Sett
     status: args => serviceCommand(args,"status"), start:args=>serviceCommand(args,"start"),
     restart:args=>serviceCommand(args,"restart"), stop:args=>serviceCommand(args,"stop"), idle:args=>serviceCommand(args,"idle"),
     overrides: () => loadLlamaCppModelOverrides(),
-    configure: ({ model, slots, contextPerSlot }) => {
+    configure: ({ model, slots, contextPerSlot, imageMinTokens }) => {
       const key = requiredString(model,"model");
       if (slots !== undefined && slots !== 1 && slots !== 2) throw Error("槽数应为 1 或 2");
       if (contextPerSlot !== undefined && !validLlamaCppContext(contextPerSlot)) throw Error("无效的上下文");
-      if (slots === undefined && contextPerSlot === undefined) throw Error("缺少运行参数");
+      if (imageMinTokens != null && !validImageTokenFloor(imageMinTokens)) throw Error("视觉 token 下限可选 512、768、1024 或 null");
+      if (slots === undefined && contextPerSlot === undefined && imageMinTokens === undefined) throw Error("缺少运行参数");
       saveLlamaCppModelOverride(key,{...loadLlamaCppModelOverrides()[key],
+        ...(imageMinTokens === undefined ? {} : { imageMinTokens: imageMinTokens ?? undefined }),
         ...(slots === 1 || slots === 2 ? {slots} : {}), ...(validLlamaCppContext(contextPerSlot) ? {contextPerSlot} : {})});
       return loadLlamaCppModelOverrides()[key];
     },
@@ -123,7 +125,7 @@ export function useSystemCommands(settings: Settings, save: (patch: Partial<Sett
       return api.removeOcrMode(known.id);
     },
     describe: () => ({service:"status/start/stop/restart/idle 需 runtime=llama.cpp 或 ollama，停止和重启需 confirm，idle 可传 seconds",
-      configure:"model, slots?, contextPerSlot?", ocr:"安装或移除用 mode，移除需 confirm" }),
+      configure:"model, slots?, contextPerSlot?, imageMinTokens? (512/768/1024, null 恢复默认)", ocr:"安装或移除用 mode，移除需 confirm" }),
   });
   useAppCommands("storage", {
     status: args => api.getStorage(args.sizes === true),

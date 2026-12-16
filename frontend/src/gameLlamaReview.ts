@@ -16,7 +16,12 @@ export const llamaCppSlotsKey = "llmchat-llama-cpp-slots";
 const llamaCppModelOverridesKey = "llmchat-llama-cpp-model-overrides";
 export const maxLlamaCppContext = 131072;
 export type LlamaCppSlots = 1 | 2;
-export type LlamaCppModelOverride = { contextPerSlot?: number; slots?: LlamaCppSlots };
+export const imageTokenFloors = [512, 768, 1024] as const;
+export type ImageTokenFloor = typeof imageTokenFloors[number];
+export function validImageTokenFloor(value: unknown): value is ImageTokenFloor {
+  return imageTokenFloors.some(n => n === value);
+}
+export type LlamaCppModelOverride = { contextPerSlot?: number; slots?: LlamaCppSlots; imageMinTokens?: ImageTokenFloor };
 type LlamaCppStartArgs = {
   port: number; directory: string; contextSize: number; slots: LlamaCppSlots;
   restart?: boolean; reuseRunning?: boolean;
@@ -40,7 +45,8 @@ export function loadLlamaCppModelOverrides(): Record<string, LlamaCppModelOverri
       const override: LlamaCppModelOverride = {};
       if (validLlamaCppContext(item.contextPerSlot)) override.contextPerSlot = item.contextPerSlot;
       if (item.slots === 1 || item.slots === 2) override.slots = item.slots;
-      if (override.contextPerSlot !== undefined || override.slots !== undefined) overrides[model] = override;
+      if (validImageTokenFloor(item.imageMinTokens)) override.imageMinTokens = item.imageMinTokens;
+      if (Object.keys(override).length) overrides[model] = override;
     }
   } catch { /* A damaged saved entry does not replace the service defaults. */ }
   return overrides;
@@ -48,7 +54,7 @@ export function loadLlamaCppModelOverrides(): Record<string, LlamaCppModelOverri
 
 export function saveLlamaCppModelOverride(model: string, override: LlamaCppModelOverride) {
   const overrides = loadLlamaCppModelOverrides();
-  if (override.contextPerSlot === undefined && override.slots === undefined) delete overrides[model];
+  if (override.contextPerSlot === undefined && override.slots === undefined && override.imageMinTokens === undefined) delete overrides[model];
   else overrides[model] = override;
   localStorage.setItem(llamaCppModelOverridesKey, JSON.stringify(overrides));
 }
