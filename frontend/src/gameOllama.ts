@@ -26,9 +26,9 @@ function ollamaAddress(connection: ModelConnection) {
   } catch { return; }
 }
 
-function ollamaStartOptions(address: NonNullable<ReturnType<typeof ollamaAddress>>) {
+function ollamaStartOptions(address: NonNullable<ReturnType<typeof ollamaAddress>>, parallel = maximumModelConcurrency()) {
   return {
-    ...address, parallel: maximumModelConcurrency(), models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
+    ...address, parallel, models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
     proxyEnabled: localStorage.getItem("llmchat-ollama-proxy-enabled") === "true",
     proxyUrl: localStorage.getItem("llmchat-ollama-proxy-url")?.trim() || "http://127.0.0.1:7890",
   };
@@ -39,8 +39,15 @@ export function ollamaStartup(connection: ModelConnection) {
   if (address) return ollamaStartOptions(address);
 }
 
-function startOllama(address: NonNullable<ReturnType<typeof ollamaAddress>>) {
-  return invoke<void>("ollama_service_start", ollamaStartOptions(address));
+function startOllama(address: NonNullable<ReturnType<typeof ollamaAddress>>, parallel?: number) {
+  const key = JSON.stringify([address.host, address.port]);
+  let pending = starting.get(key);
+  if (!pending) {
+    pending = invoke<void>("ollama_service_start", ollamaStartOptions(address, parallel))
+      .finally(() => starting.delete(key));
+    starting.set(key, pending);
+  }
+  return pending;
 }
 
 export async function prepareOllamaRequest(connection: ModelConnection, status: (message: string) => void, signal?: AbortSignal) {
@@ -67,20 +74,16 @@ export async function withGameOllama<T>(connection: ModelConnection, signal: Abo
     if (!address) throw error;
     signal?.throwIfAborted();
     const endpoint = address.host === "::1" ? `[::1]:${address.port}` : `${address.host}:${address.port}`;
-    let pending = starting.get(endpoint);
-    if (!pending) {
-      report?.(`Ollama 未运行，正在启动 ${endpoint}，所需模型：${connection.model || "默认模型"}`, "info");
-      pending = startOllama(address).then(() => {
-        report?.(`Ollama 已就绪（${endpoint}），正在重试模型请求。`, "success");
-      }).catch((cause: unknown) => {
-        const detail = `Ollama 启动失败（${endpoint}）：${cause instanceof Error ? cause.message : String(cause)}`;
-        report?.(detail, "error");
-        throw new Error(detail, { cause });
-      }).finally(() => starting.delete(endpoint));
-      starting.set(endpoint, pending);
+    report?.(`Ollama 未运行，正在启动 ${endpoint}，所需模型：${connection.model || "默认模型"}`, "info");
+    try { await startOllama(address); }
+    catch (cause) {
+      signal?.throwIfAborted();
+      const detail = `Ollama 启动失败（${endpoint}）：${cause instanceof Error ? cause.message : String(cause)}`;
+      report?.(detail, "error");
+      throw new Error(detail, { cause });
     }
-    await pending;
     signal?.throwIfAborted();
+    report?.(`Ollama 已就绪（${endpoint}），正在重试模型请求。`, "success");
     try { return await request(); }
     catch (cause) {
       signal?.throwIfAborted();
@@ -114,6 +117,7 @@ export async function prepareGameOllamaParallel(connection: ModelConnection, lan
   if (!address) return;
   signal.throwIfAborted();
   const status = await invoke<OllamaRuntime>("ollama_runtime_status", address);
+  signal.throwIfAborted();
   if (status.running && (lanes === 1 || status.parallel !== null && status.parallel >= lanes)) return;
   if (status.running) {
     report(status.parallel === null ? "正在使用外部启动的 Ollama，实际并行数取决于该服务的配置。"
@@ -125,19 +129,18 @@ export async function prepareGameOllamaParallel(connection: ModelConnection, lan
   const origin = `${url.protocol}//${url.hostname.replace(/^(localhost|\[::1\])$/, "127.0.0.1")}:${url.port}`;
   const release = await acquireLocalModel(origin, connection.model || "", 1, signal);
   try {
-    await invoke("ollama_service_start", {
-      ...address, parallel: lanes,
-      models: localStorage.getItem("llmchat-ollama-directory")?.trim() || "",
-      proxyEnabled: localStorage.getItem("llmchat-ollama-proxy-enabled") === "true",
-      proxyUrl: localStorage.getItem("llmchat-ollama-proxy-url")?.trim() || "http://127.0.0.1:7890",
-    });
+    signal.throwIfAborted();
+    await startOllama(address, lanes);
   } catch (error) {
+    signal.throwIfAborted();
     report("Ollama 并发自动配置失败：" + String(error), "error");
     showAppNotice("Ollama 并发自动配置失败：" + String(error), "error");
     throw error;
   } finally { release(); }
   signal.throwIfAborted();
   const active = await invoke<OllamaRuntime>("ollama_runtime_status", address);
+  signal.throwIfAborted();
+  if (!active.running) throw new Error("Ollama 启动后未就绪，请检查服务状态");
   report(active.parallel === null ? "Ollama 服务已就绪。" : `Ollama 服务已就绪，服务并发 ${active.parallel}。`, "success");
 }
 

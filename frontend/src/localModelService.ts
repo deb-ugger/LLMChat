@@ -7,6 +7,7 @@ import { ollamaStartup, prepareOllamaRequest } from "./gameOllama";
 import { loadLocalModelProfiles } from "./modelPresets";
 
 type LlamaStatus = { running: boolean; runtime: { model: string | null; state: string } | null };
+const startingLlama = new Map<number, Promise<void>>();
 
 export function localModelConnectionError(error: unknown, service?: string) {
   if (error instanceof Error && (error as Error & { code?: string }).code === "LLM_LOCAL_CONNECTION_FAILED" &&
@@ -48,7 +49,13 @@ export async function prepareLocalModelService(connection: ChatModelConnection, 
   signal?.throwIfAborted();
   if (!service.running) {
     status("正在启动 llama.cpp…");
-    await invoke("llama_cpp_start", { port, ...options, reuseRunning: true });
+    let pending = startingLlama.get(port);
+    if (!pending) {
+      pending = invoke<void>("llama_cpp_start", { port, ...options, reuseRunning: true })
+        .finally(() => startingLlama.delete(port));
+      startingLlama.set(port, pending);
+    }
+    await pending;
     signal?.throwIfAborted();
   }
   status(service.runtime?.state === "loaded" && service.runtime.model === connection.model ? "" : "正在加载模型…");
