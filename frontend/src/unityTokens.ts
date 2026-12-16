@@ -4,7 +4,9 @@ const pattern = String.raw`\{[^{}\r\n]+\}|%%|(?<![0-9０-９])%(?:\d+\$)?[-+0 #]
 // Mixed-script/repeated symbol runs next to hearts are game glyph codes, not prose.
 const glyphPattern = String.raw`[\u0400-\u052f]{2,}[\u19d0-\u19df\u27c0-\u27ef][\u0400-\u05ff\u19d0-\u19df\u27c0-\u27ef]*|([\u0400-\u052f])\1+(?=[\s.!?！？…。、]*[♡♥])`;
 export const unityGlyphTokens = () => new RegExp(glyphPattern, "g");
-export const unityTranslationTokens = () => new RegExp(`${pattern}|${glyphPattern}`, "g");
+// Preserve named variables without treating prices or positional printf arguments as names.
+const namedArguments = String.raw`(?<![\d$])\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})|\[[A-Za-z_]\w*=[+-]?\d+(?:\.\d+)?\]`;
+export const unityTranslationTokens = () => new RegExp(`${namedArguments}|${pattern}|${glyphPattern}`, "g");
 
 export async function translateUnityGlyphs(source: string, translate: (text: string) => Promise<string>) {
   const glyphs: string[] = [];

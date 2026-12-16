@@ -19,7 +19,8 @@ export type GameSemanticEntry = UnityEntry & {
 const semanticIssueLabels: Readonly<Record<string, string>> = {
   term: "术语需核对", scene: "场景语境需核对", subject: "主语指代需核对", perspective: "叙述人称需核对",
   numbers: "数值与参数需核对", negative: "否定含义需核对", repetition: "译文疑似重复", expansion: "译文疑似增译",
-  direction: "增减方向需核对", omission: "条件与结果需核对",
+  direction: "方向需核对", omission: "信息完整性需核对",
+  time: "时间需核对", color: "颜色需核对", action: "动作状态需核对",
   boundary: "数值边界需核对", roles: "人物与动作需核对",
 };
 
@@ -83,6 +84,19 @@ function numberIssue(source: string, translation: string) {
   if (JSON.stringify(original) !== JSON.stringify(translated)) return {
     code: "numbers", detail: `数值写法需要核对（原文 ${original.join("、") || "无"}，译文 ${translated.join("、") || "无"}）`,
   };
+  if (original.length && /秒|分|時間|メートル|グラム/u.test(source)) {
+    const units: Record<string,string> = { "分":"分钟", "分鐘":"分钟", "秒钟":"秒", "秒鐘":"秒",
+      "時間":"小时", "小時":"小时", "メートル":"米", "公尺":"米", "キロメートル":"千米",
+      "公里":"千米", "グラム":"克", "キログラム":"千克", "公斤":"千克" };
+    const measured = (value: string) => Array.from(value.normalize("NFKC").matchAll(
+      /(\d+(?:\.\d+)?)\s*(秒钟|秒鐘|秒|分钟|分鐘|分(?![の之数數])|時間|小时|小時|キロメートル|メートル|千米|公里|公尺|米|キログラム|グラム|千克|公斤|克)/gu
+    ), ([, amount, unit]) => [amount, units[unit] ?? unit] as const);
+    const before = measured(source.replace(gameFormatTokens(), " ")), after = measured(translation.replace(gameFormatTokens(), " "));
+    for (const [amount, unit] of before) {
+      if (after.some(([n,u]) => n === amount && u !== unit) && !after.some(([n,u]) => n === amount && u === unit))
+        return { code:"numbers", detail:"请核对数值 " + amount + " 的计量单位" };
+    }
+  }
   if (original.length < 2 || new Set(original).size < 2) return;
   const before = resourceValues(source.replace(gameFormatTokens(), " "));
   const after = resourceValues(translation.replace(gameFormatTokens(), " "));
@@ -131,6 +145,8 @@ function reversedDirection(source: string, translation: string) {
 function reversedBearing(source: string, text: string) {
   // Only flag an explicit opposite. A missing literal may be a place name or a paraphrase.
   const from = source.replaceAll("東", "东"), to = text.replaceAll("東", "东");
+  if ((/上の階|の上[だに]/u.test(from) && /楼下|樓下|下面|下方/u.test(to)) ||
+      (/下の階|の下[だに]/u.test(from) && /楼上|樓上|上面|上方/u.test(to))) return true;
   return ["东西", "南北", "左右"].some(pair => {
     const [a, b] = pair;
     return from.includes(a) !== from.includes(b) && to.includes(a) !== to.includes(b) &&
@@ -145,6 +161,46 @@ function japaneseRoleRisk(source: string, text: string) {
   return /(?:相手|対象|届け先|宛先|渡す人).{0,24}(?:ではなく|じゃなく)/u.test(source);
 }
 
+// Compare only explicit alternatives in a single category. Missing a literal alone
+// is not evidence of a substitution (e.g. a nickname or an idiomatic translation).
+const contrasts: { code: string; values: [RegExp, RegExp][] }[] = [
+  { code: "time", values: [
+    [/一昨日/, /前天/], [/(?<!一)昨日|昨夜/, /昨天|昨晚|昨夜/], [/今日|今夜/, /今天|今晚|今夜/],
+    [/明日|明晩/, /明天|明晚/], [/明後日/, /后天|後天/],
+  ] },
+  { code: "time", values: [[/午前/, /上午/], [/午後/, /下午/]] },
+  { code: "time", values: [[/先週/, /上周|上週/], [/今週/, /本周|本週|这周|這週/], [/来週/, /下周|下週/]] },
+  { code: "time", values: [[/先月/, /上个?月|上個月/], [/今月/, /本月|这个月|這個月/], [/来月/, /下个?月|下個月/]] },
+  { code: "time", values: [["月","一"],["火","二"],["水","三"],["木","四"],["金","五"],["土","六"],["日","日天"]]
+    .map(([day, name]) => [new RegExp(day + "曜日"), new RegExp("(?:周|週|星期|礼拜|禮拜)[" + name + "]")]) },
+  { code: "time", values: ["春","夏","秋","冬"].map(season => [new RegExp(season + "[のにはがをも、。]"), new RegExp(season + "[天季]")]) },
+  { code: "color", values: [
+    [/赤[いの色]/, /[红紅]/], [/青[いの色]/, /[蓝藍青]/], [/緑[の色]/, /[绿綠]/],
+    [/黒[いの色猫馬髪]/, /黑/], [/白[いの色猫馬髪]/, /白/], [/黄色/, /[黄黃]/], [/紫[の色]/, /紫/],
+    [/桃色|ピンク/, /粉[红紅色]|桃色/], [/オレンジ色|橙色/, /橙色/], [/金色|金の髪/, /金[色发髮]/], [/銀色|銀の髪/, /[银銀][色发髮]/],
+  ] },
+  { code: "roles", values: [[/兄/, /哥|兄/], [/姉/, /姐/], [/弟/, /弟/], [/妹/, /妹/]] },
+  { code: "roles", values: [[/祖父/, /爷爷|爺爺|祖父|外公/], [/祖母/, /奶奶|祖母|外婆/], [/(?<!祖)父/, /爸爸|父亲|父親/], [/(?<!祖)母/, /妈妈|媽媽|母亲|母親/]] },
+  { code: "roles", values: [[/王女|姫/, /公主/], [/王子/, /王子/]] },
+  { code: "action", values: [[/断った|拒否|却下/, /拒绝|拒絕|驳回|駁回/], [/受け入れた|承認|許可した/, /接受|批准|获批|獲批/]] },
+  { code: "action", values: [[/閉まっている|閉めた/, /[关關]着|[关關]上/], [/開いている|開けた/, /[开開]着|打[开開]/]] },
+  { code: "action", values: [[/中止|取り消し/, /取消|中止/], [/予定通り|通常通り/, /照常|如期/]] },
+  { code: "action", values: [[/軽くな/, /减轻|減輕|变轻/], [/重くな/, /加重|变重|變重/]] },
+  { code: "action", values: [[/(?:明かり|電気|照明)を消/, /[关關]灯|關燈|熄灯/], [/(?:明かり|電気|照明)をつけ/, /开灯|開燈|点灯/]] },
+  { code: "action", values: [[/忘れた/, /忘/], [/覚えていた/, /记得|記得/]] },
+];
+
+function translationContrast(source: string, text: string) {
+  if (!/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(source)) return;
+  for (const { code, values } of contrasts) {
+    const original = values.filter(([from]) => from.test(source));
+    if (original.length !== 1 || original[0][1].test(text)) continue;
+    const translated = values.filter(([, to]) => to.test(text));
+    if (translated.length === 1)
+      return { code, detail: `请核对原文「${source.match(original[0][0])?.[0]}」与译文「${text.match(translated[0][1])?.[0]}」是否对应` };
+  }
+}
+
 export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
   const issues = entry.translation.trim() ? gameTextTermIssues(entry, target, terms) : [];
   if (entry.sceneContextPending) issues.push({ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" });
@@ -157,7 +213,12 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   else if ((/未満/u.test(source) && /以下|不超过|不超過|小于等于|小於等於|≤/u.test(text)) ||
     (/以上/u.test(source) && /超过|超過|大于|大於/u.test(text) && !/等于|等於|不超过|不超過/u.test(text)))
     issues.push({ code: "boundary", detail: "请核对数值条件是否包含临界值" });
-  if (japaneseRoleRisk(source, text)) issues.push({ code: "roles", detail: "请逐项核对动作发起者、对象及排除关系" });
+  const contrast = translationContrast(source, text);
+  if (contrast) issues.push(contrast);
+  if (contrast?.code !== "roles" && japaneseRoleRisk(source, text)) issues.push({ code: "roles", detail: "请逐项核对动作发起者、对象及排除关系" });
+  if (/(?:^|[、。])[一-龯ァ-ヿー]{1,12}(?:と[一-龯ァ-ヿー]{1,12}[をがに]|も[一-龯ァ-ヿー]{1,12}も)/u.test(source) &&
+      !/和|与|與|及|、|跟|还有|還有|以及|早晚|日夜|男女|父母|兄弟|姐妹|夫妇|夫婦|都|两|兩/u.test(text))
+    issues.push({ code: "omission", detail: "原文并列了多个对象，请核对译文是否完整" });
   if (/避け(?:なければ|なくては|ないと)ならない/u.test(source) && !/避|免|防|不|别|別|莫|勿|切忌/u.test(text))
     issues.push({ code: "negative", detail: "请核对必须避免的行为是否被译成必须执行" });
   if (missingNegation(source, text)) issues.push({ code: "negative", detail: "原文含否定或限制条件，译文可能遗漏了否定关系" });
