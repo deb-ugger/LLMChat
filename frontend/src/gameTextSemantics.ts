@@ -20,6 +20,7 @@ const semanticIssueLabels: Readonly<Record<string, string>> = {
   term: "术语需核对", scene: "场景语境需核对", subject: "主语指代需核对", perspective: "叙述人称需核对",
   numbers: "数值与参数需核对", negative: "否定含义需核对", repetition: "译文疑似重复", expansion: "译文疑似增译",
   direction: "增减方向需核对", omission: "条件与结果需核对",
+  boundary: "数值边界需核对", roles: "人物与动作需核对",
 };
 
 export function gameSemanticIssueLabel(code: string) {
@@ -104,22 +105,44 @@ export function gameTextTermIssues(entry: GameSemanticEntry, target: string, ter
 }
 
 function missingNegation(source: string, translation: string) {
-  const negative = /禁止|無効|必要ない|ならない|(?:でき|開か|閉まら|入れ|使え|動か|通れ|取れ|足り|届か|戻れ|進め|見え|効か|行け|持ってい)(?:ない|なかった|ません)/u;
+  const negative = /禁止|無効|必要ない|ならない|[てで]はいけ(?:ない|ません)|(?:でき|開か|閉まら|入れ|使え|動か|通れ|取れ|足り|届か|戻れ|進め|見え|効か|行け|[てで]い)(?:ない|なかった|ません)/u;
   const retained = /[不没沒无無禁免别別未勿莫]|休想|失效|缺少/u;
   const parts = (text: string) => text.split(/[。！？!?\n]+/u).map(part => part.trim()).filter(Boolean);
   if (!negative.test(source)) return false;
   const from = parts(source), to = parts(translation);
-  return from.some((part, i) => negative.test(part) && !/(?:なければ|なくては|ないと)ならない/u.test(part)
-    && !retained.test(from.length === to.length ? to[i] : translation));
+  return from.some((part, i) => {
+    if (!negative.test(part) || /(?:なければ|なくては|ないと)ならない/u.test(part)) return false;
+    const translated = from.length === to.length ? to[i] : translation;
+    if (from.length === to.length && /まで(?:は)?使え(?:ない|ません)/u.test(part) &&
+        /(?:要到|等到|直到).{1,32}才(?:能|可以|可)/u.test(translated)) return false;
+    return !retained.test(translated);
+  });
 }
 
 function reversedDirection(source: string, translation: string) {
-  const increase = /増えた|増える|増加|上昇|アップ/u.test(source);
-  const decrease = /減った|減る|減少|低下|ダウン/u.test(source);
-  if (increase === decrease || /ない|ません|禁止/u.test(source) || /不|没|沒|无|無|未/u.test(translation)) return false;
-  const up = /增加|上升|提升|提高|增长|增長/u.test(translation);
-  const down = /减少|減少|下降|降低|下滑/u.test(translation);
-  return up !== down && increase !== up;
+  const increase = /増えた|増える|増加|上昇|アップ|上がる|上がった|上がり始め|延びた|広くな/u.test(source);
+  const decrease = /減った|減る|減少|低下|ダウン|下がる|下がった|下がり始め|短くな|狭くな/u.test(source);
+  if ((!increase && !decrease) || /ない|ません|禁止/u.test(source) || /不|没|沒|无|無|未/u.test(translation)) return false;
+  const up = /增加|上升|提升|提高|增长|增長|上涨|上漲|延长|延長|变多|变宽/u.test(translation);
+  const down = /减少|減少|下降|降低|下滑|下跌|缩短|縮短|变少|变窄/u.test(translation);
+  return up !== down && (up ? decrease : increase);
+}
+
+function reversedBearing(source: string, text: string) {
+  // Only flag an explicit opposite. A missing literal may be a place name or a paraphrase.
+  const from = source.replaceAll("東", "东"), to = text.replaceAll("東", "东");
+  return ["东西", "南北", "左右"].some(pair => {
+    const [a, b] = pair;
+    return from.includes(a) !== from.includes(b) && to.includes(a) !== to.includes(b) &&
+      from.includes(a) !== to.includes(a);
+  });
+}
+
+function japaneseRoleRisk(source: string, text: string) {
+  // A change of actor can leave every name, number and control code intact.
+  if (/[はが][^。！？]{1,32}を[^。！？]{0,32}(?:させ|たせ|かせ|ませ|わせ|らせ)(?:た|る|て)/u.test(source) && !/[让讓使叫令]/u.test(text)) return true;
+  if (/の[はが][^。！？]{1,60}の[はが]/u.test(source) && /の[はが][ァ-ヿー]{2,}/u.test(source)) return true;
+  return /(?:相手|対象|届け先|宛先|渡す人).{0,24}(?:ではなく|じゃなく)/u.test(source);
 }
 
 export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
@@ -131,8 +154,15 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   if (perspectivePronoun(source, text)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
   const number = numberIssue(entry.source, entry.translation);
   if (number) issues.push(number);
+  else if ((/未満/u.test(source) && /以下|不超过|不超過|小于等于|小於等於|≤/u.test(text)) ||
+    (/以上/u.test(source) && /超过|超過|大于|大於/u.test(text) && !/等于|等於|不超过|不超過/u.test(text)))
+    issues.push({ code: "boundary", detail: "请核对数值条件是否包含临界值" });
+  if (japaneseRoleRisk(source, text)) issues.push({ code: "roles", detail: "请逐项核对动作发起者、对象及排除关系" });
+  if (/避け(?:なければ|なくては|ないと)ならない/u.test(source) && !/避|免|防|不|别|別|莫|勿|切忌/u.test(text))
+    issues.push({ code: "negative", detail: "请核对必须避免的行为是否被译成必须执行" });
   if (missingNegation(source, text)) issues.push({ code: "negative", detail: "原文含否定或限制条件，译文可能遗漏了否定关系" });
-  if (reversedDirection(source, text)) issues.push({ code: "direction", detail: "原文与译文的增减方向可能相反" });
+  if (reversedBearing(source, text)) issues.push({ code: "direction", detail: "原文与译文的方位可能相反" });
+  else if (reversedDirection(source, text)) issues.push({ code: "direction", detail: "原文与译文的增减方向可能相反" });
   const reward = /(?:すと|ると|れば|たら)[、\s]*([^。！？\n]{1,30}(?:[がを]もらえる|を獲得できる|が手に入る))/u.exec(source);
   if (reward && !/[得拿领領收给給赠贈送]|奖励|獎勵|入手|掉落|解锁|解鎖|换取|換取/u.test(text))
     issues.push({ code: "omission", detail: `请核对是否漏译了条件达成后的奖励「${reward[1]}」` });
