@@ -14,6 +14,15 @@ export function isLocalHunyuanOcr(model: string, profile?: ModelProfile) {
   } catch { return false; }
 }
 
+// The spotting model can transcribe rows of controls as geometric glyphs.
+// Keep the raw parser lossless for document OCR and redraw verification.
+export function gameHunyuanTextLines(lines: GameOcrLine[]) {
+  return lines.filter(({ text }) => {
+    const compact = text.replace(/\s/gu, "");
+    return !/^(?:[□▯◯●○▲▸]+|·{4,})$/u.test(compact);
+  });
+}
+
 export function parseHunyuanOcrRegions(value: unknown, width: number, height: number): GameOcrLine[] {
   if (!Array.isArray(value)) throw new Error("HunyuanOCR 未返回文字定位数组");
   return value.map((item: unknown, index) => {

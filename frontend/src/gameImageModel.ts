@@ -11,7 +11,7 @@ import { correctGameLogoText, gameImageNameHint, gameLetteringCandidate, type Im
 import { TRANSLATION_PROMPT_LEAK, unityTranslationProblem, unityTranslationTokens } from "./unityTokens";
 import type { PaddleOcrLine } from "./ocr/paddleOcr";
 import { gameOcrReadingOrder, type GameOcrLine } from "./imageTextRules";
-import { hunyuanOcrPrompt, isLocalHunyuanOcr, parseHunyuanOcrRegions } from "./gameHunyuanOcr";
+import { gameHunyuanTextLines, hunyuanOcrPrompt, isLocalHunyuanOcr, parseHunyuanOcrRegions } from "./gameHunyuanOcr";
 import { loadLocalModelProfiles } from "./modelPresets";
 import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import type { UnityImageRegion } from "./unityOffline";
@@ -303,8 +303,10 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
         report?.("动态输入识字结果不完整，改用原始预算核对", "info");
         lines = await read();
       }
-      report?.("HunyuanOCR 未提供置信度，识字结果已保留，请在待复核中核对", "info");
-      return lines;
+      const textLines = verifyMissingText ? lines : gameHunyuanTextLines(lines);
+      if (textLines.length < lines.length) report?.(`已忽略 ${lines.length - textLines.length} 行纯图标`, "info");
+      if (textLines.length) report?.("HunyuanOCR 未提供置信度，识字结果已保留，请在待复核中核对", "info");
+      return textLines;
     }
     let emptyGroupCheckpoint: string | undefined;
     if (!verifyMissingText && scene === "recognize" && !logo && (prepared?.crop && !adaptive || variables?.cleanBase) && variables?.assetName) {
