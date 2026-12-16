@@ -89,7 +89,8 @@ export function parseGameImageRegions(value: unknown, width: number, height: num
   const rows: unknown = value && typeof value === "object" && "regions" in value ? value.regions : value;
   if (!Array.isArray(rows)) throw new InvalidImageRegions("识别模型未返回文字区域数组");
   const clipped: string[] = [];
-  const lines = rows.map((line, index) => {
+  const lines = new Map<string, PaddleOcrLine>();
+  rows.forEach((line, index) => {
     const region = `第 ${index + 1} 个识别区域`;
     if (!line || typeof line.text !== "string" || !line.text.trim()) throw new InvalidImageRegions(`${region}缺少文字`);
     let clippedEdge = false;
@@ -115,10 +116,13 @@ export function parseGameImageRegions(value: unknown, width: number, height: num
     if (x0 === x1 || y0 === y1) {
       throw new InvalidImageRegions(`${region}坐标无效（x0=${x0}，y0=${y0}，x1=${x1}，y1=${y1}，区域宽高必须大于 0）`);
     }
-    return { text: line.text, confidence, x0: x0 * width / 1000, y0: y0 * height / 1000, x1: x1 * width / 1000, y1: y1 * height / 1000 };
+    const key = JSON.stringify([x0, y0, x1, y1, line.text]);
+    const previous = lines.get(key);
+    if (!previous || confidence > previous.confidence)
+      lines.set(key, { text: line.text, confidence, x0: x0 * width / 1000, y0: y0 * height / 1000, x1: x1 * width / 1000, y1: y1 * height / 1000 });
   });
   if (clipped.length) onClipped?.(clipped);
-  return lines;
+  return [...lines.values()];
 }
 
 type RedrawReadTile = {
