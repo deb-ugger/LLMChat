@@ -18,6 +18,7 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
   endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: {
     selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; redrawImageOcr?: boolean;
     maxOutputTokens?: number; outputItems?: number; localApiUrl?: string;
+    reviewItems?: readonly { candidates?: readonly string[] }[];
   }): Promise<unknown> {
   if (!model) throw new Error("请选择处理模型");
   const profiles = loadLocalModelProfiles();
@@ -28,6 +29,11 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
   const profile = profiles[model];
   const localModel = !!execution?.localApiUrl || !!profile;
   const llamaCpp = !!execution?.localApiUrl || isLlamaCppProfile(model, profile);
+  const reviewItems = llamaCpp && endpoint === "game-text" && execution?.role === "textReview" &&
+    /(?:^|[-_/])qwen4[-_]35b[-_]a3b(?:[-_:]|$)/i.test(model) ? execution.reviewItems : undefined;
+  const reviewShape = reviewItems?.length ? { reviewCount: reviewItems.length, reviewComparison: !!reviewItems[0].candidates } : undefined;
+  if (reviewShape) prompt = "按输入顺序逐条返回结果，不能省略 translation 字段。keep 和 uncertain 的 translation 填空字符串。" +
+    (reviewShape.reviewComparison ? "revise 的 translation 仅填候选标签。" : "revise 的 translation 填完整修订译文。") + "\n" + prompt;
   const hunyuanOcr = isLocalHunyuanOcr(model, profile);
   if (hunyuanOcr && (endpoint !== "game-images" || execution?.role !== "recognize" || !image || execution.groupedImageOcr))
     throw new Error("HunyuanOCR-1.5 仅用于图片识字与定位，请为其他步骤选择对应模型");
@@ -43,6 +49,7 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
           gameModelRole: execution?.role, performanceTaskId: gameRequestTaskId(connection), llamaCpp,
           mosaicReview: execution?.role === "mosaic",
           textSemanticReview: execution?.role === "textReview",
+          ...reviewShape,
           imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,
           imageClassification: execution?.imageClassification === true,
           groupedImageOcr: execution?.groupedImageOcr === true,

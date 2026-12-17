@@ -31,7 +31,7 @@ export async function runBenchmarkTextReview(config: BenchmarkConfig, sourceEntr
     buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, { source: config.source, target: config.target }),
       config.target, items, glossary, entry => inputs.get(entry.id)?.context, () => ""),
     request: (items, prompt) => archive.review(items, model,
-      () => requestGameModelJson(settings, model, prompt, signal, undefined, "game-text", report, { selection, role: "textReview", localApiUrl: config.localApiUrl }), signal),
+      () => requestGameModelJson(settings, model, prompt, signal, undefined, "game-text", report, { selection, role: "textReview", reviewItems: items, localApiUrl: config.localApiUrl }), signal),
     validate: gameTextProblem, persist: async () => {},
     progress: (completed, _total, detail) => progress({ completed, total: entries.length, detail,
       coverageCompleted: entries.length - pending.size + completed }),

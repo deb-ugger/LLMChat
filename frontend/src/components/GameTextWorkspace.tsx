@@ -820,7 +820,7 @@ export function GameTextWorkspace({ gamePath, settings, sourcePath, controls, re
             buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", promptState.selection, { source: sourceFilter, target: options.target }),
               options.target, items, glossary, contextForEntry, entry => [gameSystemMessageContext(entry.rpgSystemMessage),
                 ...new Set([...entry.source.matchAll(gameFormatTokens())].map(match => `${match[0]}：${semanticGameParameter(match[0])}`))].filter(Boolean)),
-            request: (_items, prompt) => requestGameModelJson(general, reviewer, prompt, abort.signal, undefined, "game-text", errors.status, { selection: promptState.selection, role: "textReview" }),
+            request: (items, prompt) => requestGameModelJson(general, reviewer, prompt, abort.signal, undefined, "game-text", errors.status, { selection: promptState.selection, role: "textReview", reviewItems: items }),
             validate: gameTextProblem, format: wrapMode === "natural" ? validateGameNaturalLines : options.joinLines ? formatLines : undefined,
             persist: async changes => {
               for (const entry of changes) if (entry.semanticReview?.state === "checked" || entry.semanticReview?.state === "changed") {

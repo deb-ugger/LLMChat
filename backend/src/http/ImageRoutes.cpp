@@ -138,6 +138,18 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     "verdict":{"enum":["keep","revise","uncertain"]},"reason":{"type":"string","minLength":1},
                     "translation":{"type":"string"}}}
                 })schema"));
+                if (llamaReview && body.contains("reviewCount")) {
+                    const auto& count = body.at("reviewCount");
+                    if (!count.is_number_integer() || count < 1 || count > 4)
+                        throw std::runtime_error("语义复核每批应为 1 至 4 条");
+                    auto& schema = request.options["response_format"]["json_schema"]["schema"];
+                    schema["minItems"] = count;
+                    schema["maxItems"] = count;
+                    auto& item = schema["items"];
+                    item["required"] = {"id", "verdict", "translation", "reason"};
+                    if (body.value("reviewComparison", false))
+                        item["properties"]["translation"]["enum"] = {"A", "B", ""};
+                }
             }
             if (!textScreening && (request.nativeOllama || llamaReview) && image.empty() && body.value("imageSemanticReview", false)) {
                 if (request.nativeOllama && qwenReviewThinking)

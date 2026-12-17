@@ -265,7 +265,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
         config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
       request: (items, prompt) => archive.review(items, reviewModel,
-        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview", localApiUrl: config.localApiUrl }), signal),
+        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview", reviewItems: items, localApiUrl: config.localApiUrl }), signal),
       validate: gameTextProblem, format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? wrapGameTextToSource : undefined,
       persist: async changes => { plan.merge(changes); }, progress: (completed,total,detail) => progress({ completed,total,detail }),
       })).unresolved;
