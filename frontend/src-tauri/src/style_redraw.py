@@ -86,14 +86,20 @@ async def ready(session, root, cancel_path=None, report_gpu=False, gpu_config=No
         emit("status", "正在启动本地 ComfyUI")
         log_path = root / "llmchat-comfy.log"
         emit("comfy-start", "")
-        for _ in range(180):
-            await asyncio.sleep(1)
+        # Connection refusals can take seconds on Windows. Include each probe
+        # in the startup deadline and keep checking cancellation while waiting.
+        deadline = time.monotonic() + 180
+        while (remaining := deadline - time.monotonic()) > 0:
+            await asyncio.sleep(min(1, remaining))
             await check_mosaic_cancel(session, cancel_path)
             emit("comfy-poll", "")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                continue
             try:
-                stats = await request(session, "GET", "/system_stats")
+                stats = await asyncio.wait_for(request(session, "GET", "/system_stats"), min(3, remaining))
                 break
-            except aiohttp.ClientConnectorError:
+            except (aiohttp.ClientConnectorError, asyncio.TimeoutError):
                 continue
         else:
             raise TimeoutError(f"ComfyUI 启动超时，日志：{log_path}")
