@@ -7,6 +7,7 @@ import { validateMosaicLocalModels } from "../gameMosaicCandidateInputs";
 import { readJasnaPresetFile } from "../jasnaPresets";
 import { readBenchmarkReviewSamples } from "./benchmarkTextReviewInput";
 import { benchmarkLocalEndpoint } from "./benchmarkLocalEndpoint";
+import { gameReviewSampleRates } from "../gameTextSemantics";
 
 export function readJasnaTaskConfigs(raw: string, current: BenchmarkInput["current"]): BenchmarkConfig[] {
   const presets = readJasnaPresetFile(JSON.parse(raw));
@@ -23,7 +24,7 @@ export function readTextTaskPlan(raw: string, scope: string, current: BenchmarkI
   configuredModels: readonly string[]): BenchmarkRequest[] {
   const file = JSON.parse(raw) as { kind?: string; version?: number; step?: unknown; samples?: unknown[]; reviewSamples?: unknown;
     tasks?: { name?: string; model?: string; lanes?: number; rounds?: number; ollama?: boolean;
-      semanticReview?: unknown; reviewModel?: unknown; step?: unknown; localApiUrl?: unknown }[] } | null;
+      semanticReview?: unknown; reviewModel?: unknown; reviewSamplePercent?: unknown; step?: unknown; localApiUrl?: unknown }[] } | null;
   if (file?.kind !== "llmchat-text-test-plan" || file.version !== 1 ||
     !Array.isArray(file.tasks) || !file.tasks.length || file.tasks.length > 24)
     throw new Error("正文测试配置单须为版本 1，并包含 1 至 24 个任务");
@@ -50,6 +51,9 @@ export function readTextTaskPlan(raw: string, scope: string, current: BenchmarkI
     if (task.semanticReview !== undefined && typeof task.semanticReview !== "boolean")
       throw new Error("semanticReview 须为布尔值");
     const reviewModel = reviewSamples ? model : typeof task.reviewModel === "string" ? task.reviewModel.trim() : "";
+    const rate = task.reviewSamplePercent;
+    if (rate !== undefined && (!reviewModel || typeof rate !== "number" || !gameReviewSampleRates.includes(rate)))
+      throw new Error("抽检比例需要复核模型，取值为 " + gameReviewSampleRates.join("、"));
     if (task.reviewModel !== undefined && !reviewModel) throw new Error("reviewModel 须为已配置的模型名称");
     if (task.semanticReview === false && reviewModel) throw new Error("关闭语义复核时不能指定 reviewModel");
     if (task.semanticReview === true || reviewModel) {
@@ -62,6 +66,7 @@ export function readTextTaskPlan(raw: string, scope: string, current: BenchmarkI
       ...structuredClone(defaults), id: crypto.randomUUID(), label: task.name.trim(), enabled: true,
       models: { text: { id: model, lanes }, dialogue: { id: "", lanes }, names: { id: "", lanes } },
       localOllama: task.ollama, semanticReview: !!reviewModel, reviewModel: reviewModel || undefined, sceneAware: false,
+      reviewSamplePercent: rate ?? 0,
       localApiUrl,
       ...(samples || reviewSamples ? { source: "ja", target: "zh-CN", wrap: "keep" as const, includeContext: false, skipTarget: false, glossary: [] } : {}),
     };

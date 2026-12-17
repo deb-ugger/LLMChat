@@ -45,7 +45,7 @@ export type BenchmarkConfig = {
   jasna?: { options: JasnaOptions; config?: JasnaConfig; reuseBaseline?: boolean };
   imageMode?: OcrMode; imageOcrBudget?: GameOcrInputBudget; imageStrategy?: "staged" | "full"; localLanes?: number; imageConfidence?: number; engines?: UnityEngineChoice[];
   prompts: GamePromptSelection; wrap: GameWrapMode; includeContext: boolean; skipTarget: boolean;
-  glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string;
+  glossary?: GameProjectTerm[]; semanticReview?: boolean; sceneAware?: boolean; reviewModel?: string; reviewSamplePercent?: number;
   localOllama?: boolean;
   localApiUrl?: string;
 };
@@ -262,6 +262,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       const reviewStarted = performance.now();
       const reviewModel = config.reviewModel || models.names.model || models.text.model || "";
       pendingReview = (await reviewGameText(reviewRows, { target: config.target, terms: config.glossary || [], signal,
+      samplePercent: config.semanticReview !== false ? config.reviewSamplePercent : undefined,
       buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
         config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
       request: (items, prompt) => archive.review(items, reviewModel,
@@ -279,7 +280,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     const issues = textTiming.reviewMs !== undefined && (config.semanticReview !== false || entry.sceneContextPending)
       ? outstandingGameSemanticIssues(entry, config.target, config.glossary) : [];
     archive.issues(entry, issues);
-    return issues.length > 0;
+    return issues.length > 0 || entry.semanticReview?.state === "failed" || entry.semanticReview?.state === "uncertain";
   }).map(entry => entry.source));
   const failed = entries.filter(entry => entry.selected && failedSources.has(entry.source)).length;
   const summary = pendingReview ? `语义复核有 ${pendingReview} 处待确认` : undefined;

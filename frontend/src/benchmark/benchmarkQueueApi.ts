@@ -188,7 +188,7 @@ export function createBenchmarkQueueApi(deps:BenchmarkQueueApiDependencies) {
   };
   async function execute(r:Request) {
     if(r.operation==="capabilities")return {version:1,maxBytes:benchmarkQueueMaxBytes,
-      operations,textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true,reviewSamples:true,localApiUrl:true},
+      operations,textPlan:{kind:"llmchat-text-test-plan",version:1,localModelsOnly:true,reviewSamples:true,reviewSamplePercent:true,localApiUrl:true},
       otherTypes:{jasna:{format:"llmchat-jasna-presets",selection:["keep","replace"]},mosaic:{versions:[1,2,3,4],redraw:"llmchat-mosaic-redraw-test-plan"},images:{kind:"llmchat-image-test-plan",steps:Object.keys(imageBenchmarkSteps)}},
       persistence:"应用原队列快照；导入请求回执按requestId持久化",
       results:"已归档运行结果、性能、有记录的逐条正文或逐图详情，不含配置凭证或任意文件读取"};

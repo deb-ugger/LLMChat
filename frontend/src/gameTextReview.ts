@@ -70,7 +70,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     if (options.recheckReviewed && canRecheckGameTextReview(entry, target)) {
       return [{ entry, issues: gameTextSemanticIssues(entry, target, terms) }];
     }
-    if (options.leaveUncertainForManualReview) {
+    if (options.leaveUncertainForManualReview || (options.samplePercent && !entry.error)) {
       const task = pendingFormalGameTextReview(entry, target, terms, options.samplePercent);
       return task && task.kind !== "manual" ? [{ entry, issues: task.issues }] : [];
     }
