@@ -28,6 +28,9 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
   });
   const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
   const reasonRule = (items.some(item => !item.candidates && !item.issues.length) ? "无风险提示的抽检项仅在有明确错误时修订。" : "") +
+    (items.some(item => item.issues.some(issue => issue.code === "latin"))
+      ? "原文和词表没有的英文普通词属于漏译，即使与中文同义也须处理。保留专名和缩写。两份候选中仅一份完整译成中文且其余语义准确时，选该份；两份都有错误时返回 uncertain。"
+      : "") +
     "重叠术语从左到右优先匹配最长词，短词另有独立出现时才单独核对。逐项核对资源名与数值、增减方向、条件与结果。reason 用简短完整的句子说明判定依据，指出相关的原文和译文词句。若无法判断，说明缺少哪项上下文。";
   const instructions = !items[0]?.candidates ? rules :
     items.every(item => item.candidates?.length === 1) ? repairRules : comparisonRules;
