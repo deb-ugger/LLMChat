@@ -31,8 +31,9 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
   const llamaCpp = !!execution?.localApiUrl || isLlamaCppProfile(model, profile);
   const reviewItems = llamaCpp && endpoint === "game-text" && execution?.role === "textReview" &&
     /(?:^|[-_/])qwen4[-_]35b[-_]a3b(?:[-_:]|$)/i.test(model) ? execution.reviewItems : undefined;
-  const reviewShape = reviewItems?.length ? { reviewCount: reviewItems.length, reviewComparison: !!reviewItems[0].candidates } : undefined;
-  if (reviewShape) prompt = "按输入顺序逐条返回结果，不能省略 translation 字段。keep 和 uncertain 的 translation 填空字符串。" +
+  const reviewShape = reviewItems?.length ? { reviewCount: reviewItems.length, reviewComparison: !!reviewItems[0].candidates,
+    reviewSingle: reviewItems.every(item => item.candidates?.length === 1) } : undefined;
+  if (reviewShape && !reviewShape.reviewSingle) prompt = "按输入顺序逐条返回结果，不能省略 translation 字段。keep 和 uncertain 的 translation 填空字符串。" +
     (reviewShape.reviewComparison ? "revise 的 translation 仅填候选标签。" : "revise 的 translation 填完整修订译文。") + "\n" + prompt;
   const hunyuanOcr = isLocalHunyuanOcr(model, profile);
   if (hunyuanOcr && (endpoint !== "game-images" || execution?.role !== "recognize" || !image || execution.groupedImageOcr))

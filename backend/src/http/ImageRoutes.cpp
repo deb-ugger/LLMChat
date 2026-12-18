@@ -147,7 +147,10 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     schema["maxItems"] = count;
                     auto& item = schema["items"];
                     item["required"] = {"id", "verdict", "translation", "reason"};
-                    if (body.value("reviewComparison", false))
+                    if (body.value("reviewComparison", false) && body.value("reviewSingle", false)) {
+                        item["properties"]["verdict"]["enum"] = {"revise", "uncertain"};
+                        item["properties"]["translation"]["enum"] = {"A", ""};
+                    } else if (body.value("reviewComparison", false))
                         item["properties"]["translation"]["enum"] = {"A", "B", ""};
                 }
             }
