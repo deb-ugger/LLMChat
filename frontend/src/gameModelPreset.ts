@@ -226,7 +226,7 @@ export function defaultGameTestConfiguration(current: GameTestConfiguration, ava
   text.options.kind = "llm";
   text.options.includeContext = true;
   text.options.semanticReview = true;
-  text.options.reviewSamplePercent = 0;
+  text.options.reviewSamplePercent = 20;
   text.options.sceneAware = true;
   text.options.wrapMode = "natural";
   text.options.joinLines = true;
