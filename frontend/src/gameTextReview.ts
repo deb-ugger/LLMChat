@@ -147,7 +147,22 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     catch (error) { failure = errorMessage(error); }
     signal.throwIfAborted();
     for (const row of rows) {
-      const reply = reviewReply(raw, row.request.id);
+      let reply = reviewReply(raw, row.request.id);
+      let rowFailure = failure;
+      // A rationale is not a decision. Query only the missing label once, preserving A/B order.
+      if (reply?.verdict === "revise" && (reply.translation == null || reply.translation === "")) {
+        const retry = [{ ...row.request, id: 0 }];
+        const labels = row.originalProblem ? "A" : "A 或 B";
+        try {
+          const result = await options.request(retry,
+            `上次选择了 revise 却漏填标签。请独立重新判断，若选择 revise，translation 必须填写 ${labels}。\n` + promptFor(retry));
+          reply = reviewReply(result, 0);
+        } catch (error) {
+          rowFailure = errorMessage(error);
+          reply = undefined;
+        }
+        signal.throwIfAborted();
+      }
       if (reply && !gameSemanticReviewReasonComplete(reply.reason)) {
         record(row.item, "failed", incompleteReason);
         continue;
@@ -160,7 +175,7 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
       } else if (reply?.verdict === "uncertain") {
         record(row.item, "uncertain", "候选待确认：" + reply.reason);
       } else {
-        record(row.item, "failed", "候选复核失败：" + (failure || "未返回有效判定"));
+        record(row.item, "failed", "候选复核失败：" + (rowFailure || "未返回有效判定"));
       }
     }
     await checkpoint(rows.map(row => row.item));
