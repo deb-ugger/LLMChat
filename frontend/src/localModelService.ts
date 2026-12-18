@@ -3,7 +3,7 @@ import type { ChatModelConnection } from "./api";
 import {
   isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, loadLlamaCppModelOverrides, loadLlamaCppSlots, loadLlamaCppUrl, localLlamaCppUrl,
 } from "./gameLlamaReview";
-import { ollamaStartup, prepareOllamaRequest } from "./gameOllama";
+import { checkLocalModel, ollamaStartup, prepareOllamaRequest } from "./gameOllama";
 import { loadLocalModelProfiles } from "./modelPresets";
 
 type LlamaStatus = { running: boolean; runtime: { model: string | null; state: string } | null };
@@ -45,6 +45,7 @@ export async function prepareLocalModelService(connection: ChatModelConnection, 
   const { kind: _, port, ...options } = startup;
   signal?.throwIfAborted();
   status("正在检查 llama.cpp 服务…");
+  await checkLocalModel({ ...connection, localModel: true });
   const service = await invoke<LlamaStatus>("llama_cpp_status", { port });
   signal?.throwIfAborted();
   if (!service.running) {

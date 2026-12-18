@@ -74,7 +74,53 @@ impl ModelStartup {
 }
 
 #[derive(Deserialize)]
-struct ModelStartRequest { id: u64, index: usize }
+struct ModelStartRequest {
+    id: u64,
+    index: Option<usize>,
+    model: Option<String>,
+    tools: Option<bool>,
+    tool: Option<String>,
+    risk: Option<String>,
+}
+
+fn inspect_tool(app: &AppHandle, tool: &str, risk: Option<&str>) -> Result<(), String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let policy = crate::llama_catalog::security::options();
+    let approved = match risk {
+        Some(command) if policy.confirm_commands => {
+            !command.contains('\0') && command.chars().count() <= 4096 &&
+            app.dialog().message(format!("工具 {tool} 请求执行高风险操作。仅在确认命令符合本次任务时允许。\n\n{command}"))
+                .title("允许本次高风险操作？").kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom("允许本次".into(), "拒绝".into()))
+                .blocking_show()
+        }
+        _ => true,
+    };
+    if policy.audit {
+        let _ = crate::runtime_log("agent-tool", &format!("{} risk={} allowed={approved}", tool.chars().take(100).collect::<String>(), risk.is_some()));
+    }
+    if approved { Ok(()) } else { Err("安全检查已拒绝该操作，命令未执行".into()) }
+}
+
+fn guard_request(app: &AppHandle, request: &ModelStartRequest, startup: &[Option<ModelStartup>],
+    endpoints: &HashMap<Url, Option<usize>>) -> Result<(), String> {
+    let service = request.index.filter(|i| endpoints.values().any(|index| *index == Some(*i)))
+        .and_then(|i| startup.get(i)).and_then(Option::as_ref);
+    if let Some(model) = &request.model {
+        let tools = request.tools.unwrap_or(true);
+        return match service {
+            Some(ModelStartup::LlamaCpp { directory, .. }) => crate::llama_cpp::guard(directory, true, model, tools),
+            Some(ModelStartup::Ollama { models, .. }) => crate::llama_cpp::guard(models, false, model, tools),
+            None => {
+                let policy = crate::llama_catalog::security::options();
+                if tools && (policy.gguf || policy.ollama || policy.integrity) {
+                    Err("未配置可核对的本地模型目录，无法启用 Agent 工具".into())
+                } else { Ok(()) }
+            }
+        };
+    }
+    tauri::async_runtime::block_on(service.ok_or("该模型没有托管服务配置")?.start(app.clone()))
+}
 
 fn local_model_endpoints(models: &[LocalModel]) -> Result<HashMap<Url, Option<usize>>, String> {
     let mut result = HashMap::new();
@@ -199,7 +245,6 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
         }
         let (mut patch, keys) = workbench_patch(&models)?;
         let endpoints = local_model_endpoints(&models)?;
-        let can_start_models = endpoints.values().any(Option::is_some);
         if let Some(view) = app.get_webview(VIEW) { view.close().map_err(|error| error.to_string())?; }
         if let Some(active) = workbench.take() { active.process.stop()?; }
         let runtime = runtime()?;
@@ -226,10 +271,10 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
             .args(["--host", "127.0.0.1", "--port", "0", "--no-open"]).current_dir(workspace)
             .env("PATH", path).env("DSH_HOME", root).env("DSH_TELEMETRY_DISABLED", "1")
             .env("DSH_PERMISSION_MODE", "workspace-write").env("NO_PROXY", "127.0.0.1,localhost,::1").envs(keys)
-            .stdin(if can_start_models { Stdio::piped() } else { Stdio::null() })
+            .stdin(if endpoints.is_empty() { Stdio::null() } else { Stdio::piped() })
             .stderr(Stdio::null()).stdout(Stdio::piped());
         let mut child = ManagedProcess::start_service(&mut command)?;
-        let mut stdin = child.take_stdin();
+        let stdin = child.take_stdin().map(|input|std::sync::Arc::new(Mutex::new(input)));
         let stdout = child.take_stdout().ok_or("无法读取 DSH 启动状态")?;
         let pid = child.id();
         let (tx, rx) = mpsc::sync_channel(1);
@@ -241,15 +286,26 @@ fn prepare_workbench(app: &AppHandle, models: Vec<LocalModel>) -> Result<(), Str
                 if let Some(url) = workbench_url(&line) {
                     if let Some(sender) = tx.take() { let _ = sender.send(url); }
                 }
-                if let (Some(input), Some(payload)) = (stdin.as_mut(), line.strip_prefix(START_PREFIX)) {
+                if let (Some(input), Some(payload)) = (stdin.as_ref(), line.strip_prefix(START_PREFIX)) {
                     let Ok(request) = serde_json::from_str::<ModelStartRequest>(payload) else { continue; };
-                    let result = if endpoints.values().any(|index| *index == Some(request.index)) {
-                        startup.get(request.index).and_then(Option::as_ref)
-                            .ok_or_else(|| "该模型没有托管服务配置".to_owned())
-                    } else { Err("该模型没有托管服务配置".into()) };
-                    let result = result.and_then(|service| tauri::async_runtime::block_on(service.start(owner.clone())));
-                    let result = json!({ "id": request.id, "error": result.err() });
-                    if writeln!(input, "{result}").and_then(|_| input.flush()).is_err() { stdin = None; }
+                    let input = input.clone();
+                    let id = request.id;
+                    let reply = move |result: Result<(), String>| {
+                        let message = json!({ "id": id, "error": result.err(),
+                            "offline": crate::llama_catalog::security::options().offline });
+                        if let Ok(mut input) = input.lock() {
+                            let _ = writeln!(input, "{message}").and_then(|_| input.flush());
+                        }
+                    };
+                    if let Some(tool) = request.tool {
+                        // Keep draining stdout while a human decides on a command.
+                        let app = owner.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            reply(inspect_tool(&app, &tool, request.risk.as_deref()));
+                        });
+                    } else {
+                        reply(guard_request(&owner, &request, &startup, &endpoints));
+                    }
                 }
             }
         });

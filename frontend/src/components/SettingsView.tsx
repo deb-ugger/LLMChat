@@ -7,6 +7,7 @@ import { FeatureIcon } from "./FeatureIcon";
 import { GamePromptPoolPanel } from "./GamePromptPoolPanel";
 import { createPortal } from "react-dom";
 import { OllamaServiceControl } from "./OllamaServiceControl";
+import { LocalModelSecurity } from "./LocalModelSecurity";
 import { gameLlamaReviewer, isLlamaCppProfile, llamaCppContextKey, llamaCppDirectoryKey, llamaCppSlotsKey, loadLlamaCppSlots, loadLlamaCppUrl,
 localLlamaCppUrl, maxLlamaCppContext, refreshLlamaCppModels, startLlamaCppService, validLlamaCppContext, type LlamaCppCatalog } from "../gameLlamaReview";
 import { LlamaCppServiceControl } from "./LlamaCppServiceControl";
@@ -1896,6 +1897,7 @@ export function SettingsView({
               </div>
               {generalOpen.local && (
                 <div className="settings-fold-body">
+                  {isTauri() && <LocalModelSecurity notify={notify} />}
                   <div className="settings-model-groups">
                     <div className="settings-engine-catalog settings-vendor-catalog">
                       <div className={`settings-engine-card${ollamaOpen ? " is-open is-span-full" : ""}`}>

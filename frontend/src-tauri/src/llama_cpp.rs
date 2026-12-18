@@ -6,6 +6,33 @@ use llmchat_model_runtime::{idle::IdleSettings, llama_transport::{
 use std::{collections::HashMap, fs, io::Write, net::TcpStream, path::{Path, PathBuf},
     process::{Command, Stdio}, sync::Mutex, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager};
+use llama_catalog::security;
+
+#[tauri::command]
+pub fn model_security_settings(settings: Option<security::Options>) -> Result<security::Options, String> {
+    if let Some(value) = settings { security::configure(value)?; }
+    Ok(security::options())
+}
+
+pub fn guard(directory: &str, llama: bool, model: &str, agent: bool) -> Result<(), String> {
+    let root = if !llama && directory.is_empty() {
+        std::env::var_os("OLLAMA_MODELS").map(PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(|home|PathBuf::from(home).join(".ollama/models")))
+            .ok_or("找不到 Ollama 模型目录")?
+    } else { PathBuf::from(directory) };
+    let local = if llama { Some(service_directory()?.join("models")) } else { None };
+    let result = llama_catalog::guard_model(&root, local.as_deref(), model, agent);
+    if result.is_err() && security::options().audit {
+        let _ = crate::runtime_log("model-security", &format!("拒绝模型请求 {model}"));
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn check_local_model(directory: String, llama: bool, model: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || guard(&directory, llama, &model, false))
+        .await.map_err(|e|e.to_string())?
+}
 
 #[derive(Default)]
 pub struct LlamaCppService(Mutex<Option<ManagedService>>);
@@ -190,6 +217,7 @@ pub async fn llama_cpp_start(
         let log = log_root.join(format!("llama-service-{port}.log"));
         let output = fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
         let mut command = Command::new(exe);
+        if security::options().offline { command.env("LLAMA_ARG_OFFLINE", "1"); }
         command.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--cors-origins", "localhost",
             "--no-cors-credentials", "--models-max", "1", "--sleep-idle-seconds", "30",
             "--models-preset"]).arg(&ini.0);

@@ -4,7 +4,7 @@ import { api, type TranslateOptions } from "./api";
 import { showAppNotice } from "./components/AppNotice";
 import { gameImageJapaneseTextIssue } from "./gameDisplayText";
 import { readGameTranslationEnvelope } from "./unityTokens";
-import { gameLlamaReviewer, isLlamaCppProfile } from "./gameLlamaReview";
+import { gameLlamaReviewer, isLlamaCppProfile, llamaCppDirectoryKey } from "./gameLlamaReview";
 import { loadLocalModelProfiles } from "./modelPresets";
 
 export type OllamaOutput = (message: string, level: "info" | "success" | "error") => void;
@@ -12,6 +12,23 @@ export type GameTranslateOptions = TranslateOptions & { imageTranslationRole?: "
 type ModelConnection = Pick<TranslateOptions, "apiUrl" | "model" | "localModel">;
 type OllamaRuntime = { running: boolean; parallel: number | null; models: { name: string; size: number; size_vram: number }[] };
 const starting = new Map<string, Promise<void>>();
+const inspecting = new Map<string, Promise<void>>();
+
+export function checkLocalModel(connection: ModelConnection) {
+  const model = connection.model;
+  if (!model || !connection.localModel || !isTauri()) return;
+  const llama = isLlamaCppProfile(model, loadLocalModelProfiles()[model]);
+  if (!llama && !ollamaAddress(connection)) return;
+  const directory = ((llama ? localStorage.getItem(llamaCppDirectoryKey) : null)
+    ?? localStorage.getItem("llmchat-ollama-directory") ?? "").trim();
+  const key = JSON.stringify([llama, directory, model]);
+  let check = inspecting.get(key);
+  if (!check) {
+    check = invoke<void>("check_local_model", { directory, llama, model }).finally(() => inspecting.delete(key));
+    inspecting.set(key, check);
+  }
+  return check;
+}
 
 function ollamaAddress(connection: ModelConnection) {
   if (!connection.localModel || !connection.apiUrl || connection.model === gameLlamaReviewer.model) return;
@@ -55,6 +72,7 @@ export async function prepareOllamaRequest(connection: ModelConnection, status: 
   if (!address) return;
   signal?.throwIfAborted();
   status("正在检查 Ollama 服务…");
+  await checkLocalModel(connection);
   const runtime = await invoke<OllamaRuntime>("ollama_runtime_status", address);
   signal?.throwIfAborted();
   if (!runtime.running) {
@@ -68,6 +86,8 @@ export async function prepareOllamaRequest(connection: ModelConnection, status: 
 
 export async function withGameOllama<T>(connection: ModelConnection, signal: AbortSignal | undefined,
   report: OllamaOutput | undefined, request: () => Promise<T>): Promise<T> {
+  await checkLocalModel(connection);
+  signal?.throwIfAborted();
   try { return await request(); }
   catch (error) {
     const address = isTauri() && (error as { code?: string } | null)?.code === "LLM_LOCAL_CONNECTION_FAILED" && ollamaAddress(connection);

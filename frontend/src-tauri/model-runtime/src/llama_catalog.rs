@@ -1,4 +1,5 @@
 mod gguf;
+pub mod security;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -86,7 +87,9 @@ fn check_gguf(path: &Path, expected_size: Option<u64>, warnings: &mut Vec<String
         return Err("GGUF 文件大小与清单不符".into());
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let notes = gguf::inspect(file, size).map_err(|reason| format!("{name}：{reason}"))?;
+    let templates = security::options().gguf;
+    let notes = security::inspect(path, file, if templates { "gguf" } else { "structure" },
+        |f| gguf::inspect_with_policy(f, size, templates)).map_err(|reason| format!("{name}：{reason}"))?;
     warnings.extend(notes.into_iter().map(|note| format!("{name}：{note}")));
     Ok(())
 }
@@ -106,7 +109,7 @@ fn router_id(source: &str) -> String {
     }
 }
 
-fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaModel, String> {
+fn read_manifest(root: &Path, manifest: &Path, source: &str, ollama: bool) -> Result<LlamaModel, String> {
     let raw = fs::read(manifest).map_err(|e| e.to_string())?;
     let mut manifest: Value = serde_json::from_slice(&raw).map_err(|_| "模型清单格式无效")?;
     if let Some(variants) = manifest["manifests"].as_array() {
@@ -123,6 +126,22 @@ fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaMode
     let projector: Vec<_> = layers.iter().filter(|r| r["mediaType"] == "application/vnd.ollama.image.projector").collect();
     if model.len() != 1 || projector.len() > 1 { return Err("需要单个模型权重及至多一个视觉投影文件".into()); }
     let mut warnings = Vec::new();
+    if ollama && security::options().ollama {
+        for layer in layers.iter().filter(|l| matches!(l["mediaType"].as_str(),
+            Some("application/vnd.ollama.image.template" | "application/vnd.ollama.image.system" |
+                 "application/vnd.ollama.image.prompt" | "application/vnd.ollama.image.messages"))) {
+            let path = blob_path(root, layer)?;
+            let file = fs::File::open(&path).map_err(|e|e.to_string())?;
+            warnings.extend(security::inspect(&path, file, "ollama", |f| {
+                use std::io::Read;
+                let mut text = String::new();
+                f.take(4_194_305).read_to_string(&mut text).map_err(|e|e.to_string())?;
+                if text.len()>4_194_304 {return Err("Ollama 模板过大，未完成检查".into());}
+                Ok(if security::dangerous(&text) { vec![security::RISK.into()] } else { vec![] })
+            })?);
+            security::verify(&path)?;
+        }
+    }
     Ok(LlamaModel {
         id: router_id(source), source: source.into(), vision: !projector.is_empty(), registered: false,
         model: model_blob(root, model[0], &mut warnings)?,
@@ -133,6 +152,10 @@ fn read_manifest(root: &Path, manifest: &Path, source: &str) -> Result<LlamaMode
 }
 
 pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
+    scan_selected(directory, None, false)
+}
+
+fn scan_selected(directory: &Path, selected: Option<&str>, ollama: bool) -> Result<LlamaCatalog, String> {
     let root = fs::canonicalize(directory).map_err(|_| "模型目录不存在或不可访问")?;
     let manifests = root.join("manifests");
     let manifests_v2 = root.join("manifests-v2");
@@ -153,13 +176,18 @@ pub fn scan(directory: &Path) -> Result<LlamaCatalog, String> {
             let start = if !["registry.ollama.ai", "ollama.com"].contains(&parts[0]) { 0 } else if parts[1] == "library" { 2 } else { 1 };
             let tag = parts[parts.len() - 1];
             let source = format!("{}:{tag}", parts[start..parts.len() - 1].join("/"));
+            if let Some(id) = selected {
+                if ollama {
+                    if id != source && Some(id) != source.strip_suffix(":latest") { continue; }
+                } else if id != router_id(&source) { continue; }
+            }
             if tag.ends_with("cloud") { continue; }
             if result.models.iter().any(|model| model.source == source) { continue; }
             if !source.bytes().all(|c| c.is_ascii_alphanumeric() || b"./_:-+".contains(&c)) {
                 result.skipped.push(format!("{source}：模型别名包含不支持的符号"));
                 continue;
             }
-            match read_manifest(&root, &path, &source) {
+            match read_manifest(&root, &path, &source, ollama) {
                 Ok(model) => { skipped.remove(&source); result.models.push(model); },
                 Err(reason) => { skipped.insert(source, reason); },
             }
@@ -230,9 +258,15 @@ fn registered_model(path: &Path, warnings: &mut Vec<String>) -> Result<(PathBuf,
 }
 
 pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, String> {
-    let mut catalog = if directory.as_os_str().is_empty() {
+    scan_local_selected(directory, local, None)
+}
+
+fn scan_local_selected(directory: &Path, local: &Path, selected: Option<&str>) -> Result<LlamaCatalog, String> {
+    // Every imported Ollama id has an encoded tag separator, except the built-in reviewer.
+    let local_only = selected.is_some_and(|id| id != GAME_REVIEW_MODEL && !id.contains("_3a"));
+    let mut catalog = if local_only || directory.as_os_str().is_empty() {
         LlamaCatalog { models: Vec::new(), skipped: Vec::new() }
-    } else { scan(directory)? };
+    } else { scan_selected(directory, selected, false)? };
     if !local.is_dir() { return Ok(catalog); }
     for entry in fs::read_dir(local).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
@@ -242,6 +276,7 @@ pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, S
             name.strip_suffix(LOCAL_REGISTRATION_SUFFIX)
         } else { None }).filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))) else { continue; };
         let id = router_id(name);
+        if selected.is_some_and(|wanted| wanted != id) { continue; }
         if catalog.models.iter().any(|entry| entry.id == id) { continue; }
         let path = entry.path();
         let mut warnings = Vec::new();
@@ -263,12 +298,51 @@ pub fn scan_with_local(directory: &Path, local: &Path) -> Result<LlamaCatalog, S
     Ok(catalog)
 }
 
+pub fn guard_model(directory: &Path, local: Option<&Path>, id: &str, agent: bool) -> Result<(), String> {
+    let policy = security::options();
+    if !policy.gguf && !policy.integrity && (local.is_some() || !policy.ollama) { return Ok(()); }
+    let result = match local {
+        Some(root) => scan_local_selected(directory, root, Some(id)),
+        None => scan_selected(directory, Some(id), true),
+    };
+    let catalog = match result {
+        Ok(catalog) => catalog,
+        Err(_) if !agent && !directory.is_dir() => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let Some(model) = catalog.models.first() else {
+        if let Some(reason) = catalog.skipped.first() { return Err(reason.clone()); }
+        if agent { return Err("无法核对本地模型文件，请检查模型目录后再使用工具".into()); }
+        return Ok(());
+    };
+    if let Some(note) = model.warnings.iter().find(|n| n.contains(security::RISK) ||
+        (agent && policy.gguf && (n.contains("聊天模板") || n.contains("重复元数据键") || n.contains("未完成检查")))) {
+        return Err(format!("模型安全检查未通过：{note}"));
+    }
+    if policy.integrity {
+        let path = &model.model;
+        if let Some((stem,_,total)) = path.file_name().and_then(|n|n.to_str()).and_then(split_gguf) {
+            for i in 1..=total {
+                security::verify(&path.with_file_name(format!("{stem}-{i:05}-of-{total:05}.gguf")))?;
+            }
+        } else { security::verify(path)?; }
+        for attachment in model.projector.iter().chain(model.launch.ple.iter()) {
+            security::verify(attachment)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn router_preset(
     catalog: &LlamaCatalog, common: ServiceConfig, overrides: &HashMap<String, LlamaModelOverride>,
 ) -> Result<String, String> {
     if catalog.models.is_empty() { return Err("模型目录没有可复用的 GGUF".into()); }
+    if catalog.models.iter().all(|m|m.warnings.iter().any(|n|n.contains(security::RISK))) {
+        return Err("没有通过模板安全检查的模型".into());
+    }
     let mut preset = String::from("version = 1\n");
     for model in &catalog.models {
+        if model.warnings.iter().any(|note|note.contains(security::RISK)) { continue; }
         let input = model.model.to_str().filter(|s| !s.contains(['\r','\n'])).ok_or("模型路径无效")?;
         preset.push_str(&format!("\n[{}]\nmodel = {input}\n", model.id));
         let config = match overrides.get(&model.id) {

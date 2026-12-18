@@ -106,6 +106,7 @@ pub async fn ollama_service_start(app: AppHandle, host: String, port: u16, model
         let output = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| e.to_string())?;
         let log_offset = output.metadata().ok().map(|metadata| metadata.len());
         let mut command = Command::new(program);
+        if crate::llama_catalog::security::options().offline { command.env("OLLAMA_NO_CLOUD", "1"); }
         command.arg("serve").env("OLLAMA_NUM_PARALLEL", parallel.to_string()).env("OLLAMA_HOST", address.to_string()).env("NO_PROXY", "localhost,127.0.0.1,::1")
             .env_remove("HTTP_PROXY").env_remove("HTTPS_PROXY").env_remove("ALL_PROXY")
             .stdout(output.try_clone().map_err(|e| e.to_string())?).stderr(output);

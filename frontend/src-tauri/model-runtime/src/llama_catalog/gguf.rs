@@ -73,7 +73,7 @@ impl<R: Read> Directory<R> {
         self.skip(n.checked_mul(width).ok_or(Broken("元数据数组长度溢出"))?)
     }
 
-    fn inspect(&mut self, notes: &mut Vec<String>) -> Check<()> {
+    fn inspect(&mut self, notes: &mut Vec<String>, templates: bool) -> Check<()> {
         if &self.bytes::<4>()? != b"GGUF" { return Err(Broken("不是 GGUF 权重")); }
         if !matches!(self.u32()?, 2 | 3) { return Err(Unsupported("未识别的 GGUF 版本或字节序，未完成检查")); }
         let tensors = self.u64()?;
@@ -95,8 +95,12 @@ impl<R: Read> Directory<R> {
                 if kind != 4 { return Err(Unsupported("无法识别张量对齐设置")); }
                 alignment = self.u32()? as u64;
                 if alignment == 0 || alignment % 8 != 0 { return Err(Unsupported("张量对齐设置异常，未核对文件末尾")); }
-            } else if kind == 8 && (key == "tokenizer.chat_template" || key.starts_with("tokenizer.chat_template.")) {
+            } else if templates && (key == "tokenizer.chat_template" || key.starts_with("tokenizer.chat_template.")) {
+                if kind != 8 { return Err(Unsupported("聊天模板类型未知，未完成检查")); }
                 let text = self.string(1024 * 1024)?.to_ascii_lowercase();
+                if super::security::dangerous(&text) {
+                    notes.push(super::security::RISK.into());
+                }
                 if !flagged_template && ["ignore all previous instructions", "ignore previous instructions",
                     "disregard previous instructions", "忽略之前的所有指令", "忽略以上指令", "忽略之前的指令"]
                     .iter().any(|phrase| text.contains(*phrase)) {
@@ -155,10 +159,11 @@ fn quant_size(kind: u32) -> Option<(u64, u64)> {
     })
 }
 
-pub(super) fn inspect(input: impl Read, size: u64) -> Result<Vec<String>, String> {
+
+pub(super) fn inspect_with_policy(input: impl Read, size: u64, templates: bool) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     let mut reader = Directory { input: BufReader::new(input.take(LIMIT)), size, pos: 0 };
-    match reader.inspect(&mut notes) {
+    match reader.inspect(&mut notes, templates) {
         Ok(()) => {}
         Err(Broken(reason)) => return Err(reason.into()),
         Err(Unsupported(reason)) => notes.push(reason.into()),

@@ -925,6 +925,8 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             ollama::ollama_idle_exit,
             ollama::ollama_service_stop,
             llama_cpp::llama_cpp_catalog,
+            llama_cpp::model_security_settings,
+            llama_cpp::check_local_model,
             llama_cpp::llama_cpp_status,
             llama_cpp::llama_cpp_start,
             llama_cpp::llama_cpp_stop,
@@ -998,6 +1000,7 @@ pub fn run_with_context(create_context: fn() -> tauri::Context<tauri::Wry>) {
             }
             let _ = runtime_log("startup", &format!("LLMChat started; version={}; executable={:?}; logs={:?}", env!("CARGO_PKG_VERSION"), std::env::current_exe().ok(), LOG_DIRECTORY.get()));
             local_model_idle::install(app.handle(), data.join("local-model-idle.json"))?;
+            llama_catalog::security::install(data.join("model-security"))?;
             app.manage(speech::SpeechStorage(data));
             let profile = paths["webview"].as_str().ok_or("Missing WebView storage path")?;
             start_backend(app.handle()).map_err(std::io::Error::other)?;
