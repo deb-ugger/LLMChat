@@ -22,6 +22,7 @@ const semanticIssueLabels: Readonly<Record<string, string>> = {
   direction: "方向需核对", omission: "信息完整性需核对",
   time: "时间需核对", color: "颜色需核对", action: "动作状态需核对",
   boundary: "数值边界需核对", roles: "人物与动作需核对",
+  latin: "译文夹杂外文",
 };
 
 export function gameSemanticIssueLabel(code: string) {
@@ -206,6 +207,15 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   if (entry.sceneContextPending) issues.push({ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" });
   if (!entry.translation.trim() || !target.startsWith("zh")) return issues;
   const source = entry.source.replace(gameFormatTokens(), ""), text = entry.translation.replace(gameFormatTokens(), "");
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(source) && /\p{Script=Han}/u.test(text)) {
+    const latin = text.match(/(?<![a-zA-Z0-9_./\\])[A-Za-z][a-z]{3,}(?![a-zA-Z0-9_./\\])/g);
+    if (latin) {
+      const allowed = requiredGameGlossary(terms, entry.source, target);
+      const word = latin.find(value => !/^(.)\1+$/i.test(value) && !source.toLowerCase().includes(value.toLowerCase())
+        && !allowed.some(term => term.dst.includes(value)));
+      if (word) issues.push({ code: "latin", detail: "译文新增「" + word + "」。请判断是否为漏译的普通词，保留专名及术语。" });
+    }
+  }
   if (/\\(?:P|N)\[\d+\][他她它我你您]/i.test(entry.translation)) issues.push({ code: "subject", detail: "人物姓名参数后又补了代词，可能重复主语或猜错性别" });
   if (perspectivePronoun(source, text)) issues.push({ code: "perspective", detail: "原文指“这边”，译文新增了明确的第一或第二人称，请核对叙述视角" });
   const number = numberIssue(entry.source, entry.translation);
