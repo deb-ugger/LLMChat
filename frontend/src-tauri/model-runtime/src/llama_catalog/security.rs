@@ -24,7 +24,7 @@ impl Default for Options {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 struct Stamp {
     rules: u32,
     bytes: u64,
@@ -73,7 +73,7 @@ struct State {
     dir: PathBuf,
     options: Options,
     files: HashMap<PathBuf, Entry>,
-    pending: HashSet<PathBuf>,
+    pending: HashSet<Stamp>,
     sender: mpsc::Sender<Job>,
 }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -84,6 +84,14 @@ fn save(path: &Path, data: &impl Serialize) -> io::Result<()> {
     fs::rename(temp, path)
 }
 impl State {
+    fn complete(&mut self, expected: &Stamp, digest: &str) {
+        // A shared PLE can be named both by a split GGUF and by its registration.
+        for entry in self.files.values_mut().filter(|e| &e.stamp == expected) {
+            entry.digest = Some(digest.to_owned());
+        }
+        self.persist();
+    }
+
     fn persist(&self) {
         if let Err(e) = save(&self.dir.join("cache.json"), &self.files) {
             eprintln!("模型检查缓存写入失败：{e}");
@@ -110,14 +118,9 @@ pub fn install(dir: PathBuf) -> io::Result<()> {
         for (path, expected) in receiver {
             let result = fingerprint(&path, &expected);
             let mut state = STATE.get().unwrap().lock().unwrap();
-            state.pending.remove(&path);
+            state.pending.remove(&expected);
             match result {
-                Ok(digest) => {
-                    if let Some(entry) = state.files.get_mut(&path).filter(|v|v.stamp==expected) {
-                        entry.digest = Some(digest);
-                        state.persist();
-                    }
-                }
+                Ok(digest) => state.complete(&expected, &digest),
                 Err(e) => eprintln!("模型摘要未完成 {}：{e}",path.display()),
             }
         }
@@ -161,19 +164,28 @@ pub(super) fn dangerous(value:&str) -> bool {
 
 pub(super) fn inspect(path:&Path, file:File, kind:&str, check:impl FnOnce(File)->Result<Vec<String>,String>) -> Result<Vec<String>,String> {
     let Some(state)=STATE.get() else {return check(file)};
+    inspect_cached(state, path, file, kind, check)
+}
+
+fn inspect_cached(state: &Mutex<State>, path: &Path, file: File, kind: &str,
+                  check: impl FnOnce(File) -> Result<Vec<String>, String>) -> Result<Vec<String>, String> {
     let key=stamp(&file).map_err(|e|e.to_string())?;
-    {
+    let shared = {
         let s=state.lock().unwrap();
         if let Some(hit)=s.files.get(path).filter(|r|r.stamp==key && r.kind==kind) {
             return Ok(hit.notes.clone());
         }
-    }
-    let notes=check(file)?;
+        s.files.values().find(|r|r.stamp==key && r.kind==kind).map(|r|r.notes.clone())
+    };
+    let notes=match shared {
+        Some(notes) => notes,
+        None => check(file)?,
+    };
     if stamp(&File::open(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())? != key {
         return Err("模型检查期间文件已变更，请重试".into());
     }
     let mut s=state.lock().unwrap();
-    let digest = s.files.get(path).filter(|r| r.stamp==key).and_then(|r|r.digest.clone());
+    let digest = s.files.values().filter(|r| r.stamp==key).find_map(|r|r.digest.clone());
     s.files.insert(path.to_owned(),Entry{stamp:key,kind:kind.into(),notes:notes.clone(),digest});
     s.persist();
     Ok(notes)
@@ -181,7 +193,10 @@ pub(super) fn inspect(path:&Path, file:File, kind:&str, check:impl FnOnce(File)-
 
 pub(super) fn verify(path:&Path) -> Result<(),String> {
     let Some(state)=STATE.get() else {return Ok(())};
-    let mut s=state.lock().unwrap();
+    verify_cached(&mut state.lock().unwrap(), path)
+}
+
+fn verify_cached(s: &mut State, path: &Path) -> Result<(), String> {
     if !s.options.integrity {return Ok(())}
     let entry=s.files.get(path).ok_or("未找到文件检查记录")?;
     if let Some(digest)=&entry.digest {
@@ -192,7 +207,7 @@ pub(super) fn verify(path:&Path) -> Result<(),String> {
         }
     } else {
         let key=entry.stamp.clone();
-        if s.pending.insert(path.to_owned()) {
+        if s.pending.insert(key.clone()) {
             s.sender.send((path.to_owned(),key)).map_err(|_|"摘要检查线程已退出")?;
         }
     }
