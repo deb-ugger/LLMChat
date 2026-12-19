@@ -606,7 +606,7 @@ export function UnityTranslateView({
   const configExitState = useRef({ sections: configSections, saved: savedConfig, save: onSaveConfig });
   configExitState.current = { sections: configSections, saved: savedConfig, save: onSaveConfig };
   useEffect(() => {
-    if (!active || mode !== "runtime" || !configDirty || !isTauri()) return;
+    if (mode !== "runtime" || !configDirty || !isTauri()) return;
     let disposed = false; let unlisten: (() => void) | undefined;
     void registerAppCloseGuard(async () => {
       if (configClosing.current) return false;
@@ -631,7 +631,7 @@ export function UnityTranslateView({
       finally { clearClosing(); configClosing.current = false; }
     }).then(dispose => { if (disposed) dispose(); else unlisten = dispose; }).catch(error => reportError(toFriendlyError(error, "无法检查未保存的 Unity 配置")));
     return () => { disposed = true; unlisten?.(); configExitDecision.current?.("cancel"); configExitDecision.current = null; };
-  }, [active, mode, configDirty]);
+  }, [mode, configDirty]);
 
   const resetPath = useCallback((path: string) => {
     rememberGameWorkspace(null);

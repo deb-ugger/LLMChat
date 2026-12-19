@@ -74,7 +74,7 @@ export function useProjectSwitch({ ref, active, hasProject, restoring, busy, ima
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, busy, imageEditorBusy, importPreview]);
   const needsCloseHandler = hasProject || !!busy || !!imageEditorBusy;
-  const closeRelevant = active || dirty || !!busy || !!imageEditorBusy;
+  const closeRelevant = active || dirty || !!importPreview || !!busy || !!imageEditorBusy;
   useEffect(() => {
     if (!closeRelevant || !needsCloseHandler || !isTauri()) return;
     let dispose: (() => void) | undefined; let cancelled = false;
