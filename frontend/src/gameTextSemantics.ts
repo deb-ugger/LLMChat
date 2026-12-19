@@ -203,6 +203,18 @@ function translationContrast(source: string, text: string) {
   }
 }
 
+export function drainMessage(entry: Pick<UnityEntry, "source" | "rpgSystemMessage">) {
+  const message = /%1の%2を\s*%3\s*奪った[!！。]?\s*$/u.test(entry.source) ? "enemyDrain" :
+    /%1は%2を\s*%3\s*奪われた[!！。]?\s*$/u.test(entry.source) ? "actorDrain" : undefined;
+  return !entry.rpgSystemMessage || entry.rpgSystemMessage === message ? message : undefined;
+}
+
+export function drainRoleProblem(entry: GameSemanticEntry, translation: string, target: string) {
+  if (!target.startsWith("zh") || !drainMessage(entry)) return "";
+  return /(?:[被由让讓]|^|[，,。！!\n])\s*%3\s*(?:抢|搶|夺|奪|偷|吸取)|%3\s*(?:抢|搶|夺|奪|偷|吸取)(?:走)?了?\s*%1/u.test(translation)
+    ? "%3 表示被吸取的数量，不能把它译为行动者。请保留资源归属和数量。" : "";
+}
+
 export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
   const issues = entry.translation.trim() ? gameTextTermIssues(entry, target, terms) : [];
   if (entry.sceneContextPending) issues.push({ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" });
@@ -233,10 +245,8 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
   if (/鍵が開い|鍵を開け|解錠/u.test(source) && !/(?:扉|ドア|門|箱)(?:が開|を開)/u.test(source) &&
       !/[锁鎖钥鑰]/u.test(text) && /(?:打开|打開|开启|開啟|推开|推開).{0,6}[门門箱]|[门門箱].{0,5}[开開]/u.test(text))
     issues.push({ code: "unlock", detail: "请核对原文是否只解开了锁，尚未打开门或箱子。" });
-  // RPG battle messages can retain all placeholders but assign the amount to the attacker.
-  const amount = /%\d+\s*を\s*(%\d+)\s*奪(?:った|われた)/u.exec(entry.source);
-  if (amount && new RegExp("(?:被|由|让|讓)\\s*" + amount[1] + "\\s*(?:抢|搶|夺|奪|偷)").test(entry.translation))
-    issues.push({ code: "amountRole", detail: amount[1] + " 位于宾语之后、夺取动词之前，请核对数量是否被译成了行动者。" });
+  const amount = drainRoleProblem(entry, entry.translation, target);
+  if (amount) issues.push({ code: "amountRole", detail: amount });
   if (contrast?.code !== "roles" && japaneseRoleRisk(source, text)) issues.push({ code: "roles", detail: "请逐项核对动作发起者、对象及排除关系" });
   if (/(?:^|[、。])[一-龯ァ-ヿー]{1,12}(?:と[一-龯ァ-ヿー]{1,12}[をがに]|も[一-龯ァ-ヿー]{1,12}も)/u.test(source) &&
       !/和|与|與|及|、|跟|还有|還有|以及|早晚|日夜|男女|父母|兄弟|姐妹|夫妇|夫婦|都|两|兩/u.test(text))

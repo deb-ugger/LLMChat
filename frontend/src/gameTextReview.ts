@@ -1,5 +1,6 @@
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
-import { canRecheckGameTextReview, currentGameSemanticReview, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
+import { gameSystemMessageContext } from "./gameTextParameters";
+import { canRecheckGameTextReview, currentGameSemanticReview, drainMessage, drainRoleProblem, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
@@ -12,6 +13,7 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
   context: (entry: GameSemanticEntry) => Reference[] | undefined,
   parameters: (entry: GameSemanticEntry) => string | string[]) {
   const entries = items.map(({ id, entry, issues, candidates }) => {
+    const battle = drainMessage(entry);
     let remaining = 1600;
     const references = context(entry)?.filter(row => {
       const size = row.source.length + row.translation.length;
@@ -24,6 +26,7 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
       ? { candidates: candidates.map((translation, index) => ({ label: index ? "B" : "A", translation })) }
       : { translation: entry.translation, issues }),
       parameters: parameters(entry), context: references,
+      ...(battle && { battleParameters: gameSystemMessageContext(battle) }),
     };
   });
   const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
@@ -102,7 +105,8 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
   const status = () => `已校验通过 ${completed - unresolved} 条，已保存 ${completed}/${pending.length} 条，` +
     (options.leaveUncertainForManualReview ? `待人工确认 ${unresolved - failedReviews} 条，待重试 ${failedReviews} 条` : `待确认 ${unresolved} 条`);
   const constraintProblem = (entry: GameSemanticEntry, translation: string) => !translation.trim() ? "译文为空" :
-    options.validate(entry.source, translation) || gameTextTermIssues({ ...entry, translation }, target, terms)[0]?.detail || "";
+    options.validate(entry.source, translation) || drainRoleProblem(entry, translation, target) ||
+    gameTextTermIssues({ ...entry, translation }, target, terms)[0]?.detail || "";
 
   const record = ({ entry, issues }: GameTextReviewItem, state: GameSemanticReview["state"], reason: string, value = entry.translation) => {
     const previous = entry.translation;
