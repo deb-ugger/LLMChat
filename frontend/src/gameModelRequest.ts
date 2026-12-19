@@ -17,7 +17,7 @@ export async function prepareMosaicReviewModel(settings: Settings, model: string
 export async function requestGameModelJson(settings: ChatModelConnection, model: string, prompt: string, signal: AbortSignal, image?: string,
   endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: {
     selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; redrawImageOcr?: boolean;
-    maxOutputTokens?: number; outputItems?: number; localApiUrl?: string; imageRereadCount?: number;
+    maxOutputTokens?: number; outputItems?: number; localApiUrl?: string; imageRereadCount?: number; localQwen4Ocr?: boolean;
     reviewItems?: readonly { candidates?: readonly string[] }[];
   }): Promise<unknown> {
   if (!model) throw new Error("请选择处理模型");
@@ -40,7 +40,8 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
     throw new Error("HunyuanOCR-1.5 仅用于图片识字与定位，请为其他步骤选择对应模型");
   const output = execution?.imageRereadCount !== undefined ? { limit: 512, retry: undefined }
     : gameOutputBudget(execution?.role, execution?.maxOutputTokens ?? loadLlmRuntime().maxOutputTokens, connection.llamaParameters,
-      { grouped: execution?.groupedImageOcr, localRedraw: localModel && !!execution?.redrawImageOcr, items: execution?.outputItems });
+      { grouped: execution?.groupedImageOcr, localRedraw: localModel && !!execution?.redrawImageOcr,
+        localQwen4Ocr: execution?.localQwen4Ocr, items: execution?.outputItems });
   const request = (limit: number) => runModelRequest({ ...connection, localModel }, signal, async signal => {
     const taskId = crypto.randomUUID();
     const cancel = () => { void fetch(`${API_BASE}/api/translate/cancel`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId})}).catch(() => {}); };

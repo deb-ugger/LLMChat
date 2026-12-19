@@ -289,6 +289,9 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     const nameHint = scene === "recognize" ? gameImageNameHint(variables?.names,logo) : "";
     const redrawImageOcr = scene === "recognize" && !!variables?.redrawRead;
     const verifyMissingText = redrawImageOcr && variables?.redrawRead === "verify";
+    const localQwen4Ocr = scene === "recognize" && !redrawImageOcr && !logo && !variables?.cleanBase &&
+      isLlamaCppProfile(model, profile) && /(?:^|[-_/])qwen4[-_]35b[-_]a3b(?:[-_:]|$)/i.test(model) &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(new URL(settings.model === model ? settings.apiUrl : profile.apiUrl).hostname);
     const useAdaptive = !verifyMissingText && scene === "recognize" && !logo && !variables?.cleanBase && variables?.imageOcrBudget === "adaptive";
     const prepared = !verifyMissingText && scene === "recognize" ? measureGameWork(execution, "processingMs", () =>
       useAdaptive ? prepareAdaptiveGameVisionOcrInput(bitmap) : prepareGameOcrCrop(bitmap)) : undefined;
@@ -480,7 +483,7 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     const recognize = async (instruction: string) => {
       const { canvas, crop, image } = input;
       const value = await requestGameModelJson(settings, model, instruction, signal, image, "game-images", report,
-        { selection, role: scene, redrawImageOcr });
+        { selection, role: scene, redrawImageOcr, localQwen4Ocr });
       const recognized = measureGameWork(execution, "processingMs", () => {
         const lines = parseGameImageRegions(value, crop ? canvas.width : bitmap.width, crop ? canvas.height : bitmap.height, edges => {
           const detail = edges.length === 1 ? edges[0] : `已裁正 ${edges.length} 个越界坐标（${edges[0]}）`;
@@ -496,17 +499,16 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     const instruction = logo
       ? prompt + "\n每段不同颜色、字号或位置的标题字给自己的紧框。独立的拉丁缩写及 & 也分别给框，禁止把彼此错行的字排成一个大框。坐标只包住这一组实际笔画。" + nameHint
       : scene === "recognize"
-      ? prompt + "\n斜排、弧形或竖排的连续文字按阅读顺序抄成一个区域，不要逐字分框；不能辨认的笔画或装饰不要猜成假名。置信度按该区域字形是否清楚分别估计。" + nameHint
+      ? prompt + "\n斜排、弧形或竖排的连续文字按阅读顺序抄成一个区域，不要逐字分框；不能辨认的笔画或装饰不要猜成假名。置信度按该区域字形是否清楚分别估计。" +
+        (localQwen4Ocr ? "定位框紧贴文字边缘，不包含按钮边框、图标和周围留白。" : "") + nameHint
       : prompt;
     if (verifyMissingText) return await recognize(instruction +
       "\n逐处检查菜单、按钮和低对比度的小字。每个独立短标签分别定位，只抄录清晰可见的原字，图标和装饰不要猜成文字。");
     let retryInstruction = instruction;
     try {
       const recognized = await recognize(instruction);
-      if (useAdaptive && !prepared && !redrawImageOcr && variables?.source === "ja" &&
-          input.canvas.width === bitmap.width && input.canvas.height === bitmap.height &&
-          isLlamaCppProfile(model, profile) && /(?:^|[-_/])qwen4[-_]35b[-_]a3b(?:[-_:]|$)/i.test(model) &&
-          ["127.0.0.1", "localhost", "[::1]"].includes(new URL(settings.model === model ? settings.apiUrl : profile.apiUrl).hostname)) {
+      if (useAdaptive && localQwen4Ocr && !prepared && variables?.source === "ja" &&
+          input.canvas.width === bitmap.width && input.canvas.height === bitmap.height) {
         try {
           signal.throwIfAborted();
           const sheet = measureGameWork(execution, "processingMs", () => prepareGameImageReread(recognized, input.canvas));
