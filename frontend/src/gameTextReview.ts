@@ -1,10 +1,10 @@
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
-import { gameSystemMessageContext } from "./gameTextParameters";
+import { gameSystemMessageContext, knownGameSystemTranslation } from "./gameTextParameters";
 import { canRecheckGameTextReview, currentGameSemanticReview, drainMessage, drainRoleProblem, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
-import { gameChineseConverter } from "./gameDisplayText";
+import { gameChineseConverter, gameJapaneseTextIssue } from "./gameDisplayText";
 
 export type GameTextReviewItem = { id: number; entry: GameSemanticEntry; issues: GameSemanticIssue[]; candidates?: readonly string[] };
 type Reference = { source: string; translation: string };
@@ -105,7 +105,8 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
   const status = () => `已校验通过 ${completed - unresolved} 条，已保存 ${completed}/${pending.length} 条，` +
     (options.leaveUncertainForManualReview ? `待人工确认 ${unresolved - failedReviews} 条，待重试 ${failedReviews} 条` : `待确认 ${unresolved} 条`);
   const constraintProblem = (entry: GameSemanticEntry, translation: string) => !translation.trim() ? "译文为空" :
-    options.validate(entry.source, translation) || drainRoleProblem(entry, translation, target) ||
+    options.validate(entry.source, translation) || gameJapaneseTextIssue(entry.source, translation, target) ||
+    drainRoleProblem(entry, translation, target) ||
     gameTextTermIssues({ ...entry, translation }, target, terms)[0]?.detail || "";
 
   const record = ({ entry, issues }: GameTextReviewItem, state: GameSemanticReview["state"], reason: string, value = entry.translation) => {
@@ -286,11 +287,36 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
     let prompt = "";
     while (offset < pending.length && batch.length < 4) {
       const next = { ...pending[offset], id: batch.length };
+      const { entry } = next;
+      if (next.issues.some(issue => issue.code === "amountRole")) {
+        // Only exact engine messages qualify. Contextual variants still go to the reviewer.
+        const fixed = knownGameSystemTranslation({ source: entry.source, rpgSystemMessage: drainMessage(entry) }, target);
+        if (fixed && !constraintProblem(entry, fixed)) {
+          if (batch.length) break;
+          signal.throwIfAborted();
+          let formatted = fixed;
+          try { if (options.format) formatted = await options.format(entry.source, fixed); }
+          catch (error) {
+            signal.throwIfAborted();
+            record(next, "failed", errorMessage(error));
+            await checkpoint([next]);
+            offset++;
+            continue;
+          }
+          signal.throwIfAborted();
+          if (!constraintProblem(entry, formatted)) {
+            record(next, "changed", "按战斗消息参数恢复资源名称和数量", formatted);
+            await checkpoint([next]);
+            offset++;
+            continue;
+          }
+        }
+      }
       const candidate = promptFor([...batch, next]);
       if (batch.length && candidate.length > 6000) break;
       batch.push(next); prompt = candidate; offset++;
     }
-    await submit(batch, prompt, true);
+    if (batch.length) await submit(batch, prompt, true);
   }
   return { total: pending.length, changed, unresolved };
 }

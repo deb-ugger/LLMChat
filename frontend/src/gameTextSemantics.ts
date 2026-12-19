@@ -211,6 +211,8 @@ export function drainMessage(entry: Pick<UnityEntry, "source" | "rpgSystemMessag
 
 export function drainRoleProblem(entry: GameSemanticEntry, translation: string, target: string) {
   if (!target.startsWith("zh") || !drainMessage(entry)) return "";
+  if (/[被由让讓]\s*%2\s*(?:抢|搶|夺|奪|偷|吸取)/u.test(translation))
+    return "%2 是被吸取的资源，不能把它译为吸取者。%3 为数量。";
   return /(?:[被由让讓]|^|[，,。！!\n])\s*%3\s*(?:抢|搶|夺|奪|偷|吸取)|%3\s*(?:抢|搶|夺|奪|偷|吸取)(?:走)?了?\s*%1/u.test(translation)
     ? "%3 表示被吸取的数量，不能把它译为行动者。请保留资源归属和数量。" : "";
 }
