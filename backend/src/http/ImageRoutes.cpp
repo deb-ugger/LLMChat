@@ -201,7 +201,26 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     })schema");
                 }
             }
-            if (hunyuanOcr) {
+            const bool imageReread = body.contains("imageRereadCount");
+            if (imageReread) {
+                const auto& count = body.at("imageRereadCount");
+                auto name = request.model;
+                std::transform(name.begin(), name.end(), name.begin(),
+                    [](unsigned char c) { return c == '_' ? '-' : static_cast<char>(std::tolower(c)); });
+                if (!llamaReview || name.find("qwen4-35b-a3b") == std::string::npos || textScreening ||
+                    body.value("gameModelRole", "") != "recognize" || image.empty() || imageClassification ||
+                    !ocrProtocol.empty() || mosaicReview || !body.value("imageOcr", false) ||
+                    body.value("redrawImageOcr", false) || body.value("groupedImageOcr", false))
+                    throw std::runtime_error("局部复读仅支持本机 llama.cpp 的 Qwen4-35B-A3B 识字与定位");
+                if (!count.is_number_integer() || count < 1 || count > 8)
+                    throw std::runtime_error("局部复读每张图应为 1 至 8 行");
+                auto schema = json::parse(R"schema({
+                    "type":"array","items":{"type":"object","required":["left","right"],"additionalProperties":false,
+                    "properties":{"left":{"type":"string"},"right":{"type":"string"}}}
+                })schema");
+                schema["minItems"] = schema["maxItems"] = count;
+                setReviewFormat("game_image_reread", std::move(schema));
+            } else if (hunyuanOcr) {
                 request.options["temperature"] = 0;
                 setReviewFormat("hunyuan_image_ocr", json::parse(R"schema({
                     "type":"array","items":{"type":"object","required":["box","text"],"additionalProperties":false,
@@ -244,6 +263,13 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
                     }}}})schema"));
             }
             request.options.update(gameLlamaParameters(body, llamaReview));
+            if (imageReread) {
+                request.options["temperature"] = 0;
+                request.options["max_tokens"] = 512;
+                request.options.erase("reasoning_budget_tokens");
+                request.options.erase("reasoning_effort");
+                request.options["chat_template_kwargs"]["enable_thinking"] = false;
+            }
             if (request.apiUrl.empty() || request.model.empty() || prompt.empty() || prompt.size() > 2000000) throw std::runtime_error("处理模型、接口或请求内容无效");
             json content = json::array({json{{"type","text"},{"text",prompt}}});
             if (!image.empty()) {
@@ -269,6 +295,7 @@ void registerGameModelRoute(httplib::Server& svr, const ConfigStore& config_, Us
             else if (role == "layout") event.note = "译图断行";
             else if (role == "refine") event.note = "图片复筛";
             else if (role == "screen") event.note = "图片筛选";
+            else if (imageReread) event.note = "识字与定位局部复读";
             else if (role == "recognize") event.note = body.value("groupedImageOcr", false) ? "分组识字或局部补读" : "整图识字与定位";
             event.apiHost = UsageStore::hostFromApiUrl(request.apiUrl);
             event.vendor = UsageStore::vendorFromHostOrModel(event.apiHost, request.model, "");

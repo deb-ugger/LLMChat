@@ -17,7 +17,7 @@ export async function prepareMosaicReviewModel(settings: Settings, model: string
 export async function requestGameModelJson(settings: ChatModelConnection, model: string, prompt: string, signal: AbortSignal, image?: string,
   endpoint: "game-images" | "game-text" = "game-images", report?: OllamaOutput, execution?: {
     selection?: object; role: string; imageClassification?: boolean; groupedImageOcr?: boolean; redrawImageOcr?: boolean;
-    maxOutputTokens?: number; outputItems?: number; localApiUrl?: string;
+    maxOutputTokens?: number; outputItems?: number; localApiUrl?: string; imageRereadCount?: number;
     reviewItems?: readonly { candidates?: readonly string[] }[];
   }): Promise<unknown> {
   if (!model) throw new Error("请选择处理模型");
@@ -38,8 +38,9 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
   const hunyuanOcr = isLocalHunyuanOcr(model, profile);
   if (hunyuanOcr && (endpoint !== "game-images" || execution?.role !== "recognize" || !image || execution.groupedImageOcr))
     throw new Error("HunyuanOCR-1.5 仅用于图片识字与定位，请为其他步骤选择对应模型");
-  const output = gameOutputBudget(execution?.role, execution?.maxOutputTokens ?? loadLlmRuntime().maxOutputTokens, connection.llamaParameters,
-    { grouped: execution?.groupedImageOcr, localRedraw: localModel && !!execution?.redrawImageOcr, items: execution?.outputItems });
+  const output = execution?.imageRereadCount !== undefined ? { limit: 512, retry: undefined }
+    : gameOutputBudget(execution?.role, execution?.maxOutputTokens ?? loadLlmRuntime().maxOutputTokens, connection.llamaParameters,
+      { grouped: execution?.groupedImageOcr, localRedraw: localModel && !!execution?.redrawImageOcr, items: execution?.outputItems });
   const request = (limit: number) => runModelRequest({ ...connection, localModel }, signal, async signal => {
     const taskId = crypto.randomUUID();
     const cancel = () => { void fetch(`${API_BASE}/api/translate/cancel`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId})}).catch(() => {}); };
@@ -54,6 +55,7 @@ export async function requestGameModelJson(settings: ChatModelConnection, model:
           imageSemanticReview: endpoint === "game-images" && execution?.role === "review" && !image,
           imageClassification: execution?.imageClassification === true,
           groupedImageOcr: execution?.groupedImageOcr === true,
+          imageRereadCount: execution?.imageRereadCount,
           ...(hunyuanOcr && { imageOcrProtocol: "hunyuan-1.5" }),
           imageLayout: execution?.role === "layout",
           imageOcr: !!image && !execution?.imageClassification && (execution?.role === "recognize" || execution?.role === "screen" || execution?.role === "refine"),

@@ -13,6 +13,8 @@ import type { PaddleOcrLine } from "./ocr/paddleOcr";
 import { gameOcrReadingOrder, type GameOcrLine } from "./imageTextRules";
 import { gameHunyuanTextLines, hunyuanOcrPrompt, isLocalHunyuanOcr, parseHunyuanOcrRegions } from "./gameHunyuanOcr";
 import { loadLocalModelProfiles } from "./modelPresets";
+import { isLlamaCppProfile } from "./gameLlamaReview";
+import { prepareGameImageReread } from "./gameImageReread";
 import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import type { UnityImageRegion } from "./unityOffline";
 import { IMAGE_PRESENCE_CONFLICT, IMAGE_PRESENCE_REVIEW_HINT, type ImagePresence } from "./gameImageScreening";
@@ -277,7 +279,8 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
   variables?: GameImagePlacement & { source?: string; target?: string; names?: ImageNameMemory;
     imageOcrBudget?: GameOcrInputBudget; redrawRead?: "initial" | "verify" },
   report?: OllamaOutput, fallback?: (blob: Blob) => Promise<PaddleOcrLine[]>): Promise<GameOcrLine[]> {
-  const hunyuan = isLocalHunyuanOcr(model, loadLocalModelProfiles()[model]);
+  const profile = loadLocalModelProfiles()[model];
+  const hunyuan = isLocalHunyuanOcr(model, profile);
   if (hunyuan && scene !== "recognize") throw new Error("HunyuanOCR-1.5 仅用于识字与定位，请为筛选和复筛选择对应模型");
   const execution = gameModelExecution(selection, scene, model);
   const bitmap = await measureGameAsync(execution, "processingMs", () => createImageBitmap(blob));
@@ -500,6 +503,25 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
     let retryInstruction = instruction;
     try {
       const recognized = await recognize(instruction);
+      if (useAdaptive && !prepared && !redrawImageOcr && variables?.source === "ja" &&
+          input.canvas.width === bitmap.width && input.canvas.height === bitmap.height &&
+          isLlamaCppProfile(model, profile) && /(?:^|[-_/])qwen4[-_]35b[-_]a3b(?:[-_:]|$)/i.test(model) &&
+          ["127.0.0.1", "localhost", "[::1]"].includes(new URL(settings.model === model ? settings.apiUrl : profile.apiUrl).hostname)) {
+        try {
+          signal.throwIfAborted();
+          const sheet = measureGameWork(execution, "processingMs", () => prepareGameImageReread(recognized, input.canvas));
+          if (!sheet) return recognized;
+          report?.(model + " · 局部复读 " + sheet.count + " 行", "info");
+          const value = await requestGameModelJson(settings, model, sheet.prompt, signal, sheet.image, "game-images", report,
+            { selection, role: "recognize", imageRereadCount: sheet.count });
+          signal.throwIfAborted();
+          return sheet.apply(value);
+        } catch (error) {
+          signal.throwIfAborted();
+          report?.("局部复读失败，保留整图识别结果 · " + String(error), "error");
+          return recognized;
+        }
+      }
       if (!adaptive || recognized.length >= adaptive.minimumLines && recognized.every(line => line.confidence >= 50)) return recognized;
       report?.("动态输入识字结果不完整或置信度低，改用整图核对", "info");
     }
