@@ -54,6 +54,15 @@ export function hasTranslationPromptLeak(source: string, translation: string) {
   const markers = /<[ \t]*\/?[ \t]*reference[_ -]context[ \t]*>|"reference_context"[ \t]*:|[〖【](?:背景信息|待翻译文本)[〗】]/gi;
   const count = output.match(markers)?.length ?? 0;
   if (count > 0 && count > (original.match(markers)?.length ?? 0)) return true;
+  // A model may append a second translation with an English self-correction.
+  // Do not split or discard an ordinary line of dialogue mentioning the same words.
+  const correction = /\n\s*let me (?:just )?(?:write|translate|rewrite) (?:it|this) (?:properly|correctly|again):\s*/i;
+  const match = correction.exec(output);
+  if (match && !correction.test(original)) {
+    const first = output.slice(0, match.index).trim();
+    const second = output.slice(match.index + match[0].length);
+    if (first.length >= 4 && second.startsWith(first.slice(0, 4))) return true;
+  }
   return ["原文语境(仅参考)", "以下仅为参考上下文,不要翻译或输出此部分", "只输出最后一条用户消息的译文",
     "下列背景仅用于理解原文", "以下背景信息仅用于理解原文", "以下背景仅用于理解原文",
     "Use reference_context as read-only reference"].some(phrase => output.includes(phrase) && !original.includes(phrase));
