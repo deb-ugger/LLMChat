@@ -217,6 +217,14 @@ export function drainRoleProblem(entry: GameSemanticEntry, translation: string, 
     ? "%3 表示被吸取的数量，不能把它译为行动者。请保留资源归属和数量。" : "";
 }
 
+export function damageTriggerProblem(source: string, text: string) {
+  if (!/ダメージを受け(?:た(?:時|とき|場合|際)|る(?:と|たび|度))/u.test(source)) return "";
+  if (/受[损損]|[伤傷]|掉血|扣血|失去生命|扣除生命/u.test(text)) return "";
+  return /受到[时時]/u.test(text) || (!/攻撃|被弾/u.test(source) &&
+    /(?:受|遭|挨)到?(?:了)?(?:攻[击擊]|打[击擊]|[敌敵]人?的攻[击擊])/u.test(text))
+    ? "触发条件是实际受到伤害，仅受到攻击未必受伤。请保留受伤条件。" : "";
+}
+
 export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string, terms: readonly GameProjectTerm[] = []): GameSemanticIssue[] {
   const issues = entry.translation.trim() ? gameTextTermIssues(entry, target, terms) : [];
   if (entry.sceneContextPending) issues.push({ code: "scene", detail: "此原文出现在不同场景，需要结合当前场景确认译法" });
@@ -240,10 +248,8 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
     issues.push({ code: "boundary", detail: "请核对数值条件是否包含临界值" });
   const contrast = translationContrast(source, text);
   if (contrast) issues.push(contrast);
-  if (/ダメージを受け(?:た(?:時|とき|場合|際)|る(?:と|たび|度))/u.test(source) &&
-      !/受[损損]|[伤傷]|掉血|扣血|失去生命|扣除生命/u.test(text) &&
-      /(?:受|遭|挨)到?(?:了)?(?:攻[击擊]|打[击擊]|[敌敵]人?的攻[击擊])|受到[时時]/u.test(text))
-    issues.push({ code: "damage", detail: "请核对触发条件。受到攻击未必造成伤害，不能省略实际受伤的条件。" });
+  const damage = damageTriggerProblem(source, text);
+  if (damage) issues.push({ code: "damage", detail: damage });
   if (/鍵が開い|鍵を開け|解錠/u.test(source) && !/(?:扉|ドア|門|箱)(?:が開|を開)/u.test(source) &&
       !/[锁鎖钥鑰]/u.test(text) && /(?:打开|打開|开启|開啟|推开|推開).{0,6}[门門箱]|[门門箱].{0,5}[开開]/u.test(text))
     issues.push({ code: "unlock", detail: "请核对原文是否只解开了锁，尚未打开门或箱子。" });

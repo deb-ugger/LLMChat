@@ -1,6 +1,6 @@
 import { matchingGameGlossary, type GameProjectTerm } from "./gameProjectGlossary";
 import { gameSystemMessageContext, knownGameSystemTranslation } from "./gameTextParameters";
-import { canRecheckGameTextReview, currentGameSemanticReview, drainMessage, drainRoleProblem, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
+import { canRecheckGameTextReview, currentGameSemanticReview, damageTriggerProblem, drainMessage, drainRoleProblem, gameSemanticReviewReasonComplete, gameTextManuallyConfirmed, gameTextSemanticIssues, gameTextTermIssues, pendingFormalGameTextReview,
   type GameSemanticEntry, type GameSemanticIssue, type GameSemanticReview } from "./gameTextSemantics";
 import { restoreGameBracketStyle } from "./gameTextStructure";
 import { RejectedTranslationError } from "./translationCandidate";
@@ -104,10 +104,16 @@ export async function reviewGameText(entries: GameSemanticEntry[], options: Opti
   let changed = 0, unresolved = 0, failedReviews = 0, completed = 0, consecutiveTimeouts = 0, nextOriginalFirst = true;
   const status = () => `已校验通过 ${completed - unresolved} 条，已保存 ${completed}/${pending.length} 条，` +
     (options.leaveUncertainForManualReview ? `待人工确认 ${unresolved - failedReviews} 条，待重试 ${failedReviews} 条` : `待确认 ${unresolved} 条`);
-  const constraintProblem = (entry: GameSemanticEntry, translation: string) => !translation.trim() ? "译文为空" :
-    options.validate(entry.source, translation) || gameJapaneseTextIssue(entry.source, translation, target) ||
-    drainRoleProblem(entry, translation, target) ||
-    gameTextTermIssues({ ...entry, translation }, target, terms)[0]?.detail || "";
+  const constraintProblem = (entry: GameSemanticEntry, translation: string) => {
+    if (!translation.trim()) return "译文为空";
+    const problem = options.validate(entry.source, translation) || gameJapaneseTextIssue(entry.source, translation, target)
+      || drainRoleProblem(entry, translation, target) || gameTextTermIssues({ ...entry, translation }, target, terms)[0]?.detail;
+    if (problem || !target.startsWith("zh")) return problem || "";
+    const repeated = /(?<![A-Za-z_])(HP|MP|TP|SP|EXP)\1(?![A-Za-z_])/iu.exec(translation);
+    if (repeated && entry.source.includes(repeated[1]) && !entry.source.includes(repeated[0]))
+      return "资源名重复：" + repeated[0];
+    return damageTriggerProblem(entry.source, translation);
+  };
 
   const record = ({ entry, issues }: GameTextReviewItem, state: GameSemanticReview["state"], reason: string, value = entry.translation) => {
     const previous = entry.translation;
