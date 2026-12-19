@@ -5,6 +5,24 @@ let transcriber: ASR | null = null;
 let busy = false;
 const send = (message: SpeechResponse) => self.postMessage(message);
 
+// Only flag sustained, exact cycles inside one timestamped utterance. Do not join
+// neighboring phrases or remove repeated words from the transcript.
+function hasSpeechLoop(cues: ReturnType<typeof normalizeSpeechChunks>) {
+  return cues.some(({ text }) => {
+    if (text.length < 96) return false;
+    const chars = [...text];
+    for (let period = 1; period <= 16; period++) {
+      const minimum = Math.max(96, 12 * period);
+      let run = period;
+      for (let i = period; i < chars.length; i++) {
+        run = chars[i] === chars[i - period] ? run + 1 : period;
+        if (run === minimum && chars.slice(i + 1 - period, i + 1).some(c => /[\p{L}\p{N}]/u.test(c))) return true;
+      }
+    }
+    return false;
+  });
+}
+
 self.onmessage = async (event: MessageEvent<SpeechRequest>) => {
   const request = event.data;
   if (busy) { send({ id: request.id, type: "error", message: "识别线程忙碌" }); return; }
@@ -79,13 +97,25 @@ self.onmessage = async (event: MessageEvent<SpeechRequest>) => {
       if (request.preview !== false) put(value);
     };
     send({ id: request.id, type: "progress", progress: { phase: "recognize", percent: 0, message: "正在本地识别并生成时间戳" } });
-    const result = await transcriber(request.pcm, {
-      return_timestamps: true, chunk_length_s: 30, stride_length_s: 5,
-      ...(modelInfo.englishOnly ? {} : { task: "transcribe", ...(language === "auto" ? {} : { language }) }), streamer,
-    });
-    const output = Array.isArray(result) ? result[0] : result;
-    const cues = normalizeSpeechChunks(output.chunks ?? [], duration);
-    send({ id: request.id, type: "result", result: { text: output.text.trim(), cues, language: detectedLanguage } });
+    const decode = async (retry: boolean) => {
+      const result = await transcriber!(request.pcm, {
+        return_timestamps: true, chunk_length_s: 30, stride_length_s: 5,
+        ...(modelInfo.englishOnly ? {} : { task: "transcribe", ...(language === "auto" ? {} : { language }) }),
+        // Explicit token budget keeps Whisper's timestamp seek loop to a single
+        // pass on retry. Reserve four prefix tokens in its 448-position decoder.
+        ...(retry ? { no_repeat_ngram_size: 12, max_new_tokens: 444 } : { streamer }),
+      });
+      const output = Array.isArray(result) ? result[0] : result;
+      return { text: output.text.trim(), cues: normalizeSpeechChunks(output.chunks ?? [], duration), language: detectedLanguage };
+    };
+    let result = await decode(false);
+    if (hasSpeechLoop(result.cues)) {
+      send({ id: request.id, type: "progress", progress: { phase: "recognize", message: "检测到连续重复，正在重新识别当前片段" } });
+      result = await decode(true);
+      if (!result.text || !result.cues.length || hasSpeechLoop(result.cues))
+        throw new Error("语音识别连续重复，重试后仍未获得有效字幕。当前片段未保存，请复核音频或更换模型。");
+    }
+    send({ id: request.id, type: "result", result });
   } catch (error) {
     send({ id: request.id, type: "error", message: error instanceof Error ? error.message : String(error) });
   } finally { busy = false; }
