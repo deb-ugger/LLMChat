@@ -3,7 +3,7 @@ import { api, type Settings } from "./api";
 import { getAppDownloads, getDownloadActions, deleteDownloadFile } from "./appDownloads";
 import { exportAppOutput } from "./appOutput";
 import { getTheme, setTheme, THEMES } from "./theme";
-import { appCapabilities, useAppCommands, type AppArgs } from "./appCommands";
+import { appCapabilities, ModuleNotReadyError, useAppCommands, type AppArgs } from "./appCommands";
 import { chatModelCatalog } from "./chatModels";
 import { maximumModelConcurrency } from "./gameModelPerformance";
 import { loadLlamaCppSlots, localLlamaCppUrl, loadLlamaCppUrl, llamaCppContextKey, llamaCppDirectoryKey,
@@ -76,7 +76,9 @@ export function useSystemCommands(settings: Settings, save: (patch: Partial<Sett
     capabilities: () => ({ pages:appPages, modules:[...new Set([...appPages,"presets","models","downloads","storage","training","game-text","game-images","project","mosaic","jasna",...Object.keys(appCapabilities())])],
       registered:appCapabilities(), protocols:["formal-app","formal","queue"], maxBytes:8388608 }),
     open: ({page}) => {
-      if (!open(requiredString(page,"page"))) throw Error("无此页面");
+      const target = requiredString(page,"page");
+      if (!current.ready) throw new ModuleNotReadyError("应用正在启动，请等待 app.status.ready 为 true 后重试");
+      if (!open(target)) throw Error("无此页面");
       return { accepted: true, page };
     },
     describe: () => ({ open:"page", modules:"按模块调用 actions 或 describe 查询可用操作与参数" }),

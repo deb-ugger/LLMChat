@@ -2,6 +2,7 @@ import { useLayoutEffect } from "react";
 import { redactRuntimeMessage } from "./runtimeLog";
 
 export type AppArgs = Record<string, unknown>;
+export class ModuleNotReadyError extends Error {}
 type Commands = Record<string, (args: AppArgs) => unknown>;
 const modules = new Map<string, Commands>();
 const own = (value: unknown): value is AppArgs => !!value && typeof value === "object" && !Array.isArray(value);
@@ -55,6 +56,7 @@ async function execute(requestId: string, module: string, action: string, args: 
       return fail(requestId, "RESULT_TOO_LARGE", "结果超过管道限制，请分页查询或导出文件");
     return JSON.parse(body);
   } catch (cause) {
+    if (cause instanceof ModuleNotReadyError) return fail(requestId, "MODULE_NOT_READY", cause.message);
     return fail(requestId, "ACTION_FAILED", cause instanceof Error ? cause.message : String(cause));
   }
 }
