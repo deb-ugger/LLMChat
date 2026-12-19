@@ -187,8 +187,13 @@ export function splitTextChunks(text: string, maxLen = 1800): string[] {
     if (!piece) return;
     if (piece.length > maxLen) {
       flush();
-      for (let i = 0; i < piece.length; i += maxLen) {
-        chunks.push(piece.slice(i, i + maxLen));
+      for (let i = 0; i < piece.length;) {
+        let end = Math.min(i + maxLen, piece.length);
+        // Neither half of a UTF-16 pair or CRLF can stand alone in a translated chunk.
+        if (end < piece.length && (piece.codePointAt(end - 1)! > 0xffff ||
+            (piece[end - 1] === "\r" && piece[end] === "\n"))) end += end - i === 1 ? 1 : -1;
+        chunks.push(piece.slice(i, end));
+        i = end;
       }
       return;
     }

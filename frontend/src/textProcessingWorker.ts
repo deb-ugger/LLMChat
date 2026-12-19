@@ -1,5 +1,5 @@
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
-import { parseEpub, parseMarkdown, parseVtt, restoreEpub, restoreTextRanges } from "./textProjectFormats";
+import { parseEpub, parseMarkdown, parseVtt, restoreEpub, restorePlainText, restoreTextRanges } from "./textProjectFormats";
 import { checkTextTranslation, entriesToManualTransJson, parseManualTransFile } from "./textTranslate";
 import { serializeSrt, serializeAss, parseSrt, parseAss } from "./subtitle";
 import type { TextJob } from "./textProcessing";
@@ -38,7 +38,7 @@ export async function processTextJob(job: TextJob) {
     return serializeAss(base ? { ...base, dialogues } : { header: "[Script Info]\n\n[Events]\n", dialogues, footer: "" });
   }
   if (p.format === "json") return entriesToManualTransJson(p.entries);
-  return p.entries.map(entry => entry.dst || entry.src).join("\n\n");
+  return restorePlainText(p.sourceMeta?.plainText, p.entries);
 }
 
 self.onmessage = async event => {

@@ -42,6 +42,48 @@ export function parseMarkdown(original: string) {
   return { metadata: { original, ranges }, entries: ranges.map((range, i) => entry(`md-${i}`, original.slice(range.start, range.end), i)) };
 }
 
+/** Plain-text chunks are a model budget. Their boundaries may be mid-line. */
+export function restorePlainText(original: string | undefined, entries: TransEntry[]) {
+  const legacy = () => entries.map(item => item.dst || item.src).join("\n\n");
+  if (original === undefined || !entries.length) return legacy();
+  const parts: string[] = [];
+  let offset = 0;
+  for (const {src, dst} of entries) {
+    const body = src.trim();
+    if (!body) {
+      if (dst?.trim()) return legacy();
+      continue;
+    }
+    // Older projects folded paragraph separators to two LF characters on import.
+    // Never splice stale source metadata into an edited or reordered project.
+    let start = -1;
+    for (const paragraph of body.split(/\n{2,}/)) {
+      const at = original.indexOf(paragraph, offset);
+      if (at < 0 || original.slice(offset, at).trim()) return legacy();
+      if (start < 0) {
+        parts.push(original.slice(offset, at));
+        start = at;
+      }
+      offset = at + paragraph.length;
+    }
+    const raw = original.slice(start, offset);
+    if (!dst || dst === src) {
+      parts.push(raw);
+      continue;
+    }
+    // Strip a duplicated margin only if that margin was part of the source chunk.
+    // New spacing deliberately entered in a translation is otherwise significant.
+    let text = src.trimStart() === src ? dst : dst.trimStart();
+    if (src.trimEnd() !== src) text = text.trimEnd();
+    const breaks = raw.match(/[\r\n]+/g) ?? [];
+    let index = 0;
+    const restored = text.replace(/[\r\n]+/g, line => breaks[index++] ?? line);
+    parts.push(index === breaks.length ? restored : text);
+  }
+  const tail = original.slice(offset);
+  return tail.trim() ? legacy() : parts.join("") + tail;
+}
+
 export function restoreTextRanges(metadata: TextRanges, entries: TransEntry[]) {
   const byIndex = new Map(entries.map(item => [item.metaIndex, item]));
   const parts: string[] = [];
