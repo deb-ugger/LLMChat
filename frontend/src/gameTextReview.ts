@@ -28,6 +28,9 @@ export function gameTextReviewPrompt(rules: string, target: string, items: GameT
   });
   const relevant = matchingGameGlossary(glossary, entries.map(row => row.source));
   const reasonRule = (items.some(item => !item.candidates && !item.issues.length) ? "无风险提示的抽检项仅在有明确错误时修订。" : "") +
+    (items.some(item => item.issues.some(issue => issue.code === "damage" || issue.code === "unlock" || issue.code === "amountRole"))
+      ? "注意区分受到攻击和实际受伤、解锁和打开容器。战斗消息的数值参数不能充当人物。不可为了调整表达改变参数顺序。"
+      : "") +
     (items.some(item => item.issues.some(issue => issue.code === "latin"))
       ? "原文和词表没有的英文普通词属于漏译，即使与中文同义也须处理。保留专名和缩写。两份候选中仅一份完整译成中文且其余语义准确时，选该份；两份都有错误时返回 uncertain。"
       : "") +

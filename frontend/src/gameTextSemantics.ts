@@ -23,6 +23,7 @@ const semanticIssueLabels: Readonly<Record<string, string>> = {
   time: "时间需核对", color: "颜色需核对", action: "动作状态需核对",
   boundary: "数值边界需核对", roles: "人物与动作需核对",
   latin: "译文夹杂外文",
+  damage: "受伤触发条件需核对", unlock: "解锁动作需核对", amountRole: "数量参数需核对",
 };
 
 export function gameSemanticIssueLabel(code: string) {
@@ -225,6 +226,17 @@ export function gameTextSemanticIssues(entry: GameSemanticEntry, target: string,
     issues.push({ code: "boundary", detail: "请核对数值条件是否包含临界值" });
   const contrast = translationContrast(source, text);
   if (contrast) issues.push(contrast);
+  if (/ダメージを受け(?:た(?:時|とき|場合|際)|る(?:と|たび|度))/u.test(source) &&
+      !/受[损損]|[伤傷]|掉血|扣血|失去生命|扣除生命/u.test(text) &&
+      /(?:受|遭|挨)到?(?:了)?(?:攻[击擊]|打[击擊]|[敌敵]人?的攻[击擊])|受到[时時]/u.test(text))
+    issues.push({ code: "damage", detail: "请核对触发条件。受到攻击未必造成伤害，不能省略实际受伤的条件。" });
+  if (/鍵が開い|鍵を開け|解錠/u.test(source) && !/(?:扉|ドア|門|箱)(?:が開|を開)/u.test(source) &&
+      !/[锁鎖钥鑰]/u.test(text) && /(?:打开|打開|开启|開啟|推开|推開).{0,6}[门門箱]|[门門箱].{0,5}[开開]/u.test(text))
+    issues.push({ code: "unlock", detail: "请核对原文是否只解开了锁，尚未打开门或箱子。" });
+  // RPG battle messages can retain all placeholders but assign the amount to the attacker.
+  const amount = /%\d+\s*を\s*(%\d+)\s*奪(?:った|われた)/u.exec(entry.source);
+  if (amount && new RegExp("(?:被|由|让|讓)\\s*" + amount[1] + "\\s*(?:抢|搶|夺|奪|偷)").test(entry.translation))
+    issues.push({ code: "amountRole", detail: amount[1] + " 位于宾语之后、夺取动词之前，请核对数量是否被译成了行动者。" });
   if (contrast?.code !== "roles" && japaneseRoleRisk(source, text)) issues.push({ code: "roles", detail: "请逐项核对动作发起者、对象及排除关系" });
   if (/(?:^|[、。])[一-龯ァ-ヿー]{1,12}(?:と[一-龯ァ-ヿー]{1,12}[をがに]|も[一-龯ァ-ヿー]{1,12}も)/u.test(source) &&
       !/和|与|與|及|、|跟|还有|還有|以及|早晚|日夜|男女|父母|兄弟|姐妹|夫妇|夫婦|都|两|兩/u.test(text))
