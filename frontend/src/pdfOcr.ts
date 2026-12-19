@@ -218,37 +218,39 @@ function findColumnSplit(lines: PdfStructuredLine[], pageWidth: number): number 
   return best?.split ?? null;
 }
 
-function readingOrder(lines: PdfStructuredLine[], pageWidth: number): PdfStructuredLine[] {
+function readingOrder(lines: PdfStructuredLine[], pageWidth: number, pageHeight: number): PdfStructuredLine[] {
+  const sorted = [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
   const split = findColumnSplit(lines, pageWidth);
-  if (!split) return [...lines].sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  if (!split) return sorted;
 
   const gutter = pageWidth * 0.018;
-  const spanning = lines
-    .filter((line) => line.x0 <= split + gutter && line.x1 >= split - gutter)
-    .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const bodyHeight = median(lines.filter(line => !line.blockType).map(line => Math.max(1, line.y1 - line.y0)));
   const result: PdfStructuredLine[] = [];
-  let bandTop = -Infinity;
-  const emitBand = (bandBottom: number) => {
-    const band = lines.filter(
-      (line) =>
-        !spanning.includes(line) &&
-        line.y0 >= bandTop &&
-        line.y0 < bandBottom,
-    );
-    const left = band
-      .filter((line) => line.x1 < split + gutter)
-      .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-    const right = band
-      .filter((line) => line.x0 >= split - gutter)
-      .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-    result.push(...left, ...right);
-  };
-  for (const span of spanning) {
-    emitBand(span.y0);
-    result.push(span);
-    bandTop = Math.max(bandTop, span.y1);
+  const right: PdfStructuredLine[] = [];
+  let hasLeft = false;
+  let bottom = -Infinity;
+  // Hold the right column until a section boundary. Use each line once even
+  // when the next line's top overlaps the preceding heading's bounding box.
+  for (const line of sorted) {
+    const spans = line.x0 <= split + gutter && line.x1 >= split - gutter;
+    // A short footnote may not cross the gutter. Require smaller type and
+    // whitespace below both columns, so a regular left-column tail stays put.
+    const footnote = hasLeft && right.length > 0 && !line.blockType &&
+      line.y0 >= pageHeight * 0.8 && line.y0 - bottom >= bodyHeight * 2 &&
+      line.y1 - line.y0 < bodyHeight * 0.95;
+    if (spans || footnote) {
+      result.push(...right, line);
+      right.length = 0;
+      hasLeft = false;
+    } else if (line.x0 > split + gutter) {
+      right.push(line);
+    } else {
+      result.push(line);
+      hasLeft = true;
+    }
+    bottom = Math.max(bottom, line.y1);
   }
-  emitBand(Infinity);
+  result.push(...right);
   return result;
 }
 
@@ -628,6 +630,7 @@ export function buildStructuredPdfText(
   const ordered = readingOrder(
     [...mergeSamePhysicalLine(detectedTables.remaining), ...detectedTables.tables],
     pageWidth,
+    pageHeight,
   );
   const typicalHeight = median(ordered.map((line) => Math.max(1, line.y1 - line.y0)));
   const minX = ordered.length ? Math.min(...ordered.map((line) => line.x0)) : 0;
