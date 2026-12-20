@@ -6,7 +6,7 @@ import { gameImageCleanBase } from "./gameImagePlacement";
 import { recognizeLocalGameImage, type GameOcrInputBudget } from "./gameImageRecognitionInput";
 import { needsImageSemanticReview, reviewGameImageTranslation } from "./gameImageSemanticReview";
 import { classifyImageText, clearGameImageRefinement, gameImageAlreadyTarget, gameImageMatchesSource, needsGameImageRefinement, refineGameImages, screenGameImages, createLocalImageRefiner, LOCAL_REFINE_MODELS, localGameImageScreeningLanes, type LocalRefineMode } from "./gameImageScreening";
-import { measureGameAsync, rememberBenchmarkExecution } from "./gameModelPerformance";
+import { measureGameAsync, rememberBenchmarkExecution, rememberPromptSelection } from "./gameModelPerformance";
 import { translateGameWithOllama, prepareGameOllamaParallel, reportRefinementGpu, type OllamaOutput } from "./gameOllama";
 import { gameTaskPrompt, type GamePromptScene } from "./gamePrompts";
 import { annotatedTextInput, presenceScore, sampleTextMatchesScope, textBoxScore, imageTranslationScore, type AnnotatedSampleSet, type PresenceVerdict } from "./benchmark/imageSampleSet";
@@ -58,6 +58,8 @@ export async function runGameImageSample(step: ImageBenchmarkStep, sample: Unity
   const prompts = { ...config.prompts };
   const { id: model, lanes } = config.models.text;
   const role = imageBenchmarkSteps[step].role;
+  // Model settings belong to the image project. The run ID only scopes timing and concurrency.
+  rememberPromptSelection(prompts, setup.scope);
   rememberBenchmarkExecution(prompts, scope, step, lanes);
   const labeledInputs = annotated ? new Map(annotated.images.map(image => [image.id, image])) : undefined;
   const observed = new Map<string, PresenceVerdict>();
