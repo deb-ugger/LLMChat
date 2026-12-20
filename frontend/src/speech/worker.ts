@@ -107,13 +107,16 @@ self.onmessage = async (event: MessageEvent<SpeechRequest>) => {
       if (request.preview !== false) put(value);
     };
     send({ id: request.id, type: "progress", progress: { phase: "recognize", percent: 0, message: "正在本地识别并生成时间戳" } });
+    // With at least half the input padded, Kotoba may decode the silent tail repeatedly.
+    // An explicit limit skips that seek loop. Longer recordings still need it for the final phrase.
+    const singlePass = modelInfo.id === "onnx-community/kotoba-whisper-v2.2-ONNX" && duration <= 15;
     const decode = async (retry: boolean) => {
       const result = await transcriber!(request.pcm, {
         return_timestamps: true, chunk_length_s: 30, stride_length_s: 5,
         ...(modelInfo.englishOnly ? {} : { task: "transcribe", ...(language === "auto" ? {} : { language }) }),
-        // Explicit token budget keeps Whisper's timestamp seek loop to a single
-        // pass on retry. Reserve four prefix tokens in its 448-position decoder.
-        ...(retry ? { no_repeat_ngram_size: 12, max_new_tokens: 444 } : { streamer }),
+        // Reserve four prefix tokens in Whisper's 448-position decoder.
+        ...(retry ? { no_repeat_ngram_size: 12, max_new_tokens: 444 }
+          : { streamer, ...(singlePass ? { max_new_tokens: 444 } : {}) }),
       });
       const output = Array.isArray(result) ? result[0] : result;
       return { text: output.text.trim(), cues: normalizeSpeechChunks(output.chunks ?? [], duration), language: detectedLanguage };
