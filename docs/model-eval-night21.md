@@ -1,6 +1,6 @@
 # 12 月 20 日晚至 21 日的八小时测试安排
 
-以启动调度器的本机时间为 T。T+8 小时截止派发，已启动的最后一批自然完成。计划不自动开启定时器，不改写之前的测试记录。时间利用率按至少有一个测试进程在运行的区间并集计算，目标为 95%。另列并行时长与逾时秒数。模型得分、可比较的计时、稳定性观察分别验收。
+以启动调度器的本机时间为 T。T+8 小时截止派发，已启动的最后一批自然完成。本轮配合 30 分钟检查定时器，不改写之前的测试记录。时间利用率按至少有一个测试进程在运行的区间并集计算，目标为 95%。另列并行时长与逾时秒数。模型得分、可比较的计时、稳定性观察分别验收。
 
 ## 时间和资源
 
@@ -33,8 +33,16 @@
 - 持续压力下暂缓派发，最近加入的并行任务在样本边界退让。显卡温度达到 87 ℃、连续三次超过 83 ℃、连续三次内存超过 92% 或可用内存不足 2 GiB 时执行紧急回收。用户中止和安全保护优先于最后一批自然结束。
 - 正式对照出现新增数符错误、通过数下降或连续两批提速不足 5% 且本批无通过数增益，停止该方向。质量任务连续两组各至少 100 个计分单元、通过率均达 99% 且变化不超过 0.5 个百分点时冻结。上限不等于承诺完成量。
 
+## 12 月 21 日启动前复查
+
+- [llama.cpp b13550](https://github.com/ggml-org/llama.cpp/releases/tag/b13550) 为预发布版，包含 CUDA MMVQ 调整。此前 [多模态嵌入传输变更](https://github.com/ggml-org/llama.cpp/pull/35055) 涉及 CPU 和 GPU 之间的复制。是否影响本机服务端需要实测，不根据发布说明预判提速。
+- 本次运行加 `--probe-b13550`。已按官方发布摘要核对 Windows CUDA 12.4 包，候选与正式目录隔离。增加两个独占小批次，先正式后候选，再反向。每批共用 24 个日语短句及 13 张图。两批之间不重复题目。图取自前 78 张，单独统计，不与思考预算比较合并。两端使用相同模型、投影、参数和种子，预热单列。文字或整图通过数下降、定位下降、出现新增数符或控制符问题即停止。引擎仅测试，不自动覆盖便携版。
+- [ISTA](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF)、[SC117](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF)、[Unsloth](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) 在上轮后未查到新提交。[RP 仓库](https://huggingface.co/master-is-six/Qwen4-35B-A3B-RP-Uncensored-GGUF/commits/main) 新增 IQ2_M，属于用户已排除的低位量化方向，暂不下载。[Strata](https://github.com/Niko1221/Strata/releases/tag/v0.2.35) 和 [PolyStrata](https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.16) 无新版本进入本轮。
+- 参照 [JaWildText](https://arxiv.org/abs/2603.27942) 的分项诊断，记录不同文字类别和逐区域缺失，避免只看整图均分。依据 [Whisper 非人声误报研究](https://arxiv.org/abs/2501.11378)，在第一批 60 条录音计划中另设数字静音和纯噪声两个对照，两种模型各跑一次。非空识别单列在 controls.jsonl，不混入有声录音字符错误率。语音模型的上游版本与固定摘要一致。
+- 本次执行采用本机时间，按实际启动时间确定截止点。提前停止时核查并清理候选引擎和隔离权重。每 30 分钟检查一次，只有有效计时能用于速度建议。
+
 ## 执行与核查
 
-在仓库根目录用 `python -B -X utf8 scripts/model_eval_schedule.py plan` 查看清单，用 `python -B -X utf8 scripts/model_eval_schedule.py check` 离线预检。正式八小时入口是 `python -B -X utf8 scripts/model_eval_schedule.py run`。只有 run 启动真实任务。依赖本机现有便携版、历史夹具和模型登记，保留至少 8 GiB 可用磁盘。启动前确认 17800、17814、11434、8188 没有其他服务占用。不要与构建、其他基准或用户前台重负载混跑。
+在仓库根目录用 `python -B -X utf8 scripts/model_eval_schedule.py plan` 查看清单，用 `python -B -X utf8 scripts/model_eval_schedule.py check` 离线预检。正式八小时入口是 `python -B -X utf8 scripts/model_eval_schedule.py run --probe-b13550`。只有 run 启动真实任务。依赖本机现有便携版、历史夹具和模型登记，保留至少 8 GiB 可用磁盘。启动前确认 17800、17814、11434、8188 没有其他服务占用。不要与构建、其他基准或用户前台重负载混跑。
 
 每次启动都会创建独立的 `tmp/model-eval-年月日-时分秒` 目录。按 30 分钟一次复查 `runs/status.json`、`runs/events.jsonl`、各批次的 `verdict.json` 和错误日志。只把 `summary.json` 中的 `timed` 列表作为可比较计时的入口。受争用影响的尝试保留原始日志，不进入速度排名。发现空闲时先看显存、温度、外部占用和依赖。出现异常时核实进程树后再处理，禁止重复开启窗口或关闭他人的服务。用户如需中止可在本轮目录创建 `STOP` 文件。
