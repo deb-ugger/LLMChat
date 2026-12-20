@@ -34,3 +34,12 @@
 - [日语省略指代评测](https://aclanthology.org/2020.lrec-1.447/) 和 [TermJudge](https://aclanthology.org/2026.wmt-main.6/) 提供语境和术语分开判定的思路。本轮为自编日中对照，无直接复用论文得分。
 - [GapSight](https://arxiv.org/abs/2608.21762)、[LookZoom](https://arxiv.org/abs/2610.32664) 和 [Qwen-Agent 裁块工具](https://github.com/QwenLM/Qwen-Agent/blob/main/qwen_agent/tools/image_zoom_in_qwen3vl.py) 提供局部复读思路。只评现有模型和本机触发规则，未复现论文训练。[笔画蒙版模型](https://huggingface.co/cinderella233/comic-text-mask-distill) 有小框和超长框限制，仅限隔离评估。
 - 语音采用 [Google FLEURS](https://huggingface.co/datasets/google/fleurs) 日语验证集，CC BY 4.0，保留来源和改动说明。文档参考 [OmniDocBench](https://github.com/opendatalab/OmniDocBench) 分项计分和 [NDLOCR-Lite](https://github.com/ndl-lab/ndlocr-lite/releases/tag/2.0.0) 的表格识别边界。
+
+## 第二组日语语音的验收条件
+
+第一组 20 段清晰音频中，单次解码加快了短段转写。最长的 21.72 秒样本少了有意义的结尾。正式链路仍采用原模式。第二组开始前固定如下条件。
+
+- 按原清单编号 020 至 039，原模式与显式 444 个新 token 的单次解码对照。沿用同一版本的 Kotoba、单线程 WASM、缓存、语言、原始波形、时间戳与正规化规则，按相同编号配对。原始长短录音都保留。
+- 只考虑调整不超过 15 秒的音频窗口，这些窗口在 30 秒输入中至少有一半是填充。更长的窗口维持默认解码，单独列出两组结果。仅这一项时长条件参加判定，不依赖某个字、文件名或已知答案。
+- 两组短段分别要求总耗时至少节省 15%，规范化和原始字符错误率均不升高，不能有新增漏句、数值丢失、乱码、字幕重叠、时间轴越界或静音误报。逐项复查被截去的末句。少任一同编号样本仅报告进度。即便通过也保留长段默认路径，并复核正式应用。
+- 本轮的识别率统计不包含强行剪尾或对照答案补字。噪声单列，纯噪声输出非空必须如实记录。
