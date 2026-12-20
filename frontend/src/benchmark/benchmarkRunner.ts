@@ -320,10 +320,12 @@ async function prepareJob(input: BenchmarkInput, request: BenchmarkRequest, queu
     workload.selectedIds = new Set(text.selected.map(entry => entry.id));
     workload.dialoguePages = text.dialoguePages;
     workload.fixedTextSamples = !!fixed;
+    // Fixed IPC samples are controls. Only project entries use workspace role settings.
+    if (!fixed) workload.projectScope = input.scope;
     workload.reviewInputs = request.reviewSamples && new Map(fixed!.map((entry, index) => [entry.id, request.reviewSamples![index]]));
     if (step === "screen") {
       createStepRunner = (context, report) => (config, settings, scope) => runGameTextScreenSample(config, text.selected, settings,
-        scope, context.signal, input.onMessage, report, sample => context.report({ sample }));
+        scope, context.signal, input.onMessage, report, sample => context.report({ sample }), workload.projectScope);
     } else {
       const preview = inspectBenchmarkSample(text.selected, configs);
       if (configs.some(config => config.models.text.id && config.models.dialogue.id &&

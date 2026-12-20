@@ -17,7 +17,7 @@ import { createGameTranslationContext, gameDialogueReuseKey, gameTranslationRetr
 import { prepareGameTerms, gameTermProblem } from "./gameTermMemory";
 import { gameTaskPrompt, type GamePromptSelection } from "./gamePrompts";
 import { canDisableOllamaNameThinking, prepareGameOllamaModels, translateGameWithOllama } from "./gameOllama";
-import { archivePausedGameStep, beginGameStep, clearGamePerformance, completeGameStep, finishGameStep, flushGamePerformanceArchive, measureGameAsync, measureGameWork, modelServiceTimingLines, pendingGameBenchmarkArchives, rememberBenchmarkExecution, stepPerformance, type StepPerformance } from "./gameModelPerformance";
+import { archivePausedGameStep, beginGameStep, clearGamePerformance, completeGameStep, finishGameStep, flushGamePerformanceArchive, measureGameAsync, measureGameWork, modelServiceTimingLines, pendingGameBenchmarkArchives, rememberBenchmarkExecution, rememberPromptSelection, stepPerformance, type StepPerformance } from "./gameModelPerformance";
 import { createUnityEnginePool, type UnityEngineChoice } from "./unityEnginePool";
 import { engineReady, parseEngineKeys } from "./translateEngines";
 import { screenGameText } from "./gameTextScreening";
@@ -162,7 +162,7 @@ export function inspectBenchmarkSample(entries: UnityEntry[], configs: Benchmark
   }));
 }
 
-type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; selectedIds: ReadonlySet<string>; fixedTextSamples?: boolean; reviewInputs?: ReadonlyMap<string, BenchmarkReviewSample> };
+type Workload = { entries: UnityEntry[]; dialoguePages?: GameDialoguePage[]; selectedIds: ReadonlySet<string>; projectScope?: string; fixedTextSamples?: boolean; reviewInputs?: ReadonlyMap<string, BenchmarkReviewSample> };
 type Reporter = Parameters<typeof translateGameWithOllama>[3];
 
 async function runSample(config: BenchmarkConfig, workload: Workload, settings: Settings, scope: string,
@@ -176,8 +176,10 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
   const plan = createGameScenePlan({ entries, dialoguePages: workload.dialoguePages }, entries.filter(entry => entry.selected), config.target, !!config.models.text.id && config.sceneAware !== false);
   const rows = plan.entries;
   archive.attach(entries, rows, workload.dialoguePages);
-  const reviewPrompts = { ...config.prompts };
-  rememberBenchmarkExecution(reviewPrompts, scope, "translate", 1);
+  const selection = { ...config.prompts };
+  const projectScope = !config.localApiUrl && !config.localOllama && workload.projectScope;
+  if (projectScope) rememberPromptSelection(selection, projectScope);
+  rememberBenchmarkExecution(selection, scope, "translate", 1);
   let pendingReview = 0;
   const glossary = mergeGameGlossary(settings.textGlossary, config.glossary || [], config.target);
   const fixedTerms = new Map(glossary.map(term => [term.src, term.dst]));
@@ -189,7 +191,8 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
     const selected = config.models[role].id ? config.models[role] : config.models.text;
     const ollama = config.localOllama ? benchmarkOllamaConnection(selected.id) : undefined;
     const resolved = buildUnityTranslateOptions(ollama ?? settings, "llm", config.source, config.target, selected.id, config.wrap !== "keep",
-      !ollama && !!profiles[selected.id], gameTaskPrompt(role, config.prompts, {source:config.source,target:config.target}), config.wrap);
+      !ollama && !!profiles[selected.id], gameTaskPrompt(role, config.prompts, {source:config.source,target:config.target}), config.wrap,
+      projectScope && profiles[selected.id] ? { selection, role } : undefined);
     return [role, { ...resolved, ...ollama, ...(config.localApiUrl ? { apiUrl: config.localApiUrl, apiKey: "", localModel: true, ollamaNative: false } : {}),
       glossary, llmConcurrency: selected.lanes, performanceScope: scope, performanceStep: "translate" }];
   })) as Record<Role, ReturnType<typeof buildUnityTranslateOptions>>;
@@ -266,7 +269,7 @@ async function runSample(config: BenchmarkConfig, workload: Workload, settings: 
       buildPrompt: items => gameTextReviewPrompt(gameTaskPrompt("textReview", config.prompts, {source:config.source,target:config.target}),
         config.target, items, glossary, context, entry => gameSystemMessageContext(entry.rpgSystemMessage)),
       request: (items, prompt) => archive.review(items, reviewModel,
-        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection: reviewPrompts, role: "textReview", reviewItems: items, localApiUrl: config.localApiUrl }), signal),
+        () => requestGameModelJson(settings, reviewModel, prompt, signal, undefined, "game-text", report, { selection, role: "textReview", reviewItems: items, localApiUrl: config.localApiUrl }), signal),
       validate: gameTextProblem, format: config.wrap === "natural" ? validateGameNaturalLines : config.wrap === "join" ? wrapGameTextToSource : undefined,
       persist: async changes => { plan.merge(changes); }, progress: (completed,total,detail) => progress({ completed,total,detail }),
       })).unresolved;
@@ -314,9 +317,10 @@ export function benchmarkResultLines(result: BenchmarkResult) {
 }
 
 export async function runGameTextScreenSample(config: BenchmarkConfig, selected: UnityEntry[], settings: Settings, scope: string,
-  signal: AbortSignal, report: Reporter, progress: (value: UnityProgress) => void, onSample?: (sample: string) => void) {
+  signal: AbortSignal, report: Reporter, progress: (value: UnityProgress) => void, onSample?: (sample: string) => void, projectScope?: string) {
   const rows = selected.map(entry => ({ ...entry, selected: true, translation: "", error: "", layoutDraft: undefined, screeningDraft: undefined }));
   const prompts = { ...config.prompts };
+  if (projectScope && !config.localApiUrl && !config.localOllama) rememberPromptSelection(prompts, projectScope);
   rememberBenchmarkExecution(prompts, scope, "screen", config.models.text.lanes);
   if (rows[0]) onSample?.(rows[0].source);
   await screenGameText(rows, {
