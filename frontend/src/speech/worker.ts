@@ -23,6 +23,16 @@ function hasSpeechLoop(cues: ReturnType<typeof normalizeSpeechChunks>) {
   });
 }
 
+// A constrained retry can vary one character or split the same loop across subtitles.
+// Check only the retry, leaving deliberate repetition in normal transcriptions intact.
+function retryStillRepeats(cues: ReturnType<typeof normalizeSpeechChunks>) {
+  const chars = [...cues.map(cue => cue.text).join("").normalize("NFKC").toLowerCase().replace(/[\s\p{P}]/gu, "")];
+  if (chars.length < 40) return false;
+  const groups = new Set<string>();
+  for (let i = 0; i + 3 < chars.length; i++) groups.add(chars.slice(i, i + 4).join(""));
+  return groups.size * 2 <= chars.length - 3;
+}
+
 self.onmessage = async (event: MessageEvent<SpeechRequest>) => {
   const request = event.data;
   if (busy) { send({ id: request.id, type: "error", message: "识别线程忙碌" }); return; }
@@ -112,7 +122,7 @@ self.onmessage = async (event: MessageEvent<SpeechRequest>) => {
     if (hasSpeechLoop(result.cues)) {
       send({ id: request.id, type: "progress", progress: { phase: "recognize", message: "检测到连续重复，正在重新识别当前片段" } });
       result = await decode(true);
-      if (!result.text || !result.cues.length || hasSpeechLoop(result.cues))
+      if (!result.text || !result.cues.length || hasSpeechLoop(result.cues) || retryStillRepeats(result.cues))
         throw new Error("语音识别连续重复，重试后仍未获得有效字幕。当前片段未保存，请复核音频或更换模型。");
     }
     send({ id: request.id, type: "result", result });
