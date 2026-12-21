@@ -49,8 +49,14 @@
 - 参照 [JaWildText](https://arxiv.org/abs/2603.27942) 的分项诊断，记录不同文字类别和逐区域缺失，避免只看整图均分。依据 [Whisper 非人声误报研究](https://arxiv.org/abs/2501.11378)，在第一批 60 条录音计划中另设数字静音和纯噪声两个对照，两种模型各跑一次。非空识别单列在 controls.jsonl，不混入有声录音字符错误率。语音模型的上游版本与固定摘要一致。
 - 本次执行采用本机时间，按实际启动时间确定截止点。提前停止时核查并清理候选引擎和隔离权重。每 30 分钟检查一次，只有有效计时能用于速度建议。
 
+## 12 月 21 日追加两小时
+
+本轮总时段为北京时间 03:45:44 至 13:45:44。原时段内不打断连续观察。执行 `python -B -X utf8 scripts/model_eval_schedule.py extend --after tmp/model-eval-20261221-034544 --extra-hours 2`，只等待原进程退出，核对结束状态、未关闭进程和已验收数量，再取得同一把互斥锁，写入独立的 `-extra` 目录。截止时间从原计划顺延，任务交接不重置时钟。等待时在原目录放置 STOP 可取消接续，交接后使用补测目录的 STOP。
+
+如主队列到了时间仍没有跑完，优先接续未测的大视觉图片与语义复核，已判停项目保持原判。补测使用同源 20 条日语录音的 15 dB、5 dB 两组白噪声版本，分别按模型和噪声等级统计，不能当成 40 条独立原句。两档混排图从各自尚未使用的编号开始，按共同编号对比，和主样本分开。仅小模型可搭配语音运行。按两个目录的实际派发区间合并计算利用率，不相加各自的百分比。
+
 ## 执行与核查
 
-在仓库根目录用 `python -B -X utf8 scripts/model_eval_schedule.py plan` 查看清单，用 `python -B -X utf8 scripts/model_eval_schedule.py check` 离线预检。正式八小时入口是 `python -B -X utf8 scripts/model_eval_schedule.py run --probe-b13550`。只有 run 启动真实任务。依赖本机现有便携版、历史夹具和模型登记，保留至少 8 GiB 可用磁盘。启动前确认 17800、17814、11434、8188 没有其他服务占用。不要与构建、其他基准或用户前台重负载混跑。
+在仓库根目录用 `python -B -X utf8 scripts/model_eval_schedule.py plan` 查看清单，用 `python -B -X utf8 scripts/model_eval_schedule.py check` 离线预检。正式八小时入口是 `python -B -X utf8 scripts/model_eval_schedule.py run --probe-b13550`。直接评测使用 run，已启动的评测需要续时则使用 extend。依赖本机现有便携版、历史夹具和模型登记，保留至少 8 GiB 可用磁盘。启动前确认 17800、17814、11434、8188 没有其他服务占用。不要与构建、其他基准或用户前台重负载混跑。
 
 每次启动都会创建独立的 `tmp/model-eval-年月日-时分秒` 目录。按 30 分钟一次复查 `runs/status.json`、`runs/events.jsonl`、各批次的 `verdict.json` 和错误日志。只把 `summary.json` 中的 `timed` 列表作为可比较计时的入口。受争用影响的尝试保留原始日志，不进入速度排名。发现空闲时先看显存、温度、外部占用和依赖。出现异常时核实进程树后再处理，禁止重复开启窗口或关闭他人的服务。用户如需中止可在本轮目录创建 `STOP` 文件。
