@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { SpeechClient } from "./client";
 import { speechNative, type SpeechJob, type SpeechJobOptions } from "./native";
 import { getSpeechPreferences, downloadSpeechModel, setSpeechModelInUse, refreshSpeechModels } from "./models";
-import { planSpeechCommit, nextSpeechWindow, validateSpeechRanges, type SpeechRange, type SpeechResult } from "./transcription";
+import { isStationaryWhiteNoise, planSpeechCommit, nextSpeechWindow, validateSpeechRanges, type SpeechRange, type SpeechResult } from "./transcription";
 import { createSpeechOnline } from "./online";
 
 export type SpeechQueueItem = SpeechJob & { root: string; showOutput: boolean; status: "ready" | "queued" | "running" | "pausing" | "paused" | "resetting" | "done" | "error" | "cancelling"; message: string; elapsedMs: number; recoveryError?: string; runningSince?: number; processingStartedAt?: number; startedOffset?: number; revision: number };
@@ -191,9 +191,10 @@ export class SpeechQueue {
         // silence before transfer, without classifying quiet speech as silence.
         let audibleSamples = pcm.length;
         while (audibleSamples && pcm[audibleSamples - 1] === 0) audibleSamples--;
-        this.patch(item.id, { message: audibleSamples === 0 ? "跳过静音片段" :
-          processing?.mode === "online" ? "正在在线识别音频" : "正在识别音频" });
-        let output: SpeechResult = audibleSamples === 0 ? { text: "", cues: [] } :
+        const skip = audibleSamples === 0 ? "跳过静音片段" :
+          processing?.mode !== "online" && isStationaryWhiteNoise(pcm) ? "跳过白噪声片段" : "";
+        this.patch(item.id, { message: skip || (processing?.mode === "online" ? "正在在线识别音频" : "正在识别音频") });
+        let output: SpeechResult = skip ? { text: "", cues: [] } :
           processing?.mode === "online" ? await online!.recognize(pcm) : await run.client.transcribe(pcm, item.options.model, item.options.language,
           progress => { if (!run.reason) this.patch(item.id, { message: progress.message }); },
           () => {}, false);

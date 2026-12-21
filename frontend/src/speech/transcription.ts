@@ -55,6 +55,32 @@ export function estimateSpeechProgress(duration: number, offset: number, started
   return { percent, remainingSeconds };
 }
 
+/** Only skip stationary white noise. Quiet or short speech must still reach the recognizer. */
+export function isStationaryWhiteNoise(pcm: Float32Array) {
+  const frame = 800; // 50 ms at the decoder's 16 kHz sample rate
+  if (pcm.length < 16000) return false;
+  let min = Infinity, max = 0, total = 0, lag1 = 0, lag2 = 0;
+  // Overlap the final frame rather than ignoring a short utterance at the end.
+  for (let start = 0; ; start = Math.min(start + frame, pcm.length - frame)) {
+    let energy = 0, first = 0, second = 0;
+    for (let i = start; i < start + frame; i++) {
+      const x = pcm[i];
+      energy += x * x;
+      if (i > start) first += x * pcm[i - 1];
+      if (i > start + 1) second += x * pcm[i - 2];
+    }
+    // A local change in energy or correlated samples vetoes skipping the whole window.
+    min = Math.min(min, energy);
+    max = Math.max(max, energy);
+    if (!energy || max > 1.8 * min || Math.max(Math.abs(first), Math.abs(second)) > 0.17 * energy) return false;
+    total += energy;
+    lag1 += first;
+    lag2 += second;
+    if (start + frame === pcm.length) break;
+  }
+  return Math.max(Math.abs(lag1), Math.abs(lag2)) < 0.025 * total;
+}
+
 /** Commit complete sentences and replay the unfinished tail in the next window. */
 export function planSpeechCommit(result: SpeechResult, offset: number, duration: number, final: boolean, audibleEnd = duration) {
   if (result.text && !result.cues.length) throw new Error("模型没有返回有效时间戳，无法保存字幕断点");
