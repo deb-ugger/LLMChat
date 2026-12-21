@@ -15,6 +15,7 @@ import { gameHunyuanTextLines, hunyuanOcrPrompt, isLocalHunyuanOcr, parseHunyuan
 import { loadLocalModelProfiles } from "./modelPresets";
 import { isLlamaCppProfile } from "./gameLlamaReview";
 import { prepareGameImageReread } from "./gameImageReread";
+import { tightenGameLabels } from "./gameImageLabelBounds";
 import { renderUnityImage, UnityImageLayoutError } from "./unityImages";
 import type { UnityImageRegion } from "./unityOffline";
 import { IMAGE_PRESENCE_CONFLICT, IMAGE_PRESENCE_REVIEW_HINT, type ImagePresence } from "./gameImageScreening";
@@ -489,7 +490,11 @@ export async function recognizeGameImage(settings: Settings, model: string, blob
           const detail = edges.length === 1 ? edges[0] : `已裁正 ${edges.length} 个越界坐标（${edges[0]}）`;
           report?.(`${model} · ${detail}。已保留识别结果。`, "error");
         });
-        const original = crop ? mapGameOcrCrop(lines, crop, canvas.width, canvas.height) : lines;
+        const flatLabels = scene === "recognize" && !redrawImageOcr && !logo && !variables?.cleanBase && !crop &&
+          canvas.width === bitmap.width && canvas.height === bitmap.height && lines.length > 0 &&
+          (localQwen4Ocr || /(?:^|[-_/])qwen3[-_]vl[-_:]4b(?:[-_:]|$)/i.test(model));
+        const original = crop ? mapGameOcrCrop(lines, crop, canvas.width, canvas.height)
+          : flatLabels ? tightenGameLabels(lines, canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height)) : lines;
         return logo ? original.map(region => ({ ...region, text: correctGameLogoText(region.text,variables?.names) }))
           : scene === "recognize" ? mergeGameImageFieldLines(original) : original;
       });
