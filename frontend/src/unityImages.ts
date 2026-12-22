@@ -95,6 +95,7 @@ export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"
   const paddle = mode === "native" ? new NativeGameOcr(onDevice)
     : new LocalPaddleOcr(mode, mode === "fast" ? { upscale: false, maxSide: 1280,backend,onDevice } : {backend,onDevice});
   const manga = mode === "manga" ? new LocalMangaOcr(onDevice) : null;
+  const lifetime = new AbortController();
   return {
     prepare:()=>paddle.prepare(),
     get isGpu(){return paddle.isGpu;},
@@ -102,7 +103,7 @@ export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"
       const result = await paddle.recognize(blob, stage);
       if (!manga) return mergeUnityOcrLines(result.lines);
       if (!result.lines.length) return [];
-      return mangaCache.run(blob,"manga-ocr-v1",async()=>{
+      return mangaCache.run(blob,"manga-ocr-v1",lifetime.signal,async()=>{
       const bitmap = await createImageBitmap(blob);
       try {
         const lines: PaddleOcrLine[] = [];
@@ -142,7 +143,10 @@ export function createUnityImageOcr(mode: OcrMode,backend:"auto"|"wasm"|"webgpu"
       } finally { bitmap?.close(); }
       return reread;
     },
-    async dispose() { await Promise.all([paddle.dispose(), manga?.dispose()]); },
+    async dispose() {
+      lifetime.abort(new Error("识别已取消"));
+      await Promise.all([paddle.dispose(), manga?.dispose()]);
+    },
   };
 }
 

@@ -91,7 +91,8 @@ const recognitionCache=new ImageRecognitionCache<PaddleOcrRecognition>();
 export class LocalPaddleOcr {
   private queue:Array<{image:Blob;stage?: (text:string)=>void;maxSide:number;boxThresh:number;resolve:(value:PaddleOcrRecognition)=>void;reject:(error:unknown)=>void}>=[];
   private draining=false;
-  private closed=false;
+  private readonly lifetime = new AbortController();
+  private get closed() { return this.lifetime.signal.aborted; }
   private forceCpu=false;
   isGpu=false;
   private runtime: OcrRuntime<PaddleWorker>;
@@ -176,8 +177,7 @@ export class LocalPaddleOcr {
   recognize(image:Blob,onStage?:(stage:string)=>void,options:{maxSide?:number;boxThresh?:number}={}):Promise<PaddleOcrRecognition>{
     const maxSide=options.maxSide??this.imageOptions.maxSide??4000,boxThresh=options.boxThresh??this.imageOptions.boxThresh??.3;
     const profile=`${this.mode}:${maxSide}:${boxThresh}:${this.imageOptions.upscale!==false&&this.mode!=="manga"}`;
-    return recognitionCache.run(image,profile,()=>{
-      if(this.closed)return Promise.reject(new Error("识别已取消"));
+    return recognitionCache.run(image,profile,this.lifetime.signal,()=>{
       return new Promise<PaddleOcrRecognition>((resolve,reject)=>{this.queue.push({image,stage:onStage,maxSide,boxThresh,resolve,reject});if(!this.draining){this.draining=true;setTimeout(()=>void this.drain(),0);}});
     });
   }
@@ -205,7 +205,9 @@ export class LocalPaddleOcr {
   }
 
   dispose(): Promise<void> {
-    this.closed=true;for(const item of this.queue.splice(0))item.reject(new Error("识别已取消"));
+    const reason = new Error("识别已取消");
+    this.lifetime.abort(reason);
+    for (const item of this.queue.splice(0)) item.reject(reason);
     return this.runtime.dispose();
   }
 }
