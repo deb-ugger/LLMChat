@@ -1,3 +1,4 @@
+import { blobSha256Hex } from "../fileFingerprint";
 import type { AnnotatedImage } from "./imageSampleSet";
 import type { SchemeId } from "./schemeTests";
 import type { DatasetPart } from "./trainingDatasets";
@@ -28,17 +29,8 @@ type StoredSession = Omit<SchemeTestSession,"uploads"|"queue"|"results"> & {
   queue?: (Omit<SchemeQueuedImage,"blob"> & {blob:string})[];
   results: (Omit<SchemeTestResult,"source"|"blob"> & {source:string;blob?:string})[];
 };
-const hashes = new WeakMap<Blob, Promise<string>>();
+const restoredKeys = new WeakMap<Blob, string>();
 let database: Promise<IDBDatabase> | undefined;
-function blobKey(blob: Blob) {
-  let hash = hashes.get(blob);
-  if (!hash) {
-    hash = blob.arrayBuffer().then(bytes=>crypto.subtle.digest("SHA-256",bytes)).then(bytes=>
-      Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,"0")).join(""));
-    hashes.set(blob,hash);
-  }
-  return hash;
-}
 
 function openDatabase() {
   return database ??= new Promise<IDBDatabase>((resolve,reject)=>{
@@ -64,7 +56,7 @@ export async function readSchemeTestSession():Promise<SchemeTestSession|null>{
   await Promise.all((keys as string[]).map(async key=>{
     const blob=await requestValue(tx.objectStore("blobs").get(key));
     if (!(blob instanceof Blob)) throw new Error("方案测试图片缺失："+key);
-    blobs.set(key,blob);hashes.set(blob,Promise.resolve(key));
+    blobs.set(key,blob);restoredKeys.set(blob,key);
   }));
   const session=saved as StoredSession;
   const restore=(row:StoredSession["uploads"][number])=>({...row,blob:blobs.get(row.blob)!});
@@ -88,7 +80,11 @@ async function storeSession(session:SchemeTestSession){
     return;
   }
   const db=await openDatabase(), blobs=new Map<string,Blob>();
-  async function reference(blob:Blob){const key=await blobKey(blob);blobs.set(key,blob);return key;}
+  async function reference(blob: Blob) {
+    const key = restoredKeys.get(blob) ?? await blobSha256Hex(blob);
+    blobs.set(key, blob);
+    return key;
+  }
   const encode=async(row:SchemeQueuedImage)=>({...row,blob:await reference(row.blob)});
   const saved:StoredSession={...session,uploads:[],queue:session.queue?[]:undefined,results:[]};
   for (const row of session.uploads) saved.uploads.push(await encode(row));
