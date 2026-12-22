@@ -63,7 +63,7 @@ public:
     /** Append completion row; readers keep latest row per id. */
     void finalize(const UsageEvent& ev);
     ModelActivity recentModelActivity();
-    void clear();
+    bool clear();
 
     std::vector<nlohmann::json> events(
         const std::string& fromDate,

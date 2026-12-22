@@ -312,18 +312,21 @@ ModelActivity UsageStore::recentModelActivity()
     return {static_cast<double>(tokens) / modelWindow.count(), models.size(), activeModelRequests_.size()};
 }
 
-void UsageStore::clear()
+bool UsageStore::clear()
 {
     std::lock_guard<std::mutex> lock(mu_);
     try
     {
-        if (sqlite_)
-            sqlite_->clear();
+        // Preserve the fallback log if an existing database cannot be cleared.
+        if (sqlite_ && (sqlite_->available() || fs::exists(sqlite_->databasePath())) && !sqlite_->clear())
+            return false;
         std::error_code ec;
         fs::remove(path_, ec);
+        return !ec;
     }
-    catch (...)
+    catch (const fs::filesystem_error&)
     {
+        return false;
     }
 }
 

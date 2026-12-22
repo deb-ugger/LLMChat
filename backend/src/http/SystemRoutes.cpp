@@ -344,7 +344,12 @@ void registerSystemRoutes(httplib::Server& svr, UsageStore& usage_, PricingStore
     }));
 
     svr.Delete("/api/usage", withCors([&usage_](const httplib::Request&, httplib::Response& res) {
-        usage_.clear();
+        if (!usage_.clear())
+        {
+            res.status = 500;
+            res.set_content(errorJson("未能完整清除用量记录，请检查数据目录权限和文件占用后重试。").dump(), "application/json");
+            return;
+        }
         res.set_content(json{{"ok", true}}.dump(), "application/json");
     }));
 
