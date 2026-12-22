@@ -207,19 +207,22 @@ function Publish-PortableDsh([string]$Portable, [string]$Source, [string]$Cache,
     $modules = Join-Path $destination 'node_modules'
     $marker = Join-Path $modules '.llmchat-lock'
     if (!(Test-PortablePath $Portable $pointer) -or !(Test-PortablePath $Portable $marker)) { throw 'Linked DSH runtime path.' }
+    $inventory = Join-Path $Cache "dsh-$Version.files"
+    $activate = ![IO.File]::Exists($pointer) -or [IO.File]::ReadAllText($pointer).Trim() -ne $Version
     $missing = Get-DshRuntimeFiles $destination | Where-Object { ![IO.File]::Exists($_) } | Select-Object -First 1
-    if ($missing -or [IO.File]::ReadAllText($marker).Trim() -ne $Version) {
+    if ($missing -or [IO.File]::ReadAllText($marker).Trim() -ne $Version -or ($activate -and ![IO.File]::Exists($inventory))) {
         $sourceModules = Join-Path $Source 'node_modules'
         if ([IO.File]::ReadAllText((Join-Path $sourceModules '.llmchat-lock')).Trim() -ne $Version) { throw 'DSH source version mismatch.' }
         $files = Get-PublishedDshFiles $sourceModules $modules
         & robocopy.exe $sourceModules $modules /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP /XJ /XF '.llmchat-lock'
         if ($LASTEXITCODE -ge 8) { throw "Unable to copy DeepSeek Harness (robocopy $LASTEXITCODE)." }
+        $missing = Get-DshRuntimeFiles $destination | Where-Object { $_ -ne $marker -and ![IO.File]::Exists($_) } | Select-Object -First 1
+        if ($missing) { throw 'Incomplete DSH runtime publication.' }
+        Save-PortableInventory $inventory $modules $files
         Copy-BuildFile (Join-Path $sourceModules '.llmchat-lock') $marker
-        $missing = Get-DshRuntimeFiles $destination | Where-Object { ![IO.File]::Exists($_) } | Select-Object -First 1
-        if ($missing -or [IO.File]::ReadAllText($marker).Trim() -ne $Version) { throw 'Incomplete DSH runtime publication.' }
-        Save-PortableInventory (Join-Path $Cache "dsh-$Version.files") $modules $files
+        if ([IO.File]::ReadAllText($marker).Trim() -ne $Version) { throw 'Incomplete DSH runtime publication.' }
     }
-    if (![IO.File]::Exists($pointer) -or [IO.File]::ReadAllText($pointer).Trim() -ne $Version) {
+    if ($activate) {
         Write-PortableRecord $pointer $Version
     }
     Remove-PreviousDsh $Portable $Cache $Version
