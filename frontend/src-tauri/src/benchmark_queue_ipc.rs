@@ -222,19 +222,3 @@ pub mod pipe {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test] fn only_known_operations_and_versions() {
-        assert!(validate(&json!({"version":1,"operation":"status"})).is_ok());
-        assert_eq!(validate(&json!({"version":2,"operation":"status"})).unwrap_err()["error"]["code"],"UNSUPPORTED_VERSION");
-        for operation in ["exec","read-file","write-file"]{assert!(validate(&json!({"version":1,"operation":operation})).is_err());}
-    }
-    #[test] fn endpoint_is_scoped_to_install_and_user() {
-        assert_eq!(pipe_name(std::path::Path::new(r"C:\App"),"user"),pipe_name(std::path::Path::new("c:/app/"),"user"));
-        assert_ne!(pipe_name(std::path::Path::new(r"C:\Other"),"user"),pipe_name(std::path::Path::new(r"C:\App"),"user"));
-        assert_ne!(pipe_name(std::path::Path::new(r"C:\App"),"other"),pipe_name(std::path::Path::new(r"C:\App"),"user"));
-        #[cfg(windows)] assert_eq!(pipe::security_sddl("S-1-test"),"D:P(A;;GA;;;S-1-test)");
-    }
-}

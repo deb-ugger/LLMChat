@@ -54,34 +54,3 @@ fn delete_file(path: &Path) -> Result<(), String> {
 fn delete_file(path: &Path) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|error| format!("删除下载文件失败：{error}"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deletes_a_file_and_rejects_directories() {
-        let directory = std::env::temp_dir().join(format!(
-            "llmchat-download-delete-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        let file = directory.join("download.jsonl");
-        std::fs::write(&file, b"download fixture").unwrap();
-        assert!(delete_download_path(&directory).is_err());
-        assert!(file.exists());
-        let result = delete_download_path(&file);
-        if result.is_err() {
-            let _ = std::fs::remove_file(&file);
-        }
-        std::fs::remove_dir(&directory).unwrap();
-        result.unwrap();
-        assert!(!file.exists());
-        assert!(delete_download_path(&file).is_ok());
-        assert!(delete_download_path(Path::new("relative.jsonl")).is_err());
-    }
-}

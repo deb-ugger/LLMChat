@@ -78,23 +78,3 @@ pub fn copy_local_path(source: &Path, target: &Path) -> Result<(), String> {
         std::io::copy(&mut input, output).map(|_| ())
     }).map_err(|error| format!("无法写入另存文件 {}：{error}", target.display()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn range_and_copy_preserve_the_source_and_reject_self_overwrite() {
-        let folder = std::env::temp_dir().join(format!("llmchat-file-core-{}", std::process::id()));
-        std::fs::create_dir(&folder).unwrap();
-        let path = folder.join("source.bin");
-        let target = folder.join("target.bin");
-        std::fs::write(&path, b"012345").unwrap();
-        assert!(copy_local_path(&path, &path).is_err());
-        copy_local_path(&path, &target).unwrap();
-        assert_eq!(read_file_range(target.to_str().unwrap(), FileReadRange { offset: 2, length: 3 }).unwrap(), b"234");
-        assert!(read_file_range(path.to_str().unwrap(), FileReadRange { offset: 5, length: 2 }).is_err());
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(target).unwrap();
-        std::fs::remove_dir(folder).unwrap();
-    }
-}

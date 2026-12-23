@@ -251,19 +251,3 @@ pub fn stop_owned_service(app: &AppHandle) {
         let _ = crate::runtime_log("llama-cpp-shutdown", &message);
     };
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn llama_worker_preset_is_removed_only_by_its_owner() {
-        let path = std::env::temp_dir().join(format!("llmchat-preset-{}.ini", std::process::id()));
-        let preset = ServicePreset::create(path.clone(), "version = 1").unwrap();
-        assert!(ServicePreset::create(path.clone(), "other").is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "version = 1");
-        drop(preset);
-        assert!(!path.exists());
-    }
-
-}

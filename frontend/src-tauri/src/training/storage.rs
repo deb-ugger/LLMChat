@@ -182,29 +182,3 @@ pub(super) fn save_run(directory: &Path, value: &Value) -> Result<(), String> {
 pub(super) fn metadata(path: &Path) -> Result<Value,String> {
     serde_json::from_slice(&fs::read(path.join("run.json")).map_err(|e|e.to_string())?).map_err(|e|e.to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn run_metadata_and_environment_metadata_remain_separate() {
-        let path = std::env::temp_dir().join(format!("llmchat-training-storage-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
-        }
-        let _cleanup = Cleanup(path.clone());
-        write_check(&path).unwrap();
-        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
-        write_metadata(&path.join("ready.json"), &serde_json::json!({"python":"synthetic"})).unwrap();
-        for state in ["running", "complete"] {
-            let value = serde_json::json!({"state":state,"datasetWorkId":"fixture"});
-            save_run(&path, &value).unwrap();
-            assert_eq!(metadata(&path).unwrap(), value);
-        }
-        assert_eq!(fs::read_dir(&path).unwrap().count(), 2);
-        assert!(managed(&path, path.parent().unwrap()).is_err());
-    }
-}

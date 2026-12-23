@@ -51,29 +51,6 @@ fn write_file_contents(path: &str, contents: &[u8]) -> Result<(), String> {
         .map_err(|error| format!("写入文件失败：{path}：{error}"))
 }
 
-#[test]
-fn file_write_payload_handles_raw_and_json() {
-    use tauri::ipc::InvokeBody;
-    let directory = std::env::temp_dir().join(format!("llmchat-file-write-{}", std::process::id()));
-    let path = directory.join("导出-📄.bin");
-    let path_bytes = path.to_str().unwrap().as_bytes();
-    let mut header = (path_bytes.len() as u32).to_le_bytes().to_vec();
-    header.extend(path_bytes);
-    let mut frame = header.clone();
-    frame.extend([0, 128, 255]);
-
-    write_file_payload(InvokeBody::Raw(frame.clone())).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), [0, 128, 255]);
-    assert!(write_file_payload(InvokeBody::Raw(vec![5, 0, 0, 0, b'x'])).is_err());
-    assert!(write_file_payload(InvokeBody::Raw(vec![1, 0, 0, 0, 255])).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), [0, 128, 255]);
-    write_file_payload(InvokeBody::Json(serde_json::json!(header))).unwrap();
-    assert!(std::fs::read(&path).unwrap().is_empty());
-    write_file_payload(InvokeBody::Json(serde_json::json!({"path": path, "contents": [42]}))).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), [42]);
-    std::fs::remove_file(&path).unwrap();
-    std::fs::remove_dir(&directory).unwrap();
-}
 
 /// Read raw bytes from a path chosen via the open dialog.
 #[tauri::command]

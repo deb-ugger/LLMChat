@@ -71,22 +71,3 @@ impl WorkerBundle {
         self.source("frontend/src-tauri/src/redraw_geometry.py")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_wrong_version_missing_scripts_and_corruption() {
-        let mut data = json!({"version": 2, "files": {}});
-        let parse = |data: &Value| WorkerBundle::parse(data.to_string().as_bytes());
-        assert!(parse(&data).is_err());
-        data["version"] = json!(1);
-        let bundle = parse(&data).unwrap();
-        assert!(bundle.prepare(true, &mut json!({})).is_err());
-        data["files"]["abc"] = json!({"source":"abc", "sha256":format!("{:x}", Sha256::digest(b"abc"))});
-        assert_eq!(parse(&data).unwrap().source("abc").unwrap(), "abc");
-        data["files"]["abc"]["source"] = json!("bad");
-        assert!(parse(&data).is_err());
-    }
-}

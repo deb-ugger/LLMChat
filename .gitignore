@@ -96,3 +96,39 @@ conversations.sqlite3-journal
 
 # Runtime adapter embedded by Tauri
 !/frontend/src-tauri/src/scheme_test.py
+
+# Machine-local instructions, regression suites and evaluation utilities
+/AGENTS.md
+/backend/tests/
+/frontend/scripts/*-check.*
+/frontend/scripts/*-benchmark.*
+/frontend/scripts/*-replay.*
+/frontend/scripts/*-sweep.*
+/frontend/scripts/*-eval.*
+/frontend/scripts/fixtures/
+/scripts/fixtures/
+/scripts/*-check.*
+/scripts/*-e2e.*
+/scripts/*-regression.*
+/scripts/*-eval.py
+/scripts/model_eval*
+/scripts/model-eval-*
+/scripts/benchmark-*.py
+/scripts/desktop-image-release.*
+/scripts/desktop-soak.py
+/scripts/image-layout-stress.py
+/scripts/image-reference-review.py
+/scripts/compare-text-archives.py
+/scripts/annotate-game-image-text.py
+/scripts/score-game-*.py
+/scripts/sample-text-archive.py
+/scripts/jasna-query-holdout.py
+/scripts/generate-*-samples.py
+/scripts/append-*-samples.py
+/scripts/start-llama-experiment.ps1
+/scripts/jasna-auto-detect.py
+/scripts/jasna-query-refine.py
+/scripts/jasna-trt-parity.py
+**/*.local-tests.rs
+!/frontend/src-tauri/src/build_speed_test.rs
+!/scripts/test-queue.ps1

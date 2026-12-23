@@ -472,19 +472,6 @@ impl PerformanceIndex {
     }
 }
 
-#[test]
-fn history_keeps_valid_rows_around_damaged_lines() {
-    let mut index = PerformanceIndex::default();
-    let first = b"{\"taskId\":\"a\"}\n{truncated\n";
-    let appended = b"\xff\n{\"taskId\":\"b\"}\n";
-    index.extend(first.as_slice()).unwrap();
-    index.extend(appended.as_slice()).unwrap();
-    assert_eq!(index.records.len(), 2);
-    assert_eq!(index.records[1]["taskId"], "b");
-    assert_eq!(index.first_invalid, Some(2));
-    assert_eq!(index.invalid, 2);
-    assert_eq!(index.size, (first.len() + appended.len()) as u64);
-}
 
 #[tauri::command]
 async fn read_game_performance(

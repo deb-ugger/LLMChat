@@ -33,17 +33,3 @@ fn acquire(name: &str) -> Result<Exclusive, String> {
 pub(super) fn exclusive() -> Result<Exclusive, String> {
     acquire(r"Local\LLMChatTrainingEnvironment_v1")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn worker_release_allows_the_next_operation() {
-        let name = format!(r"Local\LLMChatTrainingTest_{}", std::process::id());
-        let first = acquire(&name).unwrap();
-        assert!(acquire(&name).is_err());
-        std::thread::spawn(move || drop(first)).join().unwrap();
-        let _second = acquire(&name).unwrap();
-    }
-}

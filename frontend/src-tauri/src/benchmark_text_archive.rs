@@ -130,29 +130,3 @@ pub async fn read_game_benchmark_text_details(
     .await
     .map_err(|error| error.to_string())?
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    #[test]
-    fn seeks_to_unicode_rows_and_reports_next_offset() {
-        let rows = [json!({"source":"日本語"}), json!({"source":"甲"}), json!({"source":"乙"})];
-        let mut file = Cursor::new(Vec::new());
-        write_rows(&mut file, &rows).unwrap();
-        assert_eq!(read_page(&mut file, 1, 1).unwrap(), json!({"offset":1,"total":3,"items":[rows[1]],"nextOffset":2}));
-        assert_eq!(read_page(&mut file, 2, 2).unwrap(), json!({"offset":2,"total":3,"items":[rows[2]]}));
-        assert_eq!(read_page(&mut file, u64::MAX, 2).unwrap()["items"], json!([]));
-    }
-
-    #[test]
-    fn large_pages_stop_at_a_row_and_reject_truncated_indexes() {
-        let rows = [json!("x".repeat(MAX_PAGE / 2)), json!("y".repeat(MAX_PAGE / 2))];
-        let mut file = Cursor::new(Vec::new());
-        write_rows(&mut file, &rows).unwrap();
-        assert_eq!(read_page(&mut file, 0, 2).unwrap()["nextOffset"], 1);
-        file.get_mut().pop();
-        assert!(read_page(&mut file, 1, 1).is_err());
-    }
-}

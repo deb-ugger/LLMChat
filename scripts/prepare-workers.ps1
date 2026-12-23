@@ -12,6 +12,13 @@ if ($Profile) {
 }
 $path = Join-Path $Destination 'resources/worker-bundle.json'
 if (!(Test-PortablePath $Destination $path)) { throw "Linked worker resource: $path" }
+# Preserve the relative module names used by the embedded Python loader.
+$detectorSources = @{
+    'scripts/jasna-auto-detect.py' = 'scripts/runtime/jasna-windows.py'
+    'scripts/jasna-detect-eval.py' = 'scripts/runtime/jasna-geometry.py'
+    'scripts/jasna-query-refine.py' = 'scripts/runtime/jasna-refine.py'
+    'scripts/jasna-trt-parity.py' = 'scripts/runtime/jasna-tensorrt.py'
+}
 $files = [ordered]@{}
 $hash = [Security.Cryptography.SHA256]::Create()
 try {
@@ -22,7 +29,8 @@ try {
         'scripts/jasna-auto-detect.py', 'scripts/jasna-detect-eval.py',
         'scripts/jasna-query-refine.py', 'scripts/jasna-trt-parity.py'
     )) {
-        $source = [IO.File]::ReadAllText((Join-Path $project $name), [Text.UTF8Encoding]::new($false,$true))
+        $sourcePath = if ($detectorSources.ContainsKey($name)) { $detectorSources[$name] } else { $name }
+        $source = [IO.File]::ReadAllText((Join-Path $project $sourcePath), [Text.UTF8Encoding]::new($false,$true))
         if ([string]::IsNullOrWhiteSpace($source)) { throw "Empty worker resource: $name" }
         $digest = $hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($source))
         $files[$name] = [ordered]@{ sha256 = [BitConverter]::ToString($digest).Replace('-','').ToLowerInvariant(); source = $source }
